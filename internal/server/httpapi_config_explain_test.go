@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -24,26 +23,8 @@ func TestHTTPConfigExplain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{
-		Environment: environment.ID,
-		Version:     1,
-		Commits:     map[string]string{api.RootPath: "abc123"},
-		Box:         "demo-v1",
-		VCPUs:       2,
-		MemMiB:      2048,
-		Created:     time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
 	projTOML := "version = 1\nsize.cpu = 2\nidle_timeout = \"25m\"\nautonomy = \"full\"\n"
-	tpRaw, err := json.Marshal(api.TemplateParams{
-		Environment: environment.ID,
-		Recipe:      map[string][]byte{"hutch.toml": []byte(projTOML)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store.setTemplateParams(environment.ID, 1, string(tpRaw)); err != nil {
+	if _, err := s.saveRecipeFile(environment.ID, recipeFileHTTPRequest{Path: "hutch.toml", Text: projTOML}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,10 +119,10 @@ func TestHTTPConfigExplain(t *testing.T) {
 	if st := scopedMap["machine.memory_margin"]; st.Display != "25%" || st.Layer != "machine" || st.Source != "alpha's machine config" {
 		t.Fatalf("alpha machine.memory_margin = %+v", st)
 	}
-	if st := scopedMap["size.cpu"]; st.Display != "2" || st.Layer != "environment" || st.Source != ".hutch/hutch.toml" {
+	if st := scopedMap["size.cpu"]; st.Display != "2" || st.Layer != "environment" || st.Source != "hutch.toml" {
 		t.Fatalf("environment size.cpu = %+v", st)
 	}
-	if st := scopedMap["idle_timeout"]; st.Display != "25m" || st.Layer != "environment" || st.Source != ".hutch/hutch.toml" {
+	if st := scopedMap["idle_timeout"]; st.Display != "25m" || st.Layer != "environment" || st.Source != "hutch.toml" {
 		t.Fatalf("environment idle_timeout = %+v", st)
 	}
 	if st := scopedMap["autonomy"]; st.Display != "ask" || st.Layer != "environment" || st.Withheld != "full" {

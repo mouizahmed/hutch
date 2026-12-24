@@ -49,7 +49,7 @@ test("filterEffectiveSettings distinguishes per-machine overrides and filters ro
       value: "ask",
       display: "ask",
       layer: "environment",
-      source: ".hutch/hutch.toml",
+      source: "hutch.toml",
       withheld: "full",
     },
   ];

@@ -35,7 +35,6 @@ type limitServer struct {
 	mu     sync.Mutex
 	made   []string // boxes booted, forked, checkpointed or removed
 	onBoot func()
-	recipe string // the .hutch files at limitCommit; hutch.toml says credentials = []
 }
 
 func newLimitServer(t *testing.T) *limitServer {
@@ -80,10 +79,6 @@ func newLimitServer(t *testing.T) *limitServer {
 			switch argv := strings.Join(p.Argv, " "); {
 			case strings.Contains(argv, "refs/remotes/origin/HEAD"):
 				_, _ = io.WriteString(stdout, limitCommit)
-			case strings.HasPrefix(argv, "git ls-tree"):
-				_, _ = io.WriteString(stdout, s.recipe)
-			case strings.HasPrefix(argv, "git show"):
-				_, _ = io.WriteString(stdout, "credentials = []\n")
 			case strings.HasSuffix(argv, guestproto.InitStatusPath):
 				_, _ = io.WriteString(stdout, "[]")
 			}

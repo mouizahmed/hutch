@@ -59,7 +59,6 @@ test("drift", () => {
   assert.equal(staleSummary(["repos", "secrets"], 2), "Repos and secrets changed since v2.");
   assert.equal(olderConfig({ config_version: 1 }, { config_version: 2 }), true);
   assert.equal(olderConfig({}, { config_version: 2 }), false);
-  assert.equal(commitSummary({ recipe_digest: "abcdefabcdefabcd" }), "recipe abcdefabcdef");
   assert.equal(commitSummary({ commits: { ".": "1234567890abcdef" } }), "1234567890ab");
   assert.equal(commitSummary({ commits: { ".": "1234567890", private: "abcdef0123" } }), "1234567, private abcdef0");
 });
@@ -80,7 +79,7 @@ test("create body tidies repositories and drops empty recipe files", () => {
 
 test("request URLs", () => {
   assert.equal(recipeFileURL("e 1", "on-create.sh"), "/v1/environments/e%201/recipe/file?path=on-create.sh");
-  assert.equal(recipeFileURL("e1", "services", "a/b"), "/v1/environments/e1/recipe/file?path=services&branch=a%2Fb");
+  assert.equal(recipeFileURL("e1", "conf/x", 3), "/v1/environments/e1/recipe/file?path=conf%2Fx&revision=3");
   assert.equal(environmentRepoURL("e1", "."), "/v1/environments/e1/repos?path=.");
   assert.equal(gitURL("box", "status"), "/v1/boxes/box/git/status");
   assert.equal(

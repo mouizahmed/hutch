@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,26 +21,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
-	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
-
-// repoConfig resolves the repository in the current directory and its config.
-func repoConfig(ctx context.Context, sess *yamux.Session) (*config.Repo, *config.Config, error) {
-	repo, err := config.FindRepo(".")
-	if err != nil {
-		return nil, nil, err
-	}
-	if repo == nil {
-		return nil, nil, errors.New("not in a Git repository")
-	}
-	cfg, err := loadConfig(ctx, sess)
-	if err != nil {
-		return nil, nil, err
-	}
-	return repo, cfg, nil
-}
 
 func git(root string, args ...string) (string, error) {
 	out, err := gitRaw(root, args...)
@@ -52,134 +32,67 @@ func git(root string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// templateParams describes a build of the recipe at HEAD, which must be committed
-// and pushed: the VM clones it from the remote.
-func templateParams(repo *config.Repo, cfg *config.Config, needCommit bool) (api.TemplateParams, error) {
-	if strings.HasPrefix(repo.ID, "local:") {
-		return api.TemplateParams{}, errors.New("the repository needs an origin remote: template VMs clone it from there")
-	}
-	if err := cfg.Unsupported(); err != nil {
-		return api.TemplateParams{}, err
-	}
-	p := api.TemplateParams{
-		Environment:  repo.ID,
-		Repos:        []api.EnvironmentRepo{{Repo: repo.ID, Path: api.RootPath}},
-		CloneURL:     "https://" + repo.ID + ".git",
-		VCPUs:        int(cfg.Int("size.cpu")),
-		MemMiB:       int(cfg.Size("size.memory") >> 20),
-		DiskBytes:    cfg.Size("disk.size"),
-		Idle:         api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
-		Credentials:  cfg.List("credentials"),
-		Allow:        cfg.List("network.allow"),
-		Egress:       keys.EgressMode(cfg.String("network.egress")),
-		Domains:      cfg.List("network.domains"),
-		BuildTimeout: cfg.Duration("template.build_timeout"),
-		QuietTimeout: cfg.Duration("template.quiet_timeout"),
-	}
-	if err := checkAllow(p.Allow); err != nil {
-		return p, err
-	}
-	if !needCommit {
-		return p, nil
-	}
-	// hutch.toml is read here, not in the VM, so the environment form may have just changed it.
-	if dirty, err := git(repo.Root, "status", "--porcelain", "--", ".hutch", ":!.hutch/hutch.toml"); err != nil {
-		return p, err
-	} else if dirty != "" {
-		return p, fmt.Errorf("commit and push .hutch/ first; a template is built from a commit:\n%s", dirty)
-	}
-	commit, err := git(repo.Root, "rev-parse", "HEAD")
-	if err != nil {
-		return p, err
-	}
-	if remote, _ := git(repo.Root, "branch", "-r", "--contains", commit); remote == "" {
-		return p, fmt.Errorf("HEAD (%.12s) is not on the remote; push it first", commit)
-	}
-	p.Commits = map[string]string{api.RootPath: commit}
-	p.Image = cfg.String("image")
-	if p.Recipe, err = recipeAt(repo.Root, commit); err != nil {
-		return p, err
-	}
-	return p, nil
-}
-
-// maxRecipe caps .hutch/, which goes to the machine as the image's build context.
-const maxRecipe = 8 << 20
-
-// recipeAt reads .hutch/ at a commit, file name → content.
-func recipeAt(root, commit string) (map[string][]byte, error) {
-	list, err := git(root, "ls-tree", "-r", "--name-only", commit, "--", ".hutch")
-	if err != nil {
-		return nil, err
-	}
-	files, total := map[string][]byte{}, 0
-	for _, path := range strings.Split(list, "\n") {
-		if path == "" {
-			continue
-		}
-		out, err := exec.Command("git", "-C", root, "show", commit+":"+path).Output()
-		if err != nil {
-			return nil, fmt.Errorf("git show %s: %w", path, err)
-		}
-		if total += len(out); total > maxRecipe {
-			return nil, fmt.Errorf(".hutch/ is over %d MB; it's the image's build context, so keep large files out of it", maxRecipe>>20)
-		}
-		files[strings.TrimPrefix(path, ".hutch/")] = out
-	}
-	return files, nil
+// templateDone is what an operation on an environment's template ends with.
+type templateDone struct {
+	Environment api.Environment `json:"environment"`
+	Box         api.Box         `json:"box"`
+	Template    api.Template    `json:"template"`
+	Thread      *api.Thread     `json:"thread"`
+	ThreadError string          `json:"thread_error"`
 }
 
 func initCommand() *cobra.Command {
 	var profile string
 	cmd := &cobra.Command{
-		Use:     "init",
-		Short:   "Set up this repository: a template box and a prompt for your agent",
+		Use:   "init",
+		Short: "Make an environment of this repository, with an agent to write its recipe",
+		Long: "Make an environment of this repository and boot its template box, where your\n" +
+			"default agent writes and tries out a recipe. Nothing is written to the checkout,\n" +
+			"and nothing is saved until you import the recipe.",
 		GroupID: "environments",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			repo, cfg, err := repoConfig(ctx, sess)
+			repo, err := config.FindRepo(".")
 			if err != nil {
 				return err
 			}
-			p, err := templateParams(repo, cfg, false)
+			if repo == nil {
+				return errors.New("not in a Git repository; hutch env create makes an environment without one")
+			}
+			if strings.HasPrefix(repo.ID, "local:") {
+				return errors.New("the repository needs an origin remote: boxes clone it from there")
+			}
+			var done templateDone
+			e, err := environmentFor(ctx, sess, repo.ID)
+			switch {
+			case err == nil:
+				if profile != "" {
+					if err := v1Do(ctx, sess, http.MethodPatch, environmentPath(e.ID), map[string]string{"profile": profile}, nil); err != nil {
+						return err
+					}
+				}
+				err = v1Operation(ctx, sess, environmentPath(e.ID, "template-box"), struct{}{}, &done, os.Stdout)
+			case rpc.KindOf(err) == rpc.NotFound:
+				req := map[string]any{"repos": []api.EnvironmentRepo{{Repo: repo.ID, Path: api.RootPath}}, "mode": "template_box", "profile": profile}
+				err = v1Operation(ctx, sess, "/v1/environments", req, &done, os.Stdout)
+				e = done.Environment
+			}
 			if err != nil {
 				return err
 			}
-			var environment api.Environment
-			if err := rpc.Call(ctx, sess, api.EnvironmentInit, api.EnvironmentParams{Repos: p.Repos, Profile: profile}, &environment); err != nil {
-				return err
+			printGitHubNote(e)
+			fmt.Printf("\nEnvironment %s, with its template box %s running.\n", e.Slug, done.Box.ID)
+			if done.ThreadError != "" {
+				fmt.Fprintln(os.Stderr, "warning: no agent started to write the recipe:", done.ThreadError)
 			}
-			printGitHubNote(environment)
-			var b api.Box
-			boxErr := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stdout, os.Stderr)
-
-			dir := filepath.Join(repo.Root, ".hutch")
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return err
+			if done.Thread != nil {
+				fmt.Printf("\n%s is writing the recipe there. Next:\n  hutch attach %s/%d\n  hutch env recipe import %[4]s --template-box\n  hutch template snapshot\n",
+					done.Thread.Agent, done.Thread.Box, done.Thread.N, e.Slug)
 			}
-			if converted, err := convertSetup(dir); err != nil {
-				return err
-			} else if converted {
-				fmt.Println("\nWrote .hutch/Dockerfile from .hutch/setup.sh, which templates no longer run directly.\n" +
-					"  Steps that need the repository (its dependencies, a build) fail in the image:\n" +
-					"  move them to .hutch/on-create.sh, which runs as dev in /workspace after checkout.\n" +
-					"  Steps that enable systemd services: put the service's command in .hutch/services.")
-			}
-			if err := writeSetupPrompt(dir, environment.Slug); err != nil {
-				return err
-			}
-			fmt.Printf("\nEnvironment %s (boxes named %s-…)\n", repo.ID, environment.Slug)
-			if boxErr != nil {
-				fmt.Fprintf(os.Stderr, "warning: the template box isn't ready: %v\n", boxErr)
-			} else {
-				fmt.Printf("Template box %s is running.\n", environment.Slug+"-template")
-			}
-			fmt.Printf("\nNext:\n  1. Give .hutch/SETUP_PROMPT.md to Claude Code or Codex in this repository.\n" +
-				"  2. Review, commit, and push what it writes in .hutch/.\n  3. hutch template build\n")
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the environment's boxes take (default: its GitHub account's, else the default profile; unchanged for an environment already set up)")
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the environment's boxes take (default: its GitHub account's, else the default profile)")
 	return cmd
 }
 
@@ -188,35 +101,6 @@ func printGitHubNote(p api.Environment) {
 	if p.GitHubNote != "" {
 		fmt.Println(p.Slug, p.GitHubNote)
 	}
-}
-
-// writeSetupPrompt writes the setup prompt into a checkout's .hutch/.
-func writeSetupPrompt(dir, slug string) error {
-	prompt, err := setupprompt.Render(slug, false)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "SETUP_PROMPT.md"), []byte(prompt), 0o644)
-}
-
-// convertedDockerfile runs an environment's old setup.sh as an image build step.
-const convertedDockerfile = `FROM ` + api.DefaultImageRef + `
-# Converted from setup.sh by hutch init. It runs without the repository: install
-# the environment's own dependencies in on-create.sh.
-COPY setup.sh /tmp/hutch-setup.sh
-RUN cd /tmp && DEBIAN_FRONTEND=noninteractive bash -eo pipefail /tmp/hutch-setup.sh && rm /tmp/hutch-setup.sh
-`
-
-// convertSetup writes a Dockerfile that runs setup.sh when a recipe has setup.sh
-// and no Dockerfile.
-func convertSetup(dir string) (bool, error) {
-	if _, err := os.Stat(filepath.Join(dir, "setup.sh")); err != nil {
-		return false, nil
-	}
-	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err == nil {
-		return false, nil
-	}
-	return true, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(convertedDockerfile), 0o644)
 }
 
 // environmentFor is the environment ref names, or this repository's without one.
@@ -322,131 +206,126 @@ func environmentCommands() *cobra.Command {
 		}),
 	}
 	rm.Flags().BoolVar(&yes, "yes", false, "don't ask")
-	environment.AddCommand(environmentListCommand(), environmentCreateCommand(), rm, environmentRepoCommands(), environmentRecipeCommands(),
+	environment.AddCommand(environmentListCommand(), environmentCreateCommand(), rm, environmentRepoCommands(), environmentRecipeCommands(), environmentSecretsCommands(),
 		environmentApplyCommand(), environmentIsolatedCommand(), environmentProfileCommand(), environmentGitHubCommand())
 	return environment
 }
 
-func templateCommands() *cobra.Command {
-	tmpl := &cobra.Command{Use: "template", Short: "Build and manage this environment's template", GroupID: "environments"}
+// buildFlags are what one build has instead of the recipe's or environment's own.
+type buildFlags struct {
+	env, ref, memory, disk string
+	cpu                    int
+}
 
-	var buildFlags, snapFlags formFlags
-	var commit bool
-	// With --env, the server builds from the environment's own repositories and
-	// recipe, so no checkout is needed.
-	var buildEnv, snapEnv, shellEnv, versionsEnv, rmEnv string
-	remote := func(ctx context.Context, sess *yamux.Session, ref, route string, flags formFlags, out any) (api.Environment, error) {
-		if commit || flags.idle != "" {
-			return api.Environment{}, errors.New("--commit and --idle change a checkout: leave out --env and run this in one")
-		}
-		e, err := environmentFor(ctx, sess, ref)
-		if err != nil {
-			return e, err
-		}
-		req, err := templateRequest(flags)
-		if err != nil {
-			return e, err
-		}
-		return e, v1Operation(ctx, sess, environmentPath(e.ID, route), req, out, os.Stdout)
+func (f *buildFlags) register(c *cobra.Command) {
+	c.Flags().StringVar(&f.env, "env", "", "environment ID or slug (default: this repository)")
+	c.Flags().StringVar(&f.ref, "ref", "", "branch, tag or commit of the repository at /workspace to build (default: the environment's)")
+	c.Flags().IntVar(&f.cpu, "cpu", 0, "vCPUs of the template and its boxes, instead of hutch.toml's")
+	c.Flags().StringVar(&f.memory, "memory", "", "memory of the template and its boxes, like 8G, instead of hutch.toml's")
+	c.Flags().StringVar(&f.disk, "disk", "", "disk of the template and its boxes, like 50G, instead of hutch.toml's")
+}
+
+// run has the server build the environment's recipe with its pushed code.
+func (f *buildFlags) run(ctx context.Context, sess *yamux.Session, route string, out *templateDone) (api.Environment, error) {
+	e, err := environmentFor(ctx, sess, f.env)
+	if err != nil {
+		return e, err
 	}
-	prepareTemplate := func(ctx context.Context, sess *yamux.Session, flags formFlags) (api.TemplateParams, error) {
-		repo, cfg, err := repoConfig(ctx, sess)
+	req := map[string]any{"vcpus": f.cpu, "ref": f.ref}
+	for flag, set := range map[string]struct {
+		value, key string
+		unit       int64
+	}{
+		"--memory": {f.memory, "mem_mib", 1 << 20},
+		"--disk":   {f.disk, "disk_gb", 1 << 30},
+	} {
+		if set.value == "" {
+			continue
+		}
+		n, err := config.ParseSize(set.value)
 		if err != nil {
-			return api.TemplateParams{}, err
+			return e, fmt.Errorf("%s: %w", flag, err)
 		}
-		if cfg, err = confirmSettings(ctx, sess, repo, cfg, flags, false); err != nil {
-			return api.TemplateParams{}, err
-		}
-		if err := readyRecipe(ctx, sess, repo, commit); err != nil {
-			return api.TemplateParams{}, err
-		}
-		p, err := templateParams(repo, cfg, true)
-		if err != nil {
-			return api.TemplateParams{}, err
-		}
-		return p, syncSecrets(ctx, sess, repo)
+		req[set.key] = n / set.unit
 	}
+	if note := notBuilt(e, f.ref); note != "" {
+		fmt.Fprintln(os.Stderr, note)
+	}
+	return e, v1Operation(ctx, sess, environmentPath(e.ID, route), req, out, os.Stdout)
+}
+
+// notBuilt says what this checkout has that a build of e at ref won't, "" for nothing.
+func notBuilt(e api.Environment, ref string) string {
+	repo, err := config.FindRepo(".")
+	if err != nil || repo == nil || !strings.EqualFold(repo.ID, e.RootRepo()) {
+		return ""
+	}
+	for _, r := range e.Repos {
+		if r.Path == api.RootPath {
+			ref = cmp.Or(ref, r.Ref)
+		}
+	}
+	if ref == "" {
+		def, _ := git(repo.Root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+		ref = strings.TrimPrefix(def, "origin/")
+	}
+	var missing []string
+	if branch, _ := git(repo.Root, "symbolic-ref", "--short", "-q", "HEAD"); branch != "" && ref != "" && branch != ref {
+		missing = append(missing, "your branch "+branch+" (--ref "+branch+" builds it)")
+	}
+	if n, _ := git(repo.Root, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"); n != "" && n != "0" {
+		missing = append(missing, "commits you haven't pushed: "+n)
+	}
+	if dirty, _ := git(repo.Root, "status", "--porcelain"); dirty != "" {
+		missing = append(missing, "uncommitted changes")
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Building %s as it is on the remote, without %s.", cmp.Or(ref, "the default branch"), strings.Join(missing, ", or "))
+}
+
+func templateCommands() *cobra.Command {
+	tmpl := &cobra.Command{Use: "template", Short: "Build and manage an environment's template", GroupID: "environments"}
+
+	var buildWith, snapWith buildFlags
 	build := &cobra.Command{
 		Use:   "build",
-		Short: "Run the committed recipe in a fresh VM and verify it",
+		Short: "Run the environment's recipe in a fresh VM and verify it",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			if buildEnv != "" {
-				e, err := remote(ctx, sess, buildEnv, "template-build", buildFlags, nil)
-				if err == nil {
-					fmt.Printf("\nLook around: hutch template shell --env %[1]s\nFreeze it:   hutch template snapshot --env %[1]s\n", e.Slug)
-				}
-				return err
+			e, err := buildWith.run(ctx, sess, "template-build", &templateDone{})
+			if err == nil {
+				fmt.Printf("\nLook around: hutch template shell --env %[1]s\nFreeze it:   hutch template snapshot --env %[1]s\n", e.Slug)
 			}
-			p, err := prepareTemplate(ctx, sess, buildFlags)
-			if err != nil {
-				return err
-			}
-			var b api.Box
-			if err := callOperation(ctx, sess, api.TemplateBuild, p, &b, os.Stdout, os.Stderr); err != nil {
-				return err
-			}
-			fmt.Printf("\nLook around: hutch template shell\nFreeze it:   hutch template snapshot\n")
-			return nil
+			return err
 		}),
 	}
+	buildWith.register(build)
 
 	snapshot := &cobra.Command{
 		Use:   "snapshot",
-		Short: "Freeze the recipe at HEAD as a new template version (builds it if needed)",
+		Short: "Freeze the environment as a new template version (builds it if needed)",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			if snapEnv != "" {
-				var done struct {
-					Template api.Template `json:"template"`
-				}
-				e, err := remote(ctx, sess, snapEnv, "template-snapshot", snapFlags, &done)
-				if err == nil {
-					fmt.Printf("New boxes in this environment start from v%d: hutch new --env %s \"<prompt>\"\n", done.Template.Version, e.Slug)
-				}
-				return err
+			var done templateDone
+			e, err := snapWith.run(ctx, sess, "template-snapshot", &done)
+			if err == nil {
+				fmt.Printf("New boxes in this environment start from v%d: hutch new --env %s \"<prompt>\"\n", done.Template.Version, e.Slug)
 			}
-			p, err := prepareTemplate(ctx, sess, snapFlags)
-			if err != nil {
-				return err
-			}
-			var t api.Template
-			if err := callOperation(ctx, sess, api.TemplateSnapshot, p, &t, os.Stdout, os.Stderr); err != nil {
-				return err
-			}
-			fmt.Printf("New boxes in this environment start from v%d: hutch new \"<prompt>\"\n", t.Version)
-			return nil
+			return err
 		}),
 	}
+	snapWith.register(snapshot)
 
+	var shellEnv, versionsEnv, rmEnv string
 	shell := &cobra.Command{
 		Use:   "shell",
 		Short: "Open a shell on the template box",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			if shellEnv != "" {
-				e, err := environmentFor(ctx, sess, shellEnv)
-				if err != nil {
-					return err
-				}
-				var done struct {
-					Box api.Box `json:"box"`
-				}
-				if err := v1Operation(ctx, sess, environmentPath(e.ID, "template-box"), struct{}{}, &done, os.Stderr); err != nil {
-					return err
-				}
-				return openShell(ctx, sess, done.Box.ID)
-			}
-			repo, cfg, err := repoConfig(ctx, sess)
+			b, err := templateBox(ctx, sess, shellEnv)
 			if err != nil {
-				return err
-			}
-			p, err := templateParams(repo, cfg, false)
-			if err != nil {
-				return err
-			}
-			var b api.Box
-			if err := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stderr, os.Stderr); err != nil {
 				return err
 			}
 			return openShell(ctx, sess, b.ID)
@@ -480,13 +359,17 @@ func templateCommands() *cobra.Command {
 				fmt.Println("no template versions yet: hutch template snapshot")
 				return nil
 			}
-			return writeTable("VERSION\tRECIPE\tFROM\tSIZE\tCREATED", func(tw io.Writer) {
+			return writeTable("VERSION\tRECIPE\tCOMMIT\tFROM\tSIZE\tCREATED", func(tw io.Writer) {
 				for i, t := range ts {
 					mark := ""
 					if i == 0 {
 						mark = "  (new boxes)"
 					}
-					fmt.Fprintf(tw, "v%d\t%.12s\t%s\t%d vCPU, %s\t%s%s\n", t.Version, t.RootCommit(), shortImage(t.Image), t.VCPUs, mib(t.MemMiB), ago(t.Created), mark)
+					recipe := "-"
+					if t.RecipeRevision > 0 {
+						recipe = fmt.Sprintf("r%d", t.RecipeRevision)
+					}
+					fmt.Fprintf(tw, "v%d\t%s\t%.12s\t%s\t%d vCPU, %s\t%s%s\n", t.Version, recipe, cmp.Or(t.RootCommit(), "-"), shortImage(t.Image), t.VCPUs, mib(t.MemMiB), ago(t.Created), mark)
 				}
 			})
 		}),
@@ -522,16 +405,44 @@ removes that anyway.`,
 	}
 	rm.Flags().BoolVar(&rmForce, "force", false, "remove it even if boxes were forked from it")
 
-	for c, ref := range map[*cobra.Command]*string{build: &buildEnv, snapshot: &snapEnv, shell: &shellEnv, versions: &versionsEnv, rm: &rmEnv} {
-		c.Flags().StringVar(ref, "env", "", "environment ID or slug, to work without a checkout (default: this repository)")
-	}
-	buildFlags.register(build.Flags())
-	snapFlags.register(snapshot.Flags())
-	for _, c := range []*cobra.Command{build, snapshot} {
-		c.Flags().BoolVar(&commit, "commit", false, "commit .hutch/ changes, merge the template box's work, and push without asking")
+	for c, ref := range map[*cobra.Command]*string{shell: &shellEnv, versions: &versionsEnv, rm: &rmEnv} {
+		c.Flags().StringVar(ref, "env", "", "environment ID or slug (default: this repository)")
 	}
 	tmpl.AddCommand(build, snapshot, shell, versions, rm)
 	return tmpl
+}
+
+// templateBox is the template box of the environment ref names, booted if needed.
+func templateBox(ctx context.Context, sess *yamux.Session, ref string) (api.Box, error) {
+	e, err := environmentFor(ctx, sess, ref)
+	if err != nil {
+		return api.Box{}, err
+	}
+	var done templateDone
+	err = v1Operation(ctx, sess, environmentPath(e.ID, "template-box"), struct{}{}, &done, os.Stderr)
+	return done.Box, err
+}
+
+// templatePrompt tells an agent on the template box what its changes are for.
+const templatePrompt = `You are in this environment's template box. Hutch builds every box of the environment from its recipe, which is in ` + guestproto.RecipeDir + `/ here: an image from Dockerfile (its build context is that folder), services from services, then on-create.sh and verify.sh as dev in /workspace; on-create.sh also runs in each new box. Make this change in the recipe there and try the commands here. The user reviews the files and saves them to the environment; anything changed elsewhere in this box is thrown away at the next build.
+
+`
+
+// templateThread starts a thread on this repository's template box.
+func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, agent agentFlags, args []string) error {
+	b, err := templateBox(ctx, sess, "")
+	if err != nil {
+		return err
+	}
+	if len(args) > 0 && agent.cmd == "" {
+		args = []string{templatePrompt + args[0]}
+	}
+	t, err := startThread(ctx, sess, cfg, b.ID, agent, args)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s/%d %s started on the template box\n  hutch attach %s/%d\n", t.Box, t.N, t.Agent, t.Box, t.N)
+	return nil
 }
 
 // templateEnvironment is the environment a template command is about: the one
@@ -549,311 +460,6 @@ func templateEnvironment(ctx context.Context, sess *yamux.Session, ref string) (
 		return "", errors.New("which environment? run this in its Git repository or pass --env <environment>")
 	}
 	return repo.ID, nil
-}
-
-// templateRequest is what --cpu, --memory and --disk ask of a build the server makes.
-func templateRequest(flags formFlags) (map[string]any, error) {
-	req := map[string]any{"vcpus": flags.cpu}
-	for flag, set := range map[string]struct {
-		value, key string
-		unit       int64
-	}{
-		"--memory": {flags.memory, "mem_mib", 1 << 20},
-		"--disk":   {flags.disk, "disk_gb", 1 << 30},
-	} {
-		if set.value == "" {
-			continue
-		}
-		n, err := config.ParseSize(set.value)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", flag, err)
-		}
-		req[set.key] = n / set.unit
-	}
-	return req, nil
-}
-
-// templatePrompt tells an agent on the template box what its changes are for.
-const templatePrompt = `You are in this environment's template box. Hutch builds every box of the environment from the recipe in .hutch/: an image from .hutch/Dockerfile (its build context is .hutch/), services from .hutch/services, then on-create.sh and verify.sh as dev in /workspace; on-create.sh also runs in each new box. Make this change in the recipe, try the commands here, and commit it with git (a detached HEAD is fine; don't push). When the user builds the template, Hutch commits any recipe changes you left uncommitted, brings your commits into their checkout, merges them into their branch after they review them, and builds that commit in a fresh VM. Anything changed outside the recipe is thrown away at that build.
-
-`
-
-// templateThread starts a thread on the environment's template box, starting the box if needed.
-func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, agent agentFlags, args []string) error {
-	repo, err := config.FindRepo(".")
-	if err != nil {
-		return err
-	}
-	if repo == nil {
-		return errors.New("not in a Git repository")
-	}
-	p, err := templateParams(repo, cfg, false)
-	if err != nil {
-		return err
-	}
-	var b api.Box
-	if err := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stderr, os.Stderr); err != nil {
-		return err
-	}
-	if len(args) > 0 && agent.cmd == "" {
-		args = []string{templatePrompt + args[0]}
-	}
-	t, err := startThread(ctx, sess, cfg, b.ID, agent, args)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("%s/%d %s started on the template box\n  hutch attach %s/%d\n", t.Box, t.N, t.Agent, t.Box, t.N)
-	return nil
-}
-
-// templateBranch is the local branch a template box's work arrives on.
-const templateBranch = "hutch/template"
-
-// templateWorkCommitScript stages any recipe changes under .hutch in the template
-// box and commits them if the index differs from HEAD. Guarding git add avoids
-// a pathspec error when .hutch is neither on disk nor tracked in the index,
-// while still staging deletions when tracked recipe files were removed.
-const templateWorkCommitScript = `set -e
-if [ -e .hutch ] || [ -L .hutch ] || [ -n "$(git ls-files -- .hutch)" ]; then
-  git add -A -- .hutch
-fi
-if ! git diff --cached --quiet; then
-  if git config user.email >/dev/null; then git commit -q -m "$3"
-  else git -c "user.name=$1" -c "user.email=$2" commit -q -m "$3"; fi
-fi
-git rev-parse HEAD`
-
-// templateWork brings the environment's template box's recipe work into the
-// repository at root, without touching the checkout: recipe changes left
-// uncommitted in the box are committed there, and its HEAD lands on the local
-// branch hutch/template. It returns the commits that branch has and HEAD
-// doesn't, one line each; none without a template box.
-func templateWork(ctx context.Context, sess *yamux.Session, environment, root string) ([]string, error) {
-	boxes, err := listBoxes(ctx, sess)
-	if err != nil {
-		return nil, err
-	}
-	// Boxes carry the environment's ID.
-	if e, err := environmentFor(ctx, sess, environment); err == nil {
-		environment = e.ID
-	}
-	// Not a box hutchd builds a version in (<slug>-v<n>-refresh, <slug>-v<n>-<class>-build).
-	i := slices.IndexFunc(boxes, func(b api.Box) bool {
-		return b.Kind == api.BoxTemplate && b.Environment == environment && strings.HasSuffix(b.ID, "-template")
-	})
-	// A failed one never ran or died before a snapshot: there's nothing to read,
-	// and the build replaces it.
-	if i < 0 || boxes[i].State == api.BoxFailed {
-		return nil, nil
-	}
-	box := boxes[i].ID
-	var out, stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: "/workspace",
-		Argv: []string{"sh", "-c", templateWorkCommitScript, "sh", gitGlobal("user.name"), gitGlobal("user.email"), templateCommit}}, &out, &stderr)
-	if err == nil && code != 0 {
-		err = errors.New(strings.TrimSpace(stderr.String()))
-	}
-	if err != nil {
-		return nil, fmt.Errorf("commit the template box's recipe changes: %w", err)
-	}
-	head := strings.TrimSpace(out.String())
-	if err := fetchBox(ctx, sess, box, root, "HEAD", head); err != nil {
-		return nil, err
-	}
-	if _, err := git(root, "branch", "-f", templateBranch, head); err != nil {
-		return nil, err
-	}
-	log, err := git(root, "log", "--format=%h %s", "HEAD.."+templateBranch)
-	if err != nil || log == "" {
-		return nil, err
-	}
-	return strings.Split(log, "\n"), nil
-}
-
-// mergeTemplate merges hutch/template into the checkout at root. A merge that
-// fails is undone, leaving the checkout as it was.
-func mergeTemplate(root string) error {
-	if _, err := git(root, "merge", "-q", "--no-edit", templateBranch); err != nil {
-		git(root, "merge", "--abort")
-		return fmt.Errorf("%w\nNothing was merged and the template box is kept. Merge its work yourself (git merge %s), then build again", err, templateBranch)
-	}
-	return nil
-}
-
-// recipe is what stands between this checkout and a build of its HEAD: .hutch/
-// changes here, the template box's work this checkout lacks, and commits not on
-// the remote.
-type recipe struct {
-	root, branch string
-	changed      []string
-	commits      []string
-	unpushed     bool
-}
-
-// readRecipe reads the checkout and brings the template box's work onto
-// hutch/template, changing nothing else.
-func readRecipe(ctx context.Context, sess *yamux.Session, environment, root string) (recipe, error) {
-	r := recipe{root: root}
-	branch, err := git(root, "symbolic-ref", "--short", "-q", "HEAD")
-	if err != nil || branch == "" {
-		return r, fmt.Errorf("%s is on a detached HEAD; check out a branch to build from", root)
-	}
-	r.branch = branch
-	if r.commits, err = templateWork(ctx, sess, environment, root); err != nil {
-		return r, err
-	}
-	changed, err := git(root, append([]string{"status", "--porcelain", "--"}, recipePaths...)...)
-	if err != nil {
-		return r, err
-	}
-	if changed != "" {
-		r.changed = strings.Split(changed, "\n")
-	}
-	ahead, err := git(root, "rev-list", "--count", "@{upstream}..HEAD")
-	r.unpushed = err != nil || ahead != "0"
-	return r, nil
-}
-
-func (r recipe) ready() bool { return len(r.changed) == 0 && len(r.commits) == 0 && !r.unpushed }
-
-// review says what prepare will do, ending with the question.
-func (r recipe) review() string {
-	var lines, steps []string
-	if len(r.changed) > 0 {
-		lines = append(lines, ".hutch/ has changes here:")
-		for _, l := range r.changed {
-			lines = append(lines, "  "+strings.TrimSpace(l))
-		}
-		steps = append(steps, fmt.Sprintf("commit them on %s as %q", r.branch, templateCommit))
-	}
-	if len(r.commits) > 0 {
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, "The template box has work you don't:")
-		for _, c := range r.commits {
-			lines = append(lines, "  "+c)
-		}
-		steps = append(steps, "merge it into "+r.branch)
-	}
-	if len(lines) == 0 {
-		lines = append(lines, r.branch+" has commits not on origin.")
-	}
-	steps = append(steps, "push", "build that commit?")
-	steps[0] = strings.ToUpper(steps[0][:1]) + steps[0][1:]
-	return strings.Join(lines, "\n") + "\n\n" + strings.Join(steps, ", then ")
-}
-
-// prepare commits .hutch/ changes, merges the template box's work, and pushes. A
-// merge that conflicts is undone and stops it, so the template box keeps its work.
-func (r recipe) prepare() error {
-	if len(r.changed) > 0 {
-		if _, err := git(r.root, append([]string{"add", "--"}, recipePaths...)...); err != nil {
-			return err
-		}
-		if _, err := git(r.root, append([]string{"commit", "-q", "-m", templateCommit, "--"}, recipePaths...)...); err != nil {
-			return err
-		}
-	}
-	if len(r.commits) > 0 {
-		if err := mergeTemplate(r.root); err != nil {
-			return err
-		}
-	}
-	if _, err := git(r.root, "push", "-q", "-u", "origin", "HEAD"); err != nil {
-		return fmt.Errorf("push %s: %w", r.branch, err)
-	}
-	return nil
-}
-
-// readyRecipe gets the checkout ready to build, after you review it; yes skips
-// the question, and without a terminal it refuses.
-func readyRecipe(ctx context.Context, sess *yamux.Session, repo *config.Repo, yes bool) error {
-	r, err := readRecipe(ctx, sess, repo.ID, repo.Root)
-	if err != nil || r.ready() {
-		return err
-	}
-	fmt.Println(r.review())
-	if !yes {
-		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			return errors.New("not built: --commit does this without asking")
-		}
-		if !confirm("Go ahead?") {
-			return errors.New("not built")
-		}
-	}
-	return r.prepare()
-}
-
-// recipePaths is what a build commits: .hutch/, but hutch.toml may stay
-// uncommitted (it's read here, not in the VM).
-var recipePaths = []string{".hutch", ":!.hutch/hutch.toml"}
-
-const templateCommit = "Update the Hutch template"
-
-// syncSecrets uploads the files .hutch/uploads.txt lists when they differ from the
-// environment's stored copy. A file missing here is fine if the server has it: rebuilds
-// don't need the machine that uploaded it.
-func syncSecrets(ctx context.Context, sess *yamux.Session, repo *config.Repo) error {
-	var stored api.Secrets
-	if err := rpc.Call(ctx, sess, api.SecretsGet, api.EnvironmentParams{Environment: repo.ID}, &stored); err != nil {
-		return err
-	}
-	list, err := os.ReadFile(filepath.Join(repo.Root, ".hutch", "uploads.txt"))
-	if errors.Is(err, os.ErrNotExist) {
-		if stored.Digest == "" || len(stored.Files) == 0 {
-			return nil
-		}
-		// No list means no secrets: don't put old ones into this build.
-		fmt.Println("No .hutch/uploads.txt; removing the stored environment secrets.")
-		return rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Environment: repo.ID}, nil)
-	}
-	if err != nil {
-		return err
-	}
-	var files []guestproto.File
-	var missing []string
-	for _, line := range strings.Split(string(list), "\n") {
-		p := strings.TrimSpace(line)
-		if p == "" || strings.HasPrefix(p, "#") {
-			continue
-		}
-		clean := filepath.ToSlash(filepath.Clean(p))
-		if filepath.IsAbs(p) || strings.HasPrefix(clean, "../") {
-			return fmt.Errorf("uploads.txt: %q must be a path inside the repository", p)
-		}
-		data, err := os.ReadFile(filepath.Join(repo.Root, clean))
-		if errors.Is(err, os.ErrNotExist) {
-			missing = append(missing, clean)
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		files = append(files, guestproto.File{Path: clean, Data: data})
-	}
-	if len(missing) > 0 {
-		if stored.Digest == "" {
-			return fmt.Errorf("uploads.txt lists files that aren't here: %s", strings.Join(missing, ", "))
-		}
-		fmt.Fprintf(os.Stderr, "Not here: %s; using the machine's copy of the environment secrets.\n", strings.Join(missing, ", "))
-		return nil
-	}
-	if api.SecretsDigest(files) == stored.Digest {
-		return nil
-	}
-	names := make([]string, len(files))
-	for i, f := range files {
-		names[i] = f.Path
-	}
-	fmt.Printf("Uploading environment secrets: %s\n", strings.Join(names, ", "))
-	if err := rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Environment: repo.ID, Files: files}, &stored); err != nil {
-		return err
-	}
-	if stored.Warning != "" {
-		fmt.Fprintln(os.Stderr, "Warning:", stored.Warning)
-	}
-	return nil
 }
 
 // checkAllow checks network.allow entries are host:port.

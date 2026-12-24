@@ -29,6 +29,7 @@ export function TemplateVersionsCard({
         <DataTable
           columns={[
             { header: "Version" },
+            { header: "Recipe" },
             { header: "Commits" },
             { header: "Size" },
             { header: "Image" },
@@ -44,6 +45,7 @@ export function TemplateVersionsCard({
                 v{t.version}
                 {i === 0 && <span className="ml-2 font-normal text-ok">latest</span>}
               </td>
+              <td>{t.recipe_revision ? `r${t.recipe_revision}` : "—"}</td>
               <td>{commitSummary(t)}</td>
               <td>
                 {t.vcpus} vCPU, {(t.mem_mib / 1024).toFixed(0)} GB

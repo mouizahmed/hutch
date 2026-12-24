@@ -28,7 +28,7 @@ With more than one machine, one is the **lead**: it keeps the state, places boxe
 
 An **environment** describes what boxes are made from: zero or more Git repositories and where each is checked out under `/workspace`, a recipe, secret files, and settings. It has a permanent `env_` ID and a slug that names its boxes. One repository can be in several environments.
 
-An environment's **recipe** is a Dockerfile, optional services, and scripts that install dependencies and check that the code works. It lives in the repository's `.hutch/` directory or is kept by Hutch, never a merge of both. Building the recipe runs it in a fresh box, the **template box**; taking a **snapshot** of that box makes a numbered **template version**. See [environments and templates](templates.md).
+An environment's **recipe** is a Dockerfile, optional services, and scripts that install dependencies and check that the code works. Hutch keeps it, with every earlier revision. Building the recipe runs it in a fresh box, the **template box**; taking a **snapshot** of that box makes a numbered **template version**. See [environments and templates](templates.md).
 
 A **box** is one agent's computer. New boxes start as copies of the newest template version, so they come up with dependencies installed and services running, in seconds. The copy is cheap: its disk is a copy-on-write clone of the template's, and so is its memory, so a new box only uses space for what it changes. Each box has its own files, processes, and services, and its own branch, `hutch/<box>`, checked out at `/workspace`. Changing one box never changes another, or the template. See [boxes and terminals](boxes.md).
 

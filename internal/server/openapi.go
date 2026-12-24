@@ -207,7 +207,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/environments/{id}": {
 		"get":    {summary: "One environment, by ID or slug, with its templates and boxes", resp: ty[httpEnvironmentDetailResp]()},
-		"patch":  {summary: "Change an environment's name, slug, recipe source, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
+		"patch":  {summary: "Change an environment's name, slug, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
 		"delete": {summary: "Delete an environment (admin)", resp: ty[environmentDeletedHTTPResponse]()},
 	},
 	"/v1/environments/{id}/repos": {
@@ -221,23 +221,22 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/github/branches": {
 		"get": {summary: "List a GitHub repository's branches and tags, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[githubBranchesHTTPResponse]()},
 	},
-	"/v1/github/recipe": {
-		"get": {summary: "Check a GitHub repository for a .hutch/ recipe, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("ref", "A branch, tag or commit; the default branch without it"), q("github", "The GitHub account to ask as; without it, the first that can see the repository")}, resp: ty[githubRecipeHTTPResponse]()},
-	},
-	"/v1/github/recipe/file": {
-		"get": {summary: "Read a recipe file from a GitHub repository (admin)", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it"), q("github", "The GitHub account to read as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[recipeFileHTTPResponse]()},
-		"put": {summary: "Save a recipe file to a GitHub repository, in a pull request or straight to its branch (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
-	},
 	"/v1/environments/{id}/recipe": {
-		"get": {summary: "Where an environment keeps its recipe and which files it has (admin)", resp: ty[environmentRecipeSourceHTTPResponse]()},
-	},
-	"/v1/environments/{id}/recipe/promote": {
-		"post": {summary: "Commit the recipe Hutch keeps to the repository's .hutch/, in a pull request or straight to a branch, and make the repository its source (admin)", body: ty[recipePromoteHTTPRequest](), resp: ty[recipePromoteHTTPResponse]()},
+		"get": {summary: "List the files of an environment's recipe (admin)", resp: ty[recipeHTTPResponse]()},
 	},
 	"/v1/environments/{id}/recipe/file": {
-		"delete": {summary: "Delete a recipe file Hutch keeps (admin)", query: []apiParam{q("path", "The file's name, such as on-create.sh")}, resp: ty[deletedHTTPResponse]()},
-		"get":    {summary: "Read a recipe file of an environment, from Hutch or its repository (admin)", query: []apiParam{q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it")}, resp: ty[recipeFileHTTPResponse]()},
-		"put":    {summary: "Save a recipe file of an environment: in Hutch, or to its repository in a pull request or straight to its branch; repo is ignored (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
+		"delete": {summary: "Delete a file of an environment's recipe, as a new revision (admin)", query: []apiParam{q("path", "The file's path, such as on-create.sh")}, resp: ty[deletedHTTPResponse]()},
+		"get":    {summary: "Read a file of an environment's recipe (admin)", query: []apiParam{q("path", "The file's path, such as on-create.sh"), q("revision", "The revision to read; the newest without it")}, resp: ty[recipeFileHTTPResponse]()},
+		"put":    {summary: "Save a file of an environment's recipe, as a new revision (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
+	},
+	"/v1/environments/{id}/recipe/revisions": {
+		"get": {summary: "List the revisions of an environment's recipe, newest first (admin)", resp: ty[[]recipeRevision]()},
+	},
+	"/v1/environments/{id}/recipe/restore": {
+		"post": {summary: "Use an older revision of an environment's recipe again, as a new revision (admin)", body: ty[recipeRestoreHTTPRequest](), resp: ty[recipeHTTPResponse]()},
+	},
+	"/v1/environments/{id}/recipe/import": {
+		"post": {summary: "Copy recipe files from a GitHub repository, the template box or the request into an environment's recipe, as a new revision; files are added or replaced whole (admin)", body: ty[recipeImportHTTPRequest](), resp: ty[recipeImportHTTPResponse]()},
 	},
 	"/v1/environments/{id}/github": {
 		"get": {summary: "List the GitHub accounts and what each can do with an environment's repository (admin)", resp: ty[environmentGitHubHTTPResponse]()},

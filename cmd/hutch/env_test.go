@@ -3,13 +3,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/server"
-	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func TestParseRepo(t *testing.T) {
@@ -219,12 +215,11 @@ func TestEnvironmentCommands(t *testing.T) {
 		}
 	}
 
-	run([]string{"Created environment sand (repositories: none; recipe kept in Hutch)"}, "env", "create", "sand")
-	run([]string{"acme/app"}, "env", "create", "One", "--repo", "github.com/acme/app", "--recipe-source", "hutch")
-	run([]string{"acme/app, acme/private"}, "env", "create", "Two", "--repo", "https://github.com/acme/app@main", "--repo", "github.com/acme/private", "--recipe-source", "hutch")
+	run([]string{"Created environment sand (repositories: none)"}, "env", "create", "sand")
+	run([]string{"acme/app"}, "env", "create", "One", "--repo", "github.com/acme/app")
+	run([]string{"acme/app, acme/private"}, "env", "create", "Two", "--repo", "https://github.com/acme/app@main", "--repo", "github.com/acme/private")
 	run([]string{`"isolated": true`}, "env", "create", "third", "--isolated", "--image", "ubuntu:24.04", "--json")
 	run([]string{"version = 1", `image = "ubuntu:24.04"`}, "env", "recipe", "get", "third", "hutch.toml")
-	fail("--image goes in a recipe Hutch keeps", "env", "create", "x", "--image", "i", "--recipe-source", "repo")
 	fail("is taken", "env", "create", "sand", "--slug", "sand")
 	run([]string{"sand", "none", "none (isolated)", "acme/app, acme/private"}, "env", "ls")
 	run([]string{`"slug": "sand"`, `"latest_version"`, `"slug": "third"`}, "env", "ls", "--json")
@@ -241,12 +236,12 @@ func TestEnvironmentCommands(t *testing.T) {
 	if err := os.WriteFile(script, []byte("echo one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run([]string{"Saved on-create.sh"}, "env", "recipe", "set", "sand", "on-create.sh", script)
-	run([]string{"Kept in Hutch", "on-create.sh"}, "env", "recipe", "ls", "sand")
+	run([]string{"at r1"}, "env", "recipe", "set", "sand", "on-create.sh", script)
+	run([]string{"r1", "on-create.sh"}, "env", "recipe", "ls", "sand")
 	if got := run(nil, "env", "recipe", "get", "sand", "on-create.sh"); got != "echo one\n" {
 		t.Fatalf("get = %q", got)
 	}
-	fail("changed", "env", "recipe", "set", "sand", "on-create.sh", "--file", script, "--sha", "stale")
+	fail("changed", "env", "recipe", "set", "sand", "on-create.sh", script, "--sha", "stale")
 	stdin, err := os.Open(script)
 	if err != nil {
 		t.Fatal(err)
@@ -254,12 +249,10 @@ func TestEnvironmentCommands(t *testing.T) {
 	defer stdin.Close()
 	oldIn := os.Stdin
 	os.Stdin = stdin
-	run([]string{"Saved verify.sh"}, "env", "recipe", "set", "sand", "verify.sh", "-")
+	run([]string{"at r2"}, "env", "recipe", "set", "sand", "verify.sh", "-")
 	os.Stdin = oldIn
 	run([]string{"Deleted verify.sh"}, "env", "recipe", "rm", "sand", "verify.sh")
-	fail("sand has no verify.sh", "env", "recipe", "get", "sand", "verify.sh")
-	fail("--direct and --branch are for a recipe in a repository", "env", "recipe", "set", "sand", "on-create.sh", script, "--direct")
-	fail(`no repository at "."`, "env", "recipe", "promote", "sand")
+	fail("recipe has no verify.sh", "env", "recipe", "get", "sand", "verify.sh")
 
 	// Outside any checkout, from a blank environment to a box.
 	fail("which environment", "template", "versions")
@@ -301,22 +294,6 @@ func TestEnvironmentCommands(t *testing.T) {
 	fail("more than one environment", "new", "--name", "amb")
 	fail("name one of them", "env", "profile", "--env", "github.com/acme/app")
 	fail("more than one environment", "template", "versions")
-}
-
-// environmentStream answers /v1 with one environment, whatever was asked.
-func environmentStream(e api.Environment) rpc.Streams {
-	return rpc.Streams{api.V1: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
-		defer conn.Close()
-		if err := wire.WriteMax(conn, rpc.Frame{Type: rpc.FrameResult}, wire.MaxRPCFrame); err != nil {
-			return err
-		}
-		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
-			return err
-		}
-		body, _ := json.Marshal(map[string]any{"environment": e})
-		_, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
-		return err
-	}}
 }
 
 func TestPRInAnotherRepository(t *testing.T) {

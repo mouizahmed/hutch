@@ -159,8 +159,16 @@ func TestNoGrantNeedsNoLoginsScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The repository's does.
-	recipe := func(_ *testing.T, s *limitServer) { s.recipe = ".hutch/hutch.toml\n" }
+	// The environment's hutch.toml does.
+	recipe := func(t *testing.T, s *limitServer) {
+		e, err := s.store.environmentBySlug("app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.saveRecipeFile(e.ID, recipeFileHTTPRequest{Path: "hutch.toml", Text: "credentials = []\n"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	provider := func(t *testing.T, s *limitServer) {
 		if err := s.store.setBoxCredentials("bare", []string{"default:provider/gw"}); err != nil {
 			t.Fatal(err)

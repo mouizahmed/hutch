@@ -73,7 +73,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		return nil, err
 	}
 	if len(p.Commits) == 0 && len(environment.Repos) > 0 || p.BuildTimeout <= 0 {
-		return nil, fmt.Errorf("doctor needs a committed recipe and a build timeout")
+		return nil, fmt.Errorf("doctor needs the commits to build and a build timeout")
 	}
 	set := s.adapters()
 	cfg, err := s.settings()
@@ -86,8 +86,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		checks = append(checks, api.Check{Area: "template", Name: name, Status: status, Detail: detail, Fix: fix})
 	}
 	if p.Recipe["verify.sh"] == nil {
-		script := recipeScript(p.RecipeSource, "verify.sh")
-		add("verification", "warn", "no "+script+"; environment behavior is not checked", "add a deterministic verify.sh to the recipe")
+		add("verification", "warn", "the recipe has no verify.sh; environment behavior is not checked", "add a deterministic verify.sh to the recipe")
 	}
 	var first map[string]string
 	for n := 1; n <= 2; n++ {
@@ -168,7 +167,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 			if n == 1 {
 				first = fingerprint
 			} else if changes := changedFingerprints(first, fingerprint); len(changes) > 0 {
-				add("reproducibility", "fail", "fresh builds differ: "+strings.Join(changes, ", "), "pin dependencies and installers; use .hutch/fingerprint.sh for additional deterministic checks")
+				add("reproducibility", "fail", "fresh builds differ: "+strings.Join(changes, ", "), "pin dependencies and installers; add a fingerprint.sh to the recipe for additional deterministic checks")
 			} else {
 				add("reproducibility", "ok", "two builds passed; package/tool versions and working-file fingerprints match", "")
 			}

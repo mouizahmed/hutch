@@ -9,7 +9,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 )
 
 // mcpCall calls a tool over /mcp with a token, returning its structured result,
@@ -56,7 +55,7 @@ func TestMCPEnvironmentTools(t *testing.T) {
 
 	ok("hutch_create_environment", map[string]any{"name": "sand", "recipe": map[string]any{"on-create.sh": "true\n"}})
 	ok("hutch_create_environment", map[string]any{"name": "third", "isolated": true})
-	ok("hutch_create_environment", map[string]any{"slug": "multi", "recipe_source": "hutch", "repos": []map[string]any{
+	ok("hutch_create_environment", map[string]any{"slug": "multi", "repos": []map[string]any{
 		{"repo": "github.com/acme/app", "path": "."}, {"repo": "github.com/acme/private", "path": "private"}}})
 	if _, failed := v.mcpCall(v.token, "hutch_create_environment", map[string]any{"name": "sand", "slug": "sand"}); !strings.Contains(failed, "taken") {
 		t.Fatalf("duplicate = %q", failed)
@@ -74,7 +73,7 @@ func TestMCPEnvironmentTools(t *testing.T) {
 	}
 
 	list := text(ok("hutch_list_environments", nil))
-	for _, want := range []string{`"slug":"sand"`, `"isolated":true`, `"slug":"multi"`, `"recipe_source":"hutch"`, `"config_version":1`} {
+	for _, want := range []string{`"slug":"sand"`, `"isolated":true`, `"slug":"multi"`, `"config_version":1`} {
 		if !strings.Contains(list, want) {
 			t.Errorf("list has no %s: %s", want, list)
 		}
@@ -108,7 +107,7 @@ func TestMCPEnvironmentTools(t *testing.T) {
 	}
 
 	read := ok("hutch_read_recipe_file", map[string]any{"environment": "sand", "path": "on-create.sh"})
-	if read["source"] != "hutch" || read["text"] != "true\n" {
+	if read["text"] != "true\n" {
 		t.Fatalf("read = %v", read)
 	}
 	write := map[string]any{"environment": "sand", "path": "on-create.sh", "text": "echo hi\n", "sha": read["sha"]}
@@ -148,6 +147,8 @@ func TestMCPEnvironmentTools(t *testing.T) {
 		"hutch_apply_environment_config": {"environment": "sand"},
 		"hutch_read_recipe_file":         {"environment": "sand", "path": "on-create.sh"},
 		"hutch_write_recipe_file":        {"environment": "sand", "path": "on-create.sh", "text": "x"},
+		"hutch_import_recipe":            {"environment": "sand", "template_box": true},
+		"hutch_restore_recipe":           {"environment": "sand"},
 	} {
 		if _, failed := v.mcpCall(writer.Secret, tool, args); !strings.Contains(failed, "forbidden") {
 			t.Errorf("%s as writer = %q", tool, failed)
@@ -171,27 +172,5 @@ func TestMCPEnvironmentTools(t *testing.T) {
 		if _, failed := v.mcpCall(scoped.Secret, tool, args); !strings.Contains(failed, "forbidden") {
 			t.Errorf("%s as scoped = %q", tool, failed)
 		}
-	}
-}
-
-func TestMCPRecipeFileInRepository(t *testing.T) {
-	s, g := recipeServer(t)
-	e, err := s.addEnvironment(t.Context(), api.EnvironmentParams{Slug: "bob", RecipeSource: api.RecipeRepo,
-		GitHub: "bob", Repos: []api.EnvironmentRepo{{Repo: "github.com/bob/app"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.mu.Lock()
-	g.branches["main"] = "make\n"
-	g.mu.Unlock()
-	b := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"admin"}}}
-	got, err := b.ReadRecipeFile(t.Context(), e.Slug, "", "on-create.sh", "")
-	read, isFile := got.(recipeFileHTTPResponse)
-	if err != nil || !isFile || read.Source != api.RecipeRepo || read.Text != "make\n" {
-		t.Fatalf("read = %+v, %v", got, err)
-	}
-	saved, err := b.WriteRecipeFile(t.Context(), mcpserver.WriteRecipeFileRequest{Environment: e.Slug, Path: "on-create.sh", Text: "make all\n", SHA: read.SHA})
-	if done, isSaved := saved.(recipeSavedHTTPResponse); err != nil || !isSaved || done.PullRequest == "" || done.Source != api.RecipeRepo {
-		t.Fatalf("write = %+v, %v", saved, err)
 	}
 }

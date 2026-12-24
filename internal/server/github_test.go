@@ -33,8 +33,6 @@ type fakeGitHub struct {
 	users  map[string]string            // token → its GET /user answer
 	access map[string]map[string]string // owner/name → token → access
 	asked  []string                     // "token path", in order
-	// recipes is the names in .hutch/, by owner/name@ref ("" for the default branch).
-	recipes map[string][]string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -98,14 +96,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"sha":"abc"}`)
 		return
 	}
-	if names, ok := g.recipes[repo+"@"+r.URL.Query().Get("ref")]; access != "" && rest == "contents/.hutch" && ok {
-		entries := []string{}
-		for _, n := range names {
-			entries = append(entries, fmt.Sprintf(`{"name":%q,"type":"file"}`, n))
-		}
-		_, _ = io.WriteString(w, "["+strings.Join(entries, ",")+"]")
-		return
-	}
+
 	if access == "" || rest != "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -542,7 +533,7 @@ func TestGitHubLinksEnvironments(t *testing.T) {
 	ctx := t.Context()
 	add := func(repo, account string) api.Environment {
 		t.Helper()
-		p, err := s.initEnvironment(ctx, api.EnvironmentParams{Environment: "github.com/" + repo, GitHub: account})
+		p, err := s.addEnvironment(ctx, api.EnvironmentParams{Repos: []api.EnvironmentRepo{{Repo: "github.com/" + repo}}, GitHub: account})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -576,26 +567,21 @@ func TestGitHubLinksEnvironments(t *testing.T) {
 			t.Errorf("%s = %+v, want %q", repo, p, want)
 		}
 	}
-	// The one asked for wins, and adding an environment again changes nothing.
+	// The one asked for wins.
 	g.allow("acme/picked", aliceToken, "push")
 	g.allow("acme/picked", bobToken, "pull")
-	if p := add("acme/picked", "bob-work"); p.GitHub != "Bob-Work" || p.GitHubNote != "" {
-		t.Fatalf("picked = %+v", p)
-	}
-	if p := add("acme/picked", ""); p.GitHub != "Bob-Work" {
-		t.Fatalf("added again = %+v", p)
+	picked := add("acme/picked", "bob-work")
+	if picked.GitHub != "Bob-Work" || picked.GitHubNote != "" {
+		t.Fatalf("picked = %+v", picked)
 	}
 	if _, err := s.setEnvironmentGitHub(ctx, add("acme/both", "").ID, ""); err != nil {
 		t.Fatal(err)
-	}
-	if p := add("acme/both", ""); p.GitHub != "" {
-		t.Fatalf("an unlinked environment was linked again by adding it: %+v", p)
 	}
 	// Another profile leaves the account alone.
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := s.setEnvironmentProfile(add("acme/picked", "").ID, "work"); err != nil || p.GitHub != "Bob-Work" || p.ProfileFrom != api.ProfileFromEnvironment {
+	if p, err := s.setEnvironmentProfile(picked.ID, "work"); err != nil || p.GitHub != "Bob-Work" || p.ProfileFrom != api.ProfileFromEnvironment {
 		t.Fatalf("on work = %+v, %v", p, err)
 	}
 }
@@ -680,7 +666,7 @@ func TestCloneUsesOnlyTheEnvironmentsAccount(t *testing.T) {
 	signIn(t, s, bobToken)
 	// Bob could see it when it was added, and no longer can.
 	g.allow("acme/secret", bobToken, "pull")
-	environment, err := s.initEnvironment(t.Context(), api.EnvironmentParams{Environment: "github.com/acme/secret", GitHub: "Bob-Work"})
+	environment, err := s.addEnvironment(t.Context(), api.EnvironmentParams{Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/secret"}}, GitHub: "Bob-Work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -976,7 +962,7 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 	g.allow("acme/app", aliceToken, "push")
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
-	if p, err := s.initEnvironment(t.Context(), api.EnvironmentParams{Environment: "github.com/acme/app"}); err != nil || p.GitHub != "alice" {
+	if p, err := s.addEnvironment(t.Context(), api.EnvironmentParams{Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/app"}}}); err != nil || p.GitHub != "alice" {
 		t.Fatalf("added = %+v, %v", p, err)
 	}
 	accounts := func() string {
@@ -1011,7 +997,7 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 		t.Fatalf("after the refusal it uses %q", p.GitHub)
 	}
 	// Nor is an environment added with one.
-	if _, err := s.initEnvironment(t.Context(), api.EnvironmentParams{Environment: "github.com/acme/new", GitHub: "Bob-Work"}); rpc.KindOf(err) != rpc.Invalid {
+	if _, err := s.addEnvironment(t.Context(), api.EnvironmentParams{Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/new"}}, GitHub: "Bob-Work"}); rpc.KindOf(err) != rpc.Invalid {
 		t.Fatalf("add = %v", err)
 	}
 	if _, err := s.store.environment("github.com/acme/new"); rpc.KindOf(err) != rpc.NotFound {
@@ -1037,42 +1023,5 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 	}
 	if code, body := set("Bob-Work"); code != http.StatusOK {
 		t.Fatalf("with GitHub away = %d %s", code, body)
-	}
-}
-
-func TestRecipeOnGitHub(t *testing.T) {
-	s, g, _ := githubServer(t)
-	signIn(t, s, aliceToken)
-	signIn(t, s, bobToken)
-	g.allow("bob/app", bobToken, "push")
-	g.allow("bob/bare", bobToken, "pull")
-	g.mu.Lock()
-	g.recipes = map[string][]string{
-		"bob/app@":      {"Dockerfile", "SETUP_PROMPT.md", "on-create.sh"},
-		"bob/app@dev/x": {"SETUP_PROMPT.md"},
-	}
-	g.mu.Unlock()
-	for _, tc := range []struct {
-		environment, ref, login string
-		want                    []string
-		err                     string
-	}{
-		{"github.com/bob/app", "", "", []string{"Dockerfile", "on-create.sh"}, ""},
-		{"github.com/bob/app", "dev/x", "", []string{}, ""}, // a setup prompt is no recipe
-		{"github.com/bob/app", "gone", "", nil, "no branch, tag or commit"},
-		{"github.com/bob/bare", "", "Bob-Work", []string{}, ""},
-		{"github.com/bob/app", "", "alice", nil, "can see github.com/bob/app"},
-		{"gitlab.com/bob/app", "", "", nil, "isn't on github.com"},
-	} {
-		got, err := s.recipeOnGitHub(t.Context(), tc.environment, tc.ref, tc.login)
-		if tc.err != "" {
-			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Errorf("%s@%s as %q: error %v, want %q", tc.environment, tc.ref, tc.login, err, tc.err)
-			}
-			continue
-		}
-		if err != nil || got == nil || !slices.Equal(got, tc.want) {
-			t.Errorf("%s@%s as %q = %v, %v; want %v", tc.environment, tc.ref, tc.login, got, err, tc.want)
-		}
 	}
 }

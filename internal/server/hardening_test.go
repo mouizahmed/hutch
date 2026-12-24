@@ -55,29 +55,25 @@ func TestBuildBoxRefusesNonTemplateBox(t *testing.T) {
 
 func TestRecipeImageNameExcludesNonImageFiles(t *testing.T) {
 	base := map[string][]byte{
-		"Dockerfile":      []byte("FROM ubuntu:24.04\nRUN echo hi\n"),
-		"helper.sh":       []byte("echo helper\n"),
-		"on-create.sh":    []byte("echo v1\n"),
-		"verify.sh":       []byte("echo v1\n"),
-		"services":        []byte("svc1\n"),
-		"uploads.txt":     []byte("a.txt\n"),
-		"hutch.toml":      []byte("cpu = 2\n"),
-		"SETUP_PROMPT.md": []byte("prompt v1\n"),
-		"fingerprint.sh":  []byte("echo fp1\n"),
+		"Dockerfile":     []byte("FROM ubuntu:24.04\nRUN echo hi\n"),
+		"helper.sh":      []byte("echo helper\n"),
+		"on-create.sh":   []byte("echo v1\n"),
+		"verify.sh":      []byte("echo v1\n"),
+		"services":       []byte("svc1\n"),
+		"hutch.toml":     []byte("cpu = 2\n"),
+		"fingerprint.sh": []byte("echo fp1\n"),
 	}
 	name1 := recipeImageName("myapp", base)
 
 	// Mutate every excluded Hutch runtime/config file: image hash must stay identical.
 	edited := map[string][]byte{
-		"Dockerfile":      []byte("FROM ubuntu:24.04\nRUN echo hi\n"),
-		"helper.sh":       []byte("echo helper\n"),
-		"on-create.sh":    []byte("echo v2-changed\n"),
-		"verify.sh":       []byte("echo v2-changed\n"),
-		"services":        []byte("svc2\n"),
-		"uploads.txt":     []byte("b.txt\n"),
-		"hutch.toml":      []byte("cpu = 4\n"),
-		"SETUP_PROMPT.md": []byte("prompt v2\n"),
-		"fingerprint.sh":  []byte("echo fp2\n"),
+		"Dockerfile":     []byte("FROM ubuntu:24.04\nRUN echo hi\n"),
+		"helper.sh":      []byte("echo helper\n"),
+		"on-create.sh":   []byte("echo v2-changed\n"),
+		"verify.sh":      []byte("echo v2-changed\n"),
+		"services":       []byte("svc2\n"),
+		"hutch.toml":     []byte("cpu = 4\n"),
+		"fingerprint.sh": []byte("echo fp2\n"),
 	}
 	name2 := recipeImageName("myapp", edited)
 	if name1 != name2 {

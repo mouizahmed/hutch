@@ -122,15 +122,8 @@ func TestHTTPEnvironmentRepos(t *testing.T) {
 		}
 	}
 
-	if e.RecipeSource != api.RecipeHutch {
-		t.Fatalf("recipe source = %s", e.RecipeSource)
-	}
-	call(http.MethodPatch, "/v1/environments/multi", map[string]any{"recipe_source": "repo"}, http.StatusOK)
-	call(http.MethodDelete, base+"?path=.", nil, http.StatusBadRequest)
-	call(http.MethodPut, base, map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "web"}}}, http.StatusBadRequest)
-	call(http.MethodPatch, "/v1/environments/multi", map[string]any{"recipe_source": "hutch"}, http.StatusOK)
 	e = call(http.MethodDelete, base+"?path=.", nil, http.StatusOK)
-	if len(e.Repos) != 1 || e.Repos[0].Path != "private" || e.ConfigVersion != 7 {
+	if len(e.Repos) != 1 || e.Repos[0].Path != "private" || e.ConfigVersion != 5 {
 		t.Fatalf("after delete = %+v", e)
 	}
 	call(http.MethodDelete, base+"?path=nope", nil, http.StatusNotFound)
@@ -234,7 +227,7 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 				to := ""
 				if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
 					to = filepath.Join(v.ws(p.ID), rel)
-				} else if rel, ok := strings.CutPrefix(f.Path, recipeDir+"/"); ok && p.Files.User == "root" && f.Mode == 0o644 {
+				} else if rel, ok := strings.CutPrefix(f.Path, recipeDir+"/"); ok && f.Mode == 0o644 {
 					to = filepath.Join(v.recipeDir(p.ID), rel)
 				}
 				if to != "" {
@@ -391,7 +384,7 @@ func (v *repoVM) environment(slug string, at map[string]string) api.Environment 
 		repos = append(repos, api.EnvironmentRepo{Repo: "github.com/acme/" + name, Path: p})
 	}
 	slices.SortFunc(repos, func(a, b api.EnvironmentRepo) int { return strings.Compare(a.Path, b.Path) })
-	e, err := v.s.addEnvironment(v.t.Context(), api.EnvironmentParams{Slug: slug, Repos: repos, RecipeSource: api.RecipeHutch})
+	e, err := v.s.addEnvironment(v.t.Context(), api.EnvironmentParams{Slug: slug, Repos: repos})
 	if err != nil {
 		v.t.Fatal(err)
 	}

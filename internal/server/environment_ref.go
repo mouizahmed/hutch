@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -225,10 +223,7 @@ func (s *Server) newEnvironment(p api.EnvironmentParams) (api.Environment, error
 	if err != nil {
 		return api.Environment{}, err
 	}
-	e := api.Environment{Slug: strings.TrimSpace(p.Slug), Name: strings.TrimSpace(p.Name), Repos: repos, RecipeSource: p.RecipeSource, Isolated: p.Isolated}
-	if err := checkRecipeSource(e); err != nil {
-		return e, err
-	}
+	e := api.Environment{Slug: strings.TrimSpace(p.Slug), Name: strings.TrimSpace(p.Name), Repos: repos, Isolated: p.Isolated}
 	if e.Isolated && (strings.TrimSpace(p.GitHub) != "" || strings.TrimSpace(p.Profile) != "") {
 		return e, errIsolatedAccounts
 	}
@@ -255,45 +250,4 @@ func (s *Server) newEnvironment(p api.EnvironmentParams) (api.Environment, error
 		return e, err
 	}
 	return e, nil
-}
-
-func checkRecipeSource(e api.Environment) error {
-	switch e.RecipeSource {
-	case "", api.RecipeHutch:
-		return nil
-	case api.RecipeRepo:
-		if e.RootRepo() == "" {
-			return rpc.Errorf(rpc.Invalid, "recipe_source %q keeps the recipe in the repository at /workspace, so one has to be there: set recipe_source to %q first", api.RecipeRepo, api.RecipeHutch)
-		}
-		return nil
-	}
-	return rpc.Errorf(rpc.Invalid, "recipe_source must be %q or %q", api.RecipeHutch, api.RecipeRepo)
-}
-
-// initEnvironment is hutch init: the environment p names, else the one of its
-// root repository, else a new one. Its GitHub account and credential profile
-// are set where p has them.
-func (s *Server) initEnvironment(ctx context.Context, p api.EnvironmentParams) (api.Environment, error) {
-	ref := p.Environment
-	if ref == "" {
-		repos, err := normalizeRepos(p.Repos)
-		if err != nil {
-			return api.Environment{}, err
-		}
-		ref = api.Environment{Repos: repos}.RootRepo()
-	}
-	found, err := s.lookupEnvironment(ref)
-	switch {
-	case err == nil:
-		return s.setUpEnvironment(ctx, found.ID, p.GitHub, p.Profile)
-	case rpc.KindOf(err) != rpc.NotFound && ref != "":
-		return api.Environment{}, err
-	}
-	if len(p.Repos) == 0 && p.Environment != "" {
-		if _, err := normalizeRepo(p.Environment); err != nil {
-			return api.Environment{}, errors.Join(rpc.Errorf(rpc.NotFound, "no environment %q on the machine", p.Environment), err)
-		}
-		p.Repos = []api.EnvironmentRepo{{Repo: p.Environment}}
-	}
-	return s.addEnvironment(ctx, p)
 }

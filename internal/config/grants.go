@@ -176,8 +176,6 @@ type Repo struct {
 	ID string
 }
 
-func (r Repo) ConfigPath() string { return filepath.Join(r.Root, ".hutch", "hutch.toml") }
-
 // FindRepo walks up from dir to the root of a Git repository; nil if there is none.
 func FindRepo(dir string) (*Repo, error) {
 	dir, err := filepath.Abs(dir)

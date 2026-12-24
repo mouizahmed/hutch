@@ -96,11 +96,13 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("PUT /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsPut))
 	mux.HandleFunc("POST /v1/environments/{id}/secrets/file", s.withAuth("admin", s.httpEnvironmentSecretUpsert))
 	mux.HandleFunc("DELETE /v1/environments/{id}/secrets/file", s.withAuth("admin", s.httpEnvironmentSecretDelete))
-	mux.HandleFunc("GET /v1/environments/{id}/recipe", s.withMachineAuth("admin", s.httpEnvironmentRecipeInfo))
-	mux.HandleFunc("GET /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFile))
-	mux.HandleFunc("DELETE /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFileDelete))
-	mux.HandleFunc("POST /v1/environments/{id}/recipe/promote", s.withMachineAuth("admin", s.httpEnvironmentRecipePromote))
-	mux.HandleFunc("PUT /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFileSave))
+	mux.HandleFunc("GET /v1/environments/{id}/recipe", s.withMachineAuth("admin", s.httpRecipe))
+	mux.HandleFunc("GET /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpRecipeFile))
+	mux.HandleFunc("DELETE /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileDelete))
+	mux.HandleFunc("GET /v1/environments/{id}/recipe/revisions", s.withMachineAuth("admin", s.httpRecipeRevisions))
+	mux.HandleFunc("POST /v1/environments/{id}/recipe/restore", s.withMachineAuth("admin", s.httpRecipeRestore))
+	mux.HandleFunc("POST /v1/environments/{id}/recipe/import", s.withMachineAuth("admin", s.httpRecipeImport))
+	mux.HandleFunc("PUT /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileSave))
 	mux.HandleFunc("GET /v1/environments/{id}/github", s.withMachineAuth("admin", s.httpEnvironmentGitHubList))
 	mux.HandleFunc("GET /v1/agents", s.withMachineAuth("boxes:read", s.httpListAgents))
 	mux.HandleFunc("GET /v1/models", s.withMachineAuth("boxes:read", s.httpListModels))
@@ -2057,7 +2059,7 @@ func (b *tokenMCPBackend) CreateEnvironment(ctx context.Context, req mcpserver.C
 		return nil, err
 	}
 	create, err := b.s.planEnvironment(ctx, environmentCreateHTTPRequest{Name: req.Name, Slug: req.Slug, Repos: apiRepos(req.Repos),
-		RecipeSource: req.RecipeSource, Recipe: req.Recipe, Isolated: req.Isolated, Profile: req.Profile, GitHub: req.GitHub, Mode: req.Mode})
+		Recipe: req.Recipe, Isolated: req.Isolated, Profile: req.Profile, GitHub: req.GitHub, Mode: req.Mode})
 	if err != nil {
 		return nil, err
 	}
@@ -2116,37 +2118,55 @@ func (b *tokenMCPBackend) ApplyEnvironmentConfig(ctx context.Context, ref string
 	return b.s.applyEnvironmentConfig(ctx, b.tok, e.ID, boxes)
 }
 
-func (b *tokenMCPBackend) ReadRecipeFile(ctx context.Context, environment, repo, path, branch string) (any, error) {
+// recipeEnvironment is the environment ref names, for work on its recipe.
+func (b *tokenMCPBackend) recipeEnvironment(ref string) (api.Environment, error) {
 	if err := b.checkAdmin(); err != nil {
-		return nil, err
+		return api.Environment{}, err
 	}
-	if environment == "" {
-		return b.s.readRecipeFile(ctx, repo, path, branch, "")
-	}
-	e, err := b.environment("admin", environment)
+	return b.environment("admin", ref)
+}
+
+func (b *tokenMCPBackend) ReadRecipeFile(_ context.Context, environment, path string, revision int) (any, error) {
+	e, err := b.recipeEnvironment(environment)
 	if err != nil {
 		return nil, err
 	}
-	return b.s.environmentRecipeFile(ctx, e, path, branch)
+	return b.s.recipeFile(e.ID, path, revision)
 }
 
-func (b *tokenMCPBackend) WriteRecipeFile(ctx context.Context, req mcpserver.WriteRecipeFileRequest) (any, error) {
-	if err := b.checkAdmin(); err != nil {
-		return nil, err
-	}
-	body := recipeFileHTTPRequest{Repo: req.Repo, Path: req.Path, Text: req.Text, SHA: req.SHA, Branch: req.Branch, Direct: req.Direct}
-	if req.Environment == "" {
-		return b.s.saveRecipeFile(ctx, body)
-	}
-	e, err := b.environment("admin", req.Environment)
+func (b *tokenMCPBackend) RecipeHistory(_ context.Context, environment string) (any, error) {
+	e, err := b.recipeEnvironment(environment)
 	if err != nil {
 		return nil, err
 	}
-	return b.s.saveEnvironmentRecipeFile(ctx, e.ID, body)
+	return b.s.store.recipeRevisions(e.ID)
 }
 
-// checkAdmin allows what /v1's machine-wide admin routes do, such as a recipe
-// file, which is written as the operator's GitHub account.
+func (b *tokenMCPBackend) RestoreRecipe(_ context.Context, environment string, revision int) (any, error) {
+	e, err := b.recipeEnvironment(environment)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.restoreRecipe(e.ID, revision)
+}
+
+func (b *tokenMCPBackend) ImportRecipe(ctx context.Context, req mcpserver.ImportRecipeRequest) (any, error) {
+	e, err := b.recipeEnvironment(req.Environment)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.importRecipe(ctx, e, recipeImportHTTPRequest{Repo: req.Repo, Ref: req.Ref, TemplateBox: req.TemplateBox, Paths: req.Paths, Preview: req.Preview})
+}
+
+func (b *tokenMCPBackend) WriteRecipeFile(_ context.Context, req mcpserver.WriteRecipeFileRequest) (any, error) {
+	e, err := b.recipeEnvironment(req.Environment)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.saveRecipeFile(e.ID, recipeFileHTTPRequest{Path: req.Path, Text: req.Text, SHA: req.SHA})
+}
+
+// checkAdmin allows what /v1's machine-wide admin routes do.
 func (b *tokenMCPBackend) checkAdmin() error {
 	if err := b.checkScope("admin"); err != nil {
 		return err

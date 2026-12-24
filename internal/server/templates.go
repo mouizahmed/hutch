@@ -28,21 +28,13 @@ import (
 )
 
 // The root repository lives at /workspace in every box, others under it; the
-// recipe is .hutch/ in the root one, or kept by Hutch (recipe_file.go).
+// recipe is in recipeDir (recipe.go).
 const workspace = "/workspace"
 
 // Give an environment hook the same default time budget as a template build.
 const onCreateTimeout = time.Hour
 
 var errNoTemplate = errors.New("this environment has no template yet: hutch template snapshot, or hutch new --image base for a bare box without the checkout")
-
-func (s *Server) environmentInit(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.EnvironmentParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.initEnvironment(ctx, p)
-}
 
 // addEnvironment makes an environment with its credential profile and GitHub
 // account; unnamed, it is linked to the account that can push to its
@@ -106,18 +98,6 @@ func (s *Server) environment(id string) (api.Environment, error) {
 	return p, err
 }
 
-func (s *Server) environmentConfirm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ConfirmParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	id, err := s.resolveEnvironmentRef(p.Environment)
-	if err != nil {
-		return nil, err
-	}
-	return nil, s.store.setConfirmed(id, p.Settings)
-}
-
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // slugFor makes a slug of a name, or of a repository's last part: github.com/me/My_App → my-app.
@@ -166,9 +146,6 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 }
 
 // templateParams is the environment a template call names, and what it asks for.
-// Where Hutch keeps the recipe, that one is used, whatever the caller read from a
-// checkout; params that name their source, a version's stored ones among them,
-// keep what they carry.
 func (s *Server) templateParams(params json.RawMessage) (environment api.Environment, p api.TemplateParams, err error) {
 	if err := rpc.Decode(params, &p); err != nil {
 		return environment, p, err
@@ -177,29 +154,24 @@ func (s *Server) templateParams(params json.RawMessage) (environment api.Environ
 		return environment, p, err
 	}
 	p.Environment = environment.ID
-	if environment.RecipeSource == api.RecipeHutch && p.RecipeSource == "" {
-		p.RecipeSource = api.RecipeHutch
-		p.Recipe, p.RecipeDigest, err = s.store.allRecipeFiles(environment.ID)
-	}
-	return environment, p, err
+	return environment, p, nil
 }
 
-// writeRecipe puts the recipe files Hutch keeps into a box being built. The
-// Dockerfile only builds the image.
+// writeRecipe makes p's recipe the one in box. dev owns it, so an agent in the
+// template box can change it there.
 func (s *Server) writeRecipe(ctx context.Context, w *workerConn, box string, p api.TemplateParams) error {
-	if p.RecipeSource != api.RecipeHutch {
-		return nil
+	script := "rm -rf " + recipeDir + " && mkdir -p " + recipeDir + " && chown dev:dev " + recipeDir
+	if err := s.run(ctx, w, box, api.ExecParams{User: "root", Dir: workspace, Argv: []string{"sh", "-c", script}}, io.Discard, io.Discard); err != nil {
+		return err
 	}
 	var files []guestproto.File
-	for _, name := range recipeFiles {
-		if data, ok := p.Recipe[name]; ok && name != "Dockerfile" {
-			files = append(files, guestproto.File{Path: recipeDir + "/" + name, Mode: 0o644, Data: data})
-		}
+	for name, data := range p.Recipe {
+		files = append(files, guestproto.File{Path: recipeDir + "/" + name, Mode: 0o644, Data: data})
 	}
 	if len(files) == 0 {
 		return nil
 	}
-	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{User: "root", Files: files}}, nil)
+	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
 // buildBox runs the recipe at p's commits in a fresh VM, the environment's template box
@@ -226,9 +198,6 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		if err := s.removeBox(ctx, id); err != nil {
 			return api.Box{}, err
 		}
-	}
-	if _, old := p.Recipe["setup.sh"]; old && p.Recipe["Dockerfile"] == nil {
-		return api.Box{}, errors.New(".hutch/setup.sh is replaced by .hutch/Dockerfile: hutch init converts it")
 	}
 	b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, diagnostic)
 	// However far the build gets, an isolated box is left locked down.
@@ -278,13 +247,13 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if _, ok := p.Recipe["services"]; ok {
 		step(stdout, "services")
 		if err := s.run(ctx, w, id, api.ExecParams{User: "root", Dir: workspace, Argv: []string{"sh", "-c",
-			"install -m644 " + recipeScript(p.RecipeSource, "services") + " " + guestproto.ServicesPath + " && kill -HUP 1"}}, stdout, stderr); err != nil {
+			"install -m644 " + recipeDir + "/services" + " " + guestproto.ServicesPath + " && kill -HUP 1"}}, stdout, stderr); err != nil {
 			return fail(err)
 		}
 	}
 	if _, ok := p.Recipe["on-create.sh"]; ok {
 		step(stdout, "on-create.sh (as dev)")
-		if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"bash", "-eo", "pipefail", recipeScript(p.RecipeSource, "on-create.sh")}}, stdout, stderr); err != nil {
+		if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"bash", "-eo", "pipefail", recipeDir + "/on-create.sh"}}, stdout, stderr); err != nil {
 			return fail(err)
 		}
 	}
@@ -292,7 +261,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	_, verify := p.Recipe["verify.sh"]
 	if verify {
 		step(stdout, "verify.sh (as dev)")
-		if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"bash", "-eo", "pipefail", recipeScript(p.RecipeSource, "verify.sh")}}, stdout, stderr); err != nil {
+		if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"bash", "-eo", "pipefail", recipeDir + "/verify.sh"}}, stdout, stderr); err != nil {
 			return fail(err)
 		}
 	}
@@ -312,7 +281,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if diagnostic {
 		kind = ""
 	}
-	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, recipeSource: cmp.Or(p.RecipeSource, api.RecipeRepo), configVersion: environment.ConfigVersion, verified: true, secrets: secrets, isolated: environment.Isolated}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, configVersion: environment.ConfigVersion, verified: true, secrets: secrets, isolated: environment.Isolated}); err != nil {
 		return b, err
 	}
 	if err := s.store.setAgents(id, agents); err != nil {
@@ -321,7 +290,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if verify {
 		fmt.Fprintf(stdout, "\nBuilt and verified %s in %s.\n", commitsLabel(p.Commits), id)
 	} else {
-		fmt.Fprintf(stdout, "\nBuilt %s in %s. There is no %s, so nothing checked that the environment builds or runs here.\n", commitsLabel(p.Commits), id, recipeScript(p.RecipeSource, "verify.sh"))
+		fmt.Fprintf(stdout, "\nBuilt %s in %s. The recipe has no verify.sh, so nothing checked that the environment builds or runs here.\n", commitsLabel(p.Commits), id)
 	}
 	return b, nil
 }
@@ -332,7 +301,7 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 
 // bootTemplateBuild cold boots the environment's template box from its image (built
 // first when the recipe changed) with its repositories cloned under /workspace
-// and any recipe Hutch keeps in recipeDir.
+// and its recipe in recipeDir.
 func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
 	// A build takes the credential profile the environment's boxes do.
 	var err error
@@ -479,16 +448,14 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 	return nil
 }
 
-// nonImageRecipeFiles are .hutch/ files that run inside the VM or configure
-// Hutch rather than affecting the Dockerfile image build.
+// nonImageRecipeFiles are recipe files that run inside the VM or configure Hutch
+// rather than affecting the Dockerfile image build.
 var nonImageRecipeFiles = map[string]bool{
-	"on-create.sh":    true,
-	"verify.sh":       true,
-	"services":        true,
-	"uploads.txt":     true,
-	"hutch.toml":      true,
-	"SETUP_PROMPT.md": true,
-	"fingerprint.sh":  true,
+	"on-create.sh":   true,
+	"verify.sh":      true,
+	"services":       true,
+	"hutch.toml":     true,
+	"fingerprint.sh": true,
 }
 
 func recipeImageName(slug string, recipe map[string][]byte) string {
@@ -562,7 +529,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 		return nil, err
 	}
 	reuse := m.verified && m.agents == agents && m.secrets == digest && m.recipeDigest == p.RecipeDigest &&
-		(m.recipeSource == "" || m.recipeSource == environment.RecipeSource) && b.State == api.BoxRunning &&
+		b.State == api.BoxRunning &&
 		m.isolated == environment.Isolated && m.commits[api.RootPath] == p.RootCommit()
 	if reuse {
 		// The other repositories are compared with what a build would take now.
@@ -1038,6 +1005,9 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
+	if err := s.writeRecipe(ctx, w, id, p); err != nil {
+		return nil, err
+	}
 	repos, _ := checkoutRepos(environment, v.Commits)
 	b.Branch, b.Base, err = s.templateBranches(ctx, w, id, repos, p, stderr)
 	return b, err
@@ -1112,7 +1082,7 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 			return api.Box{}, err
 		}
 	}
-	if err := s.isolateFork(environment, v.Version, &p); err != nil {
+	if err := s.isolateFork(environment, &p); err != nil {
 		return api.Box{}, err
 	}
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
@@ -1163,16 +1133,12 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 		return api.Box{}, err
 	}
 	unpin()
-	meta, err := s.store.meta(b.ID)
-	if err != nil {
-		return api.Box{}, err
-	}
 	hookCtx, cancel := context.WithTimeout(ctx, onCreateTimeout)
 	defer cancel()
 	hook := api.ExecParams{Dir: workspace, Setup: true, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
 	printf '\n==> on-create.sh\n'
 	exec bash -eo pipefail "$1"
-fi`, "bash", recipeScript(cmp.Or(meta.recipeSource, environment.RecipeSource), "on-create.sh")}}
+fi`, "bash", recipeDir + "/on-create.sh"}}
 	if err := s.run(hookCtx, w, b.ID, hook, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway\n", err)
 	}
@@ -1243,7 +1209,7 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 	if err != nil && rpc.KindOf(err) != rpc.NotFound {
 		return api.Box{}, err
 	}
-	if err := s.isolateFork(environment, m.version, &p); err != nil {
+	if err := s.isolateFork(environment, &p); err != nil {
 		return api.Box{}, err
 	}
 	s.hostEnvironment(ctx, w, src.Environment)

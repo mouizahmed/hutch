@@ -10,13 +10,16 @@ The quickest way starts from a Git repository with an `origin` remote that the m
 hutch init
 ```
 
-Init creates the environment, starts a template box named `<slug>-template` from Hutch's default image, and writes `.hutch/SETUP_PROMPT.md`. Give that prompt to Claude Code or Codex in your checkout: it explains the recipe and has the agent try each command in the template box before writing it down.
+Init creates the environment and starts a template box named `<slug>-template` from Hutch's default image, with your default agent in it. The agent reads the code, tries out what it takes to build and test it, and writes a [recipe](#the-recipe). Watch it, or answer its questions, with the `hutch attach` command init prints. Nothing is written to your checkout.
+
+When the agent is done, review what it wrote as you would any code, since the recipe runs with your environment's access, and save it to the environment:
 
 ```sh
-claude "$(cat .hutch/SETUP_PROMPT.md)"
+hutch env recipe import <slug> --template-box
+hutch template snapshot
 ```
 
-When the agent is done, review what it wrote in `.hutch/` as you would any code: the recipe runs with your environment's access.
+The console does the same: **Add environment** with **Boot template box**, then **Save from template box** on the environment's page.
 
 ## Repositories
 
@@ -42,7 +45,9 @@ Two environments can share a repository, such as `myapp-dev` and `myapp-staging`
 | `hutch env create`, `ls`, `rm` | make, list and remove environments |
 | `hutch env repo ls`, `add`, `rm` | list and change its repositories |
 | `hutch env recipe ls`, `get`, `set`, `rm` | work with its recipe files |
-| `hutch env recipe promote` | commit a recipe Hutch keeps to the repository |
+| `hutch env recipe import` | copy recipe files from a folder, a GitHub repository or the template box |
+| `hutch env recipe history`, `restore` | list its revisions, and use an older one again |
+| `hutch env secrets ls`, `set`, `rm` | work with its [secret files](#files-that-arent-in-git) |
 | `hutch env profile`, `github` | its credential profile and GitHub account |
 | `hutch env isolated` | turn [isolation](#isolated-environments) on or off |
 | `hutch env apply` | [apply config](#after-a-change-to-an-environment) to running boxes |
@@ -51,27 +56,21 @@ Two environments can share a repository, such as `myapp-dev` and `myapp-staging`
 
 ## The recipe
 
-A recipe is kept in one of two places, the environment's `recipe_source`:
-
-- `repo`: the `.hutch/` directory of the repository at `.`, versioned with your code.
-- `hutch`: the same files kept by Hutch on the machine, for environments with no repository, only side-by-side ones, or a repository you don't want to add files to. A box built from them has them in `/var/lib/hutch/recipe/`, so `/workspace` and `git status` stay clean.
-
-The two are never merged. Created from the console or API without a choice, an environment gets `repo` when its repository at `.` already has a `.hutch/` (or you're booting a template box for it, whose agent writes one there), else `hutch`. `hutch init` uses `repo`. Edit stored files on the environment's page or with the [recipe routes](api-and-mcp.md#environments), and **promote** them there to commit them to the repository in a pull request. Builds use them once it's merged, or before that when you build from its branch. **Keep in Hutch** goes the other way: it copies the recipe files from the repository's `.hutch/`, and builds stop using that directory. Other files there, such as ones your Dockerfile copies, aren't copied.
+An environment has one recipe, a small set of files that Hutch keeps. Builds read nothing from your repositories but their code. Edit the files on the environment's page, with `hutch env recipe set`, or through the [API or MCP](api-and-mcp.md#environments).
 
 | File | What it does |
 | --- | --- |
-| `Dockerfile` | The environment: system packages, runtimes, databases. Built on the machine with `.hutch/` as its context. Start from `ghcr.io/mouizahmed/hutch-default`. |
+| `Dockerfile` | The environment: system packages, runtimes, databases. Built on the machine with the recipe as its context, so it can copy other files you add to the recipe. Start from `ghcr.io/mouizahmed/hutch-default`. |
 | `services` | One command per line for services every box runs, started as `dev` and restarted if they exit. |
 | `on-create.sh` | Runs as `dev` in `/workspace` after checkout, in the template and again in each new box: install the project's dependencies here. |
 | `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. Boxes run it again after an agent's turns too: see [checking an agent's work](#checking-an-agents-work). |
-| `uploads.txt` | Files from your checkout that boxes need but Git must never have, like `.env.local`. |
 | `hutch.toml` | Environment settings: box size, disk, idle timeout, and requests like private network targets. |
 
 None of them is required: without a Dockerfile, the default image is used. `image = "node:22"` in `hutch.toml` uses a published image instead, and takes the place of the Dockerfile.
 
 The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24, uv, build-essential, an SSH server, and the tools in [seeing what agents build](#seeing-what-agents-build). Every box adds a `dev` user (uid 1000) with passwordless sudo and the agents' CLIs. There's no systemd: long-running services go in `services`.
 
-`hutch.toml` is the one recipe file read on your computer rather than in the VM. A typical one:
+A typical `hutch.toml`:
 
 ```toml
 version = 1
@@ -82,6 +81,42 @@ idle_timeout = "10m"
 
 Every box of the environment gets this size, so keep it modest. `hutch sizes` shows the options and how many of each fit on your machines. See [configuration](configuration.md) for the other settings.
 
+### Revisions
+
+Every change to the recipe makes a new revision: r1, r2, r3. The newest is the one builds use, and each template version says which it was built from. Pick an older revision on the environment's page to read it, and **Restore** to use it again, or:
+
+```sh
+hutch env recipe history <slug>
+hutch env recipe restore <slug> r3
+```
+
+Restoring makes a new revision too, so nothing is lost. Hutch's database is the only place a recipe is kept: set up [backups](backups.md), or keep a copy elsewhere with `hutch env recipe get`.
+
+### Import a recipe
+
+Import copies files into the recipe once. Nothing stays linked to where they came from.
+
+```sh
+hutch env recipe import <slug> ./my-recipe                       # a folder on this computer
+hutch env recipe import <slug> --repo github.com/me/app --ref dev   # its .hutch/ folder on GitHub
+hutch env recipe import <slug> --template-box                    # what the setup agent wrote
+```
+
+It shows which files are new and which would replace yours, and asks before it replaces any. Files are copied whole, never merged, and the recipe's other files stay as they are.
+
+### Several repositories
+
+There is one recipe for all of an environment's repositories, so its scripts set up each one:
+
+```sh
+(cd frontend && npm install)
+(cd backend && go mod download)
+```
+
+### Setup that differs by branch
+
+A template is built from one recipe, and every new box runs that template's `on-create.sh`, whatever its branch. Commands like `npm install` still follow the branch, since they read its own files. For setup that has to change with the code, keep a script in the repository and call it from `on-create.sh`, like `./scripts/setup.sh`. For a branch that needs another Dockerfile for a while, make a second environment.
+
 ## Build and snapshot
 
 ```sh
@@ -89,15 +124,13 @@ hutch template build       # run the recipe in a fresh VM and verify it
 hutch template snapshot    # freeze the build as the next template version
 ```
 
-In a checkout, `hutch template` builds its recipe; with `--env <slug>` it builds any environment, wherever its recipe is kept. From a checkout, a build clones the commit at your checkout's `HEAD`, so the recipe must be committed and pushed. If it isn't, the build says what's missing (uncommitted `.hutch/` changes, unpushed commits) and offers to commit and push before it starts; `--commit` does that without asking. `hutch.toml` can stay uncommitted.
+Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build.
 
-The first build of an environment, and the first after its settings change, opens the environment form to confirm the box size, disk, and idle timeout. `--cpu`, `--memory`, `--disk`, and `--idle` set them directly, and `--yes` accepts them as they are.
-
-A build runs, in order: the image, the checkout, the agents' CLIs, your files from `uploads.txt`, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
+A build runs, in order: the image, the checkout, the agents' CLIs, the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
 
 ## Checking an agent's work
 
-When an agent finishes a turn (it rings the terminal bell, which Claude Code and Codex do as Hutch sets them up) and nobody is watching its terminal, the box runs `.hutch/verify.sh` in the agent's checkout (its worktree, if it has one). While it runs, the terminal shows as `verifying`. If it fails, the end of its output goes back to the agent as its next message, and the agent fixes it. That repeats up to `verify.attempts` times (3 by default). You're notified once: when `verify.sh` passes, or when the attempts run out. It doesn't run when nothing changed since it last passed, for an agent that asks before acting (whose stop may be a permission question), or while you're attached. A message you send starts a new count. `verify.attempts = 0` turns it off, and `verify.timeout` (10 minutes by default) bounds each run.
+When an agent finishes a turn (it rings the terminal bell, which Claude Code and Codex do as Hutch sets them up) and nobody is watching its terminal, the box runs the recipe's `verify.sh` in the agent's checkout (its worktree, if it has one). While it runs, the terminal shows as `verifying`. If it fails, the end of its output goes back to the agent as its next message, and the agent fixes it. That repeats up to `verify.attempts` times (3 by default). You're notified once: when `verify.sh` passes, or when the attempts run out. It doesn't run when nothing changed since it last passed, for an agent that asks before acting (whose stop may be a permission question), or while you're attached. A message you send starts a new count. `verify.attempts = 0` turns it off, and `verify.timeout` (10 minutes by default) bounds each run.
 
 ### Pull request checks
 
@@ -153,26 +186,26 @@ tctl -s demo close
 
 ## Change the environment
 
-Edit `.hutch/` in your checkout, commit, and run `hutch template snapshot` again. To have an agent make the change, start one on the template box:
+Edit the recipe and run `hutch template snapshot` again. To have an agent make the change, start one on the template box:
 
 ```sh
 hutch terminal template "Add Redis 7 and start it as a service"
 ```
 
-It works in the template box, tries commands there, and commits its recipe changes inside the box. The next build brings that work into your checkout on a branch named `hutch/template`, shows the commits, and merges them into your branch after you confirm. A merge that conflicts is undone and the template box keeps its work, so you can merge `hutch/template` yourself. Anything changed in the template box outside `.hutch/` is thrown away at the build.
+It works in the template box, tries commands there, and changes the recipe in `/var/lib/hutch/recipe/`. Review it and save it with `hutch env recipe import <slug> --template-box`, then build. Anything else changed in the template box is thrown away at the build.
 
 `on-create.sh` runs again in every new box, whose branch may be newer than the template. Keep it incremental, like `npm install --prefer-offline` or pending migrations, so new boxes stay fast while the template does the slow first run. If it fails in a new box, the box is created anyway with a warning.
 
 ## Files that aren't in Git
 
-List them in `.hutch/uploads.txt`, one path per line, relative to the repository:
+Files that boxes need but Git must never have, like `.env.local`, are the environment's secret files. Add them on the environment's page, or by their path under `/workspace`:
 
-```text
-.env.local
-fixtures/seed.sql
+```sh
+hutch env secrets set <slug> .env.local .env.local     # path in the box, local file
+hutch env secrets ls <slug>
 ```
 
-At each build, Hutch uploads them from your checkout to the machine, encrypted, and writes them into the template box's checkout. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box made from that template, and in its snapshots: treat them as visible to every agent in the environment. Removing `uploads.txt` removes them from the next build.
+They're stored encrypted on the machine and written into each template build. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box made from that template, and in its snapshots: treat them as visible to every agent in the environment.
 
 ## Check a recipe
 
@@ -180,11 +213,11 @@ At each build, Hutch uploads them from your checkout to the machine, encrypted, 
 hutch doctor --template
 ```
 
-This builds the committed, pushed recipe twice from scratch in temporary boxes, without the Dockerfile layer cache, and compares the two: package and tool versions, and the environment's files that Git doesn't ignore. It also starts each MCP server, yours from `hutch user sync` and the repository's, and asks it for its tools, without running any. Two builds that differ usually mean an unpinned dependency. For your own checks, such as hashing generated files Git ignores, add `.hutch/fingerprint.sh`. The temporary boxes are removed afterwards, and the working template is left as it was.
+This builds the environment twice from scratch in temporary boxes, without the Dockerfile layer cache, and compares the two: package and tool versions, and the environment's files that Git doesn't ignore. It also starts each MCP server, yours from `hutch user sync` and the repository's, and asks it for its tools, without running any. Two builds that differ usually mean an unpinned dependency. For your own checks, such as hashing generated files Git ignores, add a `fingerprint.sh` to the recipe. The temporary boxes are removed afterwards, and the working template is left as it was.
 
 ## In the web console
 
-The Environments page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor. Booting a template box that didn't exist writes the same setup prompt into it, as `.hutch/SETUP_PROMPT.md`, and starts your default agent on it, so a new environment can be set up without the CLI. The environment's uploaded files are written into it as in a build. **Add environment** checks a GitHub repository for a `.hutch/` recipe (`GET /v1/github/recipe` is the check). `hutch template shell`, which boots it too, doesn't start an agent.
+The Environments page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor. Booting a template box that didn't exist starts your default agent in it to write a recipe, when the environment has none and isn't isolated.
 
 ## Isolated environments
 

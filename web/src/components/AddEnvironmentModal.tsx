@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Disclosure, DisclosureGroup, DisclosurePanel, Heading, type Key } from "react-aria-components";
-import { api, errText, type CreateEnvironment, type Environment } from "../lib/api";
-import { cleanPath, freeSlug, isGitHubRepo, normalizeRepo, repoName, reposProblem, slugify } from "../lib/environments";
+import { errText, type CreateEnvironment, type Environment } from "../lib/api";
+import { cleanPath, freeSlug, normalizeRepo, repoName, reposProblem, slugify } from "../lib/environments";
 import { useProfiles } from "../lib/hooks";
 import { IsolatedSecretWarning } from "./EnvironmentSecrets";
 import { ModalFrame } from "./Modals";
@@ -58,30 +58,6 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-/** The recipe files a GitHub repository has, null until it's known. */
-function useRepoRecipe(repo: string, ref: string, account: string) {
-  const key = [repo, ref, account].join(" ");
-  const wanted = isGitHubRepo(repo);
-  const [found, setFound] = useState<{ key: string; files: string[] } | null>(null);
-  useEffect(() => {
-    if (!wanted) return;
-    let stale = false;
-    // Once typing stops.
-    const timer = setTimeout(() => {
-      void api.checkRecipe(repo, ref, account).then(
-        (r) => !stale && setFound({ key, files: r.files }),
-        () => !stale && setFound({ key, files: [] }),
-      );
-    }, 300);
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
-  }, [wanted, repo, ref, account, key]);
-  if (!wanted) return [];
-  return found?.key === key ? found.files : null;
-}
-
 export function AddEnvironmentModal({
   environments,
   onClose,
@@ -121,13 +97,11 @@ export function AddEnvironmentModal({
           .map((row, i) => ({ repo: row.repo.trim(), path: cleanPath(pathOf(row, i)), ref: (i === 0 && refName.trim()) || undefined }))
           .filter((r) => r.repo);
   const problem = reposProblem(repos);
-  const root = repos.find((r) => r.path === ".");
-  const recipe = useRepoRecipe(normalizeRepo(root?.repo ?? ""), root?.ref ?? "", account);
   const slug = freeSlug(
     slugify(name || repoName(first)),
     environments.map((e) => e.slug),
   );
-  const ready = !!slug && !problem && recipe !== null && (source === "none" || !!first);
+  const ready = !!slug && !problem && (source === "none" || !!first);
 
   const setRow = (key: number, change: Partial<Row>) => {
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
@@ -143,8 +117,7 @@ export function AddEnvironmentModal({
         name: name.trim() || undefined,
         slug,
         repos,
-        // The repository's recipe is used when it has one, else what's typed here.
-        recipe: !recipe?.length && script.trim() ? { [SETUP_SCRIPT]: asFile(script) } : undefined,
+        recipe: script.trim() ? { [SETUP_SCRIPT]: asFile(script) } : undefined,
         mode,
         vcpus: num(size.vcpus),
         mem_mib: mem && mem * 1024,
@@ -246,19 +219,15 @@ export function AddEnvironmentModal({
         {/* One section open at a time, so the dialog stays short. */}
         <DisclosureGroup expandedKeys={open} onExpandedChange={setOpen} className="divide-y divide-line rounded-[2px] border border-line-2">
           <Section id="setup" title="Setup commands">
-            {recipe?.length ? (
-              <p className="text-ui-meta text-ink-3">From the repository&apos;s .hutch/: {recipe.join(", ")}</p>
-            ) : (
-              <textarea
-                rows={3}
-                spellCheck={false}
-                aria-label="Setup commands"
-                value={script}
-                onChange={(e) => setScript(e.target.value)}
-                placeholder="npm install --prefer-offline"
-                className="ui-textarea block w-full resize-none"
-              />
-            )}
+            <textarea
+              rows={3}
+              spellCheck={false}
+              aria-label="Setup commands"
+              value={script}
+              onChange={(e) => setScript(e.target.value)}
+              placeholder="npm install --prefer-offline"
+              className="ui-textarea block w-full resize-none"
+            />
           </Section>
           <Section id="secrets" title={`Secrets${secretText ? `: ${secretPath}` : ""}`}>
             <input type="text" aria-label="Path in /workspace" value={secretPath} onChange={(e) => setSecretPath(e.target.value)} className="ui-input w-full" />

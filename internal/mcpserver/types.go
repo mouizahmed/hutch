@@ -297,15 +297,14 @@ type EnvironmentRepo struct {
 
 // CreateEnvironmentRequest is POST /v1/environments's fields of the same names.
 type CreateEnvironmentRequest struct {
-	Name         string            `json:"name,omitempty"`
-	Slug         string            `json:"slug,omitempty"`
-	Repos        []EnvironmentRepo `json:"repos,omitempty"`
-	RecipeSource string            `json:"recipe_source,omitempty"`
-	Recipe       map[string]string `json:"recipe,omitempty"`
-	Isolated     bool              `json:"isolated,omitempty"`
-	Profile      string            `json:"profile,omitempty"`
-	GitHub       string            `json:"github,omitempty"`
-	Mode         string            `json:"mode,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Slug     string            `json:"slug,omitempty"`
+	Repos    []EnvironmentRepo `json:"repos,omitempty"`
+	Recipe   map[string]string `json:"recipe,omitempty"`
+	Isolated bool              `json:"isolated,omitempty"`
+	Profile  string            `json:"profile,omitempty"`
+	GitHub   string            `json:"github,omitempty"`
+	Mode     string            `json:"mode,omitempty"`
 }
 
 // UpdateEnvironmentReposRequest sets an environment's repositories, adds one or
@@ -317,16 +316,23 @@ type UpdateEnvironmentReposRequest struct {
 	Remove      string            `json:"remove,omitempty"`
 }
 
-// WriteRecipeFileRequest saves one recipe file, of an environment wherever it
-// keeps its recipe, or of a GitHub repository's .hutch/.
+// WriteRecipeFileRequest saves one file of an environment's recipe.
 type WriteRecipeFileRequest struct {
-	Environment string `json:"environment,omitempty"`
-	Repo        string `json:"repo,omitempty"`
+	Environment string `json:"environment"`
 	Path        string `json:"path"`
 	Text        string `json:"text"`
 	SHA         string `json:"sha"`
-	Branch      string `json:"branch"`
-	Direct      bool   `json:"direct"`
+}
+
+// ImportRecipeRequest copies files into an environment's recipe, from a GitHub
+// repository's .hutch/ or the environment's template box.
+type ImportRecipeRequest struct {
+	Environment string   `json:"environment"`
+	Repo        string   `json:"repo"`
+	Ref         string   `json:"ref"`
+	TemplateBox bool     `json:"template_box"`
+	Paths       []string `json:"paths"`
+	Preview     bool     `json:"preview"`
 }
 
 // Backend abstracts Hutch operations exposed by the MCP server.
@@ -357,10 +363,12 @@ type Backend interface {
 	CreateEnvironment(ctx context.Context, req CreateEnvironmentRequest) (any, error)
 	UpdateEnvironmentRepos(ctx context.Context, req UpdateEnvironmentReposRequest) (any, error)
 	ApplyEnvironmentConfig(ctx context.Context, environment string, boxes []string) (any, error)
-	// ReadRecipeFile and WriteRecipeFile are GET and PUT of a recipe file: an
-	// environment's, or without one, /v1/github/recipe/file's repository.
-	ReadRecipeFile(ctx context.Context, environment, repo, path, branch string) (any, error)
+	// These are the routes under /v1/environments/{id}/recipe. Revision 0 is the newest.
+	ReadRecipeFile(ctx context.Context, environment, path string, revision int) (any, error)
 	WriteRecipeFile(ctx context.Context, req WriteRecipeFileRequest) (any, error)
+	RecipeHistory(ctx context.Context, environment string) (any, error)
+	RestoreRecipe(ctx context.Context, environment string, revision int) (any, error)
+	ImportRecipe(ctx context.Context, req ImportRecipeRequest) (any, error)
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
 	StartCommand(ctx context.Context, req ExecRequest) (CommandInfo, error)
 	GetCommand(ctx context.Context, box, id string) (CommandInfo, error)

@@ -37,7 +37,7 @@ func TestVerifyLoop(t *testing.T) {
 					t.Errorf("checked %q, not the thread's worktree", p.Dir)
 				}
 				_ = out.Stdout([]byte(print + "\n"))
-			case strings.Contains(cmd, ".hutch/verify.sh"):
+			case strings.Contains(cmd, recipeDir+"/verify.sh"):
 				verifyRuns++
 				code := results[0]
 				results = results[1:]

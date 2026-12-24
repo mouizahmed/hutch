@@ -44,10 +44,6 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 			}
 			_, err := config.ReadFile(config.User, config.UserPath())
 			local("user config", err, config.UserPath(), "hutch config edit")
-			if repo, err := config.FindRepo("."); err == nil && repo != nil {
-				_, err := config.ReadFile(config.Environment, repo.ConfigPath())
-				local("environment config", err, repo.ConfigPath(), "fix "+repo.ConfigPath()+" (hutch config edit --env)")
-			}
 			if target == "" {
 				target = machineTarget()
 			}
@@ -77,30 +73,19 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 				if template {
 					var result api.DoctorResult
 					checkErr := func() error {
-						if envRef != "" {
-							e, err := environmentFor(cmd.Context(), sess, envRef)
-							if err != nil {
-								return err
-							}
-							var done struct {
-								Checks api.DoctorResult `json:"checks"`
-							}
-							err = v1Operation(cmd.Context(), sess, environmentPath(e.ID, "doctor"), struct{}{}, &done, os.Stdout)
-							result = done.Checks
-							return err
-						}
-						repo, cfg, err := repoConfig(cmd.Context(), sess)
+						e, err := environmentFor(cmd.Context(), sess, envRef)
 						if err != nil {
 							return err
 						}
-						p, err := templateParams(repo, cfg, true)
-						if err != nil {
-							return err
+						var done struct {
+							Checks api.DoctorResult `json:"checks"`
 						}
-						return callOperation(cmd.Context(), sess, api.DoctorTemplate, p, &result, os.Stdout, os.Stderr)
+						err = v1Operation(cmd.Context(), sess, environmentPath(e.ID, "doctor"), struct{}{}, &done, os.Stdout)
+						result = done.Checks
+						return err
 					}()
 					if checkErr != nil {
-						checks = append(checks, api.Check{Area: "template", Name: "check", Status: "fail", Detail: checkErr.Error(), Fix: "commit and push the recipe; run hutch init if this environment is not registered; upgrade hutchd if it lacks this check"})
+						checks = append(checks, api.Check{Area: "template", Name: "check", Status: "fail", Detail: checkErr.Error(), Fix: "run hutch init if this repository has no environment, and hutch template build to see what fails"})
 					} else {
 						checks = append(checks, result.Checks...)
 					}
@@ -130,8 +115,8 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&template, "template", false, "build the committed environment twice in temporary boxes, compare fingerprints, and check declared MCP servers")
-	c.Flags().StringVar(&envRef, "env", "", "with --template, check this environment, ID or slug, without a checkout")
+	c.Flags().BoolVar(&template, "template", false, "build the environment twice in temporary boxes, compare fingerprints, and check declared MCP servers")
+	c.Flags().StringVar(&envRef, "env", "", "with --template, the environment to check, ID or slug (default: this repository)")
 	return c
 }
 

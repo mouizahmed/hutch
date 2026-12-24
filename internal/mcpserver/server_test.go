@@ -223,10 +223,26 @@ func (f *fakeBackend) ApplyEnvironmentConfig(_ context.Context, environment stri
 	return map[string]any{"environment": environment, "boxes": boxes}, nil
 }
 
-func (f *fakeBackend) ReadRecipeFile(_ context.Context, _, repo, path, _ string) (any, error) {
+func (f *fakeBackend) RecipeHistory(context.Context, string) (any, error) {
+	return "history", nil
+}
+
+func (f *fakeBackend) RestoreRecipe(_ context.Context, _ string, revision int) (any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return map[string]string{"repo": repo, "path": path, "sha": "s1"}, f.checkErrLocked("ReadRecipeFile")
+	return map[string]int{"restored": revision}, f.checkErrLocked("RestoreRecipe")
+}
+
+func (f *fakeBackend) ImportRecipe(_ context.Context, req ImportRecipeRequest) (any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return req, f.checkErrLocked("ImportRecipe")
+}
+
+func (f *fakeBackend) ReadRecipeFile(_ context.Context, environment, path string, _ int) (any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return map[string]string{"environment": environment, "path": path, "sha": "s1"}, f.checkErrLocked("ReadRecipeFile")
 }
 
 func (f *fakeBackend) WriteRecipeFile(_ context.Context, req WriteRecipeFileRequest) (any, error) {
@@ -555,6 +571,8 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_remove_template_version",
 		"hutch_read_recipe_file",
 		"hutch_write_recipe_file",
+		"hutch_import_recipe",
+		"hutch_restore_recipe",
 		"hutch_fork_box",
 		"hutch_wait",
 		"hutch_list_mcp_sign_ins",
@@ -874,8 +892,8 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_read_recipe_file",
 			op:          "ReadRecipeFile",
-			validArgs:   `{"repo":"github.com/acme/demo","path":"on-create.sh"}`,
-			invalidArgs: `{"repo":"github.com/acme/demo"}`,
+			validArgs:   `{"environment":"demo","path":"on-create.sh"}`,
+			invalidArgs: `{"environment":"demo"}`,
 			check: func(t *testing.T, res toolCallResult) {
 				if !strings.Contains(res.Content[0].Text, "s1") {
 					t.Fatalf("unexpected read recipe result: %+v", res)
@@ -885,11 +903,33 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_write_recipe_file",
 			op:          "WriteRecipeFile",
-			validArgs:   `{"repo":"github.com/acme/demo","path":"on-create.sh","text":"npm ci","sha":"s1"}`,
-			invalidArgs: `{"repo":"github.com/acme/demo","path":"on-create.sh"}`,
+			validArgs:   `{"environment":"demo","path":"on-create.sh","text":"npm ci","sha":"s1"}`,
+			invalidArgs: `{"path":"on-create.sh","text":"npm ci"}`,
 			check: func(t *testing.T, res toolCallResult) {
 				if !strings.Contains(res.Content[0].Text, "from-s1") {
 					t.Fatalf("unexpected write recipe result: %+v", res)
+				}
+			},
+		},
+		{
+			name:        "hutch_import_recipe",
+			op:          "ImportRecipe",
+			validArgs:   `{"environment":"demo","repo":"github.com/acme/demo"}`,
+			invalidArgs: `{"environment":"demo","repo":"github.com/acme/demo","template_box":true}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if !strings.Contains(res.Content[0].Text, "github.com/acme/demo") {
+					t.Fatalf("unexpected import recipe result: %+v", res)
+				}
+			},
+		},
+		{
+			name:        "hutch_restore_recipe",
+			op:          "RestoreRecipe",
+			validArgs:   `{"environment":"demo","revision":2}`,
+			invalidArgs: `{"revision":2}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if !strings.Contains(res.Content[0].Text, "restored") {
+					t.Fatalf("unexpected restore recipe result: %+v", res)
 				}
 			},
 		},

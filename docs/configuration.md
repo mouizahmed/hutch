@@ -10,7 +10,7 @@ Hutch's settings live in TOML files at a few layers, and each setting resolves f
 | Machine | on the machine; `hutch config set --machine` | Settings for every machine, like `placement.order` |
 | One machine | on the machine; `--on <machine>` | One machine's own value, over every machine's |
 | User | `~/.config/hutch/config.toml` | Yours, like `autonomy`, on every computer you use |
-| Environment | the recipe's `hutch.toml`: `.hutch/hutch.toml` in the repository, or [kept by Hutch](templates.md#the-recipe) | The environment's box size, idle timeout, and requests |
+| Environment | `hutch.toml` in its [recipe](templates.md#the-recipe); `hutch config set --env` | The environment's box size, idle timeout, and requests |
 | Flags | the command line | One command's value, like `hutch new --agent codex` |
 
 Each file starts with `version = 1`. The schema rejects unknown keys, a setting at a layer that can't hold it, wrong types, and out-of-range values. `$XDG_CONFIG_HOME/hutch` replaces `~/.config/hutch` when set.
@@ -22,7 +22,7 @@ hutch config explain                   # every setting for this environment, and
 hutch config get idle_timeout
 hutch config set autonomy ask          # your config; --env, --machine, or --on <machine> for others
 hutch config unset autonomy            # back to the layers below
-hutch config edit                      # your config in $EDITOR; --env opens the environment form
+hutch config edit                      # your config in $EDITOR; --env for the environment's hutch.toml
 hutch config validate                  # check every layer against the schema
 ```
 

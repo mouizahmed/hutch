@@ -35,7 +35,7 @@ func (s *Server) environmentSecretFiles(environment string) ([]guestproto.File, 
 	return files, digest, nil
 }
 
-func (s *Server) secretsGet(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) secretsGet(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.EnvironmentParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
@@ -54,7 +54,7 @@ func (s *Server) secretsGet(ctx context.Context, params json.RawMessage, _ *rpc.
 	return api.Secrets{Environment: p.Environment, Digest: digest, Files: files}, nil
 }
 
-func (s *Server) secretsPut(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) secretsPut(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.Secrets
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err

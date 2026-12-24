@@ -45,15 +45,13 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the environment's [GitHub account](agents.md#github-accounts) to see it: `hutch env github` shows the account, `hutch env github <account>` changes it, and `hutch login gh` signs in to one. For other hosts, the repository must be reachable from the machine.
 
-**`commit … is not on the remote (push it first)`.** A build clones the commit at your `HEAD` from `origin`. Push it, or let the build do it: it offers when it sees unpushed commits, and `--commit` does it without asking.
+**A build doesn't have your latest changes.** It clones the code from the remote, at the environment's branch. Push your commits, and pass `--ref <branch>` to build another branch.
 
-**`.hutch/setup.sh is replaced by .hutch/Dockerfile`.** Your recipe is from before Hutch v0.2. Run `hutch init`, which converts it to a Dockerfile, then move the steps that need the repository into `on-create.sh`.
-
-**A build step fails.** The template box is left running. Look around with `hutch template shell`, try the failing command there, fix the recipe, commit, and build again. Steps that need the repository can't be in the Dockerfile, whose context is `.hutch/` only: put them in `on-create.sh`.
+**A build step fails.** The template box is left running. Look around with `hutch template shell`, try the failing command there, fix the recipe, and build again. Steps that need the repository can't be in the Dockerfile, whose context is the recipe: put them in `on-create.sh`.
 
 **`verify.sh` fails.** It runs as `dev` in `/workspace`, after `on-create.sh`, with nothing else started for it but the recipe's services. Run it in the template shell to see why.
 
-**`on-create.sh failed; the box is created anyway`.** The box works, but its setup step didn't finish. Run `.hutch/on-create.sh` in it with `hutch exec`, and fix the script for the next box.
+**`on-create.sh failed; the box is created anyway`.** The box works, but its setup step didn't finish. Run `/var/lib/hutch/recipe/on-create.sh` in it with `hutch exec`, and fix the script for the next box.
 
 **Doctor's template check says fresh builds differ.** Two builds from scratch produced different package versions or files. Pin the versions in your Dockerfile and lockfiles. See [check a recipe](templates.md#check-a-recipe).
 
@@ -87,7 +85,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **`can't forward …: address already in use`.** Something on your computer already uses that port. Forward to another: `hutch forward <box> 3000:3001`.
 
-**A forwarded service doesn't answer after the box slept.** After a cold boot, only services in `.hutch/services` start on their own. Start your dev server again, or add it there.
+**A forwarded service doesn't answer after the box slept.** After a cold boot, only services in the recipe's `services` start on their own. Start your dev server again, or add it there.
 
 **`ssh <box>.hutch` asks for a password or fails.** Run `hutch ssh-config` again: it updates the entry with the current path of `hutch` and its key.
 

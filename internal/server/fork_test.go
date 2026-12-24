@@ -40,7 +40,7 @@ func TestForkEnvironmentOnCreate(t *testing.T) {
 					return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now().UTC()}, nil
 				}),
 				api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
-					if slices.Contains(p.Argv, ".hutch/on-create.sh") {
+					if slices.Contains(p.Argv, recipeDir+"/on-create.sh") {
 						hook <- p
 						if tc.err != nil {
 							return nil, tc.err

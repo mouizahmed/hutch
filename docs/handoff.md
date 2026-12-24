@@ -26,7 +26,7 @@ Last, it stashes your local changes, as `hutch cloud <box>`, since the box has t
 | `--name <box>` | Name the box. |
 | `<dir>` | Move from this directory instead of the current one; agents record the directory they ran in. |
 
-Ignored files, like `node_modules` or `.env`, don't move: the box has the template's. List files a box needs but Git mustn't have in [`uploads.txt`](templates.md#files-that-arent-in-git). Changes and conversations are limited to 32 MB; commit and push large files first.
+Ignored files, like `node_modules` or `.env`, don't move: the box has the template's. Files a box needs but Git mustn't have are the environment's [secret files](templates.md#files-that-arent-in-git). Changes and conversations are limited to 32 MB; commit and push large files first.
 
 `hutch cloud` requires an environment with a built template. Set one up first with `hutch init` in the Git repository, then `hutch template build`, as in [environments and templates](templates.md). Outside an environment or before its first template build, it stops with those steps to follow.
 

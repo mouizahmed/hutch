@@ -6,12 +6,20 @@ The benchmark times create through the first successful exec and measures how ma
 
 Use a quiet Linux worker and a small repository with no recipe hooks, services or secrets. Build a fresh [template version](templates.md#build-and-snapshot) on the worker with the size you want to measure. The benchmark uses 1 vCPU, an 8 GiB virtual disk and a 45-minute idle timeout. The checkpoint sets the box's memory limit. Use the same checkout and size across runs when comparing them directly.
 
-For a disposable environment, clone `https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`. In the clone, set `credentials = []`, `size = { cpu = 1, memory = "1G" }`, and `disk.size = "8G"` in `.hutch/hutch.toml`, then register and build the checkpoint.
+For a disposable environment, use `https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`, with this `hutch.toml`:
+
+```toml
+version = 1
+credentials = []
+size = { cpu = 1, memory = "1G" }
+disk.size = "8G"
+idle_timeout = "45m"
+```
 
 ```sh
-hutch init
-rm .hutch/SETUP_PROMPT.md
-hutch template snapshot --yes --cpu 1 --memory 1G --disk 8G --idle 45m
+hutch env create hello-world --repo https://github.com/octocat/Hello-World.git@7fd1a60b01f91b314f59955a4e4d4e80d8edf11d
+hutch env recipe set hello-world hutch.toml hutch.toml
+hutch template snapshot --env hello-world
 ```
 
 Run the script on the worker so the density guard reads that worker's available memory. For the soak, run as root on a standalone lead to inspect its process file descriptors and network namespaces. Set `HUTCH_API_URL` to the [API origin](api-and-mcp.md#1-http-api--scoped-tokens) and `HUTCH_API_TOKEN` to a short-lived token. Benchmarking requires `boxes:read,boxes:write,exec` with no box or environment restriction. The soak also requires `admin` for `GET /v1/doctor`. Revoke the token after use.

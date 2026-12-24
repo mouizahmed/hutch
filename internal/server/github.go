@@ -327,23 +327,9 @@ func (s *Server) usesGitHub(login string) (func(api.Box) bool, error) {
 // githubGet asks GitHub for path as token and decodes its answer into v. status
 // is 0 when GitHub couldn't be reached.
 func githubGet(ctx context.Context, token, path string, v any) (status int, header http.Header, err error) {
-	return githubDo(ctx, token, http.MethodGet, path, nil, v)
-}
-
-// githubSend changes something on GitHub, sending body as JSON; v may be nil.
-func githubSend(ctx context.Context, token, method, path string, body, v any) (status int, err error) {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return 0, err
-	}
-	status, _, err = githubDo(ctx, token, method, path, raw, v)
-	return status, err
-}
-
-func githubDo(ctx context.Context, token, method, path string, body []byte, v any) (status int, header http.Header, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(githubAPIBase, "/")+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(githubAPIBase, "/")+path, nil)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -360,18 +346,7 @@ func githubDo(ctx context.Context, token, method, path string, body []byte, v an
 	case resp.StatusCode == http.StatusUnauthorized:
 		return resp.StatusCode, resp.Header, errors.New("GitHub rejected this login; sign in again")
 	default:
-		err := fmt.Errorf("GitHub answered %s", resp.Status)
-		// Why a change was refused, such as a protected branch.
-		var why struct {
-			Message string `json:"message"`
-		}
-		if method != http.MethodGet && json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&why) == nil && why.Message != "" {
-			err = fmt.Errorf("%w: %s", err, why.Message)
-		}
-		return resp.StatusCode, resp.Header, err
-	}
-	if v == nil {
-		return resp.StatusCode, resp.Header, nil
+		return resp.StatusCode, resp.Header, fmt.Errorf("GitHub answered %s", resp.Status)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 		return resp.StatusCode, resp.Header, errors.New("GitHub's answer can't be read")
@@ -860,9 +835,6 @@ func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/github/accounts/{login}/main", s.withMachineAuth("admin", s.httpGitHubMain))
 	mux.HandleFunc("GET /v1/github/repos", s.withMachineAuth("boxes:read", s.httpGitHubRepos))
 	mux.HandleFunc("GET /v1/github/branches", s.withMachineAuth("boxes:read", s.httpGitHubBranches))
-	mux.HandleFunc("GET /v1/github/recipe", s.withMachineAuth("boxes:read", s.httpGitHubRecipe))
-	mux.HandleFunc("GET /v1/github/recipe/file", s.withMachineAuth("admin", s.httpRecipeFile))
-	mux.HandleFunc("PUT /v1/github/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileSave))
 }
 
 func (s *Server) httpGitHubOAuth(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1038,65 +1010,124 @@ func (s *Server) httpGitHubRepos(w http.ResponseWriter, r *http.Request, _ *api.
 	writeJSON(w, http.StatusOK, out)
 }
 
-type githubRecipeHTTPResponse struct {
-	Checked bool     `json:"checked" doc:"Whether GitHub could be asked; without it, files says nothing"`
-	Files   []string `json:"files" doc:"The recipe files in .hutch/, such as Dockerfile and on-create.sh; empty when the repository has no recipe"`
-	Note    string   `json:"note,omitempty" doc:"Why it wasn't checked"`
+// githubRepoAs is a repository and the account it's reached as.
+type githubRepoAs struct {
+	account githubAccount
+	access  repoAccess
+	path    string // its path in GitHub's API
+	branch  string // its default branch
 }
 
-// httpGitHubRecipe says which recipe files a repository has, so an environment
-// without any can be set up in a template box rather than built from nothing.
-func (s *Server) httpGitHubRecipe(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+// reachRepo picks the account to reach a repository as: login, else that of an
+// environment it's the root of, else the first that can push to it, or see it.
+func (s *Server) reachRepo(ctx context.Context, repo, login string) (githubRepoAs, error) {
+	none := githubRepoAs{}
+	full, ok := githubRepo(repo)
+	if !ok {
+		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", repo)
+	}
+	c, err := s.githubAccounts()
+	if err != nil {
+		return none, err
+	}
+	accounts := c.Accounts
+	if login != "" {
+		a, err := c.named(login)
+		if err != nil {
+			return none, err
+		}
+		accounts = []githubAccount{*a}
+	} else if ids, err := s.store.environmentsWithRoot(repo); err != nil {
+		return none, err
+	} else if len(ids) > 0 {
+		var a *githubAccount
+		for _, id := range ids {
+			if a, err = s.environmentAccount(id); err != nil {
+				return none, err
+			} else if a != nil {
+				break
+			}
+		}
+		if a == nil {
+			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch env github <account>", repo)
+		}
+		accounts = []githubAccount{*a}
+	}
+	owner, name, _ := strings.Cut(full, "/")
+	best := none
+	var failed error
+	for _, a := range accounts {
+		access, branch, err := githubRepoInfo(ctx, a.Secret.Real, full)
+		if err != nil {
+			failed = fmt.Errorf("%s couldn't be asked: %w", a.Login, err)
+			continue
+		}
+		if access == accessPush || access == accessRead && best.access == "" {
+			best = githubRepoAs{account: a, access: access, branch: branch, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)}
+		}
+		if access == accessPush {
+			break
+		}
+	}
+	if best.access != "" {
+		return best, nil
+	}
+	if failed != nil {
+		return none, failed
+	}
+	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", repo)
+}
+
+type githubBranchesHTTPResponse struct {
+	Default  string   `json:"default"`
+	Branches []string `json:"branches" doc:"The default branch first, then the others by name; at most 500"`
+	Tags     []string `json:"tags" doc:"At most 100"`
+}
+
+// httpGitHubBranches lists a GitHub repository's branches and tags.
+func (s *Server) httpGitHubBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
 	id, err := normalizeRepo(q.Get("repo"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	files, err := s.recipeOnGitHub(r.Context(), id, strings.TrimSpace(q.Get("ref")), strings.TrimSpace(q.Get("github")))
-	out := githubRecipeHTTPResponse{Checked: err == nil, Files: files}
-	if err != nil {
-		out.Files, out.Note = []string{}, err.Error()
-	}
-	writeJSON(w, http.StatusOK, out)
+	out, err := s.branchesOnGitHub(r.Context(), id, strings.TrimSpace(q.Get("github")))
+	writeResult(w, http.StatusOK, out, err)
 }
 
-// recipeOnGitHub lists the recipe files in a repository's .hutch/ at ref. It
-// asks as reachRepo says: GitHub answers 404 for a repository the account can't
-// see, a ref that isn't there and a missing .hutch/ alike, so the first two are
-// ruled out before.
-func (s *Server) recipeOnGitHub(ctx context.Context, repo, ref, login string) ([]string, error) {
+func (s *Server) branchesOnGitHub(ctx context.Context, repo, login string) (githubBranchesHTTPResponse, error) {
+	var out githubBranchesHTTPResponse
 	r, err := s.reachRepo(ctx, repo, login)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	token, path := r.account.Secret.Real, r.path
-	query := ""
-	if ref != "" {
-		var commit struct{}
-		switch status, _, err := githubGet(ctx, token, path+"/commits/"+url.PathEscape(ref), &commit); {
-		case status == http.StatusNotFound || status == http.StatusUnprocessableEntity:
-			return nil, fmt.Errorf("the repository has no branch, tag or commit %q", ref)
-		case err != nil:
-			return nil, err
-		}
-		query = "?ref=" + url.QueryEscape(ref)
-	}
-	var entries []struct {
+	out.Default, out.Branches, out.Tags = r.branch, []string{r.branch}, []string{}
+	type named struct {
 		Name string `json:"name"`
 	}
-	files := []string{}
-	status, _, err := githubGet(ctx, token, path+"/contents/.hutch"+query, &entries)
-	if status == http.StatusNotFound {
-		return files, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		if slices.Contains(recipeFiles, e.Name) {
-			files = append(files, e.Name)
+	var tags []named
+	var tagsErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _, tagsErr = githubGet(ctx, r.account.Secret.Real, r.path+"/tags?per_page=100", &tags) })
+	defer wg.Wait()
+	for page := 1; page <= 5; page++ {
+		var got []named
+		if _, _, err := githubGet(ctx, r.account.Secret.Real, fmt.Sprintf("%s/branches?per_page=100&page=%d", r.path, page), &got); err != nil {
+			return out, err
+		}
+		for _, b := range got {
+			if b.Name != r.branch {
+				out.Branches = append(out.Branches, b.Name)
+			}
+		}
+		if len(got) < 100 {
+			break
 		}
 	}
-	return files, nil
+	wg.Wait()
+	for _, t := range tags {
+		out.Tags = append(out.Tags, t.Name)
+	}
+	return out, tagsErr
 }

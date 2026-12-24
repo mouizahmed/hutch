@@ -2,7 +2,6 @@ package server
 
 import (
 	"cmp"
-	"encoding/json"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
@@ -42,7 +41,7 @@ func (s *Server) environmentEgress(text []byte) (keys.EgressMode, []string, erro
 	if err != nil || len(text) == 0 {
 		return "", nil, err
 	}
-	doc, err := config.Parse(config.Environment, ".hutch/hutch.toml", text)
+	doc, err := config.Parse(config.Environment, "hutch.toml", text)
 	if err != nil {
 		return "", nil, err
 	}
@@ -58,25 +57,15 @@ func (s *Server) environmentEgress(text []byte) (keys.EgressMode, []string, erro
 	return mode, cfg.List("network.domains"), nil
 }
 
-// environmentTOML is environment e's hutch.toml: the one Hutch keeps, else the
-// one template version was built with, nil when there's none.
-func (s *Server) environmentTOML(e api.Environment, version int) ([]byte, error) {
-	if e.RecipeSource == api.RecipeHutch {
-		files, _, err := s.store.allRecipeFiles(e.ID)
-		return files["hutch.toml"], err
-	}
-	raw, err := s.store.templateParams(e.ID, version)
-	if err != nil || raw == "" {
-		return nil, err
-	}
-	var p api.TemplateParams
-	err = json.Unmarshal([]byte(raw), &p)
-	return p.Recipe["hutch.toml"], err
+// environmentTOML is environment e's hutch.toml, nil when there's none.
+func (s *Server) environmentTOML(e api.Environment) ([]byte, error) {
+	r, err := s.store.recipe(e.ID, 0)
+	return r.files["hutch.toml"], err
 }
 
 // isolatedNetwork is the egress policy of an isolated environment's boxes.
-func (s *Server) isolatedNetwork(e api.Environment, version int) (keys.EgressMode, []string, error) {
-	text, err := s.environmentTOML(e, version)
+func (s *Server) isolatedNetwork(e api.Environment) (keys.EgressMode, []string, error) {
+	text, err := s.environmentTOML(e)
 	if err != nil {
 		return "", nil, err
 	}
@@ -86,9 +75,9 @@ func (s *Server) isolatedNetwork(e api.Environment, version int) (keys.EgressMod
 
 // isolateFork gives a new box of an isolated environment its network policy,
 // unless the request has its own.
-func (s *Server) isolateFork(e api.Environment, version int, p *api.ForkParams) (err error) {
+func (s *Server) isolateFork(e api.Environment, p *api.ForkParams) (err error) {
 	if e.Isolated && p.Egress == "" {
-		p.Egress, p.Domains, err = s.isolatedNetwork(e, version)
+		p.Egress, p.Domains, err = s.isolatedNetwork(e)
 	}
 	return err
 }
@@ -100,17 +89,7 @@ func (s *Server) isolate(e api.Environment, p *api.TemplateParams) error {
 		return nil
 	}
 	p.Credentials, p.Profile = []string{}, ""
-	text := p.Recipe["hutch.toml"]
-	if p.Recipe == nil {
-		latest, err := s.store.latestTemplate(e.ID)
-		if err != nil {
-			return err
-		}
-		if text, err = s.environmentTOML(e, latest.Version); err != nil {
-			return err
-		}
-	}
-	mode, domains, err := s.environmentEgress(text)
+	mode, domains, err := s.environmentEgress(p.Recipe["hutch.toml"])
 	p.Egress, p.Domains = cmp.Or(mode, keys.EgressDeny), domains
 	return err
 }

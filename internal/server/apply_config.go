@@ -109,7 +109,7 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 	out := applyConfigHTTPResponse{ConfigVersion: e.ConfigVersion, Applied: []appliedBoxConfig{}}
 	for _, b := range targets {
 		oldest = min(oldest, b.ConfigVersion)
-		changes, err := s.applyConfig(ctx, e, changed, latest.Version, b)
+		changes, err := s.applyConfig(ctx, e, changed, b)
 		res := appliedBoxConfig{Box: b.ID, Changes: append([]string{}, changes...)}
 		if err != nil {
 			res.Error = err.Error()
@@ -122,7 +122,7 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 
 // applyConfig brings a running box up to e's secrets, logins and network, and
 // records that it has e's config. What is on its disk from the template stays.
-func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map[string]int, latest int, b api.Box) (changes []string, err error) {
+func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map[string]int, b api.Box) (changes []string, err error) {
 	if b.State != api.BoxRunning {
 		return nil, errors.New("box is asleep; wake it to apply config")
 	}
@@ -191,10 +191,10 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 		var mode keys.EgressMode
 		var domains []string
 		if e.Isolated {
-			mode, domains, err = s.isolatedNetwork(e, latest)
+			mode, domains, err = s.isolatedNetwork(e)
 		} else {
 			var text []byte
-			if text, err = s.environmentTOML(e, latest); err == nil {
+			if text, err = s.environmentTOML(e); err == nil {
 				mode, domains, err = s.environmentEgress(text)
 			}
 			mode = cmp.Or(mode, keys.EgressOpen)
