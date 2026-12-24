@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
@@ -132,9 +134,11 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, stdout, st
 	go stream(&wg, errR, stderr, &exited)
 	err = cmd.Wait()
 	// Read what is already written, then stop if background processes keep the pipes open.
-	exited.Store(true)
+	// The deadlines first: they end a read that waits now, and stream sets its own
+	// once it sees the exit.
 	outR.SetReadDeadline(time.Now().Add(drainQuiet))
 	errR.SetReadDeadline(time.Now().Add(drainQuiet))
+	exited.Store(true)
 	wg.Wait()
 
 	var exitErr *exec.ExitError
@@ -151,32 +155,47 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, stdout, st
 	}
 }
 
-// After a command exits, its output is read until the pipe is quiet this long,
-// or has given more than a pipe holds.
-const (
-	drainQuiet = 200 * time.Millisecond
-	drainMost  = 1 << 20
-)
+// drainQuiet is how long output is still read after a command's own, for what
+// its children write last. What it left running may write for ever.
+const drainQuiet = 200 * time.Millisecond
 
+// stream copies a command's output to dst: all that it wrote itself, which is in
+// the pipe when it exits however slowly dst takes it, and drainQuiet more.
 func stream(wg *sync.WaitGroup, src *os.File, dst io.Writer, exited *atomic.Bool) {
 	defer wg.Done()
 	buf := make([]byte, 32<<10)
-	for after := 0; after < drainMost; {
-		// Counted only while reading: waiting for the host to take output must
-		// not cut it short.
-		done := exited.Load()
-		if done {
-			src.SetReadDeadline(time.Now().Add(drainQuiet))
+	own := -1 // of the command's own output, still to read; -1 until it exits
+	var end time.Time
+	for {
+		if own < 0 && exited.Load() {
+			own = buffered(src)
+		}
+		switch {
+		case own > 0:
+			src.SetReadDeadline(time.Time{})
+		case own == 0 && end.IsZero():
+			end = time.Now().Add(drainQuiet)
+			src.SetReadDeadline(end)
+		case own == 0 && time.Now().After(end):
+			return
 		}
 		n, err := src.Read(buf)
 		if n > 0 {
 			dst.Write(buf[:n])
-			if done {
-				after += n
+			if own > 0 {
+				own = max(0, own-n)
 			}
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// buffered is how many bytes a pipe holds.
+func buffered(pipe *os.File) (n int) {
+	if c, err := pipe.SyscallConn(); err == nil {
+		c.Control(func(fd uintptr) { n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ) })
+	}
+	return n
 }

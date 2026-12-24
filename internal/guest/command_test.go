@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -308,3 +310,53 @@ func TestAttachToAGoneCommand(t *testing.T) {
 		t.Fatalf("%+v, %v", r, err)
 	}
 }
+
+// A command that leaves something running in the background ends when it exits,
+// though that keeps writing to its output, and loses none of its own output to a
+// host that is slow to take it.
+func TestOutputEndsWithTheCommand(t *testing.T) {
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outR.Close()
+	own := strings.Repeat("a line of its own\n", 2000)
+	if _, err := outW.WriteString(own); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		defer outW.Close()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+				outW.WriteString("server log\n")
+			}
+		}
+	}()
+	var exited atomic.Bool
+	exited.Store(true)
+	var got bytes.Buffer
+	var wg sync.WaitGroup
+	wg.Add(1)
+	started := time.Now()
+	slow := writer(func(b []byte) (int, error) { time.Sleep(150 * time.Millisecond); return got.Write(b) })
+	go stream(&wg, outR, slow, &exited)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command's output never ended")
+	}
+	if !strings.HasPrefix(got.String(), own) {
+		t.Fatalf("after %s: %d bytes, without all %d of the command's own", time.Since(started), got.Len(), len(own))
+	}
+}
+
+type writer func([]byte) (int, error)
+
+func (w writer) Write(b []byte) (int, error) { return w(b) }

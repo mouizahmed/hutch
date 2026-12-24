@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -557,9 +558,16 @@ func (s *Server) pushLoginTo(ctx context.Context, w *workerConn, box, login stri
 	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
+// refreshTimeout bounds what a wake does in the box.
+const refreshTimeout = 2 * time.Minute
+
 // refreshCredentials points a box that just woke at its keys proxy and writes its
 // granted logins and its GitHub account, which may have changed while it slept.
 func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box string) {
+	// The wake holds the box meanwhile. A command waits for a box its machine put
+	// back to sleep, which nobody could wake then.
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
 	proxied := s.refreshLogins(ctx, w, box)
 	if err := s.writeGitHub(ctx, w, box, false, proxied); err != nil {
 		log.Printf("github: update %s after wake: %v", box, err)
