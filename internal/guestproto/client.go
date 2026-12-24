@@ -13,13 +13,14 @@ import (
 )
 
 // Client talks to hutch-guest through Firecracker's vsock Unix socket, or over TCP
-// with a token in gVisor boxes, which have no vsock.
+// with a token: in gVisor boxes, which have no vsock, and for every box's ports.
 type Client struct {
 	UDSPath string
 	Addr    string
 	Token   string
-	// Saved, when set, is the file the box's machine rewrites when a save or a
-	// stop ends the connections open to it.
+	// Saved, when set, is the file the box's machine rewrites to end the
+	// connections this client opens: at a save or a stop, or at a stop only for
+	// those a save leaves open.
 	Saved string
 }
 
@@ -48,7 +49,9 @@ func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 }
 
 func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
-	var d net.Dialer
+	// No keepalives: a box frozen for a full disk answers none for hours, and its
+	// machine ends the connections to one that stops.
+	d := net.Dialer{KeepAlive: -1}
 	network, addr, hello := "unix", c.UDSPath, fmt.Sprintf("CONNECT %d\n", Port)
 	if c.Addr != "" {
 		network, addr, hello = "tcp", c.Addr, "TOKEN "+c.Token+"\n"

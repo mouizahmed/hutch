@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -64,7 +65,9 @@ git rev-parse -q --verify HEAD >/dev/null || base=$(git hash-object -t tree /dev
 
 // listeningPorts reads TCP sockets in LISTEN state from /proc/net/tcp{,6}.
 func listeningPorts() []guestproto.ListenPort {
-	return listeningPortsFrom("/proc/net/tcp", "/proc/net/tcp6")
+	// Not hutch-guest's own.
+	return slices.DeleteFunc(listeningPortsFrom("/proc/net/tcp", "/proc/net/tcp6"),
+		func(p guestproto.ListenPort) bool { return p.Port == guestproto.Port })
 }
 
 func listeningPortsFrom(files ...string) []guestproto.ListenPort {

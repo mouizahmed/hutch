@@ -43,6 +43,12 @@ func (s slot) peerIP() string   { return fmt.Sprintf("10.12.%d.%d", (int(s)*2+1)
 // ReachIP is the worker-local address that is DNATed to the box's guest.
 func (s slot) ReachIP() string { return fmt.Sprintf("10.11.%d.%d", int(s)/256, int(s)%256) }
 
+// forwardDrop stops anything but the worker itself from opening connections into
+// a box, as a neighbour that routes box addresses to the worker would.
+func (s slot) forwardDrop() []string {
+	return []string{"FORWARD", "-o", s.vethHost(), "-m", "conntrack", "--ctstate", "NEW", "-j", "DROP"}
+}
+
 // inputDrop stops a box from opening connections to the worker itself.
 func (s slot) inputDrop() []string {
 	return []string{"INPUT", "-i", s.vethHost(), "-m", "conntrack", "--ctstate", "NEW", "-j", "DROP"}
@@ -233,15 +239,19 @@ link set eth0 up
 route add default via %s
 `, guestMAC, guestIP, tapIP)
 
+	// What reaches the box comes from the gateway it shares a subnet with, so its
+	// replies come back even when it routes everything else into a VPN.
 	nsRules := fmt.Sprintf(`*nat
 -A POSTROUTING -o %s -s %s -j SNAT --to %s
+-A POSTROUTING -o tap0 -j SNAT --to %s
 -A PREROUTING -i %s -d %s -j DNAT --to %s
 COMMIT
-`, s.vethPeer(), guestIP, s.peerIP(), s.vethPeer(), s.ReachIP(), guestIP)
+`, s.vethPeer(), guestIP, s.peerIP(), tapIP, s.vethPeer(), s.ReachIP(), guestIP)
 	nsRules += buildFilterRules(allow, egress)
 
-	hostRules := fmt.Sprintf("*filter\n-I FORWARD -i %[1]s -j ACCEPT\n-I FORWARD -o %[1]s -j ACCEPT\n-I %s\nCOMMIT\n",
-		s.vethHost(), strings.Join(s.inputDrop(), " "))
+	// Each -I goes above the one before it.
+	hostRules := fmt.Sprintf("*filter\n-I FORWARD -i %[1]s -j ACCEPT\n-I FORWARD -o %[1]s -j ACCEPT\n-I %s\n-I %s\nCOMMIT\n",
+		s.vethHost(), strings.Join(s.forwardDrop(), " "), strings.Join(s.inputDrop(), " "))
 
 	steps := []func() error{
 		func() error { return runInput(hostLinks, "ip", "-batch", "-") },
@@ -276,11 +286,12 @@ func (s slot) reloadFilter(allow []string, egress keys.EgressMode) error {
 }
 
 func (s slot) teardown() {
-	rules := fmt.Sprintf("*filter\n-D FORWARD -i %[1]s -j ACCEPT\n-D FORWARD -o %[1]s -j ACCEPT\n-D %s\nCOMMIT\n",
-		s.vethHost(), strings.Join(s.inputDrop(), " "))
+	rules := fmt.Sprintf("*filter\n-D FORWARD -i %[1]s -j ACCEPT\n-D FORWARD -o %[1]s -j ACCEPT\n-D %s\n-D %s\nCOMMIT\n",
+		s.vethHost(), strings.Join(s.forwardDrop(), " "), strings.Join(s.inputDrop(), " "))
 	if runInput(rules, "iptables-restore", "--noflush") != nil {
 		run("iptables", "-D", "FORWARD", "-i", s.vethHost(), "-j", "ACCEPT")
 		run("iptables", "-D", "FORWARD", "-o", s.vethHost(), "-j", "ACCEPT")
+		run("iptables", append([]string{"-D"}, s.forwardDrop()...)...)
 		run("iptables", append([]string{"-D"}, s.inputDrop()...)...)
 	}
 	runInput(fmt.Sprintf("route del %s/32\nlink del %s\nnetns del %s\nnetns del %s\n", s.ReachIP(), s.vethHost(), s.netns(), s.boxNetns()), "ip", "-force", "-batch", "-")

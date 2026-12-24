@@ -13,13 +13,14 @@ import (
 // machine's environment (EnvPath), which points it at the keys proxy; 4 adds
 // native persistent PTY thread management in hutch-guest (replacing tmux); 5
 // gives a terminal to its user, so their processes without one can write to it;
-// 6 gives a command an ID, so it outlives the connection it was started over.
+// 6 gives a command an ID, so it outlives the connection it was started over; 7
+// takes connections to the box's ports over TCP, which a save leaves open.
 //
 // Bump it too when a guest change must reach boxes forked from existing environment
 // templates: a fork of a template version whose snapshot holds an older protocol
 // cold boots with the machine's guest instead of restoring the old one.
 const (
-	Version = 6
+	Version = 7
 	Port    = 1024
 )
 
@@ -140,6 +141,9 @@ type Restore struct {
 	BoxID    string `json:"box_id"`
 	Hostname string `json:"hostname"`
 	Seed     []byte `json:"seed,omitempty"`
+	// PortToken is what a TCP connection to the box's ports must now present. It
+	// is new at each start, so a copy of a box never takes its source's.
+	PortToken string `json:"port_token,omitempty"`
 }
 
 type Exec struct {

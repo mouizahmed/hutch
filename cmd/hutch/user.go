@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -658,7 +659,28 @@ func serveForwardTo(ctx context.Context, sess *yamux.Session, box string, port i
 				conn.Close()
 				return
 			}
+			start := time.Now()
 			rpc.Splice(c, conn)
+			// A short request isn't worth asking about.
+			if time.Since(start) > 2*time.Second && ctx.Err() == nil {
+				sayAsleep(ctx, sess, box, errOut)
+			}
 		}()
+	}
+}
+
+// sayAsleep says why a connection to a box closed, when the box went to sleep.
+func sayAsleep(ctx context.Context, sess *yamux.Session, box string, errOut io.Writer) {
+	// The box's record follows the close by a moment.
+	for range 4 {
+		b, err := findBox(ctx, sess, box)
+		if err != nil {
+			return
+		}
+		if b.State.Sleeping() {
+			fmt.Fprintf(errOut, "%s went to sleep, which closed the connection\n", box)
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }

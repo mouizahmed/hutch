@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mdlayher/vsock"
@@ -37,6 +38,10 @@ func ListenAndServe(ctx context.Context, listen string) error {
 		}
 		ln, err = net.Listen("tcp", addr)
 	} else {
+		// From the start, so that no program of the box's can take the port first.
+		if err := listenPorts(ctx, fmt.Sprintf(":%d", guestproto.Port)); err != nil {
+			log.Printf("ports: %v", err)
+		}
 		ln, err = vsock.Listen(guestproto.Port, nil)
 	}
 	if err != nil {
@@ -58,12 +63,50 @@ func ListenAndServe(ctx context.Context, listen string) error {
 		if _, ok := ln.(*net.TCPListener); ok {
 			go func() {
 				if checkToken(conn, token) {
-					handle(ctx, conn)
+					handle(ctx, conn, "")
 				}
 			}()
 			continue
 		}
-		go handle(ctx, conn)
+		go handle(ctx, conn, "")
+	}
+}
+
+// portToken is what the host presents to reach the box's ports over TCP. A
+// Firecracker box has none until the host restores it, which every start does.
+var portToken atomic.Pointer[string]
+
+// listenPorts serves connections to the box's ports over TCP, which a save leaves
+// open as it doesn't a vsock one. It takes nothing but those.
+func listenPorts(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	go servePorts(ctx, ln)
+	return nil
+}
+
+func servePorts(ctx context.Context, ln net.Listener) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			token := portToken.Load()
+			if token == nil {
+				conn.Close()
+				return
+			}
+			if checkToken(conn, *token) {
+				handle(ctx, conn, guestproto.TypeDial)
+			}
+		}()
 	}
 }
 
@@ -125,7 +168,8 @@ func closeOthers(keep net.Conn) {
 	}
 }
 
-func handle(ctx context.Context, conn net.Conn) {
+// handle answers the request on conn, which must be of type only when that's set.
+func handle(ctx context.Context, conn net.Conn, only guestproto.RequestType) {
 	defer conn.Close()
 	var req guestproto.Request
 	if err := wire.Read(conn, &req); err != nil {
@@ -133,6 +177,10 @@ func handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	r := &responder{conn: conn}
+	if only != "" && req.Type != only {
+		r.fail(fmt.Errorf("this connection takes %s requests only", only))
+		return
+	}
 	if err := serve(ctx, conn, r, req); err != nil {
 		r.fail(err)
 	}
@@ -204,6 +252,9 @@ func serve(ctx context.Context, conn net.Conn, r *responder, req guestproto.Requ
 		// Connections from before a sleep look open but their host is gone, and
 		// their terminals would count as watched forever.
 		closeOthers(conn)
+		if t := req.Restore.PortToken; t != "" {
+			portToken.Store(&t)
+		}
 		copied, err := restore(*req.Restore)
 		restoredCommands(copied)
 		if err != nil {

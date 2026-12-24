@@ -62,12 +62,30 @@ func (w *Worker) guest(b *Box) *guestproto.Client {
 	return c
 }
 
-func (w *Worker) savedPath(id string) string { return filepath.Join(w.boxDir(id), "saved") }
+func (w *Worker) savedPath(id string) string   { return filepath.Join(w.boxDir(id), "saved") }
+func (w *Worker) stoppedPath(id string) string { return filepath.Join(w.boxDir(id), "stopped") }
 
-// saved ends the connections open to a box's guest, which a save or a stop has
-// ended on the guest's side only.
-func (w *Worker) saved(id string) {
-	if err := os.WriteFile(w.savedPath(id), nil, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+// tcpGuest is a box's hutch-guest over TCP, through the address DNATed to it.
+func tcpGuest(b *Box) *guestproto.Client {
+	return &guestproto.Client{Addr: net.JoinHostPort(b.ReachIP(), fmt.Sprint(guestproto.Port)), Token: b.Token}
+}
+
+// portGuest reaches a box's ports. A save pauses the box but keeps its memory and
+// the network in front of it, so a TCP connection lives through one: only a stop
+// ends it.
+func (w *Worker) portGuest(b *Box) *guestproto.Client {
+	c := tcpGuest(b)
+	c.Saved = w.stoppedPath(b.ID)
+	return c
+}
+
+// saved ends the vsock connections to a box's guest, which a save has ended on
+// the guest's side only.
+func (w *Worker) saved(id string) { w.rewrite(id, w.savedPath(id)) }
+
+// rewrite ends the connections that watch path.
+func (w *Worker) rewrite(id, path string) {
+	if err := os.WriteFile(path, nil, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("%s: end the connections to it: %v", id, err)
 	}
 }
@@ -76,6 +94,7 @@ func (w *Worker) saved(id string) {
 func (w *Worker) stop(b *Box) {
 	w.diskPaused.Delete(b.ID)
 	w.saved(b.ID)
+	w.rewrite(b.ID, w.stoppedPath(b.ID))
 	w.runtime(b).stop(b)
 }
 
@@ -287,9 +306,7 @@ func (r sandbox) beforeRemove(id string) error { return r.w.unmountDisk(id) }
 
 // guest is the box's hutch-guest over TCP with the machine's token, through
 // the address DNATed to it.
-func (r sandbox) guest(b *Box) *guestproto.Client {
-	return &guestproto.Client{Addr: net.JoinHostPort(b.ReachIP(), fmt.Sprint(guestproto.Port)), Token: b.Token}
-}
+func (r sandbox) guest(b *Box) *guestproto.Client { return tcpGuest(b) }
 
 // cpuTime is the sandbox cgroup's.
 func (r sandbox) cpuTime(b *Box) (time.Duration, error) {
