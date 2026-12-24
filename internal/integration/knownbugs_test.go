@@ -50,36 +50,20 @@ var knownBugs = []knownBug{
 		contract/work/v1/network@made,wake,restart,cold,resize`},
 	{ticket: "HUTCH-319", cells: `
 		refusals/fork-size`},
-	{ticket: "HUTCH-320", cells: `
-		machines/template/v1/network@move,restore
-		contract/cloud/cli/network@made,wake,restart,cold,resize
-		contract/cloud/mcp/network@made,wake,restart,cold,resize
-		contract/open-work/cli/network@made,wake,restart
-		contract/open-work/mcp/network@made,wake,restart
-		contract/open-work/v1/network@made,wake,restart
-		contract/template/mcp/network@made,wake,restart,cold,resize
-		contract/template/schedule/network@made,wake,restart,cold,resize
-		contract/template/v1/network@made,wake,restart,cold,resize
-		requested/allowlist-asks-deny/template/mcp/network.egress
-		requested/allowlist-asks-deny/template/v1/network.egress
-		requested/deny-asks-allowlist/template/mcp/network.egress
-		requested/deny-asks-allowlist/template/v1/network.egress
-		user/image-default/mcp/network.egress
-		user/image-default/v1/network.egress
-		user/image/mcp/network.egress
-		user/image/v1/network.egress
-		user/template/mcp/network.egress
-		user/template/v1/network.egress
-		user/work/v1/network.egress`},
+	{ticket: "unfiled: a box whose network blocks its repository can't be made from a template", cells: `
+		requested/allowlist-asks-deny/template/cli/create
+		requested/allowlist-asks-deny/template/mcp/create
+		requested/allowlist-asks-deny/template/v1/create
+		requested/deny-asks-allowlist/template/cli/create
+		requested/deny-asks-allowlist/template/mcp/create
+		requested/deny-asks-allowlist/template/v1/create
+		user/template/cli/create
+		user/template/mcp/create
+		user/template/v1/create`},
 	{ticket: "HUTCH-321", cells: `
 		build/build-deny`},
 	{ticket: "HUTCH-322", cells: `
 		build/agents`},
-	// The delete is made while the move waits for the upload: it succeeds, and
-	// the move goes on waiting 30 minutes for a box that is gone.
-	{ticket: "HUTCH-324", cells: `
-		machines/delete-during-move/safe@move
-		machines/wake-during-move/safe@move`},
 	{ticket: "HUTCH-326", cells: `
 		crash/copy/dir-made
 		crash/copy/not-recorded
@@ -102,13 +86,9 @@ var knownBugs = []knownBug{
 		settings/template/mcp/autonomy
 		settings/template/mcp/base
 		settings/template/mcp/default_agent
-		settings/template/mcp/network.allow
 		settings/template/v1/autonomy
 		settings/template/v1/base
 		settings/template/v1/default_agent
-		settings/template/v1/network.allow
-		settings/work/cli/network.allow
-		settings/work/v1/network.allow
 		user/image-default/mcp/credentials
 		user/image-default/v1/credentials
 		user/image/mcp/credentials

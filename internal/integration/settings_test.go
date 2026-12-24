@@ -284,12 +284,6 @@ func (s *suite) boxWays(e *testEnv) map[string]func(box string) error {
 	}
 }
 
-// blockedOutright is a box refused because its network already kept it from
-// the repository: nothing was made that could reach more than it should.
-func blockedOutright(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "CONNECT tunnel failed")
-}
-
 // Your own settings hold for every box, however it is made.
 func TestUserSettings(t *testing.T) {
 	s := newSuite(t)
@@ -298,13 +292,14 @@ func TestUserSettings(t *testing.T) {
 	setConfig(t, "user", noAgents+"\ncredentials = []")
 	e := s.environment("user", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
 	e.mustPublish("")
+	// The source from_box takes work from is made before the setting is.
+	source := "user-src-" + s.nonce
+	cleanupBox(t, source)
+	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
 	setConfig(t, "user", `network.egress = "deny"`)
 	t.Cleanup(func() { removeBox(t, defaultTemplate(t)) })
 	ways := s.boxWays(e)
 	ways["work/v1"] = func(box string) error {
-		source := box + "-src"
-		cleanupBox(t, source)
-		s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
 		return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "from_box": source}, nil)
 	}
 	for _, way := range slices.Sorted(maps.Keys(ways)) {
@@ -312,11 +307,6 @@ func TestUserSettings(t *testing.T) {
 		box := "user-" + strings.ReplaceAll(way, "/", "-") + "-" + s.nonce
 		cleanupBox(t, box)
 		err := make(box)
-		if blockedOutright(err) {
-			j.report(t, way+"/network.egress", nil)
-			removeBox(t, box+"-src")
-			continue
-		}
 		j.report(t, way+"/create", err)
 		if err != nil {
 			continue
@@ -332,7 +322,6 @@ func TestUserSettings(t *testing.T) {
 		}
 		j.report(t, way+"/credentials", err)
 		removeBox(t, box)
-		removeBox(t, box+"-src")
 	}
 	j.finish(t)
 }
@@ -363,16 +352,16 @@ func TestRequestedNetwork(t *testing.T) {
 				box := "req-" + c.name + "-" + strings.ReplaceAll(way, "/", "-") + "-" + s.nonce
 				cleanupBox(t, box)
 				err := make(box)
-				if blockedOutright(err) {
-					err = nil
-				} else if err == nil {
-					var got string
-					if got, err = traffic(box, netDeny); err == nil && got != netDeny {
-						err = errorf("you set %s, the environment asks otherwise, and the box's traffic is %s, want deny", c.user, got)
-					}
-					removeBox(t, box)
+				j.report(t, c.name+"/"+way+"/create", err)
+				if err != nil {
+					continue
+				}
+				got, err := traffic(box, netDeny)
+				if err == nil && got != netDeny {
+					err = errorf("you set %s, the environment asks otherwise, and the box's traffic is %s, want deny", c.user, got)
 				}
 				j.report(t, c.name+"/"+way+"/network.egress", err)
+				removeBox(t, box)
 			}
 		})
 	}
