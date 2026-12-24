@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -524,43 +523,6 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request)
 
 // ── Live 3-way Network Policy (`GET/PATCH /v1/boxes/{id}/network`) ──────────
 
-func (s *Server) grantedLoginHosts(boxID string) []string {
-	var out []string
-	seen := map[string]bool{}
-	prof, err := s.resolveProfile("")
-	if err != nil {
-		return out
-	}
-	entries, err := s.collectAuthStatus(prof)
-	if err != nil {
-		return out
-	}
-	hosts := [][]string{}
-	for _, e := range entries {
-		if e.Health == "missing" || e.Health == "revoked" {
-			continue
-		}
-		hosts = append(hosts, e.Hosts)
-	}
-	for id := range builtinProviderSpecs {
-		if key, err := s.providerKey(prof, id); err == nil && key.Value != "" {
-			hosts = append(hosts, key.Hosts)
-		}
-	}
-	for _, list := range hosts {
-		for _, h := range list {
-			h = strings.TrimSpace(h)
-			if h != "" && !seen[h] {
-				seen[h] = true
-				out = append(out, h)
-			}
-		}
-	}
-	sort.Strings(out)
-	_ = boxID
-	return out
-}
-
 func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	b, err := s.store.box(id)
@@ -570,12 +532,25 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	}
 	egress, domains, inbound := s.store.boxNetwork(id)
 	source := map[string]string{"egress": "default", "domains": "default", "inbound": "default"}
-	// Every new box has its policy recorded, so open is still the default.
+	// Every box has its policy recorded: it's the box's own where it differs
+	// from what a new box like it would get.
 	egress = cmp.Or(egress, keys.EgressOpen)
-	if egress != keys.EgressOpen {
+	var e api.Environment
+	if b.Environment != "" {
+		if e, err = s.store.environment(b.Environment); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	def, _, err := s.newNetwork(r.Context(), e, "", nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if egress != def.Mode {
 		source["egress"] = "box"
 	}
-	if len(domains) > 0 {
+	if len(domains) > 0 && !slices.Equal(domains, def.Domains) {
 		source["domains"] = "box"
 	}
 	if inbound != api.InboundProxy {
@@ -590,7 +565,7 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	if domains == nil {
 		domains = []string{}
 	}
-	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: egress, Domains: domains, Inbound: inbound, Source: source, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
+	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: egress, Domains: domains, Inbound: inbound, Source: source, LoginsHosts: s.keyProxy.Hosts(id), Applied: applied})
 }
 
 type networkPatchHTTPRequest struct {
@@ -650,6 +625,12 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	if mode == "" {
 		mode = keys.EgressOpen
 	}
+	if req.Egress != nil || req.Domains != nil {
+		if err := mayChange(r.Context(), keys.EgressPolicy{Mode: curEgress, Domains: curDomains}, keys.EgressPolicy{Mode: mode, Domains: normDomains}); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	nextInbound := curInbound
 	if req.Inbound != nil {
 		if nextInbound, err = api.ParseInboundMode(*req.Inbound); err != nil {
@@ -667,7 +648,7 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		normDomains = []string{}
 	}
 	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: mode, Domains: normDomains, Inbound: nextInbound,
-		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
+		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.keyProxy.Hosts(id), Applied: applied})
 }
 
 // applyBoxNetwork sets a box's network policy, on its worker if that can be

@@ -33,10 +33,17 @@ func newCopyEnv(t *testing.T) *copyEnv {
 	e := &copyEnv{s: newTestServer(t)}
 	serveWorkerWithStreams(t, e.s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 64, MemMiB: 65536}, rpc.Mux{
 		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
+		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, Created: time.Now().UTC()}, nil
+		}),
 		api.BoxSnapshot: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return e.s.store.box(p.ID)
 		}),
 	}, nil)
+	// These tests make more boxes than the default lets run at once.
+	if _, _, err := e.s.store.putConfig("machine", 0, "version = 1\nlimits.awake_boxes = 100\n"); err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(e.s.HTTPHandler())
 	t.Cleanup(ts.Close)
 	e.url = ts.URL
@@ -115,7 +122,8 @@ func (e *copyEnv) post(t *testing.T, secret, path string, body any) (int, string
 // and inbound setting.
 func TestEveryCopyKeepsNetworkPolicy(t *testing.T) {
 	e := newCopyEnv(t)
-	envID := e.environment(t, "app", "", false)
+	envID := e.environment(t, "app", "network.allow = [\"10.0.0.5:5432\"]\n", false)
+	e.settings(t, "[grants.\"env_app\"]\nnetwork.allow = [\"10.0.0.5:5432\"]\n")
 	e.source(t, "outside", "", keys.EgressAllowlist, "go.dev")
 	e.source(t, "inside", envID, keys.EgressDeny)
 	admin := &tokenMCPBackend{s: e.s, tok: &e.admin.Token}

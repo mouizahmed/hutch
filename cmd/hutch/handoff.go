@@ -111,10 +111,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		}
 	}
 	p := api.ForkParams{ID: name, Idle: api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
-		Credentials: cfg.List("credentials"), Profile: o.profile, Allow: cfg.List("network.allow")}
-	if err := checkAllow(p.Allow); err != nil {
-		return res, err
-	}
+		Credentials: cfg.List("credentials"), Profile: o.profile}
 	repo, err := config.FindRepo(dir)
 	if err != nil {
 		return res, err

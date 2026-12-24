@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -466,17 +465,6 @@ func templateEnvironment(ctx context.Context, sess *yamux.Session, ref string) (
 		return "", errors.New("which environment? run this in its Git repository or pass --env <environment>")
 	}
 	return repo.ID, nil
-}
-
-// checkAllow checks network.allow entries are host:port.
-func checkAllow(allow []string) error {
-	for _, a := range allow {
-		host, port, err := net.SplitHostPort(a)
-		if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
-			return fmt.Errorf("network.allow %q: want host:port", a)
-		}
-	}
-	return nil
 }
 
 func sizesCommand() *cobra.Command {

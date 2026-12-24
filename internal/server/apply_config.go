@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -188,17 +187,8 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 	}
 	// A box's own network policy stays unless isolation decides it.
 	if e.Isolated || m.isolated && settings {
-		var mode keys.EgressMode
-		var domains []string
-		if e.Isolated {
-			mode, domains, err = s.isolatedNetwork(e)
-		} else {
-			var text []byte
-			if text, err = s.environmentTOML(e); err == nil {
-				mode, domains, err = s.environmentEgress(e, text)
-			}
-			mode = cmp.Or(mode, keys.EgressOpen)
-		}
+		want, _, err := s.newNetwork(ctx, e, "", nil)
+		mode, domains := want.Mode, want.Domains
 		if err != nil {
 			return changes, err
 		}

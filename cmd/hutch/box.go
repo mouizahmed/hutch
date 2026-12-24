@@ -177,7 +177,7 @@ checkout is unchanged.`,
 						memMiB = int(cfg.Size("size.memory") >> 20)
 					}
 				}
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on,
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Worker: on,
 					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
 					Profile:     profile, Agents: true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
@@ -191,15 +191,12 @@ checkout is unchanged.`,
 				}
 			} else if from == "" {
 				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
-					Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
+					Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
 					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
 				}
 				if envRef != "" {
 					p.Environment = environment.ID
-				}
-				if err := checkAllow(p.Allow); err != nil {
-					return err
 				}
 				if dryRun {
 					return printPlan(ctx, sess, cfg, p, agent)
@@ -850,15 +847,15 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 	if agent.cmd != "" {
 		agentName = "command: " + agent.cmd
 	}
-	egress, domains := cfg.String("network.egress"), cfg.List("network.domains")
+	egress, domains := string(plan.Egress), plan.Domains
 	logins := strings.Join(p.Credentials, ", ")
 	if plan.Isolated {
-		egress, domains, logins = string(plan.IsolatedEgress), plan.IsolatedDomains, "none (isolated)"
+		logins = "none (isolated)"
 	}
 	if keys.EgressMode(egress) == keys.EgressAllowlist {
 		egress += " (" + strings.Join(domains, ", ") + ")"
 	}
-	allow := strings.Join(p.Allow, ", ")
+	allow := strings.Join(plan.Allow, ", ")
 	if allow == "" {
 		allow = "none"
 	}
@@ -954,15 +951,4 @@ func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, i
 			return 0, errors.New(r.Error)
 		}
 	}
-}
-
-// askedEgress is the egress mode to ask for. "open" goes unsaid unless the
-// repository or a flag says it, so an isolated environment keeps its own.
-func askedEgress(cfg *config.Config) keys.EgressMode {
-	set, _ := cfg.Get("network.egress")
-	mode := keys.EgressMode(cfg.String("network.egress"))
-	if mode == keys.EgressOpen && set.Layer < config.Environment {
-		return ""
-	}
-	return mode
 }

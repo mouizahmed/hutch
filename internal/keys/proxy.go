@@ -369,6 +369,24 @@ func (p *Proxy) logins(box string) ([]Login, time.Duration) {
 	return out, p.table.Reuse
 }
 
+// Hosts lists the hosts box reaches through its logins, whatever its egress
+// mode: each a name, with its port when that isn't 443.
+func (p *Proxy) Hosts(box string) []string {
+	out := []string{}
+	logins, _ := p.logins(box)
+	for _, l := range logins {
+		for _, target := range l.Hosts {
+			host, port, _ := splitTarget(target)
+			if port != "443" {
+				host = net.JoinHostPort(host, port)
+			}
+			out = append(out, host)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 type boxHandler struct {
 	p      *Proxy
 	box    string

@@ -226,6 +226,10 @@ Set `network.egress = "allowlist"` and `network.domains = ["proxy.golang.org", "
 - The box's netns firewall drops all direct outbound `FORWARD` traffic (other than explicit `network.allow` targets), preventing raw TCP/UDP/IP bypasses.
 - The box's `keys.Proxy` permits `CONNECT` only to `network.domains` (and subdomains), hosts belonging to logins granted to the box, and explicit `network.allow` targets — returning `403 Forbidden` for everything else.
 
+### A new box's network
+
+The server works it out, however the box is made. A box of an environment gets what the environment's `hutch.toml` asks for, as far as your settings and [grants](configuration.md#grants) allow, else your settings'; an isolated environment's is `deny` unless its file says otherwise. A request's `egress` or `domains` changes that: any token may ask for a stricter policy, and only `admin` for a looser one (`403` otherwise). `PATCH /v1/boxes/{id}/network` follows the same rule, against the policy the box has. `domains` without the `allowlist` mode is refused, since it would limit nothing. For copies, see [boxes](boxes.md).
+
 ---
 
 ## 2. Headless Agent Execution (No Terminal)

@@ -378,6 +378,11 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if p.Image == "" {
 		p.Image = api.DefaultImage
 	}
+	want, allow, err := s.newNetwork(ctx, api.Environment{}, p.Egress, p.Domains)
+	if err != nil {
+		return nil, err
+	}
+	p.Egress, p.Domains, p.Allow = want.Mode, want.Domains, allow
 	if agents && p.Image == api.DefaultImage {
 		return s.forkDefault(ctx, p, creds, out)
 	}

@@ -94,10 +94,6 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	}()
 
 	idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
-	allow, egress, domains := cfg.List("network.allow"), askedEgress(cfg), cfg.List("network.domains")
-	if err := checkAllow(allow); err != nil {
-		return err
-	}
 	start := time.Now()
 	var b api.Box
 	if o.from != "" {
@@ -117,7 +113,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 			}
 		}
 		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: mem, DiskBytes: cfg.Size("disk.size"),
-			Idle: idle, Allow: allow, Egress: egress, Domains: domains, Worker: o.on,
+			Idle: idle, Worker: o.on,
 			Credentials: append([]string{}, cfg.List("credentials")...), Profile: o.profile, Agents: true}, &b, stderr, stderr)
 	}
 	if err != nil {
