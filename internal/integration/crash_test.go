@@ -1,0 +1,221 @@
+//go:build runtime && linux
+
+package integration
+
+// Crash points: hutchd is killed at a chosen step, restarted by systemd, and
+// there must then be the finished result or nothing, with the name free. A
+// point is the first system call that touches a path, which strace injects
+// SIGKILL into, so no product code is needed.
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+)
+
+const boxesDir = "/var/lib/hutch/boxes/"
+
+// killAt runs op with hutchd set to die at its first call on path, and says when
+// op never got there. strace leaves what hutchd execs alone: traced, runsc fails.
+func killAt(t *testing.T, path string, op func() error) error {
+	t.Helper()
+	pid := remote(t, "systemctl", "show", "--property=MainPID", "--value", "hutchd")
+	unit := fmt.Sprintf("hutch-suite-strace-%d", time.Now().UnixNano())
+	calls := "openat,mkdirat,renameat,renameat2,unlinkat"
+	remote(t, "systemd-run", "--unit", unit, "--collect", "strace", "-f", "-qq", "--detach-on=execve", "-o", "/tmp/"+unit, "-p", pid, "-P", path,
+		"-e", "trace="+calls, "-e", "inject="+calls+":signal=SIGKILL")
+	remote(t, "sh", "-c", quoteRemote("for i in $(seq 100); do grep -q '^TracerPid:\\s*[1-9]' /proc/"+pid+"/status && exit 0; sleep 0.1; done; exit 1"))
+	err := op()
+	// hutchd is gone: systemd starts another, which strace doesn't follow.
+	remote(t, "sh", "-c", quoteRemote("systemctl stop "+unit+" 2>/dev/null || true"))
+	waitForDaemon(t)
+	if now := remote(t, "systemctl", "show", "--property=MainPID", "--value", "hutchd"); now == pid {
+		return errorf("the crash point %s was never reached (the operation ended with %v)", path, err)
+	}
+	// The restarted lead takes in what its machine reports.
+	time.Sleep(8 * time.Second)
+	return nil
+}
+
+func TestCrashPoints(t *testing.T) {
+	s := newSuite(t)
+	j := s.judge("crash")
+	setConfig(t, "user", `agents = ["claude"]`)
+	remote(t, "sh", "-c", quoteRemote("command -v strace || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq strace"))
+	e := s.environment("crash", map[string]string{
+		"hutch.toml":   "[size]\ncpu = 1\nmemory = \"1G\"\n",
+		"on-create.sh": "sleep 8; echo ran >> \"$HOME/oncreate.log\"\n",
+	})
+	e.secret(".env.local", "KEEP=1\n")
+	e.mustPublish("")
+	source := "crash-src-" + s.nonce
+	cleanupBox(t, source)
+	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
+
+	// whole is whether the box that is listed is a finished one.
+	whole := func(box string, onCreate bool) error {
+		b, err := s.box(box)
+		if err != nil {
+			return err
+		}
+		if b.Environment != e.ID || b.Branch != "hutch/"+box {
+			return errorf("kept without its environment or branch: environment %q, branch %q", b.Environment, b.Branch)
+		}
+		script := `cd /workspace; [ "$(git branch --show-current)" = "hutch/` + box + `" ] || echo "on branch $(git branch --show-current)"; [ -e .env.local ] || echo "no secret file"`
+		if onCreate {
+			script += `; [ "$(tail -n 1 "$HOME/oncreate.log")" = ran ] && [ "$(wc -l < "$HOME/oncreate.log")" -ge 2 ] || echo "on-create.sh didn't finish"`
+		}
+		out, err := sh(box, script)
+		if err == nil && out != "" {
+			err = errorf("listed as ready, but: %s", out)
+		}
+		return err
+	}
+	listed := func(box string) bool {
+		var boxes []api.Box
+		mustCall(t, api.BoxList, struct{}{}, &boxes)
+		return slices.ContainsFunc(boxes, func(b api.Box) bool { return b.ID == box })
+	}
+	// finishedOrNothing: what is there is whole, or nothing is and the name can
+	// be used.
+	finishedOrNothing := func(box string, onCreate bool, again func() error) error {
+		if listed(box) {
+			return whole(box, onCreate)
+		}
+		if err := again(); err != nil {
+			return errorf("nothing is listed, but the name isn't free: %v", err)
+		}
+		return whole(box, onCreate)
+	}
+	making := func(box string, body map[string]any, path string) func() error {
+		return func() error {
+			body[map[bool]string{true: "name", false: "id"}[strings.HasSuffix(path, "/fork")]] = box
+			return s.v1("POST", path, body, nil)
+		}
+	}
+	for _, c := range []struct{ op, path string }{{"create", "/v1/boxes"}, {"copy", "/v1/boxes/" + source + "/fork"}} {
+		for _, p := range []struct{ step, file string }{
+			{"dir-made", "/rootfs.ext4"},      // the box's folder is there, nothing in it
+			{"not-recorded", "/box.json.tmp"}, // started, and not yet saved
+			{"setting-up", ""},                // saved, and being set up
+		} {
+			box := fmt.Sprintf("crash-%s-%s-%s", c.op, p.step, s.nonce)
+			cleanupBox(t, box)
+			create := making(box, map[string]any{"environment": e.ID}, c.path)
+			if c.op == "copy" {
+				create = making(box, map[string]any{}, c.path)
+			}
+			var missed error
+			switch {
+			case p.file != "":
+				missed = killAt(t, boxesDir+box+p.file, create)
+			case c.op == "copy":
+				// A copy has no script of its own to stop in: the next point
+				// after the machine saves it is the lead's record.
+				continue
+			default:
+				done := goDo(create)
+				waitFor(t, 2*time.Minute, "box "+box, func() bool { _, err := s.box(box); return err == nil })
+				remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+				<-done
+				waitForDaemon(t)
+				time.Sleep(8 * time.Second)
+			}
+			if missed != nil {
+				t.Error(missed)
+			} else {
+				j.report(t, c.op+"/"+p.step, finishedOrNothing(box, c.op == "create", create))
+			}
+			removeBox(t, box)
+		}
+	}
+
+	// Publishing version 2: before its box is renamed, and after, before the
+	// lead records it.
+	for n, p := range []struct{ step, file string }{{"before-rename", ""}, {"renamed", "/box.json.tmp"}} {
+		t.Run("publish-"+p.step, func(t *testing.T) {
+			defer s.under(t)()
+			env := s.environment(fmt.Sprintf("publish%d", n), map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
+			env.mustPublish("")
+			if _, err := s.cli("template", "build", "--env", env.Slug); err != nil {
+				t.Fatal(err)
+			}
+			version := env.Slug + "-v2"
+			publish := func() error { _, err := s.cli("template", "snapshot", "--env", env.Slug); return err }
+			path := boxesDir + version + p.file
+			if p.file == "" {
+				path = boxesDir + version // the rename's destination
+			}
+			if err := killAt(t, path, publish); err != nil {
+				t.Fatal(err)
+			}
+			err := func() error {
+				var detail struct {
+					Templates []api.Template `json:"templates"`
+				}
+				s.must("GET", "/v1/environments/"+env.ID, nil, &detail)
+				if len(detail.Templates) < 2 {
+					if listed(version) {
+						return errorf("there is no version 2, but box %s was left", version)
+					}
+					if err := publish(); err != nil {
+						return errorf("nothing was published, and publishing again fails: %v", err)
+					}
+				}
+				box := env.Slug + "-after"
+				cleanupBox(t, box)
+				return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "environment": env.ID}, nil)
+			}()
+			j.report(t, "publish/"+p.step, err)
+		})
+	}
+	// Deleting: killed once its VM is stopped, as its folder is about to go.
+	box := "crash-delete-" + s.nonce
+	cleanupBox(t, box)
+	create := making(box, map[string]any{"environment": e.ID}, "/v1/boxes")
+	if err := create(); err != nil {
+		t.Fatal(err)
+	}
+	remove := func() error { return s.v1("DELETE", "/v1/boxes/"+box+"?force=true", nil, nil) }
+	if err := killAt(t, boxesDir+box, remove); err != nil {
+		t.Fatal(err)
+	}
+	err := func() error {
+		if listed(box) {
+			// Still there is nothing done, if it works and can be removed.
+			if err := whole(box, false); err != nil {
+				return errorf("a half-deleted box is listed: %v", err)
+			}
+			if err := remove(); err != nil {
+				return errorf("the box can't be removed: %v", err)
+			}
+		}
+		if err := create(); err != nil {
+			return errorf("the name isn't free: %v", err)
+		}
+		return nil
+	}()
+	j.report(t, "delete/folder-going", err)
+	j.finish(t)
+}
+
+func goDo(f func() error) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	return done
+}
+
+func waitFor(t *testing.T, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s didn't happen within %s", what, limit)
+		}
+		time.Sleep(time.Second)
+	}
+}
