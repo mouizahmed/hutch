@@ -197,24 +197,27 @@ func (c *hostCommand) cancel(ctx context.Context) {
 	}
 }
 
-// hostStdin is the input the command hasn't taken yet, from offset base.
+// hostStdin is the input the command hasn't taken yet: chunks, the first of
+// which starts at offset base, size bytes in all.
 type hostStdin struct {
 	mu          sync.Mutex
 	cond        *sync.Cond
-	data        []byte
-	base        int64
+	chunks      [][]byte
+	base, size  int64
 	eof, closed bool
 }
 
 func (s *hostStdin) fill(r io.Reader) {
-	buf := make([]byte, 32<<10)
 	for {
+		buf := make([]byte, 32<<10)
 		n, err := r.Read(buf)
 		s.mu.Lock()
-		for len(s.data) >= inputWindow && !s.closed {
+		for s.size >= inputWindow && !s.closed {
 			s.cond.Wait()
 		}
-		s.data = append(s.data, buf[:n]...)
+		if n > 0 {
+			s.chunks, s.size = append(s.chunks, buf[:n]), s.size+int64(n)
+		}
 		s.eof = err != nil
 		s.cond.Broadcast()
 		done := s.eof || s.closed
@@ -228,10 +231,24 @@ func (s *hostStdin) fill(r io.Reader) {
 func (s *hostStdin) taken(offset int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n := offset - s.base; n > 0 && n <= int64(len(s.data)) {
-		s.data, s.base = s.data[n:], offset
+	for len(s.chunks) > 0 && s.base+int64(len(s.chunks[0])) <= offset {
+		s.base, s.size = s.base+int64(len(s.chunks[0])), s.size-int64(len(s.chunks[0]))
+		s.chunks = s.chunks[1:]
 		s.cond.Broadcast()
 	}
+}
+
+// at is the input from offset, at most a chunk of it, or nil when none has
+// arrived. s.mu is held.
+func (s *hostStdin) at(offset int64) []byte {
+	at := s.base
+	for _, c := range s.chunks {
+		if offset < at+int64(len(c)) {
+			return c[offset-at:]
+		}
+		at += int64(len(c))
+	}
+	return nil
 }
 
 func (s *hostStdin) close() {
@@ -247,16 +264,15 @@ func (s *hostStdin) send(offset int64, write func(Input) error) (stop func()) {
 	go func() {
 		for {
 			s.mu.Lock()
-			for !stopped && !s.closed && !s.eof && offset-s.base >= int64(len(s.data)) {
+			for !stopped && !s.closed && !s.eof && offset >= s.base+s.size {
 				s.cond.Wait()
 			}
 			if stopped || s.closed {
 				s.mu.Unlock()
 				return
 			}
-			rest := s.data[max(0, offset-s.base):]
-			chunk := append([]byte(nil), rest[:min(len(rest), 32<<10)]...)
-			eof := len(chunk) == 0 && s.eof
+			chunk := s.at(offset) // never written again, so safe to send unlocked
+			eof := chunk == nil
 			s.mu.Unlock()
 			in := Input{Type: InputStdin, Data: chunk, Offset: offset}
 			if eof {

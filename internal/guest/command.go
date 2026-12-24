@@ -55,7 +55,7 @@ type command struct {
 
 	// Input the host sent and the command hasn't taken: received is how far it
 	// goes, taken how far the command read.
-	input           []byte
+	input           [][]byte
 	received, taken int64
 	eof             bool
 }
@@ -129,7 +129,7 @@ func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto
 		switch in.Type {
 		case guestproto.InputStdin:
 			if in.Offset == c.received && !c.eof {
-				c.input = append(c.input, in.Data...)
+				c.input = append(c.input, in.Data) // the frame's own
 				c.received += int64(len(in.Data))
 			}
 		case guestproto.InputEOF:
@@ -314,8 +314,10 @@ func (i commandInput) Read(p []byte) (int, error) {
 	if len(c.input) == 0 {
 		return 0, io.EOF
 	}
-	n := copy(p, c.input)
-	c.input = c.input[n:]
+	n := copy(p, c.input[0])
+	if c.input[0] = c.input[0][n:]; len(c.input[0]) == 0 {
+		c.input = c.input[1:]
+	}
 	c.taken += int64(n)
 	c.cond.Broadcast()
 	return n, nil
