@@ -544,7 +544,7 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 		}
 	case st.imageSize > 0:
 		if err := step(fmt.Sprintf("created /var/lib/hutch.img (%d GB, XFS), mounted at /var/lib/hutch", st.imageSize), "creating /var/lib/hutch.img and mounting it at /var/lib/hutch", r.run(
-			fmt.Sprintf("sudo truncate -s %dG /var/lib/hutch.img && sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img && ", st.imageSize)+fstab("/var/lib/hutch.img", "loop,nofail"))); err != nil {
+			fmt.Sprintf("sudo install -m 600 /dev/null /var/lib/hutch.img && sudo truncate -s %dG /var/lib/hutch.img && sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img && ", st.imageSize)+fstab("/var/lib/hutch.img", "loop,nofail"))); err != nil {
 			return err
 		}
 	}
@@ -560,7 +560,7 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 	tgz := fmt.Sprintf("firecracker-%s-%s.tgz", fcVersion, arch)
 	if p.get("kvm") == "yes" && !noBoxes {
 		if err := step("Firecracker "+fcVersion, "installing Firecracker "+fcVersion, r.run(fmt.Sprintf(`
-if [ ! -x %[1]s/firecracker ]; then
+if ! sudo test -x %[1]s/firecracker; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
   curl -fsSL --retry 5 --retry-all-errors -o "$t/fc.tgz" https://github.com/firecracker-microvm/firecracker/releases/download/%[2]s/%[3]s
   echo "%[4]s  $t/fc.tgz" | sha256sum -c --quiet
@@ -575,7 +575,7 @@ fi`, fc, fcVersion, tgz, fcSHA256[arch], arch))); err != nil {
 	if !noBoxes {
 		gv := "/var/lib/hutch/gvisor/" + gvisorVersion
 		if err := step("gVisor "+gvisorVersion, "installing gVisor "+gvisorVersion, r.run(fmt.Sprintf(`
-if [ ! -x %[1]s/runsc ]; then
+if ! sudo test -x %[1]s/runsc; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
   curl -fsSL --retry 5 --retry-all-errors -o "$t/gvisor.tar.zstd" https://storage.googleapis.com/gvisor/releases/release/%[2]s/%[3]s/gvisor.tar.zstd
   echo "%[4]s  $t/gvisor.tar.zstd" | sha256sum -c --quiet
@@ -586,7 +586,7 @@ fi`, gv, gvisorVersion, arch, gvisorSHA256[arch]))); err != nil {
 		bk := "/var/lib/hutch/buildkit/" + buildkitVersion
 		goarch := map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[arch]
 		if err := step("BuildKit "+buildkitVersion, "installing BuildKit "+buildkitVersion, r.run(fmt.Sprintf(`
-if [ ! -x %[1]s/bin/buildkitd ]; then
+if ! sudo test -x %[1]s/bin/buildkitd; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
   curl -fsSL --retry 5 --retry-all-errors -o "$t/bk.tgz" https://github.com/moby/buildkit/releases/download/%[2]s/buildkit-%[2]s.linux-%[3]s.tar.gz
   echo "%[4]s  $t/bk.tgz" | sha256sum -c --quiet
