@@ -259,6 +259,8 @@ func TestForceStopNoSnapshotMarksFailed(t *testing.T) {
 // TestSnapshotGenClearsBaseMemOnPostSnapshotFailure verifies that if snapshotGen
 // fails after Firecracker creates a diff snapshot (resetting its dirty-page bitmap),
 // b.BaseMem is cleared and persisted so the next snapshot requests a Full snapshot.
+// The record must say so before Firecracker is asked, so a hutchd killed at any
+// later point leaves it that way (HUTCH-325).
 func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 	root, err := os.MkdirTemp("", "hw-*")
 	if err != nil {
@@ -304,6 +306,9 @@ func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			snapTypes = append(snapTypes, body["snapshot_type"])
+			if saved, err := w.Get(id); err != nil || saved.BaseMem != "" {
+				t.Errorf("asked for a snapshot with the record at %+v, %v; want no base_mem", saved, err)
+			}
 			_ = os.WriteFile(filepath.Join(jail, jailSnap, "vmstate"), []byte("state"), 0o644)
 			_ = os.WriteFile(filepath.Join(jail, jailSnap, "mem"), []byte("mem"), 0o644)
 			rw.WriteHeader(http.StatusNoContent)

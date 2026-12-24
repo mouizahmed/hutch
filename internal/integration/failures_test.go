@@ -242,3 +242,98 @@ os.replace(tmp,'/usr/local/bin/hutchd')`, filepath.Join(files, "hutchd"))
 	}
 	t.Logf("actual previous daemon %s upgraded to %s; retry detected the interrupted install and retained the live process", before.Version, after.Version)
 }
+
+// bufferProgram holds 64 MB in 64 KB blocks in its memory: /w?a=&b=&s= stamps
+// blocks a to b, and /c?a=&b=&s= counts those not stamped s.
+const bufferProgram = `const m = new Uint32Array(1024 * 16384);
+const block = i => m.subarray(i * 16384, (i + 1) * 16384);
+const val = (i, s) => (Math.imul(i + 1, 2654435761) ^ s) >>> 0;
+require("http").createServer((q, r) => {
+  const u = new URL(q.url, "http://x"), a = +u.searchParams.get("a"), b = +u.searchParams.get("b"), s = +u.searchParams.get("s");
+  let bad = 0;
+  for (let i = a; i < b; i++) {
+    if (u.pathname === "/w") block(i).fill(val(i, s));
+    else if (!block(i).every(x => x === val(i, s))) bad++;
+  }
+  r.end(String(bad));
+}).listen(19556, "127.0.0.1");`
+
+// A save interrupted at any step, of a checkpoint or a sleep, leaves the next
+// warm wake with the memory the box had (HUTCH-325). strace stops the normal
+// build at a step: at its first system call of a kind on a file of that save.
+func TestKillDuringSave(t *testing.T) {
+	disposableRuntime(t)
+	if os.Getenv("HUTCH_TEST_BACKEND") != "firecracker" {
+		t.Skip("gVisor writes its whole memory at every save")
+	}
+	id := fmt.Sprintf("killsave-%d", time.Now().Unix())
+	cleanupRuntimeBox(t, id)
+	mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 1, MemMiB: 1024}, &api.Box{})
+	inBox(t, id, `printf %s "$1" >buf.js; nohup node buf.js >/tmp/buf.log 2>&1 </dev/null &
+i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); test "$i" -lt 100 || exit 1; sleep 0.1; done`, bufferProgram)
+	buffer := func(op string, from, to, stamp int) string {
+		t.Helper()
+		return inBox(t, id, fmt.Sprintf("curl -fsS 'localhost:19556/%s?a=%d&b=%d&s=%d'", op, from, to, stamp))
+	}
+	boxDir := "/var/lib/hutch/boxes/" + id
+
+	steps := []struct {
+		name, file, calls, action string
+		sleeping                  bool // interrupt a sleep rather than a checkpoint
+	}{
+		{name: "snapshot written", file: "", calls: "mkdirat", action: "signal=KILL"},
+		{name: "before the memory is merged", file: "/mem", calls: "openat", action: "signal=KILL"},
+		{name: "merging the memory", file: "/mem", calls: "pwrite64,fallocate", action: "signal=KILL"},
+		{name: "before the VM state is kept", file: "/vmstate", calls: "renameat,renameat2", action: "signal=KILL"},
+		{name: "before the disk is copied", file: "/rootfs.ext4", calls: "openat", action: "signal=KILL"},
+		{name: "full disk", file: "/mem", calls: "openat", action: "error=ENOSPC"},
+		{name: "sleeping", file: "/vmstate", calls: "renameat,renameat2", action: "signal=KILL", sleeping: true},
+	}
+	for i, step := range steps {
+		stamp := 10 * (i + 1)
+		buffer("w", 0, 1024, stamp)
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		buffer("w", 0, 1024, stamp+1) // wakes it: the sleep's memory is the next diff's base
+		var record struct{ Generation int }
+		if err := json.Unmarshal([]byte(remote(t, "cat", boxDir+"/box.json")), &record); err != nil {
+			t.Fatal(err)
+		}
+		path := fmt.Sprintf("%s/snapshots/%d%s", boxDir, record.Generation+1, step.file)
+		strace := []string{"strace", "-f", "-qq", "-o", "/dev/null", "-P", path, "-e", "trace=" + step.calls, "-e", "inject=" + step.calls + ":" + step.action}
+		if step.sleeping {
+			pid := remote(t, "systemctl", "show", "-p", "MainPID", "--value", "hutchd")
+			traced := make(chan error, 1)
+			argv := append([]string{"-o", "BatchMode=yes", os.Getenv("HUTCH_MACHINE"), "sudo", "-n"}, strace...)
+			cmd := exec.CommandContext(t.Context(), "ssh", append(argv, "-p", pid)...)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			go func() { traced <- cmd.Wait() }()
+			remote(t, "timeout", "20", "sh", "-c", quoteRemote("until grep -q '^TracerPid:[[:space:]]*[1-9]' /proc/"+pid+"/status; do sleep 0.1; done"))
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			err := call(ctx, api.BoxSleep, api.IDParams{ID: id}, nil)
+			cancel()
+			if err == nil {
+				t.Fatalf("%s: the sleep wasn't interrupted", step.name)
+			}
+			select {
+			case <-traced:
+			case <-time.After(30 * time.Second):
+				t.Fatalf("%s: hutchd wasn't killed", step.name)
+			}
+		} else {
+			remotePython(t, `import subprocess,sys
+r=subprocess.run(sys.argv[1:],capture_output=True,text=True,timeout=40)
+assert r.returncode!=0, 'the checkpoint was not interrupted'`, append(strace, "/usr/local/bin/hutchd", "box", "checkpoint", id)...)
+			// A killed checkpoint leaves the VM paused, for the next hutchd to resume.
+			remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+		}
+		daemonReady(t)
+		buffer("w", 0, 16, stamp+2)
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		if changed, rest := buffer("c", 0, 16, stamp+2), buffer("c", 16, 1024, stamp+1); changed != "0" || rest != "0" {
+			t.Fatalf("%s: after a warm wake %s rewritten and %s other blocks are wrong", step.name, changed, rest)
+		}
+		t.Logf("%s: the memory survived", step.name)
+	}
+}
