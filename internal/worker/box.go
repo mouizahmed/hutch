@@ -149,10 +149,14 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if _, err := os.Stat(w.boxDir(newID)); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", newID)
 	}
+	// The reference's chunks are kept by manifests at the old place, which may go.
+	if err := os.RemoveAll(w.refDir(id)); err != nil {
+		return nil, err
+	}
 	if err := os.Rename(w.boxDir(id), w.boxDir(newID)); err != nil {
 		return nil, err
 	}
-	b.ID, b.Store, b.Uploaded = newID, store, 0
+	b.ID, b.Store, b.Uploaded, b.RefFrom = newID, store, 0, ""
 	b.RunscID = "" // A renamed template needs its own OCI ID when restored.
 	if err := w.save(b); err != nil {
 		return nil, err
@@ -233,7 +237,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		return nil, err
 	}
 	cold := false
-	b, err := w.copyFromSnapshot(srcID, id, func(src *Box) bool {
+	b, err := w.copyFromSnapshot(srcID, id, store, func(src *Box) bool {
 		cold = freshGuest && src.GuestProto < guestproto.Version
 		return !cold
 	})
@@ -262,7 +266,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 // so, links its memory. Caller must hold both srcID and id locks (in canonical
 // order) and release srcID once this returns, so many forks of one box can
 // start in parallel.
-func (w *Worker) copyFromSnapshot(srcID, id string, warm func(src *Box) bool) (*Box, error) {
+func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src *Box) bool) (*Box, error) {
 	src, err := w.load(srcID)
 	if err != nil {
 		return nil, err
@@ -280,15 +284,18 @@ func (w *Worker) copyFromSnapshot(srcID, id string, warm func(src *Box) bool) (*
 	if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(dir, "rootfs.ext4")); err != nil {
 		return nil, err
 	}
-	// The source's stored chunks are the fork's until it changes them, so its first
-	// upload compares against them.
-	if src.Store != nil && src.Uploaded == src.Generation {
-		if err := cloneDir(w.refDir(srcID), w.refDir(id)); err != nil {
-			os.RemoveAll(w.refDir(id))
-		}
-	}
 	b := &Box{ID: id, Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, FCVersion: src.FCVersion, GVisor: src.GVisor, GVisorFeatures: append([]string(nil), src.GVisorFeatures...), Class: src.Class,
 		Token: src.Token, GuestProto: src.GuestProto, Created: time.Now().UTC()}
+	// The source's stored chunks are the fork's until it changes them, so its first
+	// upload compares against them. Only under the same key, which is what opens
+	// and names them: a box outside an environment has its own.
+	if src.Store != nil && store != nil && src.Store.Environment == store.Environment && src.Uploaded == src.Generation {
+		if err := cloneDir(w.refDir(srcID), w.refDir(id)); err != nil {
+			os.RemoveAll(w.refDir(id))
+		} else {
+			b.RefFrom = ManifestName(src.Store, src.Uploaded)
+		}
+	}
 	if !warm(src) {
 		return b, nil
 	}
