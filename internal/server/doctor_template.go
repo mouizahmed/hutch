@@ -72,11 +72,14 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if len(p.Commits) == 0 || p.BuildTimeout <= 0 {
-		return nil, fmt.Errorf("doctor needs a committed recipe and a build timeout")
-	}
 	environment, err := s.store.environment(p.Environment)
 	if err != nil {
+		return nil, err
+	}
+	if len(p.Commits) == 0 && len(environment.Repos) > 0 || p.BuildTimeout <= 0 {
+		return nil, fmt.Errorf("doctor needs a committed recipe and a build timeout")
+	}
+	if err := s.storedRecipe(environment, &p); err != nil {
 		return nil, err
 	}
 	set := s.adapters()
@@ -90,7 +93,8 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		checks = append(checks, api.Check{Area: "template", Name: name, Status: status, Detail: detail, Fix: fix})
 	}
 	if p.Recipe["verify.sh"] == nil {
-		add("verification", "warn", "no .hutch/verify.sh; environment behavior is not checked", "add a deterministic .hutch/verify.sh")
+		script := recipeScript(p.RecipeSource, "verify.sh")
+		add("verification", "warn", "no "+script+"; environment behavior is not checked", "add a deterministic verify.sh to the recipe")
 	}
 	var first map[string]string
 	for n := 1; n <= 2; n++ {

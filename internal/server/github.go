@@ -221,6 +221,9 @@ func (s *Server) writeGitHub(ctx context.Context, w *workerConn, box string, fre
 		return err
 	}
 	hosts, name, email, mark, isNew := "", l.GitName, l.GitEmail, "", ""
+	if s.isolatedBox(box) {
+		name, email = "", ""
+	}
 	if acct != nil {
 		name, email = acct.GitName, acct.GitEmail
 		mark = fmt.Sprintf("%s: %s <%s>", acct.Login, name, email)
@@ -596,7 +599,7 @@ func (s *Server) linkEnvironments(ctx context.Context, login, token string) ([]s
 			return nil, err
 		}
 		names, rooted := githubReposOf(e.Repos)
-		if len(names) == 0 {
+		if len(names) == 0 || e.Isolated {
 			continue
 		}
 		wg.Go(func() {
@@ -677,6 +680,9 @@ func (s *Server) useGitHub(ctx context.Context, environment, login string) (api.
 		s.keysMu.Lock()
 		defer s.keysMu.Unlock()
 		if login = strings.TrimSpace(login); login != "" {
+			if s.isolatedEnvironment(environment) {
+				return errIsolatedAccounts
+			}
 			c, err := s.githubAccounts()
 			if err != nil {
 				return err
@@ -989,21 +995,10 @@ func (s *Server) httpEnvironmentRepos(w http.ResponseWriter, r *http.Request, _ 
 		writeErr(w, err)
 		return
 	}
-	users, err := s.store.repoUsers()
+	users, roots, err := s.store.repoUsers()
 	if err != nil {
 		writeErr(w, err)
 		return
-	}
-	roots := map[string]bool{}
-	ids, err := s.store.environments()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	for _, id := range ids {
-		if e, err := s.store.environment(id); err == nil {
-			roots[strings.ToLower(e.RootRepo())] = true
-		}
 	}
 	lists, errs := make([][]httpGitRepo, len(c.Accounts)), make([]string, len(c.Accounts))
 	var wg sync.WaitGroup

@@ -183,16 +183,8 @@ func rootRef(e api.Environment) string {
 	return ""
 }
 
-// buildable refuses an environment with nothing to check out.
-func buildable(e api.Environment) error {
-	if len(e.Repos) == 0 {
-		return rpc.Errorf(rpc.Invalid, "%s can't be built yet: a template needs a repository", e.Slug)
-	}
-	return nil
-}
-
 // checkoutRepos is the repositories of environment a box with commits has
-// checked out: without a record, all of them; without any, just the root one.
+// checked out: without a record, all of them.
 // skipped are those added after its template was built.
 func (s *Server) checkoutRepos(environment string, commits map[string]string) (repos, skipped []api.EnvironmentRepo, err error) {
 	e, err := s.store.environment(environment)
@@ -206,9 +198,6 @@ func (s *Server) checkoutRepos(environment string, commits map[string]string) (r
 			skipped = append(skipped, r)
 		}
 	}
-	if len(e.Repos) == 0 {
-		repos = []api.EnvironmentRepo{{Path: api.RootPath}}
-	}
 	return repos, skipped, nil
 }
 
@@ -216,6 +205,9 @@ func (s *Server) checkoutRepos(environment string, commits map[string]string) (r
 func commitsLabel(commits map[string]string) string {
 	if c := commits[api.RootPath]; c != "" {
 		return fmt.Sprintf("%.12s", c)
+	}
+	if len(commits) == 0 {
+		return "no repositories"
 	}
 	var out []string
 	for _, p := range slices.Sorted(maps.Keys(commits)) {
@@ -233,6 +225,9 @@ func (s *Server) newEnvironment(p api.EnvironmentParams) (api.Environment, error
 	e := api.Environment{Slug: strings.TrimSpace(p.Slug), Name: strings.TrimSpace(p.Name), Repos: repos, RecipeSource: p.RecipeSource, Isolated: p.Isolated}
 	if err := checkRecipeSource(e); err != nil {
 		return e, err
+	}
+	if e.Isolated && (strings.TrimSpace(p.GitHub) != "" || strings.TrimSpace(p.Profile) != "") {
+		return e, errIsolatedAccounts
 	}
 	if e.Slug == "" {
 		base := e.Name

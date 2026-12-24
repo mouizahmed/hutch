@@ -122,6 +122,9 @@ func (s *Server) setEnvironmentProfile(environment, profile string) (api.Environ
 	defer s.keysMu.Unlock()
 	profile = strings.TrimSpace(profile)
 	if profile != "" {
+		if s.isolatedEnvironment(environment) {
+			return api.Environment{}, errIsolatedAccounts
+		}
 		if _, err := s.resolveProfile(profile); err != nil {
 			return api.Environment{}, err
 		}

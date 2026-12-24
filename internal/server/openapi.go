@@ -228,9 +228,16 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "Read a recipe file from a GitHub repository (admin)", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it"), q("github", "The GitHub account to read as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[recipeFileHTTPResponse]()},
 		"put": {summary: "Save a recipe file to a GitHub repository, in a pull request or straight to its branch (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
 	},
+	"/v1/environments/{id}/recipe": {
+		"get": {summary: "Where an environment keeps its recipe and which files it has (admin)", resp: ty[environmentRecipeSourceHTTPResponse]()},
+	},
+	"/v1/environments/{id}/recipe/promote": {
+		"post": {summary: "Commit the recipe Hutch keeps to the repository's .hutch/, in a pull request or straight to a branch, and make the repository its source (admin)", body: ty[recipePromoteHTTPRequest](), resp: ty[recipePromoteHTTPResponse]()},
+	},
 	"/v1/environments/{id}/recipe/file": {
-		"get": {summary: "Read a recipe file from an environment's repository (admin)", query: []apiParam{q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it")}, resp: ty[recipeFileHTTPResponse]()},
-		"put": {summary: "Save a recipe file to an environment's repository, in a pull request or straight to its branch; repo is ignored (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
+		"delete": {summary: "Delete a recipe file Hutch keeps (admin)", query: []apiParam{q("path", "The file's name, such as on-create.sh")}, resp: ty[deletedHTTPResponse]()},
+		"get":    {summary: "Read a recipe file of an environment, from Hutch or its repository (admin)", query: []apiParam{q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it")}, resp: ty[recipeFileHTTPResponse]()},
+		"put":    {summary: "Save a recipe file of an environment: in Hutch, or to its repository in a pull request or straight to its branch; repo is ignored (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
 	},
 	"/v1/environments/{id}/github": {
 		"get": {summary: "List the GitHub accounts and what each can do with an environment's repository (admin)", resp: ty[environmentGitHubHTTPResponse]()},
@@ -262,6 +269,9 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/environments/{id}/doctor": {
 		"post": {summary: "Check an environment's template (admin)", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/environments/{id}/apply-config": {
+		"post": {summary: "Bring running boxes up to the environment's secrets, logins and network policy (admin)", description: "Without boxes, every one with older config. Sleeping boxes are reported and left as they are. needs_rebuild names what only a rebuilt template has.", body: ty[applyConfigHTTPRequest](), resp: ty[applyConfigHTTPResponse]()},
 	},
 	"/v1/environments/{id}/secrets": {
 		"get": {summary: "List an environment's secret files, without their values (admin)", resp: ty[api.Secrets]()},

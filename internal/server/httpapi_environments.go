@@ -58,6 +58,8 @@ type httpEnvironmentSummary struct {
 	Repos            []api.EnvironmentRepo `json:"repos"`
 	RecipeSource     string                `json:"recipe_source"`
 	ConfigVersion    int                   `json:"config_version"`
+	TemplateStale    bool                  `json:"template_stale,omitempty"`
+	OutdatedBoxes    int                   `json:"outdated_boxes,omitempty" doc:"Boxes set up with older config"`
 	Isolated         bool                  `json:"isolated,omitempty"`
 	Peaks            *api.Peaks            `json:"peaks,omitempty"`
 	LatestVersion    int                   `json:"latest_version"`
@@ -80,13 +82,18 @@ type httpEnvironmentDetailResp struct {
 	SecretsFiles  []guestproto.File `json:"secrets_files"`
 	SecretsDigest string            `json:"secrets_digest,omitempty"`
 	ActiveBoxes   []api.Box         `json:"active_boxes"`
+	TemplateStale bool              `json:"template_stale" doc:"The config changed since the latest template was built"`
+	StaleReasons  []string          `json:"stale_reasons,omitempty" doc:"What changed since: repos, recipe, secrets, settings"`
+	OutdatedBoxes []string          `json:"outdated_boxes,omitempty" doc:"Boxes set up with older config"`
 }
 
 type environmentCreateHTTPRequest struct {
 	Name         string                `json:"name,omitempty" doc:"Display name; the slug without one"`
 	Slug         string                `json:"slug,omitempty" doc:"URL-safe handle that names its boxes; made from the name or repository without one"`
 	Repos        []api.EnvironmentRepo `json:"repos,omitempty" doc:"Its repositories. A single one may leave path out, which is /workspace itself"`
-	RecipeSource string                `json:"recipe_source,omitempty" doc:"hutch or repo; repo by default when there is a repository at ."`
+	RecipeSource string                `json:"recipe_source,omitempty" doc:"hutch or repo; without it, repo when the repository at . has a .hutch/ and no recipe is given, else hutch"`
+	Recipe       map[string]string     `json:"recipe,omitempty" doc:"Recipe files Hutch keeps, name to content, for recipe_source hutch"`
+	Refs         map[string]string     `json:"refs,omitempty" doc:"The ref to build of each repository, by path"`
 	Isolated     bool                  `json:"isolated,omitempty"`
 	Mode         string                `json:"mode,omitempty"` // "register" (default), "template_box", "build_snapshot"
 	Ref          string                `json:"ref,omitempty"`  // "", "remote", "head", or git ref/branch/SHA
@@ -426,6 +433,7 @@ func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *a
 			if len(tmpls) > 0 {
 				summary.LatestVersion = tmpls[0].Version
 				summary.LatestCommit = tmpls[0].RootCommit()
+				summary.TemplateStale = p.ConfigVersion > tmpls[0].ConfigVersion
 			}
 		}
 		if files, _, err := s.environmentSecretFiles(p.ID); err == nil {
@@ -441,6 +449,9 @@ func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *a
 				summary.TemplateBoxState = b.State
 			} else if b.Kind != api.BoxVersion {
 				summary.ActiveBoxes++
+				if outdatedBox(p, b) {
+					summary.OutdatedBoxes++
+				}
 			}
 		}
 		out = append(out, summary)
@@ -499,6 +510,7 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 	tboxID := templateBoxID(environment)
 	var tbox *api.Box
 	active := []api.Box{}
+	var outdated []string
 	for i := range allBoxes {
 		b := allBoxes[i]
 		if b.Environment != environment.ID {
@@ -509,7 +521,20 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 			tbox = &cp
 		} else if b.Kind != api.BoxVersion {
 			active = append(active, b)
+			if outdatedBox(environment, b) {
+				outdated = append(outdated, b.ID)
+			}
 		}
+	}
+	var stale []string
+	isStale := len(tmpls) > 0 && environment.ConfigVersion > tmpls[0].ConfigVersion
+	if isStale {
+		changed, err := s.store.configChanged(environment.ID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		stale = changedSince(changed, tmpls[0].ConfigVersion)
 	}
 	writeJSON(w, http.StatusOK, httpEnvironmentDetailResp{
 		Environment:   environment,
@@ -518,6 +543,9 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 		SecretsFiles:  stripped,
 		SecretsDigest: digest,
 		ActiveBoxes:   active,
+		TemplateStale: isStale,
+		StaleReasons:  stale,
+		OutdatedBoxes: outdated,
 	})
 }
 
@@ -537,7 +565,8 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid mode %q: expected register, template_box, or build_snapshot", mode))
 		return
 	}
-	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, RecipeSource: req.RecipeSource, Isolated: req.Isolated}
+	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, RecipeSource: req.RecipeSource, Isolated: req.Isolated,
+		Profile: strings.TrimSpace(req.Profile), GitHub: strings.TrimSpace(req.GitHub)}
 	spec, err := s.newEnvironment(add)
 	if err != nil {
 		writeErr(w, err)
@@ -555,8 +584,8 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 			return
 		}
 	}
-	if mode != "register" {
-		if err := buildable(spec); err != nil {
+	for name, text := range req.Recipe {
+		if err := checkRecipeContent(name, text); err != nil {
 			writeErr(w, err)
 			return
 		}
@@ -583,9 +612,39 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 		}
 	}
 	add.Profile, add.GitHub = req.Profile, req.GitHub
+	if spec.RecipeSource == "" {
+		spec.RecipeSource = api.RecipeHutch
+		// A template box's setup agent writes the recipe into the repository.
+		if len(req.Recipe) == 0 && (mode == "template_box" && spec.RootRepo() != "" || len(s.repoRecipe(r.Context(), spec, req.GitHub)) > 0) {
+			spec.RecipeSource = api.RecipeRepo
+		}
+		add.RecipeSource = spec.RecipeSource
+	}
+	if spec.RecipeSource != api.RecipeHutch && len(req.Recipe) > 0 {
+		writeJSONError(w, http.StatusBadRequest, "recipe needs recipe_source \"hutch\": this environment reads its repository's .hutch/")
+		return
+	}
+	register := func(ctx context.Context) (api.Environment, error) {
+		environment, err := s.addEnvironment(ctx, add)
+		if err != nil || len(req.Recipe) == 0 {
+			return environment, err
+		}
+		for name, text := range req.Recipe {
+			if _, err := s.store.putRecipeFile(environment.ID, name, []byte(text), ""); err != nil {
+				return environment, err
+			}
+		}
+		if err := s.store.resetConfigVersion(environment.ID); err != nil {
+			return environment, err
+		}
+		note := environment.GitHubNote
+		environment, err = s.environment(environment.ID)
+		environment.GitHubNote = note
+		return environment, err
+	}
 
 	if mode == "register" {
-		environment, err := s.addEnvironment(r.Context(), add)
+		environment, err := register(r.Context())
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -596,7 +655,11 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 
 	// A template box the token may not give logins is refused before the environment
 	// is there. The repository's own credentials setting can only ask for fewer.
-	tp, err := s.baseWebTemplateParams(spec, environmentTemplateHTTPRequest{}, nil)
+	var toml []byte
+	if text, ok := req.Recipe["hutch.toml"]; ok {
+		toml = []byte(text)
+	}
+	tp, err := s.baseWebTemplateParams(spec, environmentTemplateHTTPRequest{Refs: req.Refs}, toml)
 	if err == nil && len(tp.Credentials) > 0 {
 		err = needLogins(r.Context())
 	}
@@ -607,7 +670,7 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 
 	s.runOp(w, r, api.OpEnvironmentCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		stdout, _ := out.Writers()
-		environment, err := s.addEnvironment(ctx, add)
+		environment, err := register(ctx)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -618,6 +681,7 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 
 		tplReq := environmentTemplateHTTPRequest{
 			Ref:    req.Ref,
+			Refs:   req.Refs,
 			VCPUs:  req.VCPUs,
 			MemMiB: req.MemMiB,
 			DiskGB: req.DiskGB,
@@ -726,26 +790,51 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 	if req.Isolated != nil {
 		next.Isolated = *req.Isolated
 	}
-	if next.RecipeSource != e.RecipeSource || next.Isolated != e.Isolated {
-		next.ConfigVersion++
+	var profile, github string
+	if req.Profile != nil {
+		profile = strings.TrimSpace(*req.Profile)
 	}
-	if req.Profile != nil && strings.TrimSpace(*req.Profile) != "" {
-		if _, err := s.resolveProfile(strings.TrimSpace(*req.Profile)); err != nil {
+	if req.GitHub != nil {
+		github = strings.TrimSpace(*req.GitHub)
+	}
+	if next.Isolated && (profile != "" || github != "") {
+		return e, errIsolatedAccounts
+	}
+	if profile != "" {
+		if _, err := s.resolveProfile(profile); err != nil {
 			return e, err
 		}
 	}
+	if github != "" {
+		c, err := s.githubAccounts()
+		if err == nil {
+			_, err = c.named(github)
+		}
+		if err == nil {
+			err = s.accountSees(ctx, e.Repos, github)
+		}
+		if err != nil {
+			return e, err
+		}
+	}
+	// First, so the account and profile are set on the environment as it will be.
+	if err := s.store.updateEnvironment(next); err != nil {
+		return e, err
+	}
+	if next.Isolated && e.GitHub != "" {
+		// Its running boxes lose the account at once.
+		s.pushKeys(context.WithoutCancel(ctx), nil)
+		s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == e.ID })
+	}
 	if req.GitHub != nil {
-		if _, err := s.setEnvironmentGitHub(ctx, e.ID, *req.GitHub); err != nil {
+		if _, err := s.useGitHub(ctx, e.ID, github); err != nil {
 			return e, err
 		}
 	}
 	if req.Profile != nil {
-		if _, err := s.setEnvironmentProfile(e.ID, *req.Profile); err != nil {
+		if _, err := s.setEnvironmentProfile(e.ID, profile); err != nil {
 			return e, err
 		}
-	}
-	if err := s.store.updateEnvironment(next); err != nil {
-		return e, err
 	}
 	return s.environment(e.ID)
 }
@@ -885,6 +974,10 @@ func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Reque
 // booted and starts the default agent on it, as hutch init leaves it to the user
 // to do in their checkout. A failure is reported in done, not fatal: the box is usable.
 func (s *Server) startSetupAgent(ctx context.Context, environment api.Environment, box string, done *opDoneHTTPResponse) {
+	// The agent writes .hutch/ in the repository, which a recipe Hutch keeps isn't in.
+	if environment.RecipeSource == api.RecipeHutch {
+		return
+	}
 	prompt, err := setupprompt.Render(environment.Slug, true)
 	if err == nil {
 		_, _, err = s.writeBoxFile(ctx, box, setupprompt.Path, prompt)
@@ -1180,10 +1273,19 @@ func (s *Server) httpEnvironmentSecretDelete(w http.ResponseWriter, r *http.Requ
 }
 
 // baseWebTemplateParams constructs TemplateParams from server settings, an
-// optional environment .hutch/hutch.toml file, and explicit request overrides.
+// optional environment hutch.toml, and explicit request overrides. A recipe
+// Hutch keeps comes with it, its hutch.toml the default environmentTOML.
 func (s *Server) baseWebTemplateParams(environment api.Environment, req environmentTemplateHTTPRequest, environmentTOML []byte) (api.TemplateParams, error) {
-	if err := buildable(environment); err != nil {
-		return api.TemplateParams{}, err
+	var recipe map[string][]byte
+	var digest string
+	if environment.RecipeSource == api.RecipeHutch && environment.ID != "" {
+		var err error
+		if recipe, digest, err = s.store.allRecipeFiles(environment.ID); err != nil {
+			return api.TemplateParams{}, err
+		}
+		if environmentTOML == nil {
+			environmentTOML = recipe["hutch.toml"]
+		}
 	}
 	s.mu.Lock()
 	local := s.local
@@ -1240,6 +1342,8 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 		Environment:  environment.ID,
 		Repos:        environment.Repos,
 		RecipeSource: environment.RecipeSource,
+		Recipe:       recipe,
+		RecipeDigest: digest,
 		CloneURL:     cloneURL,
 		Image:        cfg.String("image"),
 		VCPUs:        int(cfg.Int("size.cpu")),
@@ -1265,17 +1369,17 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 	if strings.TrimSpace(req.Image) != "" {
 		p.Image = strings.TrimSpace(req.Image)
 	}
-	return p, nil
+	return p, s.isolate(environment, &p)
 }
 
 // resolveWebTemplateParams ensures the environment's template box has its
-// repositories cloned, fetches each, resolves the target pushed commits,
-// extracts any .hutch/ recipe files at the root's, and merges .hutch/hutch.toml.
+// repositories cloned, fetches each and resolves the target pushed commits. For
+// recipe_source repo it reads .hutch/ at the root's and merges its hutch.toml.
 func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	stdout, stderr := out.Writers()
 	base, err := s.baseWebTemplateParams(environment, req, nil)
-	if err != nil {
-		return api.TemplateParams{}, err
+	if err != nil || len(environment.Repos) == 0 {
+		return base, err
 	}
 
 	id := templateBoxID(environment)
@@ -1308,6 +1412,10 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		return api.TemplateParams{}, err
 	}
 
+	if environment.RecipeSource == api.RecipeHutch {
+		base.Commits = commits
+		return base, nil
+	}
 	recipe := map[string][]byte{}
 	if root := commits[api.RootPath]; root != "" {
 		if recipe, err = s.readRecipeInBox(ctx, w, id, root); err != nil {

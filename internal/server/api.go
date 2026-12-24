@@ -448,6 +448,12 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err != nil {
 		return nil, err
 	}
+	// Before the logins, which a rebuild alone settles for an isolated one.
+	if src.Kind == api.BoxWork && s.isolatedEnvironment(src.Environment) {
+		if err := s.checkCleanDisk(src.ID, src.ID); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.forkLogins(src.ID, p.Credentials); err != nil {
 		return nil, err
 	}
@@ -457,6 +463,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	if p.Worker != "" && p.Worker != w.id && p.Worker != w.info.Name {
 		return nil, fmt.Errorf("a fork of %s is made where %s is, on %s", src.ID, src.ID, w.info.Name)
+	}
+	if src.Kind != api.BoxWork && s.isolatedEnvironment(src.Environment) {
+		return nil, rpc.Errorf(rpc.Invalid, "%s is an isolated environment's: make boxes of it by naming the environment", src.ID)
 	}
 	if src.Kind == api.BoxWork && src.Environment != "" {
 		_, stderr := out.Writers()
