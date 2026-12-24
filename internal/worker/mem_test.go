@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,33 +69,59 @@ func TestApplyDiff(t *testing.T) {
 	}
 }
 
-func TestCompactCopy(t *testing.T) {
+// Diffs of scattered pages, however many, leave a memory file with at most one
+// extent per block, so no save ever has to copy all of it to defragment it.
+func TestApplyDiffBoundsExtents(t *testing.T) {
+	const blocks, perBlock = 64, memBlock / pageSize
+	// The last block is short of memBlock, as any memory file's may be.
+	const pages = blocks*perBlock - 3
 	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
-	// Pages: 0=data, 1=hole, 2=explicit zeros (should become hole), 3-4=data, 5-7=trailing hole.
-	writePages(t, src, 8, map[int][]byte{
-		0: page(1),
-		2: page(0),
-		3: page(3),
-		4: page(4),
-	})
+	full := map[int][]byte{}
+	for i := range pages {
+		full[i] = page(1)
+	}
+	mem := filepath.Join(dir, "mem0")
+	writePages(t, mem, pages, full)
+	want := bytes.Repeat([]byte{1}, pages*pageSize)
 
-	if err := compactCopy(src, dst); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := bytes.Join([][]byte{page(1), page(0), page(0), page(3), page(4), page(0), page(0), page(0)}, nil)
-	if !bytes.Equal(got, want) {
-		t.Fatalf("compactCopy bytes differ: got len %d, want len %d", len(got), len(want))
-	}
-	if !isData(t, dst, 0) || !isData(t, dst, 3) || !isData(t, dst, 4) {
-		t.Error("expected data pages 0, 3, 4 to be allocated")
-	}
-	if isData(t, dst, 1) || isData(t, dst, 2) || isData(t, dst, 5) {
-		t.Error("expected zero/hole pages 1, 2, 5 to remain sparse holes")
+	for gen := 1; gen <= 8; gen++ {
+		diff := map[int][]byte{pages - 1: page(byte(gen))}
+		for i := gen; i < pages; i += 7 {
+			diff[i] = page(byte(gen + 1))
+		}
+		diff[gen*perBlock] = page(0)
+		for i, p := range diff {
+			copy(want[i*pageSize:], p)
+		}
+		writePages(t, filepath.Join(dir, "diff"), pages, diff)
+		next := filepath.Join(dir, fmt.Sprint("mem", gen))
+		if err := clone(mem, next); err != nil {
+			t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS): %v", err)
+		}
+		mem = next
+		if err := applyDiff(mem, filepath.Join(dir, "diff")); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(mem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("diff %d: merged memory differs", gen)
+		}
+		f, err := os.Open(mem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := extents(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A zeroed page is a hole, which splits its block's extent in two.
+		if most := blocks + gen; len(e) > most {
+			t.Fatalf("diff %d: %d extents, want at most %d", gen, len(e), most)
+		}
 	}
 }
 

@@ -121,8 +121,8 @@ try:
     print('Full-disk checkpoint refused; prior generation preserved:',before,flush=True)
     break
    assert after==before+1, 'successful checkpoint did not publish a generation'
-   # XFS may reclaim space during allocation and checkpoint compaction frees
-   # old extents. Consume that space and dirty memory again before retrying.
+   # XFS may reclaim space during allocation and a new generation frees the
+   # old one's extents. Consume that space and dirty memory again before retrying.
    os.sync()
    print('Checkpoint fit after reclaim; available bytes:',os.statvfs(root).f_bavail*fs.f_frsize,flush=True)
   else:
@@ -335,5 +335,58 @@ assert r.returncode!=0, 'the checkpoint was not interrupted'`, append(strace, "/
 			t.Fatalf("%s: after a warm wake %s rewritten and %s other blocks are wrong", step.name, changed, rest)
 		}
 		t.Logf("%s: the memory survived", step.name)
+	}
+}
+
+// A save writes in proportion to what changed, however many saves came before
+// it: none copies the whole memory file to defragment it (HUTCH-331).
+func TestSaveWritesWhatChanged(t *testing.T) {
+	disposableRuntime(t)
+	if os.Getenv("HUTCH_TEST_BACKEND") != "firecracker" {
+		t.Skip("gVisor writes its whole memory at every save")
+	}
+	id := fmt.Sprintf("savebytes-%d", time.Now().Unix())
+	cleanupRuntimeBox(t, id)
+	mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 1, MemMiB: 1024}, &api.Box{})
+	// 512 MB in memory, and on request a new value in every 4th page of 64 MB of
+	// it: 16 MB of changes, scattered into thousands of extents.
+	inBox(t, id, `printf %s "$1" >held.js; nohup node held.js >/tmp/held.log 2>&1 </dev/null &
+i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" -lt 100 || exit 1; sleep 0.2; done`,
+		`const m = Buffer.alloc(512 << 20, 7);
+require("http").createServer((q, r) => {
+  const s = +new URL(q.url, "http://x").searchParams.get("s");
+  for (let o = 0; o < 64 << 20; o += 4 * 4096) m.writeUInt32LE(s, o);
+  r.end(String(m.readUInt32LE((64 << 20) - 4 * 4096)));
+}).listen(19557, "127.0.0.1");`)
+	written := func() (n int64) {
+		t.Helper()
+		pid := remote(t, "systemctl", "show", "-p", "MainPID", "--value", "hutchd")
+		for _, line := range strings.Split(remote(t, "cat", "/proc/"+pid+"/io"), "\n") {
+			if v, ok := strings.CutPrefix(line, "write_bytes: "); ok {
+				n, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+		}
+		t.Fatal("no write_bytes for hutchd")
+		return 0
+	}
+	// The first save after a cold boot writes all of memory.
+	mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+	for save := 1; save <= 4; save++ {
+		stamp := strconv.Itoa(save)
+		if got := inBox(t, id, "curl -fsS 'localhost:19557/?s="+stamp+"'"); got != stamp {
+			t.Fatalf("save %d: the box's memory holds %s", save, got)
+		}
+		before := written()
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		n := written() - before
+		t.Logf("save %d: hutchd wrote %d MB", save, n>>20)
+		// The 64 MB holding the changes, and room for what else the guest did.
+		if n > 256<<20 {
+			t.Fatalf("save %d wrote %d MB for 16 MB of changes", save, n>>20)
+		}
 	}
 }

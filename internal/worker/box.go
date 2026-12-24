@@ -606,14 +606,8 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	}
 	mem := filepath.Join(gen, "mem")
 	if b.BaseMem != "" {
-		var copyErr error
-		if count, err := extentCount(b.BaseMem); err == nil && count > compactExtentThreshold {
-			copyErr = compactCopy(b.BaseMem, mem)
-		} else {
-			copyErr = clone(b.BaseMem, mem)
-		}
-		if copyErr != nil {
-			return fail(copyErr)
+		if err := clone(b.BaseMem, mem); err != nil {
+			return fail(err)
 		}
 		if err := applyDiff(mem, diff); err != nil {
 			return fail(err)

@@ -165,7 +165,7 @@ jobs:
           if [ "$HUTCH_TEST_UPGRADE" = 1 ]; then
             go test -tags runtime -count=1 -timeout 12m -v -run '^TestUpgrade$' ./internal/integration
           else
-            go test -tags runtime -count=1 -timeout 12m -v -run '^(TestRuntime|TestCheckpointRecovery|TestKillDuringSave|TestCredentialIsolation|TestNetworkPolicy)$' ./internal/integration
+            go test -tags runtime -count=1 -timeout 12m -v -run '^(TestRuntime|TestCheckpointRecovery|TestKillDuringSave|TestSaveWritesWhatChanged|TestCredentialIsolation|TestNetworkPolicy)$' ./internal/integration
           fi
       - name: Machine logs
         if: always()
