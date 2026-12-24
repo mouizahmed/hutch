@@ -213,7 +213,9 @@ They're stored encrypted on the machine and written into each template build. Gi
 hutch doctor --template
 ```
 
-This builds the environment twice from scratch in temporary boxes, without the Dockerfile layer cache, and compares the two: package and tool versions, and the environment's files that Git doesn't ignore. It also starts each MCP server, yours from `hutch user sync` and the repository's, and asks it for its tools, without running any. Two builds that differ usually mean an unpinned dependency. For your own checks, such as hashing generated files Git ignores, add a `fingerprint.sh` to the recipe. The temporary boxes are removed afterwards, and the working template is left as it was.
+This builds the environment from scratch in a temporary box, without the Dockerfile layer cache, and runs `verify.sh`. It takes as long as a first build. It also starts each MCP server, yours from `hutch user sync` and the repository's, and asks it for its tools, without running any. The temporary box is removed afterwards, and the working template is left as it was.
+
+With `--twice` it builds a second time and compares the two: package and tool versions, and the environment's files that Git doesn't ignore. Builds that differ usually mean an unpinned dependency. Two builds minutes apart can also resolve "latest" to the same version, so a match doesn't prove everything is pinned. For your own checks, such as hashing generated files Git ignores, add a `fingerprint.sh` to the recipe.
 
 ## In the web console
 

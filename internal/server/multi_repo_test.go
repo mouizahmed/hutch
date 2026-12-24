@@ -145,6 +145,8 @@ type repoVM struct {
 	idents   map[string]string          // the git name and email each box was last given
 	marks    map[string]string          // and the account it was marked with
 	ran      []boxCommand
+
+	fingerprints int // taken so far; each finds another node
 }
 
 // saw reports whether a file ending in suffix was written into box.
@@ -188,7 +190,8 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 			v.network(p.ID, p.Egress)
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, os.MkdirAll(v.ws(p.ID), 0o755)
 		}),
-		api.BoxExec: rpc.Typed(v.exec),
+		api.BoxExec:               rpc.Typed(v.exec),
+		api.ImageRemoveDiagnostic: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
 			for _, f := range p.Files.Files {
 				v.mu.Lock()
@@ -303,6 +306,17 @@ func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any,
 		defer v.mu.Unlock()
 		v.services = append(v.services, p.Argv[len(p.Argv)-1])
 		return rpc.ExitCode(0), nil
+	}
+	if p.Argv[0] == "/usr/local/bin/hutch-guest" && len(p.Argv) > 1 {
+		switch p.Argv[1] {
+		case "mcp-check":
+			return rpc.ExitCode(0), out.Stdout([]byte("[]"))
+		case "fingerprint":
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			v.fingerprints++
+			return rpc.ExitCode(0), out.Stdout(fmt.Appendf(nil, `{"working files":%q,"tool node":"v%d"}`, strings.Repeat("a", 64), v.fingerprints))
+		}
 	}
 	if len(p.Argv) == 9 && p.Argv[2] == githubScript {
 		v.mu.Lock()

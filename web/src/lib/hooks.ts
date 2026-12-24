@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from "react";
 import { api, errText, type CredentialProfile } from "./api";
+import { modalKeyDown, openModal } from "./modals";
 
 /** Load is data being fetched: loading (keeping what a reload replaces),
  * failed (likewise), or ready. */
@@ -48,6 +49,22 @@ export function useProfiles(refreshSeq?: number): CredentialProfile[] {
   return profiles;
 }
 
+/** useGitHubLogins is the signed-in GitHub accounts' names, or none while loading or when the caller can't list them. */
+export function useGitHubLogins(): string[] {
+  const [logins, setLogins] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.listGitHubAccounts().then(
+      (res) => live && setLogins(res.accounts.map((a) => a.login)),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return logins;
+}
+
 /** useProfileAgents is the agents signed in to in a credential profile (the
  * default one when unset), its default agent first: what a box in it can start. */
 export function useProfileAgents(profile?: string): string[] {
@@ -92,4 +109,17 @@ export function useAction() {
     }
   }, []);
   return { busy, error, setError, run };
+}
+
+// One listener for every modal, ahead of the page's own (capture), so Escape
+// closes the newest modal and nothing underneath.
+window.addEventListener("keydown", modalKeyDown, true);
+
+/** useOpenModal has Escape close a modal while it's up, unless it handles the key itself. */
+export function useOpenModal(onClose: () => void, enabled = true) {
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => (enabled ? openModal(() => close.current()) : undefined), [enabled]);
 }

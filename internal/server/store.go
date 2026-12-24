@@ -1039,6 +1039,19 @@ func (s *store) configChanged(environment string) (map[string]int, error) {
 	return out, json.Unmarshal([]byte(data), &out)
 }
 
+// configChangedFor is configChanged without the recipe when t has the current one.
+func (s *store) configChangedFor(environment string, t api.Template) (map[string]int, error) {
+	changed, err := s.configChanged(environment)
+	if err != nil || t.Version == 0 {
+		return changed, err
+	}
+	r, err := s.recipe(environment, 0)
+	if r.digest == t.RecipeDigest {
+		delete(changed, changedRecipe)
+	}
+	return changed, err
+}
+
 // editEnvironment runs edit in a transaction and counts the categories of
 // change it reports, or does neither.
 func (s *store) editEnvironment(environment string, edit func(*sql.Tx) ([]string, error)) error {

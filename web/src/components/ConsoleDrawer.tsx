@@ -14,6 +14,7 @@ import {
 import { api, type Box, type Thread, errText } from "../lib/api";
 import { useProfileAgents } from "../lib/hooks";
 import { LineSpinner } from "./Loading";
+import { SidePanel, TERMINAL_WIDTH } from "./SidePanel";
 
 interface ConsoleDrawerProps {
   box: Box;
@@ -81,7 +82,7 @@ const TOUCH_KEYS: Array<{ label: string; seq: string }> = [
   { label: "Enter", seq: "\r" },
 ];
 
-const XTERM_THEME_DARK = {
+export const XTERM_THEME_DARK = {
   background: "#000000",
   foreground: "#f2f2f2",
   cursor: "#5a7bff",
@@ -105,7 +106,7 @@ const XTERM_THEME_DARK = {
   brightWhite: "#ffffff",
 };
 
-const XTERM_THEME_LIGHT = {
+export const XTERM_THEME_LIGHT = {
   background: "#ffffff",
   foreground: "#000000",
   cursor: "#2d4fe0",
@@ -567,7 +568,6 @@ export function ConsoleDrawer({
   const [newMenuOpen, setNewMenuOpen] = useState(false);
 
   const activeSenderRef = useRef<((seq: string) => void) | null>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
   const newMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -713,374 +713,367 @@ export function ConsoleDrawer({
   const serialActive = selectedThread === SERIAL;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <SidePanel
+      label={`Terminal in ${box.id}`}
+      ownKeys
+      onClose={onClose}
+      className={`transition-[width] duration-150 ${fullscreen ? "w-full border-l-0" : TERMINAL_WIDTH}`}
     >
-      <div
-        ref={drawerRef}
-        className={`flex h-full flex-col border-l border-line bg-bg text-ink transition-[width] duration-150 ${
-          fullscreen ? "w-full border-l-0" : "w-full md:w-[min(1140px,84vw)]"
-        }`}
-      >
-        {/* Single-row 44px architectural terminal tab bar */}
-        <div className="flex h-11 shrink-0 items-stretch border-b border-line bg-bg">
-          {/* Box identity */}
-          <div className="flex shrink-0 items-center gap-2 border-r border-line px-3.5">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                isRunning
-                  ? activeState.status === "connected"
-                    ? "bg-ok-dot"
-                    : activeState.status === "error"
-                      ? "bg-err"
-                      : activeState.status === "connecting"
-                        ? "bg-warn-dot"
-                        : "bg-ink-3"
-                  : "bg-sleep"
-              }`}
-            />
-            <span className="font-mono text-ui-body font-medium text-ink">{box.id}</span>
-          </div>
+      {/* Single-row 44px architectural terminal tab bar */}
+      <div className="flex h-11 shrink-0 items-stretch border-b border-line bg-bg">
+        {/* Box identity */}
+        <div className="flex shrink-0 items-center gap-2 border-r border-line px-3.5">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              isRunning
+                ? activeState.status === "connected"
+                  ? "bg-ok-dot"
+                  : activeState.status === "error"
+                    ? "bg-err"
+                    : activeState.status === "connecting"
+                      ? "bg-warn-dot"
+                      : "bg-ink-3"
+                : "bg-sleep"
+            }`}
+          />
+          <span className="font-mono text-ui-body font-medium text-ink">{box.id}</span>
+        </div>
 
-          {/* Horizontal scrollable flush tabs */}
-          <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
-            {threads.map((th: Thread) => {
-              const active = selectedThread === th.n;
-              const label = th.title || th.agent || "thread";
-              // A thread started in a worktree says which.
-              const where = th.dir?.match(/\/\.hutch\/worktrees\/([^/]+)$/)?.[1];
-              const isClosing = closingThread === th.n;
-              return (
-                <div
-                  key={th.n}
-                  role="tab"
-                  aria-selected={active}
-                  title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""} (middle-click to close)`}
-                  onClick={() => setSelectedThread(th.n)}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      void handleCloseThread(th.n);
-                    }
-                  }}
-                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-ui-meta transition ${
-                    active
-                      ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
-                      : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                  } ${isClosing ? "opacity-45" : ""}`}
-                >
-                  <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
-                  <span className="max-w-[150px] truncate">{label}</span>
-                  {where && <span className="max-w-[90px] truncate text-ui-caption text-ink-3">@{where}</span>}
-                  {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
-                  <button
-                    type="button"
-                    disabled={isClosing}
-                    title={`Close thread #${th.n}`}
-                    aria-label={`Close thread #${th.n}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleCloseThread(th.n);
-                    }}
-                    className={`ml-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] transition ${
-                      active
-                        ? "text-ink-2 hover:bg-err-bg hover:text-err"
-                        : "text-ink-3 opacity-60 group-hover:opacity-100 hover:bg-err-bg hover:text-err"
-                    }`}
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Serial console: pinned, admin only, never wakes the box */}
-          {canSerial && (
-            <div
-              role="tab"
-              aria-selected={serialActive}
-              aria-disabled={!isRunning}
-              title={
-                isRunning
-                  ? "The VM's serial console: a root shell that works when the guest is broken"
-                  : "The serial console needs a running VM; it never wakes the box"
-              }
-              onClick={() => {
-                if (isRunning) setSelectedThread(SERIAL);
-              }}
-              className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-ui-meta transition ${
-                !isRunning
-                  ? "cursor-not-allowed text-ink-3 opacity-50"
-                  : serialActive
-                    ? "cursor-pointer bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
-                    : "cursor-pointer text-ink-2 hover:bg-surface-2 hover:text-ink"
-              }`}
-            >
-              <span>serial</span>
-              <span className="rounded-[2px] border border-warn px-1 text-ui-caption leading-4 text-warn">root</span>
-            </div>
-          )}
-
-          {/* Right-pinned utility controls */}
-          <div className="flex shrink-0 items-center gap-0.5 border-l border-line px-1.5">
-            {isRunning && (
-              <div ref={newMenuRef} className="relative">
+        {/* Horizontal scrollable flush tabs */}
+        <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+          {threads.map((th: Thread) => {
+            const active = selectedThread === th.n;
+            const label = th.title || th.agent || "thread";
+            // A thread started in a worktree says which.
+            const where = th.dir?.match(/\/\.hutch\/worktrees\/([^/]+)$/)?.[1];
+            const isClosing = closingThread === th.n;
+            return (
+              <div
+                key={th.n}
+                role="tab"
+                aria-selected={active}
+                title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""} (middle-click to close)`}
+                onClick={() => setSelectedThread(th.n)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    void handleCloseThread(th.n);
+                  }
+                }}
+                className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-ui-meta transition ${
+                  active
+                    ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                    : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                } ${isClosing ? "opacity-45" : ""}`}
+              >
+                <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
+                <span className="max-w-[150px] truncate">{label}</span>
+                {where && <span className="max-w-[90px] truncate text-ui-caption text-ink-3">@{where}</span>}
+                {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
                 <button
                   type="button"
-                  disabled={creating !== null}
-                  onClick={() => setNewMenuOpen((v) => !v)}
-                  title="New terminal or agent thread"
-                  aria-haspopup="menu"
-                  aria-expanded={newMenuOpen}
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-[2px] transition disabled:opacity-45 ${
-                    newMenuOpen
-                      ? "bg-accent-bg text-accent-ink"
-                      : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                  disabled={isClosing}
+                  title={`Close thread #${th.n}`}
+                  aria-label={`Close thread #${th.n}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleCloseThread(th.n);
+                  }}
+                  className={`ml-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] transition ${
+                    active
+                      ? "text-ink-2 hover:bg-err-bg hover:text-err"
+                      : "text-ink-3 opacity-60 group-hover:opacity-100 hover:bg-err-bg hover:text-err"
                   }`}
                 >
-                  <Plus className="h-5 w-5" />
+                  <X className="h-5 w-5" />
                 </button>
-                {newMenuOpen && (
-                  <div
-                    role="menu"
-                    className="absolute top-full right-0 z-30 mt-1.5 min-w-[168px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={creating !== null}
-                      onClick={() => {
-                        setNewMenuOpen(false);
-                        void handleCreate();
-                      }}
-                      className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
-                    >
-                      <TerminalIcon className="h-4 w-4 text-ink-2" />
-                      <span>Shell</span>
-                      <span className="ml-auto text-ui-caption text-ink-3">bash</span>
-                    </button>
-                    {availableAgents.length > 0 && (
-                      <>
-                        <div className="my-1 border-t border-line" />
-                        {availableAgents.map((ag) => (
-                          <button
-                            key={ag}
-                            type="button"
-                            role="menuitem"
-                            disabled={creating !== null}
-                            onClick={() => {
-                              setNewMenuOpen(false);
-                              void handleCreate(ag);
-                            }}
-                            className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
-                          >
-                            <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
-                            <span>{agentLabel(ag)}</span>
-                          </button>
-                        ))}
-                      </>
-                    )}
-                  </div>
-                )}
               </div>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowKeyBar((v) => !v)}
-              title="Toggle touch key bar"
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-[2px] transition ${
-                showKeyBar
-                  ? "bg-accent-bg text-accent-ink"
-                  : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-              }`}
-            >
-              <Keyboard className="h-5 w-5" />
-            </button>
-            {isRunning && activeKey && (
+            );
+          })}
+        </div>
+
+        {/* Serial console: pinned, admin only, never wakes the box */}
+        {canSerial && (
+          <div
+            role="tab"
+            aria-selected={serialActive}
+            aria-disabled={!isRunning}
+            title={
+              isRunning
+                ? "The VM's serial console: a root shell that works when the guest is broken"
+                : "The serial console needs a running VM; it never wakes the box"
+            }
+            onClick={() => {
+              if (isRunning) setSelectedThread(SERIAL);
+            }}
+            className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-ui-meta transition ${
+              !isRunning
+                ? "cursor-not-allowed text-ink-3 opacity-50"
+                : serialActive
+                  ? "cursor-pointer bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                  : "cursor-pointer text-ink-2 hover:bg-surface-2 hover:text-ink"
+            }`}
+          >
+            <span>serial</span>
+            <span className="rounded-[2px] border border-warn px-1 text-ui-caption leading-4 text-warn">root</span>
+          </div>
+        )}
+
+        {/* Right-pinned utility controls */}
+        <div className="flex shrink-0 items-center gap-0.5 border-l border-line px-1.5">
+          {isRunning && (
+            <div ref={newMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() =>
-                  setReconnectMap((prev) => ({ ...prev, [activeKey]: (prev[activeKey] ?? 0) + 1 }))
-                }
-                title="Reconnect active terminal"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+                disabled={creating !== null}
+                onClick={() => setNewMenuOpen((v) => !v)}
+                title="New terminal or agent thread"
+                aria-haspopup="menu"
+                aria-expanded={newMenuOpen}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-[2px] transition disabled:opacity-45 ${
+                  newMenuOpen
+                    ? "bg-accent-bg text-accent-ink"
+                    : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                }`}
               >
-                <RefreshCw className="h-5 w-5" />
+                <Plus className="h-5 w-5" />
               </button>
-            )}
+              {newMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute top-full right-0 z-30 mt-1.5 min-w-[168px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={creating !== null}
+                    onClick={() => {
+                      setNewMenuOpen(false);
+                      void handleCreate();
+                    }}
+                    className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
+                  >
+                    <TerminalIcon className="h-4 w-4 text-ink-2" />
+                    <span>Shell</span>
+                    <span className="ml-auto text-ui-caption text-ink-3">bash</span>
+                  </button>
+                  {availableAgents.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-line" />
+                      {availableAgents.map((ag) => (
+                        <button
+                          key={ag}
+                          type="button"
+                          role="menuitem"
+                          disabled={creating !== null}
+                          onClick={() => {
+                            setNewMenuOpen(false);
+                            void handleCreate(ag);
+                          }}
+                          className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
+                        >
+                          <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
+                          <span>{agentLabel(ag)}</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowKeyBar((v) => !v)}
+            title="Toggle touch key bar"
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-[2px] transition ${
+              showKeyBar
+                ? "bg-accent-bg text-accent-ink"
+                : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+            }`}
+          >
+            <Keyboard className="h-5 w-5" />
+          </button>
+          {isRunning && activeKey && (
             <button
               type="button"
-              onClick={() => setFullscreen((f) => !f)}
-              title="Full screen (Alt+Enter)"
+              onClick={() =>
+                setReconnectMap((prev) => ({ ...prev, [activeKey]: (prev[activeKey] ?? 0) + 1 }))
+              }
+              title="Reconnect active terminal"
               className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
             >
-              {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+              <RefreshCw className="h-5 w-5" />
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              title="Detach & close (Ctrl+])"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-err-bg hover:text-err"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Terminal viewport(s) */}
-        {!isRunning ? (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
-            <pre className="flex-1 overflow-auto p-5 font-mono text-ui-meta leading-5 text-ink-3">
-              {cachedConsole || "No cached console output."}
-            </pre>
-            <div className="absolute inset-0 flex items-center justify-center bg-[var(--scrim)] p-6">
-              <div className="w-full max-w-sm rounded-[2px] border border-line-2 bg-bg p-5 text-center">
-                <div className="mb-1 text-ui-body font-medium text-ink">Box {box.id} is {box.state}</div>
-                <p className="mb-4 text-ui-meta text-ink-2">
-                  Inspecting cached console output does not wake the box. Wake it to attach an interactive terminal.
-                </p>
-                <button
-                  type="button"
-                  disabled={waking}
-                  onClick={() => void handleWakeAttach()}
-                  className="inline-flex ui-button-primary items-center justify-center gap-2 px-4 disabled:opacity-50"
-                >
-                  {waking ? <LineSpinner /> : <Play className="h-4 w-4" />}
-                  {waking ? "Waking..." : "Wake & attach"}
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : !hasTarget ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center bg-bg p-6">
-            <div className="w-full max-w-sm rounded-[2px] border border-line bg-bg p-6 text-center">
-              <div className="text-ui-body font-medium text-ink">No open terminals</div>
-              <p className="mt-1.5 text-ui-meta text-ink-2">
-                Start a persistent shell or Claude thread in <span className="font-mono text-ink">{box.id}</span>.
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {availableAgents.map((ag) => (
-                  <button
-                    key={ag}
-                    type="button"
-                    disabled={creating !== null}
-                    onClick={() => void handleCreate(ag)}
-                    className="inline-flex ui-button-primary items-center gap-1.5 px-3.5 disabled:opacity-45"
-                  >
-                    <AgentIcon agent={ag} className="h-5 w-5" />
-                    {agentLabel(ag)}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={creating !== null}
-                  onClick={() => void handleCreate()}
-                  className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3.5 text-ink hover:bg-surface-2 disabled:opacity-45"
-                >
-                  <TerminalIcon className="h-4 w-4" />
-                  Shell
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
-            {serialActive && (
-              <div className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-1.5 text-ui-meta text-ink-2">
-                The VM's serial console, beside the guest agent: it works when the guest is broken. Press Enter for a
-                prompt. Everything typed here runs as root.
-              </div>
-            )}
-            {openedThreads.map((n) => {
-              const key = String(n);
-              const isActive = selectedThread === n;
-              return (
-                <TerminalPane
-                  key={`${box.id}:${n}`}
-                  boxId={box.id}
-                  thread={n === SERIAL ? 0 : n}
-                  mode={n === SERIAL ? "serial" : "thread"}
-                  theme={theme}
-                  active={isActive}
-                  fullscreen={fullscreen}
-                  reconnectSeq={reconnectMap[key] ?? 0}
-                  resumeFirst={threads.some((t) => t.n === n && !!t.agent && t.state === "exited")}
-                  onCloseDrawer={onClose}
-                  onToggleFullscreen={() => setFullscreen((f) => !f)}
-                  onStateChange={(st) => setPaneStates((prev) => ({ ...prev, [key]: st }))}
-                  onRegisterSender={(fn) => {
-                    if (isActive) activeSenderRef.current = fn;
-                  }}
-                />
-              );
-            })}
-          </div>
-        )}
-
-        {/* Mobile / toggleable touch key bar + quick-send */}
-        {showKeyBar && isRunning && hasTarget && (
-          <div className="border-t border-line bg-bg px-3 py-2">
-            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
-              {TOUCH_KEYS.map((k) => (
-                <button
-                  key={k.label}
-                  type="button"
-                  onClick={() => activeSenderRef.current?.(k.seq)}
-                  className="h-8 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-2.5 font-mono text-ui-meta text-ink active:bg-surface-3"
-                >
-                  {k.label}
-                </button>
-              ))}
-            </div>
-            <form onSubmit={handleQuickSend} className="flex gap-2">
-              <input
-                type="text"
-                value={quickInput}
-                onChange={(e) => setQuickInput(e.target.value)}
-                placeholder="Type or dictate a line to send to PTY..."
-                className="h-8 flex-1 rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-ui-meta text-ink placeholder:text-ink-3"
-              />
-              <button
-                type="submit"
-                className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-3 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover"
-              >
-                <Send className="h-4 w-4" />
-                Send
-              </button>
-            </form>
-          </div>
-        )}
-
-        {/* Footer status bar */}
-        <div className="flex items-center justify-between border-t border-line bg-bg px-3.5 py-1.5 font-mono text-ui-caption text-ink-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="truncate">
-              {!isRunning
-                ? box.state
-                : !hasTarget
-                  ? "idle"
-                  : activeState.msg || activeState.status}
-            </span>
-            {isRunning && hasTarget && (
-              <>
-                <span>{serialActive ? "serial · root" : `#${selectedThread}`}</span>
-                <span>
-                  {activeState.cols}×{activeState.rows}
-                </span>
-              </>
-            )}
-          </div>
-          <div className="hidden shrink-0 items-center gap-3 sm:flex">
-            <span>Esc → PTY</span>
-            <span>Ctrl+] detach</span>
-            <span>Alt+Enter full screen</span>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setFullscreen((f) => !f)}
+            title="Full screen (Alt+Enter)"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+          >
+            {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Detach & close (Ctrl+])"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-err-bg hover:text-err"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
       </div>
-    </div>
+
+      {/* Terminal viewport(s) */}
+      {!isRunning ? (
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
+          <pre className="flex-1 overflow-auto p-5 font-mono text-ui-meta leading-5 text-ink-3">
+            {cachedConsole || "No cached console output."}
+          </pre>
+          <div className="absolute inset-0 flex items-center justify-center bg-[var(--scrim)] p-6">
+            <div className="w-full max-w-sm rounded-[2px] border border-line-2 bg-bg p-5 text-center">
+              <div className="mb-1 text-ui-body font-medium text-ink">Box {box.id} is {box.state}</div>
+              <p className="mb-4 text-ui-meta text-ink-2">
+                Inspecting cached console output does not wake the box. Wake it to attach an interactive terminal.
+              </p>
+              <button
+                type="button"
+                disabled={waking}
+                onClick={() => void handleWakeAttach()}
+                className="inline-flex ui-button-primary items-center justify-center gap-2 px-4 disabled:opacity-50"
+              >
+                {waking ? <LineSpinner /> : <Play className="h-4 w-4" />}
+                {waking ? "Waking..." : "Wake & attach"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : !hasTarget ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-bg p-6">
+          <div className="w-full max-w-sm rounded-[2px] border border-line bg-bg p-6 text-center">
+            <div className="text-ui-body font-medium text-ink">No open terminals</div>
+            <p className="mt-1.5 text-ui-meta text-ink-2">
+              Start a persistent shell or Claude thread in <span className="font-mono text-ink">{box.id}</span>.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {availableAgents.map((ag) => (
+                <button
+                  key={ag}
+                  type="button"
+                  disabled={creating !== null}
+                  onClick={() => void handleCreate(ag)}
+                  className="inline-flex ui-button-primary items-center gap-1.5 px-3.5 disabled:opacity-45"
+                >
+                  <AgentIcon agent={ag} className="h-5 w-5" />
+                  {agentLabel(ag)}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={creating !== null}
+                onClick={() => void handleCreate()}
+                className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3.5 text-ink hover:bg-surface-2 disabled:opacity-45"
+              >
+                <TerminalIcon className="h-4 w-4" />
+                Shell
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
+          {serialActive && (
+            <div className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-1.5 text-ui-meta text-ink-2">
+              The VM's serial console, beside the guest agent: it works when the guest is broken. Press Enter for a
+              prompt. Everything typed here runs as root.
+            </div>
+          )}
+          {openedThreads.map((n) => {
+            const key = String(n);
+            const isActive = selectedThread === n;
+            return (
+              <TerminalPane
+                key={`${box.id}:${n}`}
+                boxId={box.id}
+                thread={n === SERIAL ? 0 : n}
+                mode={n === SERIAL ? "serial" : "thread"}
+                theme={theme}
+                active={isActive}
+                fullscreen={fullscreen}
+                reconnectSeq={reconnectMap[key] ?? 0}
+                resumeFirst={threads.some((t) => t.n === n && !!t.agent && t.state === "exited")}
+                onCloseDrawer={onClose}
+                onToggleFullscreen={() => setFullscreen((f) => !f)}
+                onStateChange={(st) => setPaneStates((prev) => ({ ...prev, [key]: st }))}
+                onRegisterSender={(fn) => {
+                  if (isActive) activeSenderRef.current = fn;
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {/* Mobile / toggleable touch key bar + quick-send */}
+      {showKeyBar && isRunning && hasTarget && (
+        <div className="border-t border-line bg-bg px-3 py-2">
+          <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
+            {TOUCH_KEYS.map((k) => (
+              <button
+                key={k.label}
+                type="button"
+                onClick={() => activeSenderRef.current?.(k.seq)}
+                className="h-8 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-2.5 font-mono text-ui-meta text-ink active:bg-surface-3"
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+          <form onSubmit={handleQuickSend} className="flex gap-2">
+            <input
+              type="text"
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              placeholder="Type or dictate a line to send to PTY..."
+              className="h-8 flex-1 rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-ui-meta text-ink placeholder:text-ink-3"
+            />
+            <button
+              type="submit"
+              className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-3 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover"
+            >
+              <Send className="h-4 w-4" />
+              Send
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Footer status bar */}
+      <div className="flex items-center justify-between border-t border-line bg-bg px-3.5 py-1.5 font-mono text-ui-caption text-ink-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="truncate">
+            {!isRunning
+              ? box.state
+              : !hasTarget
+                ? "idle"
+                : activeState.msg || activeState.status}
+          </span>
+          {isRunning && hasTarget && (
+            <>
+              <span>{serialActive ? "serial · root" : `#${selectedThread}`}</span>
+              <span>
+                {activeState.cols}×{activeState.rows}
+              </span>
+            </>
+          )}
+        </div>
+        <div className="hidden shrink-0 items-center gap-3 sm:flex">
+          <span>Esc → PTY</span>
+          <span>Ctrl+] detach</span>
+          <span>Alt+Enter full screen</span>
+        </div>
+      </div>
+    </SidePanel>
   );
 }

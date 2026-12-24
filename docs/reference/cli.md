@@ -1170,7 +1170,8 @@ hutch doctor [flags]
 | Flag | |
 | --- | --- |
 | `--env <string>` | with `--template`, the environment to check, ID or slug (default: this repository) |
-| `--template` | build the environment twice in temporary boxes, compare fingerprints, and check declared MCP servers |
+| `--template` | build the environment from scratch in a temporary box, run its verify.sh and check its MCP servers |
+| `--twice` | do `--template` twice and compare the builds, to find what isn't pinned |
 
 ### hutch github
 

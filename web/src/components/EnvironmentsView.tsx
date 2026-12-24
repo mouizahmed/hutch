@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errText, rootRepo, type Box, type Environment, type EnvironmentDetail, type OpStreamEvent } from "../lib/api";
+import { api, errText, rootRepo, type Box, type Environment, type EnvironmentDetail, type OperationInfo, type OpStreamEvent } from "../lib/api";
 import { buildRefs, environmentURL, olderConfig, repoSummary, shortRepo } from "../lib/environments";
-import { useProfiles } from "../lib/hooks";
+import { templateOperation } from "../lib/fleet";
+import { useGitHubLogins, useProfiles } from "../lib/hooks";
 import { ActionButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { DriftBanners } from "./EnvironmentDrift";
 import { ReposCard } from "./EnvironmentRepos";
 import { SecretsCard } from "./EnvironmentSecrets";
 import { SettingsCard } from "./EnvironmentSettings";
-import { SkeletonLine } from "./Loading";
+import { SkeletonLine, Spinner } from "./Loading";
 import { ModalFrame } from "./Modals";
 import {
   PixelArrowLeft as ArrowLeft,
@@ -19,7 +20,7 @@ import {
   PixelTerminal as Terminal,
   PixelTrash as Trash2,
 } from "./PixelIcons";
-import { PixelSelect } from "./PixelSelect";
+import { PixelSelect, type PixelSelectOption } from "./PixelSelect";
 import { RecipeCard } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
 import { TemplateVersionsCard } from "./TemplateVersions";
@@ -28,9 +29,29 @@ function IsolatedTag() {
   return <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption font-normal text-warn">isolated</span>;
 }
 
+/** One of the list's filters, hidden while there's nothing to tell apart. "" is everything. */
+function useFilter(all: string, options: PixelSelectOption[]) {
+  const [picked, setPicked] = useState("");
+  const show = options.length > 1;
+  // A choice that's gone, like a deleted profile, shows everything.
+  const value = show && options.some((o) => o.value === picked) ? picked : "";
+  const select = show && (
+    <div className="w-[200px]">
+      <PixelSelect ariaLabel={`Filter: ${all}`} value={value} onChange={setPicked} options={[{ value: "", label: all }, ...options]} />
+    </div>
+  );
+  return [value, select] as const;
+}
+
+/** The filter value for environments without an account or repository. */
+const NONE = "-";
+
+const sorted = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b));
+
 export function EnvironmentsPage({
   loaded,
   environments,
+  operations,
   onAddEnvironment,
   onOpenEnvironment,
   onNewBoxForEnvironment,
@@ -38,47 +59,42 @@ export function EnvironmentsPage({
   /** The first fleet load has come back; until then the list is a skeleton. */
   loaded: boolean;
   environments: Environment[];
+  /** The ones running. */
+  operations: OperationInfo[];
   onAddEnvironment: () => void;
   onOpenEnvironment: (environmentId: string) => void;
   onNewBoxForEnvironment: (environmentId: string) => void;
 }) {
   const profiles = useProfiles();
-  const [profileFilter, setProfileFilter] = useState("");
-  // With one profile there's nothing to tell apart.
+  const logins = useGitHubLogins();
   const showProfiles = profiles.length > 1;
-  // A filter whose profile was deleted or renamed shows everything.
-  const filter = showProfiles && profiles.some((p) => p.name === profileFilter) ? profileFilter : "";
-  const [githubFilter, setGitHubFilter] = useState("");
-  const accounts = [...new Set(environments.flatMap((e) => (e.github ? [e.github] : [])))].sort();
-  // A filter whose account no environment uses any more shows everything.
-  // "-" is the environments with no account; a GitHub login can't start with a hyphen.
-  const github = githubFilter === "-" || accounts.includes(githubFilter) ? githubFilter : "";
-  const shown = environments.filter((e) => (!filter || e.box_profile === filter) && (!github || (e.github || "-") === github));
+  const accounts = sorted([...logins, ...environments.flatMap((e) => (e.github ? [e.github] : []))]);
+  const [repo, repoSelect] = useFilter("All repositories", [
+    ...sorted(environments.flatMap((e) => e.repos.map((r) => r.repo))).map((r) => ({ value: r, label: shortRepo(r) })),
+    ...(environments.some((e) => e.repos.length === 0) ? [{ value: NONE, label: "No repository" }] : []),
+  ]);
+  const [github, githubSelect] = useFilter("All GitHub accounts", [
+    ...accounts.map((a) => ({ value: a, label: a })),
+    ...(environments.some((e) => !e.github) ? [{ value: NONE, label: "No account" }] : []),
+  ]);
+  const [profile, profileSelect] = useFilter(
+    "All profiles",
+    profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+  );
+  const shown = environments.filter(
+    (e) =>
+      (!repo || (repo === NONE ? e.repos.length === 0 : e.repos.some((r) => r.repo === repo))) &&
+      (!github || (e.github || NONE) === github) &&
+      (!profile || e.box_profile === profile),
+  );
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-ui-title font-medium tracking-[-0.01em]">Environments</h1>
         <div className="flex flex-wrap items-center gap-2">
-          {accounts.length > 1 && (
-            <div className="w-[200px]">
-              <PixelSelect
-                ariaLabel="Filter by GitHub account"
-                value={github}
-                onChange={setGitHubFilter}
-                options={[{ value: "", label: "All GitHub accounts" }, ...accounts.map((a) => ({ value: a, label: a })), { value: "-", label: "None" }]}
-              />
-            </div>
-          )}
-          {showProfiles && (
-            <div className="w-[200px]">
-              <PixelSelect
-                ariaLabel="Filter by credential profile"
-                value={filter}
-                onChange={setProfileFilter}
-                options={[{ value: "", label: "All profiles" }, ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name }))]}
-              />
-            </div>
-          )}
+          {repoSelect}
+          {githubSelect}
+          {profileSelect}
           <button type="button" onClick={onAddEnvironment} className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4">
             <Plus className="h-4 w-4" />
             Add environment
@@ -122,7 +138,12 @@ export function EnvironmentsPage({
             <td>{e.github || "—"}</td>
             {showProfiles && <td>{e.box_profile}</td>}
             <td>
-              {e.latest_version ? (
+              {templateOperation(operations, e.slug) ? (
+                <span className="inline-flex items-center gap-2 text-ink">
+                  <Spinner className="text-accent" />
+                  {templateOperation(operations, e.slug)?.title}
+                </span>
+              ) : e.latest_version ? (
                 <>
                   <span className="text-ink">v{e.latest_version}</span>
                   {e.template_stale && <span className="ml-2 text-ui-meta text-warn">out of date</span>}
@@ -167,7 +188,9 @@ export function EnvironmentDetailPage({
   onOpenBox,
   onOpenBoxConsole,
   onNewBoxForEnvironment,
+  operations,
   onRunOperation,
+  onFollowOperation,
   onDeleted,
   onEnvironmentChanged,
   onNotify,
@@ -185,6 +208,10 @@ export function EnvironmentDetailPage({
     body: Record<string, unknown>,
     opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined },
   ) => void;
+  /** The ones running. */
+  operations: OperationInfo[];
+  /** Opens the log of one. */
+  onFollowOperation: (title: string, subtitle: string, op: OperationInfo) => void;
   onDeleted: () => void;
   /** The environment's settings changed: reload the environments list. */
   onEnvironmentChanged: () => void;
@@ -197,6 +224,7 @@ export function EnvironmentDetailPage({
   // The refs chosen for this build, by mount path.
   const [refs, setRefs] = useState<Record<string, string>>({});
   const [removing, setRemoving] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -244,6 +272,7 @@ export function EnvironmentDetailPage({
   const { environment, templates, template_box: box, active_boxes: boxes } = detail;
   const { repos, peaks } = environment;
   const root = rootRepo(environment);
+  const running = templateOperation(operations, environment.slug);
   const changed = async () => {
     onEnvironmentChanged();
     await load();
@@ -259,7 +288,7 @@ export function EnvironmentDetailPage({
   const snapshot = (body: Record<string, unknown>) => run("Snapshot template", "template-snapshot", body);
   const openTemplateBox = () => {
     if (box?.state === "running") onOpenBoxConsole(box);
-    else run("Boot template box", "template-box", {}, (ev) => ev.box && onOpenBoxConsole(ev.box));
+    else run("Template shell", "template-box", {}, (ev) => ev.box && onOpenBoxConsole(ev.box));
   };
 
   return (
@@ -284,18 +313,33 @@ export function EnvironmentDetailPage({
               <Plus className="h-4 w-4 shrink-0" />
               New box
             </button>
-            <ActionButton icon={<Terminal />} onClick={openTemplateBox}>
-              Template shell
-            </ActionButton>
-            <ActionButton icon={<Play />} onClick={() => run("Build template", "template-build", source)}>
-              Build
-            </ActionButton>
-            <ActionButton icon={<Camera />} onClick={() => snapshot(source)}>
-              Snapshot
-            </ActionButton>
-            <ActionButton icon={<Shield />} onClick={() => run("Template doctor", "doctor", source)}>
-              Doctor
-            </ActionButton>
+            {(!running || box?.state === "running") && (
+              <ActionButton icon={<Terminal />} onClick={openTemplateBox}>
+                Template shell
+              </ActionButton>
+            )}
+            {running ? (
+              <button
+                type="button"
+                onClick={() => onFollowOperation(running.title, environment.slug, running.op)}
+                className="mx-1 inline-flex ui-button-secondary items-center gap-2 px-4"
+              >
+                <Spinner className="text-accent" />
+                {running.title} · View log
+              </button>
+            ) : (
+              <>
+                <ActionButton icon={<Play />} onClick={() => run("Build template", "template-build", source)}>
+                  Build
+                </ActionButton>
+                <ActionButton icon={<Camera />} onClick={() => snapshot(source)}>
+                  Snapshot
+                </ActionButton>
+                <ActionButton icon={<Shield />} onClick={() => setChecking(true)}>
+                  Doctor
+                </ActionButton>
+              </>
+            )}
             <ActionButton icon={<Trash2 />} danger onClick={() => setRemoving(true)}>
               Remove
             </ActionButton>
@@ -378,6 +422,7 @@ export function EnvironmentDetailPage({
         key={environmentId}
         environment={environment}
         hasTemplateBox={!!box}
+        needsBuild={templates.length === 0 || !!detail.template_stale}
         refreshSeq={refreshSeq}
         onBuild={() => snapshot({})}
         onChanged={changed}
@@ -414,6 +459,15 @@ export function EnvironmentDetailPage({
         )}
       </div>
 
+      {checking && (
+        <DoctorModal
+          onClose={() => setChecking(false)}
+          onRun={(twice) => {
+            setChecking(false);
+            run("Template doctor", "doctor", { ...source, twice });
+          }}
+        />
+      )}
       {removing && (
         <RemoveEnvironmentModal
           environment={environment}
@@ -426,6 +480,41 @@ export function EnvironmentDetailPage({
         />
       )}
     </div>
+  );
+}
+
+function DoctorModal({ onClose, onRun }: { onClose: () => void; onRun: (twice: boolean) => void }) {
+  const [twice, setTwice] = useState(false);
+  return (
+    <ModalFrame title="Template doctor" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onRun(twice);
+        }}
+        className="space-y-4"
+      >
+        <p className="text-ui-body text-ink-2">
+          Builds the recipe from scratch in a temporary box, runs its verify.sh and checks its MCP servers. Your template isn&apos;t touched. It takes as long as a
+          first build.
+        </p>
+        <label className="flex items-start gap-2.5 text-ui-body text-ink">
+          <input type="checkbox" className="mt-1" checked={twice} onChange={(e) => setTwice(e.target.checked)} />
+          <span>
+            Build twice and compare
+            <span className="block text-ui-meta text-ink-3">Finds versions that aren&apos;t pinned. Takes twice as long.</span>
+          </span>
+        </label>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="ui-button-secondary px-4">
+            Cancel
+          </button>
+          <button type="submit" className="ui-button-primary border border-cta px-4">
+            Run doctor
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
   );
 }
 

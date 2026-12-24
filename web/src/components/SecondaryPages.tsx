@@ -1496,7 +1496,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
         {secret && (
           <ModalFrame title="Webhook secret" footerHint="POST /v1/webhooks" dismissable={false} onClose={() => setSecret(null)}>
             <div className="space-y-4">
-              <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-ui-meta text-ink-2">
+              <div className="rounded-[2px] bg-bg p-3.5 text-ui-meta text-ink-2">
                 Copy this secret now. It signs each delivery, and Hutch can't show it again.
               </div>
               <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-bg p-2.5">

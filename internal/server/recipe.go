@@ -125,9 +125,26 @@ func (s *store) editRecipe(environment, note string, edit func(files map[string]
 		names, _ := json.Marshal(digests)
 		_, err = tx.Exec(`INSERT INTO recipe_revisions (environment_id, revision, note, digest, files, created) VALUES (?, ?, ?, ?, ?, ?)`,
 			environment, revision, note, digest, string(names), time.Now().UTC())
-		return []string{changedRecipe}, err
+		if err != nil {
+			return nil, err
+		}
+		return []string{changedRecipe}, keepUpToDate(tx, environment, digest)
 	})
 	return revision, err
+}
+
+// keepUpToDate counts templates and boxes made from a recipe as having the
+// change that's about to bring it back, unless they lack something else too.
+func keepUpToDate(tx *sql.Tx, environment, digest string) error {
+	for _, table := range []string{"templates", "box_meta"} {
+		if _, err := tx.Exec(`UPDATE `+table+` SET config_version = (SELECT config_version + 1 FROM environments WHERE id = ?1)
+			WHERE environment_id = ?1 AND recipe_digest = ?2 AND config_version > 0 AND config_version >=
+				(SELECT COALESCE(MAX(c.value), 0) FROM environments e, json_each(e.config_changed) c WHERE e.id = ?1 AND c.key <> ?3)`,
+			environment, digest, changedRecipe); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type recipeRevision struct {

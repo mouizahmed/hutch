@@ -37,7 +37,8 @@ export function Spinner({ className = "text-ink-3" }: { className?: string | und
       ref={ref}
       role="img"
       aria-label="Loading"
-      className={`m-0 inline-block shrink-0 font-mono text-[8px] leading-[1] ${className}`}
+      // The dots never use the top half of their first row, so unshifted they sit low.
+      className={`m-0 inline-block shrink-0 -translate-y-[0.35em] font-mono text-[8px] leading-[1] ${className}`}
     />
   );
 }

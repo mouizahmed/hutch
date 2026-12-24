@@ -138,7 +138,7 @@ function AddSecretModal({
           </label>
         </div>
         {upload ? (
-          <div className="flex items-center justify-between rounded-[2px] border border-line-2 px-3 py-2.5 font-mono text-ui-meta text-ink-2">
+          <div className="flex items-center justify-between rounded-[2px] bg-bg px-3 py-2.5 font-mono text-ui-meta text-ink-2">
             Uploaded file, {upload.size} bytes
             <button type="button" onClick={() => setUpload(null)} className="text-err hover:underline">
               Clear

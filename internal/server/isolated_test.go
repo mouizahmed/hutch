@@ -210,6 +210,59 @@ func TestIsolatingAnEnvironment(t *testing.T) {
 	v.clean("after", keys.EgressDeny)
 }
 
+// Going back to the recipe a template and its boxes were made from leaves
+// nothing to rebuild for it.
+func TestRestoredRecipeIsNoDrift(t *testing.T) {
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{".": "app"})
+	file := "/v1/environments/app/recipe/file"
+	edit := func(text, was string) {
+		t.Helper()
+		body := map[string]any{"path": "on-create.sh", "text": text}
+		if was != "" {
+			body["sha"] = contentDigest([]byte(was))
+		}
+		v.call(http.MethodPut, file, body, http.StatusOK)
+	}
+	restore := func(revision int) {
+		t.Helper()
+		v.call(http.MethodPost, "/v1/environments/app/recipe/restore", map[string]any{"revision": revision}, http.StatusOK)
+	}
+	want := func(when string, outdated int, reasons ...string) {
+		t.Helper()
+		d := v.detail("app")
+		if d.TemplateStale != (len(reasons) > 0) || !slices.Equal(d.StaleReasons, reasons) || len(d.OutdatedBoxes) != outdated {
+			t.Fatalf("%s: stale %v %q, outdated %q", when, d.TemplateStale, d.StaleReasons, d.OutdatedBoxes)
+		}
+		var list []httpEnvironmentSummary
+		_ = json.Unmarshal(v.call(http.MethodGet, "/v1/environments", nil, http.StatusOK), &list)
+		if len(list) != 1 || list[0].TemplateStale != d.TemplateStale || list[0].OutdatedBoxes != outdated {
+			t.Fatalf("%s: list = %+v", when, list)
+		}
+	}
+	edit("# a\n", "")
+	v.snapshot("app", map[string]any{})
+	v.fork(e.ID, "work")
+	want("built", 0)
+	edit("# b\n", "# a\n")
+	want("edited", 1, "recipe")
+	restore(1)
+	want("restored", 0)
+	edit("# b\n", "# a\n")
+	edit("# a\n", "# b\n")
+	want("undone by hand", 0)
+
+	// Something else that changed still counts, and only that.
+	edit("# b\n", "# a\n")
+	v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": ".env", "text": "A=1"}, http.StatusOK)
+	want("recipe and secrets", 1, "recipe", "secrets")
+	restore(1)
+	want("secrets only", 1, "secrets")
+	edit("# b\n", "# a\n")
+	restore(1)
+	want("secrets still", 1, "secrets")
+}
+
 func TestConfigDriftAndApply(t *testing.T) {
 	v := newRepoVM(t, "app", "lib")
 	e := v.environment("app", map[string]string{".": "app"})
