@@ -910,9 +910,8 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 func templateBoxFrom(row boxRow, e api.Environment, p *api.TemplateParams, id string) *newBox {
 	return &newBox{
 		row:        row,
-		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker},
-		vcpus:      p.VCPUs, memMiB: p.MemMiB, diskBytes: p.DiskBytes,
-		env: e, recipe: p,
+		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
+		diskBytes:  p.DiskBytes, env: e, recipe: p,
 	}
 }
 

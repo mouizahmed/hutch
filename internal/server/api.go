@@ -373,8 +373,8 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	n := &newBox{
 		row:        fromImage,
-		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: creds, Profile: p.Profile, Worker: p.Worker},
-		image:      cmp.Or(p.Image, api.DefaultImage), vcpus: p.VCPUs, memMiB: p.MemMiB, diskBytes: p.DiskBytes,
+		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: creds, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
+		image:      cmp.Or(p.Image, api.DefaultImage), diskBytes: p.DiskBytes,
 	}
 	switch {
 	case p.Agents && n.image == api.DefaultImage:
@@ -409,7 +409,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if p.FromWorktree != "" && p.FromBox == "" {
 		return nil, errFromWorktree
 	}
-	n := &newBox{vcpus: p.VCPUs, memMiB: p.MemMiB}
+	n := &newBox{}
 	stdout, stderr := out.Writers()
 	if p.FromBox != "" {
 		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {

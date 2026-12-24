@@ -137,8 +137,6 @@ type newBox struct {
 	// The row settles what the box gets.
 	api.ForkParams
 	image     string
-	vcpus     int
-	memMiB    int
 	diskBytes int64
 
 	env     api.Environment // whose box it is; zero outside one
@@ -346,8 +344,8 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 		}
 		n.Source = n.source.ID
 		// Refused before a running source is checkpointed.
-		if n.vcpus > 0 || n.memMiB > 0 {
-			size := need{vcpus: cmp.Or(n.vcpus, n.source.VCPUs), memMiB: cmp.Or(n.memMiB, n.source.MemMiB)}
+		if n.VCPUs > 0 || n.MemMiB > 0 {
+			size := need{vcpus: cmp.Or(n.VCPUs, n.source.VCPUs), memMiB: cmp.Or(n.MemMiB, n.source.MemMiB)}
 			if err := s.checkFits(size, w.id); err != nil {
 				return nil, nil, err
 			}
@@ -367,10 +365,10 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 		w, err = s.worker(n.Worker)
 		return w, func() {}, err
 	}
-	size := need{memMiB: n.memMiB, vcpus: n.vcpus}
+	size := need{memMiB: n.MemMiB, vcpus: n.VCPUs}
 	if n.row.disk == diskDefault {
 		size = s.defaultTemplateSize()
-		size.memMiB, size.vcpus = cmp.Or(n.memMiB, size.memMiB), cmp.Or(n.vcpus, size.vcpus)
+		size.memMiB, size.vcpus = cmp.Or(n.MemMiB, size.memMiB), cmp.Or(n.VCPUs, size.vcpus)
 	}
 	if err := s.checkFits(size, n.Worker); err != nil {
 		return nil, nil, err
@@ -383,7 +381,7 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 		n.Source, err = s.ensureDefaultTemplate(ctx, w, stdout)
 	case n.recipe != nil:
 		n.image, n.from, err = s.buildImage(ctx, w, n.env, *n.recipe, stdout, n.imageID)
-		step(stdout, "boot %s (%d vCPU, %d MiB)", n.ID, n.vcpus, n.memMiB)
+		step(stdout, "boot %s (%d vCPU, %d MiB)", n.ID, n.VCPUs, n.MemMiB)
 	}
 	if err != nil {
 		release()
@@ -416,7 +414,7 @@ func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Bo
 	var boot api.BootParams
 	if n.row.disk == diskImage {
 		method = api.BoxBoot
-		boot = api.BootParams{ID: p.ID, Image: n.image, VCPUs: n.vcpus, MemMiB: n.memMiB, DiskBytes: n.diskBytes,
+		boot = api.BootParams{ID: p.ID, Image: n.image, VCPUs: n.VCPUs, MemMiB: n.MemMiB, DiskBytes: n.diskBytes,
 			Worker: p.Worker, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: p.Store}
 		// A build with a limited network is open while Hutch sets it up, until
 		// lockDown; the recorded policy is the locked one all along.
@@ -510,7 +508,7 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 	}
 	// These two start at their disk's size, not necessarily the one asked for.
 	if n.row.disk == diskDefault || n.row.disk == diskSource {
-		if err := s.resizeBox(ctx, b, n.vcpus, n.memMiB, stdout, stderr); err != nil {
+		if err := s.resizeBox(ctx, b, n.VCPUs, n.MemMiB, stdout, stderr); err != nil {
 			return err
 		}
 	}

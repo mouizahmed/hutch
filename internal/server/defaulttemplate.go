@@ -122,8 +122,8 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	n := s.defaultTemplateSize()
 	_, _, err := s.makeBox(ctx, &newBox{
 		row:        defaultTemplateBuild,
-		ForkParams: api.ForkParams{ID: id, Idle: api.Idle{Timeout: time.Hour}, Worker: w.id},
-		image:      api.DefaultImage, vcpus: n.vcpus, memMiB: n.memMiB, diskBytes: disk,
+		ForkParams: api.ForkParams{ID: id, Idle: api.Idle{Timeout: time.Hour}, Worker: w.id, VCPUs: n.vcpus, MemMiB: n.memMiB},
+		image:      api.DefaultImage, diskBytes: disk,
 		meta: boxMeta{kind: api.BoxDefault, commits: map[string]string{api.RootPath: key}},
 		then: func(ctx context.Context, w *workerConn, _ api.Box) error {
 			// It's never been given a login: forks may be granted any.
