@@ -90,7 +90,7 @@ func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto
 		c.cond = sync.NewCond(&c.mu)
 		commands.m[e.ID] = c
 		go c.run(ctx, e, run)
-		go c.tick(ctx, e.ID)
+		go c.tick(e.ID)
 	}
 	commands.Unlock()
 
@@ -167,7 +167,7 @@ func (c *command) run(ctx context.Context, e guestproto.Exec, run commandRun) {
 }
 
 // tick counts the command's time without a host and against its limit.
-func (c *command) tick(ctx context.Context, id string) {
+func (c *command) tick(id string) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for range t.C {

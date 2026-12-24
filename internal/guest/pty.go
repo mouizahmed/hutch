@@ -63,7 +63,7 @@ func runPTY(conn net.Conn, p guestproto.PTY) error {
 				tty.Write(in.Data)
 			case guestproto.InputResize:
 				pty.Setsize(tty, &pty.Winsize{Rows: uint16(in.Rows), Cols: uint16(in.Cols)})
-			case guestproto.InputEOF, guestproto.InputVisibility: // a terminal has neither
+			case guestproto.InputEOF, guestproto.InputVisibility, guestproto.InputAck, guestproto.InputDone: // a terminal has none of these
 			}
 		}
 	}()

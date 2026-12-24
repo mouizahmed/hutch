@@ -649,6 +649,7 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 			client.visibility = in.Visibility
 			t.mu.Unlock()
 		case guestproto.InputEOF: // a terminal has none; detaching is closing the stream
+		case guestproto.InputAck, guestproto.InputDone: // a command's
 		}
 	}
 	close(stopWrite)
