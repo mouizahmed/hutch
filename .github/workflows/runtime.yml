@@ -183,7 +183,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [firecracker, gvisor]
-        part: [ways-1, ways-2, ways-3, ways-4, settings, builds-and-crashes, ports, idle]
+        part: [ways-1, ways-2, ways-3, ways-4, settings, builds-and-crashes, ports, idle, overlaps-1, overlaps-2, overlaps-3, inputs, speed]
     name: ${{ matrix.backend }} / ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -213,6 +213,9 @@ jobs:
             settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestSetupNeverOpens|TestRefusals|TestGit)$' ;;
             builds-and-crashes) run='^(TestBuildSettings|TestCrashPoints)$' ;;
             ports) run='^TestPorts$' ;;
+            overlaps-*) run='^TestOverlaps$'; export HUTCH_TEST_SHARD="${PART#overlaps-}/3" ;;
+            inputs) run='^TestInputs$' ;;
+            speed) run='^TestSpeed$' ;;
             *) run='^TestIdleAndLifetime$' ;;
           esac
           go test -tags runtime -count=1 -timeout 25m -v -run "$run" ./internal/integration

@@ -88,6 +88,50 @@ var knownBugs = []knownBug{
 		contract/from-running/mcp/disk@made,wake,restart,cold,resize
 		contract/from-running/v1/disk@made,wake,restart,cold,resize
 		contract/snapshot-restore-running/v1/disk@made,wake,restart,cold,resize`},
+	{ticket: "HUTCH-340", backend: "firecracker", cells: `
+		overlap/exec+copy/ends`},
+	{ticket: "unfiled: copying a box while it is resized answers 500", cells: `
+		overlap/copy+resize/ends`},
+	{ticket: "unfiled: an operation on a box being put to sleep or resized answers 500 \"box is asleep\" or \"archived\"", cells: `
+		overlap/resize+copy/ends
+		overlap/resize+sleep/ends
+		overlap/sleep+copy/ends
+		overlap/sleep+sleep/ends
+		overlap/sleep+wake/ends`},
+	{ticket: "unfiled: a command whose box is slept, resized or deleted under it answers 500 with a transport error", cells: `
+		overlap/exec+delete/ends
+		overlap/exec+resize/ends
+		overlap/exec+sleep/ends
+		overlap/resize+exec/ends
+		overlap/sleep+exec/ends`},
+	{ticket: "unfiled: a create whose box is deleted, slept or changed while it is set up answers 500 with EOF", cells: `
+		overlap/create+delete/ends`},
+	{ticket: "unfiled: a create whose box is slept or resized while it is set up answers 500 with EOF", backend: "firecracker", cells: `
+		overlap/create+resize/ends
+		overlap/create+sleep/ends`},
+	{ticket: "unfiled: a create whose box has its network changed while it is set up answers 500", backend: "gvisor", cells: `
+		overlap/create+network/ends`},
+	{ticket: "HUTCH-329", cells: `
+		inputs/oncreate/fails-over-v1
+		inputs/size/cpus-beyond-any-machine
+		inputs/size/disk-smaller-than-template
+		inputs/size/memory-beyond-any-machine`},
+	{ticket: "unfiled: a secret file of a few MB is accepted, and then no template can be built", cells: `
+		inputs/secret/large`},
+	{ticket: "unfiled: applying a secret under a symlinked folder writes it outside the checkout", cells: `
+		inputs/secret/symlinked-folder`},
+	{ticket: "unfiled: --from-box silently drops a repository inside the checkout", cells: `
+		inputs/git/nested`},
+	{ticket: "unfiled: a box of a repository with submodules has them empty", cells: `
+		inputs/git/submodules`},
+	{ticket: "unfiled: saving a gVisor box that holds much of its memory kills it and rolls it back to its last snapshot", backend: "gvisor", cells: `
+		inputs/size/sleep-holding-half-its-memory`},
+	{ticket: "unfiled: a box may take the name <slug>-template or <slug>-v<n>, and then its environment can't publish", cells: `
+		inputs/name/reserved-template
+		inputs/name/reserved-v2`},
+	{ticket: "unfiled: a box with a name near the 63 allowed can't start: the Firecracker socket path is too long", backend: "firecracker", cells: `
+		inputs/name/longest
+		inputs/name/longest-fork-unnamed`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

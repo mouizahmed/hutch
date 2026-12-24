@@ -50,6 +50,8 @@ type suite struct {
 	token string
 	nonce string
 	home  string // HOME and XDG_CONFIG_HOME of every hutch command
+	// second is the SSH target of a second machine, where a test connects one.
+	second string
 }
 
 // newSuite turns on the lead's HTTP API for the length of t, and checks

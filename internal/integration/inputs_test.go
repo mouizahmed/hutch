@@ -54,7 +54,7 @@ func (s *suite) nothing(id string) error {
 	if b != nil {
 		return errorf("box %s was left", id)
 	}
-	left, err := traces(id)
+	left, err := s.traces(id)
 	if err == nil && left != "" {
 		err = errorf("left on the machine: %s", left)
 	}
@@ -97,9 +97,6 @@ func TestInputs(t *testing.T) {
 	j := s.judge("inputs")
 	setConfig(t, "user", noAgents)
 	cell := func(name string, check func(t *testing.T) error) {
-		if only := envList("HUTCH_TEST_INPUTS"); only != nil && !strings.Contains(strings.Join(only, ","), name) {
-			return
-		}
 		t.Run(name, func(t *testing.T) {
 			defer s.under(t)()
 			started := time.Now()
@@ -270,21 +267,30 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		}
 		const check = `cd /workspace/inner 2>/dev/null || { echo "no nested repository"; exit 0; }
 [ "$(git log --format=%s)" = a ] && [ "$(cat b)" = dirty ] || echo "lost: $(ls) $(git log --format=%s)"`
-		for way, body := range map[string]map[string]any{"fork": {"from": source}, "work": {"from_box": source}} {
-			id := box(t, "nest-"+way+"-"+s.nonce)
-			made, err := s.create(id, body, "nested", "repository", "submodule")
+		for _, c := range []struct {
+			way, path string
+			body      map[string]any
+		}{
+			{"fork", "/v1/boxes/" + source + "/fork", map[string]any{}},
+			{"work", "/v1/boxes", map[string]any{"from_box": source}},
+		} {
+			id := box(t, "nest-"+c.way+"-"+s.nonce)
+			c.body[map[bool]string{true: "name", false: "id"}[c.way == "fork"]] = id
+			made, err := s.outcome("POST", c.path, c.body, "nested", "repository", "submodule")
 			if err != nil {
-				return errorf("%s: %v", way, err)
+				return errorf("%s: %v", c.way, err)
 			}
 			if !made {
 				continue
 			}
 			if out, err := sh(id, check); err != nil || out != "" {
-				return errorf("%s of a box with a repository inside: %s %v", way, out, err)
+				return errorf("%s of a box with a repository inside: %s %v", c.way, out, err)
 			}
 		}
 		return nil
 	})
+	// A branch that is on origin already: a new box starts from it, and a copy
+	// asked to take its name has that name or is refused.
 	cell("git/branch-on-origin", func(t *testing.T) error {
 		want, _, _ := strings.Cut(remoteRef(t, "refs/heads/test"), "\t")
 		id := box(t, "origin-branch-"+s.nonce)
@@ -293,47 +299,76 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 			return err
 		}
 		got, err := sh(id, `cd /workspace && echo "$(git branch --show-current) $(git rev-parse HEAD)"`)
+		if err != nil || got != "hutch/"+id+" "+want {
+			return errorf("asked to start from origin's branch test (%.12s), got %q %v", want, got, err)
+		}
+		fork := box(t, "named-branch-"+s.nonce)
+		made, err = s.outcome("POST", "/v1/boxes/"+id+"/fork", map[string]any{"name": fork, "branch": "test"}, "branch")
+		if err != nil || !made {
+			return err
+		}
+		got, err = sh(fork, `cd /workspace && echo "$(git branch --show-current) $(git rev-parse HEAD)"`)
 		if err == nil && got != "test "+want {
-			err = errorf("asked for origin's branch test (%.12s), got %q", want, got)
+			err = errorf("a copy asked for the branch test has %q", got)
 		}
 		return err
 	})
 
 	// ── secret files ──
-	// secret uploads one file to an environment of its own and makes a box,
-	// which must have it, or be refused by one of the words. prepare runs when
-	// the template is built.
-	secret := func(name, path, prepare string, data []byte, script string, words ...string) {
+	// secret uploads one file to an environment of its own, publishes and makes
+	// a box, which must have it, or be refused by one of the words. A version's
+	// secrets are those of its build (HUTCH-295), so the upload comes first.
+	secret := func(name, path string, data []byte, words ...string) {
 		cell("secret/"+name, func(t *testing.T) error {
-			files := map[string]string{"hutch.toml": oneRepoSize}
-			if prepare != "" {
-				files["verify.sh"] = prepare
-			}
-			env := s.environment("sec-"+name, files)
-			env.mustPublish("")
+			env := s.environment("sec-"+name, map[string]string{"hutch.toml": oneRepoSize})
 			accepted, err := s.outcome("POST", "/v1/environments/"+env.ID+"/secrets/file",
 				map[string]any{"path": path, "data_base64": base64.StdEncoding.EncodeToString(data)}, words...)
 			if err != nil || !accepted {
 				return err
+			}
+			if out, err := env.publish(""); err != nil {
+				return names(out, words...)
 			}
 			id := box(t, "sec-"+name+"-"+s.nonce)
 			made, err := s.create(id, map[string]any{"environment": env.ID}, words...)
 			if err != nil || !made {
 				return err
 			}
-			if script == "" {
-				script = `[ "$(sha256sum < "` + path + `" | cut -c1-12)" = ` + sum(string(data)) + ` ] || echo "` + path + ` isn't what was uploaded: $(ls -l "` + path + `")"`
+			got, err := sh(id, `cd /workspace && sha256sum < "`+path+`" | cut -c1-12`)
+			if err == nil && got != sum(string(data)) {
+				err = errorf("%s isn't what was uploaded", path)
 			}
-			out, err := sh(id, "cd /workspace\n"+script)
-			if err == nil && out != "" {
-				err = errorf("%s", out)
-			}
-			if err != nil {
+			return err
+		})
+	}
+	// linked is a secret whose path, in a box that is already there, is a
+	// symlink or goes through one: applying it must write inside the checkout
+	// or be refused, never where the link leads.
+	linked := func(name, path, prepare string) {
+		cell("secret/"+name, func(t *testing.T) error {
+			env := s.environment("sec-"+name, map[string]string{"hutch.toml": oneRepoSize})
+			env.mustPublish("")
+			id := box(t, "sec-"+name+"-"+s.nonce)
+			if _, err := s.create(id, map[string]any{"environment": env.ID}); err != nil {
 				return err
 			}
-			// A publish after a box has the secret still works.
-			if out, err := env.publish(""); err != nil {
-				return errorf("publishing again fails: %s", tail(out))
+			if _, err := sh(id, `cd /workspace && echo untouched > "$HOME/outside" && mkdir -p "$HOME/outdir" && `+prepare); err != nil {
+				return err
+			}
+			accepted, err := s.outcome("POST", "/v1/environments/"+env.ID+"/secrets/file", map[string]any{"path": path, "text": "A=1\n"}, "symlink", "link")
+			if err != nil || !accepted {
+				return err
+			}
+			status, reply, err := s.request("POST", "/v1/environments/"+env.ID+"/apply-config", map[string]any{"boxes": []string{id}})
+			if a := (answer{status, reply, err}); a.acceptable() != nil {
+				return a.acceptable()
+			}
+			out, err := sh(id, `[ "$(cat "$HOME/outside")" = untouched ] && [ ! -e "$HOME/outdir/inside" ] || echo "written outside the checkout"`)
+			if err != nil || out != "" {
+				return errorf("%s %v", out, err)
+			}
+			if got, _ := sh(id, `cat "/workspace/`+path+`"`); got != "A=1" {
+				return names(string(reply), "symlink", "link")
 			}
 			return nil
 		})
@@ -342,16 +377,13 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 	for i := range random {
 		random[i] = byte(i*7 + i>>9)
 	}
-	secret("empty", ".env.empty", "", nil, "")
-	secret("binary", "key.bin", "", []byte{0, 1, 2, 255, 254, 0, '\r', '\n', 0}, "")
-	secret("large", "large.bin", "", random, "")
-	secret("new-folder", "config/deep/new/.env", "", []byte("A=1\n"), "")
-	secret("tracked-file", "README", "", []byte("secret over a tracked file\n"), "", "tracked", "git", "README")
-	// Outside must stay as it was made whatever the answer.
-	const outside = `[ "$(cat "$HOME/outside")" = untouched ] && [ ! -e "$HOME/outdir/inside" ] || echo "written outside the checkout"`
-	secret("symlink", "linked", `echo untouched > "$HOME/outside"; ln -sf "$HOME/outside" /workspace/linked`+"\n", []byte("A=1\n"), outside, "symlink", "link")
-	secret("symlinked-folder", "linkdir/inside", `echo untouched > "$HOME/outside"; mkdir -p "$HOME/outdir"; ln -sfn "$HOME/outdir" /workspace/linkdir`+"\n",
-		[]byte("A=1\n"), outside, "symlink", "link")
+	secret("empty", ".env.empty", nil)
+	secret("binary", "key.bin", []byte{0, 1, 2, 255, 254, 0, '\r', '\n', 0})
+	secret("large", "large.bin", random, "too large", "size limit")
+	secret("new-folder", "config/deep/new/.env", []byte("A=1\n"))
+	secret("tracked-file", "README", []byte("secret over a tracked file\n"), "tracked", "git", "README")
+	linked("symlink", "linked", `ln -s "$HOME/outside" linked`)
+	linked("symlinked-folder", "linkdir/inside", `ln -s "$HOME/outdir" linkdir`)
 	for name, path := range map[string]string{"parent": "../escape", "absolute": "/etc/escape"} {
 		cell("secret/"+name, func(t *testing.T) error {
 			accepted, err := s.outcome("POST", "/v1/environments/"+e.ID+"/secrets/file", map[string]any{"path": path, "text": "A=1"}, "path", "workspace")
@@ -371,16 +403,29 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 	})
 
 	// ── on-create.sh ──
+	// A failing on-create.sh leaves a usable box and says so (docs/templates.md):
+	// to the CLI's caller, and to /v1's.
 	cell("oncreate/fails", func(t *testing.T) error {
 		id := box(t, "oc-fails-"+s.nonce)
-		made, err := s.create(id, in(), "on-create")
-		if err == nil && made {
-			err = errorf("made a box whose on-create.sh fails")
-		}
+		out, err := s.cli("new", "--env", e.Slug, "--name", id, "--cmd", "sleep 600")
 		if err != nil {
-			return err
+			return errorf("%v: %s", err, tail(out))
 		}
-		return s.nothing(id)
+		if !strings.Contains(out, "on-create.sh failed") {
+			return errorf("the CLI didn't say it failed: %s", tail(out))
+		}
+		return s.used(id)
+	})
+	cell("oncreate/fails-over-v1", func(t *testing.T) error {
+		id := box(t, "oc-v1-fails-"+s.nonce)
+		status, reply, err := s.request("POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID})
+		if a := (answer{status, reply, err}); !a.ok() {
+			return names(a.String(), "on-create")
+		}
+		if !strings.Contains(string(reply), "on-create") {
+			return errorf("answered 201 with no word that on-create.sh failed")
+		}
+		return nil
 	})
 	cell("oncreate/leaves-a-process", func(t *testing.T) error {
 		made, err := s.create(box(t, "oc-leaves-"+s.nonce), in())
@@ -398,36 +443,41 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		_, err := s.create(box(t, "crlf-"+s.nonce), map[string]any{"environment": env.ID}, "on-create")
 		return err
 	})
+	// Hutch gives the script an hour, so what is checked is that a caller can
+	// end it sooner, and is left with a whole box or none.
 	cell("oncreate/never-ends", func(t *testing.T) error {
 		id := box(t, "oc-hangs-"+s.nonce)
-		done := goDo(func() error {
+		making := goDo(func() error {
 			status, reply, err := s.send(5*time.Minute, "POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID})
-			a := answer{status, reply, err}
-			if err := a.acceptable(); err != nil {
-				return err
-			}
-			if a.ok() {
-				return errorf("answered %s for a box whose on-create.sh never ends", a)
-			}
-			return names(string(reply), "on-create", "time")
+			return answer{status, reply, err}.acceptable()
 		})
-		err := <-done
-		// Whoever gave up waiting can cancel it, and then nothing is left.
-		var operations []api.Operation
-		s.must("GET", "/v1/operations", nil, &operations)
-		for _, o := range operations {
-			if o.Box == id && o.State == api.OperationRunning {
-				s.must("POST", "/v1/operations/"+o.ID+"/cancel", nil, nil)
+		var running string
+		waitFor(t, 2*time.Minute, "the create of "+id, func() bool {
+			var operations []api.Operation
+			s.must("GET", "/v1/operations", nil, &operations)
+			for _, o := range operations {
+				if o.Box == id && o.State == api.OperationRunning {
+					running = o.ID
+				}
 			}
+			b, err := s.box(id)
+			return running != "" && err == nil && b.State == api.BoxRunning
+		})
+		time.Sleep(20 * time.Second) // into the script
+		s.must("POST", "/v1/operations/"+running+"/cancel", nil, nil)
+		select {
+		case err := <-making:
+			if err != nil {
+				return errorf("the cancelled create: %v", err)
+			}
+		case <-time.After(time.Minute):
+			return errorf("the create still waits a minute after it was cancelled")
 		}
-		if idle := s.idle(id); idle != nil {
-			return idle
+		b, err := s.reported(id)
+		if err != nil || b == nil {
+			return s.nothing(id)
 		}
-		time.Sleep(10 * time.Second)
-		if left := s.nothing(id); left != nil {
-			return errorf("after cancelling: %v (the create: %v)", left, err)
-		}
-		return err
+		return s.used(id)
 	})
 
 	// ── sizes ──
@@ -437,8 +487,8 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		words []string
 	}{
 		{"disk-smaller-than-template", map[string]any{"disk_bytes": 1 << 30}, []string{"disk"}},
-		{"memory-beyond-any-machine", map[string]any{"mem_mib": 10_000_000}, []string{"memory", "mem"}},
-		{"cpus-beyond-any-machine", map[string]any{"vcpus": 4096}, []string{"cpu"}},
+		{"memory-beyond-any-machine", map[string]any{"mem_mib": 10_000_000}, []string{"memory", "mem", "fit"}},
+		{"cpus-beyond-any-machine", map[string]any{"vcpus": 4096}, []string{"cpu", "fit"}},
 	} {
 		cell("size/"+c.name, func(t *testing.T) error {
 			c.body["environment"] = e.ID
@@ -460,7 +510,7 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		if _, err := s.create(id, in()); err != nil {
 			return err
 		}
-		accepted, err := s.outcome("POST", "/v1/boxes/"+id+"/resize", map[string]any{"mem_mib": 10_000_000}, "memory", "mem")
+		accepted, err := s.outcome("POST", "/v1/boxes/"+id+"/resize", map[string]any{"mem_mib": 10_000_000}, "memory", "mem", "fit")
 		if err == nil && accepted {
 			err = errorf("accepted")
 		}
@@ -468,6 +518,27 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 			return err
 		}
 		return s.used(id)
+	})
+	// A box that holds much of its memory is saved whole, or is refused and
+	// stays as it was.
+	cell("size/sleep-holding-half-its-memory", func(t *testing.T) error {
+		id := box(t, "full-"+s.nonce)
+		if _, err := s.create(id, in()); err != nil {
+			return err
+		}
+		if _, err := sh(id, `echo kept > "$HOME/marker"; sync
+nohup perl -e '$x = chr(7) x (500 << 20); sleep 3600' >/dev/null 2>&1 </dev/null & sleep 3`); err != nil {
+			return err
+		}
+		made, err := s.outcome("POST", "/v1/boxes/"+id+"/sleep", nil, "memory")
+		out, after := sh(id, `cat "$HOME/marker"; pgrep -cx perl`)
+		if after != nil || out != "kept\n1" {
+			return errorf("after the save (%v) the box has lost its file or process: %q %v", err, out, after)
+		}
+		if err == nil && !made {
+			return errorf("refused to sleep")
+		}
+		return err
 	})
 	j.finish(t)
 }

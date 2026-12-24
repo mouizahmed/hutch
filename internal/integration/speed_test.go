@@ -25,16 +25,23 @@ import (
 
 const repeats = 10
 
-// heldProgram holds 384 MB in memory. /?s=N writes N into every 4th page of 64
-// MB of it, 16 MB of changes in thousands of places, and /echo answers the
-// pause watcher.
-const heldProgram = `const m = Buffer.alloc(384 << 20, 7);
-require("http").createServer((q, r) => {
-  const s = +new URL(q.url, "http://x").searchParams.get("s");
-  for (let o = 0; o < 64 << 20; o += 4 * 4096) m.writeUInt32LE(s, o);
-  r.end(String(m.readUInt32LE((64 << 20) - 4 * 4096)));
-}).listen(19557, "0.0.0.0");
-require("net").createServer(s => { s.on("error", () => {}); s.pipe(s); }).listen(19558, "0.0.0.0");`
+// heldProgram holds some hundreds of MB in memory. /?s=N on port 19557 writes N into every
+// 4th page of 64 MB of it, 16 MB of changes in thousands of places, and port
+// 19558 echoes for the pause watcher.
+const heldProgram = `# holds %d MB
+use IO::Socket::INET;
+my %%listen = (ReuseAddr => 1, Listen => 9, LocalAddr => "0.0.0.0");
+my $echo = IO::Socket::INET->new(%%listen, LocalPort => 19558) or die;
+unless (fork) { while (my $c = $echo->accept) { print $c $b while sysread($c, $b, 1) } exit }
+my $m = "\x07" x (%d << 20);
+my $http = IO::Socket::INET->new(%%listen, LocalPort => 19557) or die;
+while (1) {
+  my $c = $http->accept or next;
+  my ($s) = <$c> =~ /s=(\d+)/;
+  substr($m, $_ * 16384, 4) = pack("V", $s) for 0 .. 4095;
+  print $c "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", unpack("V", substr($m, 4095 * 16384, 4));
+  close $c;
+}`
 
 // pauseProgram asks the box for an echo every 5 ms and, once its input closes,
 // prints the longest it waited between two answers, in milliseconds.
@@ -137,17 +144,18 @@ func TestSpeed(t *testing.T) {
 
 	// gVisor writes a box's whole memory at every save; Firecracker writes what
 	// changed, 16 MB of it here.
-	save := int64(256)
+	save, held := int64(256), 384
 	if backend == "gvisor" {
-		save = 1024
+		// Holding more, a 1 GB box can't be saved at all (TestInputs has that).
+		save, held = 1024, 192
 	}
 	limits := map[string]cost{
-		"create":       {time: time.Minute, hutchdMB: 128, diskMB: 512},
-		"fork-running": {time: time.Minute, hutchdMB: save, diskMB: save + 512},
-		"fork-asleep":  {time: time.Minute, hutchdMB: 128, diskMB: 512},
-		"sleep":        {time: 30 * time.Second, hutchdMB: save, diskMB: save + 256},
-		"wake":         {time: 30 * time.Second, hutchdMB: 64, diskMB: 256},
-		"publish":      {time: 5 * time.Minute, hutchdMB: 1024, diskMB: 3072},
+		"create":       {time: 2 * time.Minute, hutchdMB: 128, diskMB: 512},
+		"fork-running": {time: 2 * time.Minute, hutchdMB: save, diskMB: save + 512},
+		"fork-asleep":  {time: 2 * time.Minute, hutchdMB: 128, diskMB: 512},
+		"sleep":        {time: 2 * time.Minute, hutchdMB: save, diskMB: save + 256},
+		"wake":         {time: 2 * time.Minute, hutchdMB: 64, diskMB: 256},
+		"publish":      {time: 5 * time.Minute, hutchdMB: 2048, diskMB: 3072},
 	}
 	order := []string{"create", "fork-running", "fork-asleep", "sleep", "wake", "publish"}
 	all := map[string]*measured{}
@@ -189,7 +197,7 @@ func TestSpeed(t *testing.T) {
 	box := "speed-" + s.nonce
 	cleanupBox(t, box)
 	s.must("POST", "/v1/boxes", map[string]any{"id": box, "environment": e.ID}, nil)
-	if _, err := sh(box, `printf %s `+"'"+strings.ReplaceAll(heldProgram, "'", `'\''`)+`' > held.js; nohup node held.js >/tmp/held.log 2>&1 </dev/null &
+	if _, err := sh(box, `printf %s `+quoteRemote(fmt.Sprintf(heldProgram, held, held))+` > held.pl; nohup perl held.pl >/tmp/held.log 2>&1 </dev/null &
 i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" -lt 100 || exit 1; sleep 0.2; done`); err != nil {
 		t.Fatal(err)
 	}

@@ -131,7 +131,12 @@ var moveOp = overlapOp{"move", func(c overlapCase) (string, string, any) {
 
 // overlapSometimes are the pairs that fail only now and then, with how often
 // and why. They are run and logged, not judged: a known bug must fail every time.
-var overlapSometimes = map[string]map[string]string{}
+var overlapSometimes = map[string]map[string]string{
+	"firecracker": {
+		"create+copy":    "1 run in 3: the create never answers once the copy saved the box under its setup (HUTCH-340)",
+		"create+network": "2 runs in 3: the create answers 500 \"checkout: … exited 128\"",
+	},
+}
 
 // limit is how long an operation may take before it counts as hung.
 const overlapLimit = 4 * time.Minute
@@ -198,26 +203,56 @@ func (s *suite) start(c overlapCase, op overlapOp, limit time.Duration, headers 
 // onMachine runs a script on the machine as root. Unlike remote it returns its
 // failure, so it can be used beside other checks.
 func onMachine(script string) (string, error) {
+	return onHost(os.Getenv("HUTCH_MACHINE"), script)
+}
+
+func onHost(host, script string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", os.Getenv("HUTCH_MACHINE"), "sudo", "-n", "sh", "-c", quoteRemote(script)).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", host, "sudo", "-n", "sh", "-c", quoteRemote(script)).CombinedOutput()
 	if err != nil {
 		return "", errorf("on the machine: %v: %s", err, out)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// traces is what a box of that name has on the machine: folders, cgroup and
-// processes.
-func traces(name string) (string, error) {
-	return onMachine(`ls -d /var/lib/hutch/boxes/` + name + ` /var/lib/hutch/jail/*/` + name + ` /sys/fs/cgroup/hutch/` + name + ` 2>/dev/null
-ps -eo pid,args | grep -E 'firecracker|runsc' | grep -v grep | grep -w -- ` + name + ` | cut -c1-200
-true`)
+// hosts are the machines a box may be on: the lead, and the second one where
+// boxes are moved.
+func (s *suite) hosts() []string {
+	if s.second == "" {
+		return []string{os.Getenv("HUTCH_MACHINE")}
+	}
+	return []string{os.Getenv("HUTCH_MACHINE"), s.second}
 }
 
-// vmOf is the processes running the box.
-func vmOf(name string) (string, error) {
-	return onMachine(`ps -eo pid,args | grep -E '[f]irecracker --id|[r]unsc-sandbox' | grep -w -- ` + name + ` | cut -c1-200; true`)
+// across runs script on every machine a box may be on, a line per machine that
+// prints something.
+func (s *suite) across(script string) ([]string, error) {
+	var found []string
+	for _, host := range s.hosts() {
+		out, err := onHost(host, script)
+		if err != nil {
+			return nil, err
+		}
+		if out != "" {
+			found = append(found, out)
+		}
+	}
+	return found, nil
+}
+
+// traces is what a box of that name has on the machines: folders, cgroup and
+// processes.
+func (s *suite) traces(name string) (string, error) {
+	found, err := s.across(`ls -d /var/lib/hutch/boxes/` + name + ` /var/lib/hutch/jail/*/` + name + ` /sys/fs/cgroup/hutch/` + name + ` 2>/dev/null
+ps -eo pid,args | grep -E 'firecracker|runsc' | grep -v grep | grep -w -- ` + name + ` | cut -c1-200
+true`)
+	return strings.Join(found, "\n"), err
+}
+
+// vmsOf is the processes running the box, an entry per machine that has one.
+func (s *suite) vmsOf(name string) ([]string, error) {
+	return s.across(`ps -eo pid,args | grep -E '[f]irecracker --id|[r]unsc-sandbox' | grep -w -- ` + name + ` | cut -c1-200; true`)
 }
 
 // idle waits until no operation runs on any of the names.
@@ -283,16 +318,19 @@ func (s *suite) newestVersion(env string) (int, error) {
 // asleep and then woken.
 func (s *suite) real(id string, b *boxModel) error {
 	if b == nil {
-		left, err := traces(id)
+		left, err := s.traces(id)
 		if err == nil && left != "" {
 			err = errorf("there is no box %s, but the machine has: %s", id, left)
 		}
 		return err
 	}
-	vm, err := vmOf(id)
+	vms, err := s.vmsOf(id)
+	vm := strings.Join(vms, "\n")
 	switch {
 	case err != nil:
 		return err
+	case len(vms) > 1:
+		return errorf("%s runs on two machines: %s", id, vm)
 	case b.awake && vm == "":
 		return errorf("%s is reported awake, but nothing runs it", id)
 	case !b.awake && vm != "":
@@ -325,9 +363,8 @@ type overlap struct {
 	*suite
 	env    string // its ID
 	slug   string
+	home   string // the machine boxes are made on, where there is more than one
 	worker string // where a move takes a box
-	// reset puts a moved-to machine back out of the way before a case.
-	publishing sync.Mutex
 }
 
 func (s *suite) overlapping(name string) *overlap {
@@ -338,6 +375,15 @@ func (s *suite) overlapping(name string) *overlap {
 	})
 	e.mustPublish("")
 	return &overlap{suite: s, env: e.ID, slug: e.Slug}
+}
+
+// boxOf is the request that makes a box of the environment on the lead.
+func (o *overlap) boxOf(id string) map[string]any {
+	body := map[string]any{"id": id, "environment": o.env}
+	if o.home != "" {
+		body["worker"] = o.home
+	}
+	return body
 }
 
 func (o *overlap) template() string { return o.slug + "-template" }
@@ -362,17 +408,17 @@ func (o *overlap) freed(c overlapCase) error {
 		if status != 200 && status != 404 {
 			return errorf("%s can't be deleted: %d %s", id, status, body)
 		}
-		if left, err := traces(id); err != nil || left != "" {
+		if left, err := o.traces(id); err != nil || left != "" {
 			return errorf("deleting %s left: %s %v", id, left, err)
 		}
 	}
-	if err := o.v1("POST", "/v1/boxes", map[string]any{"id": c.x, "environment": o.env}, nil); err != nil {
+	if err := o.v1("POST", "/v1/boxes", o.boxOf(c.x), nil); err != nil {
 		return errorf("the name can't be used again: %v", err)
 	}
 	if err := o.v1("DELETE", "/v1/boxes/"+c.x+"?force=true", nil, nil); err != nil {
 		return err
 	}
-	left, err := traces(c.x)
+	left, err := o.traces(c.x)
 	if err == nil && left != "" {
 		err = errorf("making and deleting %s again left: %s", c.x, left)
 	}
@@ -402,7 +448,7 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 	var start model
 	if !has("create") {
 		start.x = &boxModel{awake: true, mem: 1024, egress: netOpen}
-		if err := o.v1("POST", "/v1/boxes", map[string]any{"id": c.x, "environment": o.env}, nil); err != nil {
+		if err := o.v1("POST", "/v1/boxes", o.boxOf(c.x), nil); err != nil {
 			return "", errorf("setting up: %v", err)
 		}
 		// Paired with a wake, the box starts asleep.
