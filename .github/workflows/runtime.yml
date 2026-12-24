@@ -86,8 +86,9 @@ jobs:
             | zstd -T0 -1 -o dist/runtime/base.tar.zst
       - name: Build a previous daemon for upgrade recovery
         run: |
-          # The first commits with environments; a release that has them replaces this.
-          previous_ref=b613e77ea3654460977cb4b5b122d9554736f81d
+          # The first build that records every box's network policy, which a box
+          # needs to be run (HUTCH-317); a release that has it replaces this.
+          previous_ref=4d243434431a0ce1b066e38a98106679af12bfc5
           git fetch --depth=1 origin "$previous_ref"
           previous_source=$(mktemp -d)
           trap 'rm -r -- "$previous_source"' EXIT
