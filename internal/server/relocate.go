@@ -525,8 +525,8 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 		s.notify("crashed", c.Box, "Box lost", msg)
 		return
 	}
-	msg := fmt.Sprintf("%s's VM died on %s (most likely out of memory); rolled back to its snapshot from %s ago and waking it",
-		c.Box, workerID, time.Since(c.Since).Round(time.Second))
+	msg := fmt.Sprintf("%s's VM died on %s (most likely out of memory); rolled back to its snapshot of %s (%s ago) and waking it",
+		c.Box, workerID, c.Since.UTC().Format(time.RFC3339), time.Since(c.Since).Round(time.Second))
 	s.store.event(c.Box, "crashed", msg)
 	s.notify("crashed", c.Box, "Box rolled back", msg)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)

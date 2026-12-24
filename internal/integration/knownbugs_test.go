@@ -112,8 +112,6 @@ var knownBugs = []knownBug{
 		inputs/git/nested`},
 	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `
 		inputs/git/submodules`},
-	{ticket: "HUTCH-345: saving a gVisor box that holds much of its memory kills it and rolls it back to its last snapshot", backend: "gvisor", cells: `
-		inputs/size/sleep-holding-half-its-memory`},
 	{ticket: "HUTCH-347: a box may take the name <slug>-template or <slug>-v<n>, and then its environment can't publish", cells: `
 		inputs/name/reserved-template
 		inputs/name/reserved-v2`},
