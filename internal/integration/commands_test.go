@@ -134,7 +134,8 @@ func TestCommands(t *testing.T) {
 		cleanupRuntimeBox(t, copyID)
 		done := start(t, id, nil, count, "fork")
 		time.Sleep(3 * time.Second)
-		mustCall(t, api.BoxFork, api.ForkParams{Source: id, ID: copyID}, nil)
+		save() // as `hutch fork` does of a running box
+		mustCall(t, api.BoxFork, api.ForkParams{Source: id, ID: copyID, Credentials: []string{"*"}}, nil)
 		counted(t, "original", <-done)
 		// In the copy it runs on without a caller.
 		if got := inBox(t, copyID, `i=0; until test -e /tmp/counted-fork; do i=$((i+1)); test $i -lt 20 || break; sleep 1; done; test -e /tmp/counted-fork && echo yes || echo no`); got != "yes" {
@@ -178,12 +179,12 @@ func TestCommands(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		save()
 		time.Sleep(2 * time.Second)
-		if inBox(t, id, "pgrep -cf '^sleep 601'") != "1" {
+		if inBox(t, id, "pgrep -cf '[s]leep 601'") != "1" {
 			t.Fatal("the save ended the command")
 		}
 		cancel()
 		<-gone
-		inBox(t, id, "i=0; while pgrep -f '^sleep 601' >/dev/null; do i=$((i+1)); test $i -lt 50 || exit 1; sleep 0.1; done")
+		inBox(t, id, "i=0; while pgrep -f '[s]leep 601' >/dev/null; do i=$((i+1)); test $i -lt 50 || exit 1; sleep 0.1; done")
 	})
 
 	t.Run("terminal", func(t *testing.T) {
@@ -248,7 +249,15 @@ func TestCommands(t *testing.T) {
 			t.Error("the caller of a restarted hutchd still waits")
 		}
 		daemonReady(t)
-		inBox(t, id, "i=0; while pgrep -f '^sleep 602' >/dev/null; do i=$((i+1)); test $i -lt 90 || exit 1; sleep 1; done")
+		running := func() bool { return inBox(t, id, "pgrep -cf '[s]leep 602' || true") != "0" }
+		if !running() {
+			t.Error("the command ended with the connection, before anything could take it up")
+		}
+		for deadline := time.Now().Add(90 * time.Second); running(); time.Sleep(2 * time.Second) {
+			if time.Now().After(deadline) {
+				t.Fatal("the command nothing can take up still runs")
+			}
+		}
 	})
 
 	t.Run("cold boot", func(t *testing.T) {
