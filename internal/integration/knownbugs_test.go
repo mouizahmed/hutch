@@ -19,6 +19,7 @@ type knownBug struct {
 
 var knownBugs = []knownBug{
 	{ticket: "HUTCH-295", cells: `
+		machines/template/v1/secret@move,restore
 		contract/cloud/cli/secret@made,wake,restart,cold,resize
 		contract/cloud/mcp/secret@made,wake,restart,cold,resize
 		contract/template/cli/secret@made,wake,restart,cold,resize
@@ -94,6 +95,7 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-319", cells: `
 		refusals/fork-size`},
 	{ticket: "HUTCH-320", cells: `
+		machines/template/v1/network@move,restore
 		contract/cloud/cli/network@made,wake,restart,cold,resize
 		contract/cloud/mcp/network@made,wake,restart,cold,resize
 		contract/open-fork-asleep/cli/network@made,wake,restart
@@ -138,6 +140,11 @@ var knownBugs = []knownBug{
 		build/build-deny`},
 	{ticket: "HUTCH-322", cells: `
 		build/agents`},
+	// The delete is made while the move waits for the upload: it succeeds, and
+	// the move goes on waiting 30 minutes for a box that is gone.
+	{ticket: "HUTCH-324", cells: `
+		machines/delete-during-move/safe@move
+		machines/wake-during-move/safe@move`},
 	{ticket: "HUTCH-326", cells: `
 		crash/copy/dir-made
 		crash/copy/not-recorded

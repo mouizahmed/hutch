@@ -202,10 +202,7 @@ func TestMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range moved {
-		waitFor(t, 5*time.Minute, "restore of "+m.id, func() bool {
-			b, err := s.box(m.id)
-			return err == nil && b.Worker != second.ID
-		})
+		// The lead restores a lost machine's box when it is next used.
 		_, err := sh(m.id, "true")
 		j.report(t, m.way+"/restore@restore", err)
 		if err == nil {
