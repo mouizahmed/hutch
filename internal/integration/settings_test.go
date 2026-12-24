@@ -94,6 +94,8 @@ func listener(t *testing.T) string {
 			t.Errorf("remove the listener: %v: %s", err, out)
 		}
 	})
+	// Python looks its address up before it listens, which takes a while.
+	remote(t, "curl", "-s", "-o", "/dev/null", "--retry", "50", "--retry-delay", "1", "--retry-max-time", "55", "--retry-all-errors", "--connect-timeout", "2", "-m", "5", "http://"+net.JoinHostPort(addr, "18555")+"/")
 	return net.JoinHostPort(addr, "18555")
 }
 
