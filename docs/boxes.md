@@ -76,6 +76,20 @@ hutch console <box>               # its serial console, even when the box is bro
 
 Model requests from a box go through the keys proxy, which counts them per box and per login. `hutch status <box>` shows the counts, and `hutch status <box> --json` has them as `usage`: one entry per login with `requests`, `errors`, `input_tokens`, `output_tokens` and `last_used`. They count from when the machine started. `hutch auth usage` lists every box's.
 
+## What a save or a sleep does to a command
+
+A command belongs to its box, not to the connection that started it. It ends when it finishes, its time limit passes, or whoever ran it cancels it or goes away. This covers `hutch exec` and `hutch run`, `/v1` and MCP, detached commands, agent runs, `on-create.sh` and template builds.
+
+| While it runs | What happens |
+| --- | --- |
+| A save, a fork or a backup of the box, or an upgrade of a worker machine | It carries on; you get all its output, once and in order, and its exit code |
+| The box sleeps | It waits with the box. After a warm wake it carries on, and you get the rest |
+| A cold boot, or a rollback to an earlier save | It's gone: you're told so, and a detached command shows `failed` |
+| A copy is made (a fork, `--from`) | The copy runs it on as an ordinary program, with no caller; its time limit still applies |
+| `hutchd` restarts on the lead (a restart, or `hutch machine upgrade` of the lead) | Your connection drops with it, and the command is ended a minute later; detached commands are forgotten |
+
+A save closes the other connections to a Firecracker box. A terminal you're attached to attaches again by itself and redraws; an open `hutch forward` connection closes, and new ones work.
+
 ## Sleep and wake
 
 Boxes sleep on their own after `idle_timeout` without activity, and wake when you attach, exec, or connect to a forwarded port. To do it yourself:
@@ -85,7 +99,7 @@ hutch sleep <box>
 hutch wake <box>
 ```
 
-A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
+A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box: attach and forward again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
 
 ## Fork a box
 

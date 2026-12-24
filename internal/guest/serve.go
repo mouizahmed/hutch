@@ -204,7 +204,9 @@ func serve(ctx context.Context, conn net.Conn, r *responder, req guestproto.Requ
 		// Connections from before a sleep look open but their host is gone, and
 		// their terminals would count as watched forever.
 		closeOthers(conn)
-		if err := restore(*req.Restore); err != nil {
+		copied, err := restore(*req.Restore)
+		restoredCommands(copied)
+		if err != nil {
 			return err
 		}
 		return r.send(guestproto.Response{Type: guestproto.RespOK})
@@ -218,50 +220,14 @@ func serve(ctx context.Context, conn net.Conn, r *responder, req guestproto.Requ
 		}
 		return r.send(guestproto.Response{Type: guestproto.RespOK})
 	case guestproto.TypeExec:
-		if req.Exec == nil || len(req.Exec.Argv) == 0 {
+		if req.Exec == nil || req.Exec.ID == "" || len(req.Exec.Argv) == 0 {
 			return errors.New("exec request without a command")
 		}
-		defer session(conn)()
-		ctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		code, err := execute(ctx, *req.Exec, hostInput(conn, req.Exec.Stdin, cancel), r)
-		if err != nil {
-			return err
-		}
-		return r.send(guestproto.Response{Type: guestproto.RespExit, ExitCode: code})
+		track(conn, true)
+		defer track(conn, false)
+		return serveCommand(ctx, conn, r, *req.Exec, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+			return execute(ctx, *req.Exec, stdin, stdout, stderr)
+		})
 	}
 	return fmt.Errorf("unsupported request type %q", req.Type)
-}
-
-// hostInput reads what the host sends after an exec request: the command's
-// input when it has some, and otherwise nothing, so a read returning (or
-// failing) means the host hung up. Either way, hanging up cancels.
-func hostInput(conn net.Conn, stdin bool, cancel context.CancelFunc) io.Reader {
-	if !stdin {
-		go func() {
-			var b [1]byte
-			conn.Read(b[:])
-			cancel()
-		}()
-		return nil
-	}
-	inR, inW := io.Pipe()
-	go func() {
-		for {
-			var in guestproto.Input
-			if err := wire.Read(conn, &in); err != nil {
-				inW.Close()
-				cancel()
-				return
-			}
-			switch in.Type {
-			case guestproto.InputStdin:
-				inW.Write(in.Data)
-			case guestproto.InputEOF:
-				inW.Close()
-			case guestproto.InputResize, guestproto.InputVisibility: // exec has no terminal
-			}
-		}
-	}()
-	return inR
 }

@@ -78,7 +78,7 @@ func TestForkEnvironmentOnCreate(t *testing.T) {
 			}
 			select {
 			case p := <-hook:
-				if !p.Setup || p.Dir != workspace {
+				if p.Dir != workspace {
 					t.Errorf("hook request = %+v", p)
 				}
 			default:

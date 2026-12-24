@@ -12,13 +12,14 @@ import (
 // Version 2 added input to exec (Exec.Stdin); 3 gives every process the
 // machine's environment (EnvPath), which points it at the keys proxy; 4 adds
 // native persistent PTY thread management in hutch-guest (replacing tmux); 5
-// gives a terminal to its user, so their processes without one can write to it.
+// gives a terminal to its user, so their processes without one can write to it;
+// 6 gives a command an ID, so it outlives the connection it was started over.
 //
 // Bump it too when a guest change must reach boxes forked from existing environment
 // templates: a fork of a template version whose snapshot holds an older protocol
 // cold boots with the machine's guest instead of restoring the old one.
 const (
-	Version = 5
+	Version = 6
 	Port    = 1024
 )
 
@@ -149,6 +150,18 @@ type Exec struct {
 	// Stdin means the host sends the command's input as Input frames after the
 	// request, ending with InputEOF.
 	Stdin bool `json:"stdin,omitempty"`
+	// ID names the command, which belongs to the box and not to the connection:
+	// the guest keeps it, and its output, for another connection to take up.
+	ID string `json:"id"`
+	// Attach means the command already started: take it up, never start it.
+	Attach bool `json:"attach,omitempty"`
+	// Offset is how many bytes of output, both streams together, the host has.
+	Offset int64 `json:"offset,omitempty"`
+	// Timeout is how many seconds of the box being awake the command may run,
+	// 0 for no limit. The host enforces its own; this one outlives the host.
+	Timeout int `json:"timeout,omitempty"`
+	// Cancel kills the command: its caller gave up.
+	Cancel bool `json:"cancel,omitempty"`
 }
 
 // PTY starts a command on a pseudo-terminal. After the guest answers "ok", the
@@ -171,6 +184,10 @@ const (
 	InputResize     InputType = "resize"
 	InputEOF        InputType = "eof"
 	InputVisibility InputType = "visibility"
+	// InputAck says an exec's host has its output up to Offset.
+	InputAck InputType = "ack"
+	// InputDone says the host has an exec's exit, so the guest can forget it.
+	InputDone InputType = "done"
 )
 
 type Input struct {
@@ -179,6 +196,9 @@ type Input struct {
 	Rows       int       `json:"rows,omitempty"`
 	Cols       int       `json:"cols,omitempty"`
 	Visibility string    `json:"visibility,omitempty"`
+	// Offset is where an exec's InputStdin or InputEOF starts in its input, or
+	// how far an InputAck's output goes.
+	Offset int64 `json:"offset,omitempty"`
 }
 
 type Response struct {
@@ -191,6 +211,8 @@ type Response struct {
 	ExitCode int           `json:"exit_code,omitempty"`
 	Status   *Status       `json:"status,omitempty"`
 	Thread   *ThreadStatus `json:"thread,omitempty"`
+	// Offset, on an exec's RespOK, is how many bytes of its input the command took.
+	Offset int64 `json:"offset,omitempty"`
 }
 
 // Status is what the guest knows about activity; hutchd adds CPU from the host.

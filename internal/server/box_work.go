@@ -76,7 +76,7 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	}
 	var stderr bytes.Buffer
 	p := api.ExecParams{ID: source.ID, Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit, worktree}}
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, p, work, &stderr)
+	code, err := s.exec(ctx, w, p, nil, work, &stderr)
 	msg := strings.TrimSpace(stderr.String())
 	switch {
 	case err != nil:
@@ -116,7 +116,7 @@ printf '%s\n' "$branch" "$base"
 func (s *Server) applyBoxWork(ctx context.Context, w *workerConn, id, base string, work io.Reader) (string, string, error) {
 	var stdout, stderr bytes.Buffer
 	p := api.ExecParams{ID: id, Dir: workspace, Argv: []string{"sh", "-ec", applyBoxWorkScript, "sh", base}}
-	code, err := execInWithStdin(ctx, w, p, work, &stdout, &stderr)
+	code, err := s.exec(ctx, w, p, work, &stdout, &stderr)
 	if err != nil {
 		return "", "", fmt.Errorf("apply source box's Git work: %w", err)
 	}

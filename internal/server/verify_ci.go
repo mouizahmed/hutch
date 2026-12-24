@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // The loop's second check: once verify.sh passes (or there is none), a round
@@ -68,7 +67,7 @@ func (s *Server) boxRun(ctx context.Context, box, dir string, argv ...string) (s
 		return "", "", 0, err
 	}
 	var out, errout bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir, Argv: argv}, &out, &errout)
+	code, err := s.exec(ctx, w, api.ExecParams{ID: box, Dir: dir, Argv: argv}, nil, &out, &errout)
 	return out.String(), errout.String(), code, err
 }
 

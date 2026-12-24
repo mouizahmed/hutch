@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/yamux"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/guesttest"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -93,7 +94,7 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 		}
 	}
 	fakeNetwork(s, mux)
-	go rpc.Serve(t.Context(), srv, mux, streams)
+	go rpc.Serve(t.Context(), srv, mux, guesttest.Streams(mux, streams))
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
 	}

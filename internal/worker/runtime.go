@@ -3,6 +3,7 @@ package worker
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -55,11 +56,26 @@ func (w *Worker) runtime(b *Box) boxRuntime {
 	return microVM{w}
 }
 
-func (w *Worker) guest(b *Box) *guestproto.Client { return w.runtime(b).guest(b) }
+func (w *Worker) guest(b *Box) *guestproto.Client {
+	c := w.runtime(b).guest(b)
+	c.Saved = w.savedPath(b.ID)
+	return c
+}
+
+func (w *Worker) savedPath(id string) string { return filepath.Join(w.boxDir(id), "saved") }
+
+// saved ends the connections open to a box's guest, which a save or a stop has
+// ended on the guest's side only.
+func (w *Worker) saved(id string) {
+	if err := os.WriteFile(w.savedPath(id), nil, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("%s: end the connections to it: %v", id, err)
+	}
+}
 
 // stop ends a box's VM or sandbox.
 func (w *Worker) stop(b *Box) {
 	w.diskPaused.Delete(b.ID)
+	w.saved(b.ID)
 	w.runtime(b).stop(b)
 }
 
@@ -142,6 +158,7 @@ func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 	if err := m.api.Resume(ctx); err != nil {
 		return nil, fmt.Errorf("resume after checkpoint: %w", err)
 	}
+	r.w.saved(b.ID)
 	// The next diff is relative to this snapshot.
 	b.BaseMem = filepath.Join(r.w.genDir(b.ID, b.Generation), "mem")
 	return cleanup, nil

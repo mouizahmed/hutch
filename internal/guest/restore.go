@@ -20,7 +20,15 @@ import (
 
 const boxIDFile = "/var/lib/hutch-guest/box-id"
 
-func restore(r guestproto.Restore) error {
+// restore readies a box that was just started or restored. copied says it is a
+// copy of another box.
+func restore(r guestproto.Restore) (copied bool, err error) {
+	prev, _ := os.ReadFile(boxIDFile)
+	copied = len(prev) > 0 && r.BoxID != "" && strings.TrimSpace(string(prev)) != r.BoxID
+	return copied, identify(r, prev)
+}
+
+func identify(r guestproto.Restore, prev []byte) error {
 	// A box snapshotted before ssh sessions read the machine's environment.
 	if _, err := os.Stat("/usr/sbin/sshd"); err == nil {
 		if err := sshEnvPAM(sshdPAMPath, sshPathConf); err != nil {
@@ -41,7 +49,6 @@ func restore(r guestproto.Restore) error {
 		}
 	}
 
-	prev, _ := os.ReadFile(boxIDFile)
 	if r.BoxID == "" || strings.TrimSpace(string(prev)) == r.BoxID {
 		return nil
 	}

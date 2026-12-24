@@ -38,6 +38,7 @@ const (
 	BoxRm       = "box.rm"
 	BoxExec     = "box.exec"
 	BoxExecIn   = "box.exec_in" // a stream: exec with the caller's input
+	BoxGuest    = "box.guest"   // a stream to a box's hutch-guest, lead to worker
 	BoxRun      = "box.run"     // a stream: headless structured agent run
 	BoxPTY      = "box.pty"
 	BoxAttach   = "box.attach"    // a stream: attach to a native persistent thread PTY
@@ -1889,9 +1890,9 @@ type ExecParams struct {
 	User string   `json:"user,omitempty"`
 	Dir  string   `json:"dir,omitempty"`
 	Env  []string `json:"env,omitempty"`
-	// Setup is set by the lead for an on-create hook. It excludes snapshots
-	// while the hook is using the guest connection.
-	Setup bool `json:"setup,omitempty"`
+	// Timeout is how many seconds the command may run, 0 for no limit. The
+	// caller's own limit applies too; this one holds in a copy of the box.
+	Timeout int `json:"timeout,omitempty"`
 }
 
 // DetachParams starts a command that keeps running after the call returns.

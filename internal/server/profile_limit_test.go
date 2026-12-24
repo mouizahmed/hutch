@@ -19,6 +19,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 const (
@@ -85,7 +86,9 @@ func newLimitServer(t *testing.T) *limitServer {
 			}
 			return rpc.ExitCode(0), nil
 		},
-	}, rpc.Streams{api.BoxExecIn: func(_ context.Context, _ json.RawMessage, conn net.Conn) error { return conn.Close() }})
+	}, rpc.Streams{api.BoxExecIn: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
+		return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit})
+	}})
 
 	if _, err := s.createProfile(t.Context(), api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)

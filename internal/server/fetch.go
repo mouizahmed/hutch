@@ -42,7 +42,7 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 	if s.boxReaches(box, r.Repo) {
 		out, msg := &capped{max: maxMessage}, &capped{max: maxMessage}
 		var code int
-		code, err = rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"git", "fetch", "-q", "origin"}}, out, msg)
+		code, err = s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"git", "fetch", "-q", "origin"}}, nil, out, msg)
 		if err == nil && code != 0 {
 			err = refused(withOutput(fmt.Errorf("exit %d", code), msg.String()), msg.String())
 		}
@@ -107,7 +107,7 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		out, msg := &capped{max: maxBoxOutput, full: cancel}, &capped{max: maxMessage}
-		code, err := execInWithStdin(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: append([]string{"git"}, args...)}, input, out, msg)
+		code, err := s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: append([]string{"git"}, args...)}, input, out, msg)
 		switch {
 		case out.over:
 			err = fmt.Errorf("git %s in the box wrote more than %d MiB", args[0], maxBoxOutput>>20)

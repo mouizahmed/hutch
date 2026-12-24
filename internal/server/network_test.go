@@ -18,6 +18,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/guesttest"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -305,7 +306,7 @@ func TestNetworkPolicyOnReconnect(t *testing.T) {
 		}
 		ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
 		mux[api.WorkerSettings], mux[api.WorkerKeys] = ok, ok
-		go rpc.Serve(ctx, worker, mux, nil)
+		go rpc.Serve(ctx, worker, mux, guesttest.Streams(mux, nil))
 		done := make(chan struct{})
 		go func() {
 			defer close(done)

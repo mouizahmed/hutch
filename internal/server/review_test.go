@@ -14,6 +14,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/guesttest"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -42,7 +43,7 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 		}
 	}
 	fakeNetwork(s, mux)
-	go rpc.Serve(t.Context(), srv, mux, nil)
+	go rpc.Serve(t.Context(), srv, mux, guesttest.Streams(mux, nil))
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
 	}

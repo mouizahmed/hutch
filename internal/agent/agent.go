@@ -332,17 +332,13 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.MachineLogs: rpc.Typed(func(ctx context.Context, p api.MachineLogsParams, out *rpc.Out) (any, error) {
 			return rpc.ExitCode(0), serveLogs(ctx, p, out.Stdout)
 		}),
+		// The lead runs commands over box.guest; this and box.exec_in serve the
+		// CLI on a worker whose lead is down (ServeCLI).
 		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			stdout, stderr := out.Writers()
-			// A command run in the box is use of it, as a forwarded connection
-			// is: polling it (the verification loop's wait for CI) keeps it awake.
 			m.dial(p.ID, 1)
 			defer m.dial(p.ID, -1)
-			exec := w.Exec
-			if p.Setup {
-				exec = w.ExecSetup
-			}
-			code, err := exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
+			code, err := w.Exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
 			if err != nil {
 				return nil, err
 			}
@@ -385,18 +381,9 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			if err := rpc.Decode(params, &p); err != nil {
 				return err
 			}
-			g, err := w.DialGuest(ctx, p.ID)
-			if err != nil {
-				return err
-			}
 			req := guestproto.Request{Type: guestproto.TypePTY, Version: guestproto.Version,
 				PTY: &guestproto.PTY{Argv: p.Argv, User: p.User, Term: p.Term, Rows: p.Rows, Cols: p.Cols}}
-			if err := wire.Write(g, req); err != nil {
-				g.Close()
-				return err
-			}
-			rpc.Splice(conn, g)
-			return nil
+			return relayTerminal(ctx, conn, func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }, req, false)
 		},
 		// Native persistent PTY thread attach (replaces tmux view sessions).
 		api.BoxAttach: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
@@ -404,42 +391,39 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			if err := rpc.Decode(params, &p); err != nil {
 				return err
 			}
+			req := guestproto.Request{Type: guestproto.TypeAttach, Version: guestproto.Version,
+				Attach: &guestproto.Attach{N: p.N, Rows: p.Rows, Cols: p.Cols}}
+			return relayTerminal(ctx, conn, func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }, req, true)
+		},
+		// The lead speaks hutch-guest's protocol end to end, to take a command up
+		// again when the connection drops; the machine only carries the bytes. A
+		// command run in the box is use of it, as a forwarded connection is:
+		// polling it (the verification loop's wait for CI) keeps it awake.
+		api.BoxGuest: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
+			var p api.IDParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return err
+			}
 			g, err := w.DialGuest(ctx, p.ID)
 			if err != nil {
 				return err
 			}
-			req := guestproto.Request{Type: guestproto.TypeAttach, Version: guestproto.Version,
-				Attach: &guestproto.Attach{N: p.N, Rows: p.Rows, Cols: p.Cols}}
-			if err := wire.Write(g, req); err != nil {
-				g.Close()
-				return err
-			}
+			m.dial(p.ID, 1)
+			defer m.dial(p.ID, -1)
 			rpc.Splice(conn, g)
 			return nil
 		},
-		// Exec with input: guest frames end to end, like a terminal.
 		api.BoxExecIn: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 			var p api.ExecParams
 			if err := rpc.Decode(params, &p); err != nil {
 				return err
 			}
-			if v, err := w.GuestVersion(ctx, p.ID); err != nil {
-				return err
-			} else if v < 2 {
-				return fmt.Errorf("%s's hutch-guest predates input to exec; a box from a newer template has it", p.ID)
-			}
-			g, err := w.DialGuest(ctx, p.ID)
-			if err != nil {
-				return err
-			}
-			req := guestproto.Request{Type: guestproto.TypeExec, Version: guestproto.Version,
-				Exec: &guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env, Stdin: true}}
-			if err := wire.Write(g, req); err != nil {
-				g.Close()
-				return err
-			}
-			rpc.Splice(conn, g)
-			return nil
+			m.dial(p.ID, 1)
+			defer m.dial(p.ID, -1)
+			dial := func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }
+			return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+				return guestproto.RunCommand(ctx, dial, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdin, stdout, stderr)
+			})
 		},
 		api.BoxDial: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 			var p api.DialParams

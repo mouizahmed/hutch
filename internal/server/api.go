@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -793,7 +795,12 @@ func (s *Server) boxExec(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err != nil {
 		return nil, err
 	}
-	return rpc.Relay(ctx, w.sess, api.BoxExec, params, out)
+	stdout, stderr := out.Writers()
+	code, err := s.exec(ctx, w, p, nil, stdout, stderr)
+	if err != nil {
+		return nil, err
+	}
+	return rpc.ExitCode(code), nil
 }
 
 func (s *Server) boxConsole(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
@@ -934,12 +941,20 @@ func (s *Server) boxSerial(ctx context.Context, params json.RawMessage, conn net
 	return s.relayBoxStream(ctx, p.ID, api.BoxSerial, p, conn, false, api.BoxSerial, "")
 }
 
+// boxExecIn is exec with the caller's input: Input frames in, Response out.
 func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 	var p api.ExecParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.relayBoxStream(ctx, p.ID, api.BoxExecIn, p, conn, true, api.BoxExec, strings.Join(p.Argv, " "))
+	w, err := s.awake(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	s.store.event(p.ID, api.BoxExec, strings.Join(p.Argv, " "))
+	return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+		return s.exec(ctx, w, p, stdin, stdout, stderr)
+	})
 }
 
 func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Conn) error {

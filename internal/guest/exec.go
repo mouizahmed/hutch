@@ -14,8 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
@@ -70,7 +73,7 @@ func lookPath(name, home string) string {
 	return name
 }
 
-func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *responder) (int, error) {
+func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	name := e.User
 	if name == "" {
 		name = "dev"
@@ -125,14 +128,17 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *respond
 	}
 
 	var wg sync.WaitGroup
+	var exited atomic.Bool
 	wg.Add(2)
-	go stream(&wg, outR, guestproto.RespStdout, r)
-	go stream(&wg, errR, guestproto.RespStderr, r)
+	go stream(&wg, outR, stdout, &exited)
+	go stream(&wg, errR, stderr, &exited)
 	err = cmd.Wait()
 	// Read what is already written, then stop if background processes keep the pipes open.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	outR.SetReadDeadline(deadline)
-	errR.SetReadDeadline(deadline)
+	// The deadlines first: they end a read that waits now, and stream sets its own
+	// once it sees the exit.
+	outR.SetReadDeadline(time.Now().Add(drainQuiet))
+	errR.SetReadDeadline(time.Now().Add(drainQuiet))
+	exited.Store(true)
 	wg.Wait()
 
 	var exitErr *exec.ExitError
@@ -149,19 +155,47 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *respond
 	}
 }
 
-func stream(wg *sync.WaitGroup, src io.Reader, typ guestproto.ResponseType, r *responder) {
+// drainQuiet is how long output is still read after a command's own, for what
+// its children write last. What it left running may write for ever.
+const drainQuiet = 200 * time.Millisecond
+
+// stream copies a command's output to dst: all that it wrote itself, which is in
+// the pipe when it exits however slowly dst takes it, and drainQuiet more.
+func stream(wg *sync.WaitGroup, src *os.File, dst io.Writer, exited *atomic.Bool) {
 	defer wg.Done()
 	buf := make([]byte, 32<<10)
+	own := -1 // of the command's own output, still to read; -1 until it exits
+	var end time.Time
 	for {
+		if own < 0 && exited.Load() {
+			own = buffered(src)
+		}
+		switch {
+		case own > 0:
+			src.SetReadDeadline(time.Time{})
+		case own == 0 && end.IsZero():
+			end = time.Now().Add(drainQuiet)
+			src.SetReadDeadline(end)
+		case own == 0 && time.Now().After(end):
+			return
+		}
 		n, err := src.Read(buf)
 		if n > 0 {
-			if r.send(guestproto.Response{Type: typ, Data: buf[:n]}) != nil {
-				io.Copy(io.Discard, src)
-				return
+			dst.Write(buf[:n])
+			if own > 0 {
+				own = max(0, own-n)
 			}
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// buffered is how many bytes a pipe holds.
+func buffered(pipe *os.File) (n int) {
+	if c, err := pipe.SyscallConn(); err == nil {
+		c.Control(func(fd uintptr) { n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ) })
+	}
+	return n
 }

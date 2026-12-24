@@ -19,6 +19,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/guesttest"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/server"
 )
@@ -158,7 +159,7 @@ func testMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { worker.Close() })
-	go rpc.Serve(ctx, worker, mux, nil)
+	go rpc.Serve(ctx, worker, mux, guesttest.Streams(mux, nil))
 	go s.AttachWorker(ctx, "w1", "m1", left)
 
 	old := openCommandServer
