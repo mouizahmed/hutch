@@ -210,7 +210,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return b, fmt.Errorf("%w\n  the template box is left running: hutch template shell", err)
 	}
 
-	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout, stderr); err != nil {
+	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout); err != nil {
 		return fail(err)
 	}
 	for _, r := range cloneOrder(environment.Repos) {
@@ -540,7 +540,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 				return nil, err
 			}
 			// One the box lacks can't be resolved in it, which means a build.
-			want, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, true, stdout, stderr)
+			want, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, true, stdout)
 			if err != nil {
 				want = nil
 			}

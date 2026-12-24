@@ -1383,7 +1383,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		}
 		refs[api.RootPath] = ref
 	}
-	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, !environment.Isolated, stdout, stderr)
+	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, !environment.Isolated, stdout)
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
@@ -1395,7 +1395,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 // resolveCommits is have plus a commit for each of repos it lacks: the one its
 // ref in refs names, else its environment ref, else its default branch. With
 // fetch, origin is fetched first.
-func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, refs, have map[string]string, fetch bool, stdout, stderr io.Writer) (map[string]string, error) {
+func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, refs, have map[string]string, fetch bool, stdout io.Writer) (map[string]string, error) {
 	commits := map[string]string{}
 	for _, r := range cloneOrder(repos) {
 		if c := have[r.Path]; c != "" {
