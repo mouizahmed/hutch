@@ -11,6 +11,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // changedSince is which of categories (all without any) changed after version.
@@ -63,40 +64,43 @@ func (s *Server) httpEnvironmentApplyConfig(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	e, err := s.environment(found.ID)
+	out, err := s.applyEnvironmentConfig(r.Context(), tok, found.ID, req.Boxes)
+	writeResult(w, http.StatusOK, out, err)
+}
+
+// applyEnvironmentConfig applies environment id's config to the named boxes of
+// it, else to every one with older config that tok may reach.
+func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, id string, boxes []string) (applyConfigHTTPResponse, error) {
+	var none applyConfigHTTPResponse
+	e, err := s.environment(id)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
-	all, err := s.listBoxesForToken(r.Context(), tok)
+	all, err := s.listBoxesForToken(ctx, tok)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	var targets []api.Box
 	for _, b := range all {
 		if !workBox(e, b) {
 			continue
 		}
-		if len(req.Boxes) == 0 && b.ConfigVersion < e.ConfigVersion || slices.Contains(req.Boxes, b.ID) {
+		if len(boxes) == 0 && b.ConfigVersion < e.ConfigVersion || slices.Contains(boxes, b.ID) {
 			targets = append(targets, b)
 		}
 	}
-	for _, id := range req.Boxes {
+	for _, id := range boxes {
 		if !slices.ContainsFunc(targets, func(b api.Box) bool { return b.ID == id }) {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s is not a box of %s", id, e.Slug))
-			return
+			return none, rpc.Errorf(rpc.Invalid, "%s is not a box of %s", id, e.Slug)
 		}
 	}
 	changed, err := s.store.configChanged(e.ID)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	versions, err := s.store.templates(e.ID)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	oldest := e.ConfigVersion
 	if len(versions) > 0 {
@@ -109,7 +113,7 @@ func (s *Server) httpEnvironmentApplyConfig(w http.ResponseWriter, r *http.Reque
 		if len(versions) > 0 {
 			latest = versions[0].Version
 		}
-		changes, err := s.applyConfig(r.Context(), e, changed, latest, b)
+		changes, err := s.applyConfig(ctx, e, changed, latest, b)
 		res := appliedBoxConfig{Box: b.ID, Changes: append([]string{}, changes...)}
 		if err != nil {
 			res.Error = err.Error()
@@ -117,7 +121,7 @@ func (s *Server) httpEnvironmentApplyConfig(w http.ResponseWriter, r *http.Reque
 		out.Applied = append(out.Applied, res)
 	}
 	out.NeedsRebuild = changedSince(changed, oldest, changedRepos, changedRecipe)
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // applyConfig brings a running box up to e's secrets, logins and network, and

@@ -79,7 +79,7 @@ func mcpAddCommand() *cobra.Command {
 			}
 			scope := "all environments"
 			if out.Environment != "" {
-				scope = "environment " + out.Environment
+				scope = "environment " + environmentSlug(ctx, sess)(out.Environment)
 			}
 			fmt.Printf("Saved shared MCP server %s (%s, profile %s, grant %s, %s).\n", out.Name, out.Transport, out.Profile, out.Grant, scope)
 			return nil
@@ -120,12 +120,13 @@ func mcpListCommand() *cobra.Command {
 				fmt.Printf("No shared MCP servers configured (profile %s).\n", res.Profile)
 				return nil
 			}
+			slug := environmentSlug(ctx, sess)
 			for _, s := range res.Servers {
 				target := mcpTarget(s.URL, s.Command, s.Args)
 				var tags []string
 				tags = append(tags, s.Transport)
 				if s.Environment != "" {
-					tags = append(tags, "environment:"+s.Environment)
+					tags = append(tags, "environment:"+slug(s.Environment))
 				}
 				if s.SignIn != nil {
 					tags = append(tags, "oauth:"+s.SignIn.Health)

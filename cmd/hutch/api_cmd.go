@@ -87,7 +87,7 @@ func apiCommands() *cobra.Command {
 			fmt.Printf("  Secret:  %s\n", res.Secret)
 			fmt.Printf("  Scopes:  %s\n", strings.Join(res.Token.Scopes, ", "))
 			if res.Token.Environment != "" {
-				fmt.Printf("  Environment: %s\n", res.Token.Environment)
+				fmt.Printf("  Environment: %s\n", environmentSlug(ctx, sess)(res.Token.Environment))
 			} else {
 				fmt.Println("  Environment: all")
 			}
@@ -132,11 +132,12 @@ func apiCommands() *cobra.Command {
 				fmt.Println("No API tokens configured. Create one with: hutch api token create <name>")
 				return nil
 			}
+			slug := environmentSlug(ctx, sess)
 			return writeTable("ID\tNAME\tSCOPES\tENVIRONMENT\tBOXES\tPROFILES\tEXPIRES\tLAST USED", func(w io.Writer) {
 				for _, t := range tokens {
 					environment := "*"
 					if t.Environment != "" {
-						environment = t.Environment
+						environment = slug(t.Environment)
 					}
 					boxes := "*"
 					if len(t.Boxes) > 0 {

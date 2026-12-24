@@ -361,6 +361,9 @@ func bearerSecret(r *http.Request) string {
 // let in with none of those (or a stale cookie) is the operator, from this
 // origin only. It answers the request itself and returns nil when there's none.
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool) *api.APIToken {
+	if tok, ok := r.Context().Value(cliCaller{}).(*api.APIToken); ok {
+		return tok
+	}
 	secret, fromCookie := bearerSecret(r), false
 	if c, err := sessionCookie(r); secret == "" && err == nil {
 		secret, fromCookie = strings.TrimSpace(c.Value), true
@@ -2013,23 +2016,138 @@ func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment
 	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: version, Force: force})
 }
 
-func (b *tokenMCPBackend) ReadRecipeFile(ctx context.Context, repo, path, branch string) (any, error) {
-	if err := b.checkRecipe(); err != nil {
+// environment is the one ref names, for a token with scope that may reach it.
+func (b *tokenMCPBackend) environment(scope, ref string) (api.Environment, error) {
+	var none api.Environment
+	if err := b.checkScope(scope); err != nil {
+		return none, err
+	}
+	id, err := b.s.resolveEnvironmentRef(ref)
+	if b.tok.Environment != "" && (err != nil || !b.tok.AllowsEnvironment(id)) {
+		return none, fmt.Errorf("forbidden: token is not allowed to access environment %q", ref)
+	}
+	if err != nil {
+		return none, err
+	}
+	return b.s.store.environment(id)
+}
+
+func (b *tokenMCPBackend) ListEnvironments(ctx context.Context) (any, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err
 	}
-	return b.s.readRecipeFile(ctx, repo, path, branch, "")
+	return b.s.environmentSummaries(ctx, b.tok)
+}
+
+func (b *tokenMCPBackend) GetEnvironment(ctx context.Context, ref string) (any, error) {
+	e, err := b.environment("boxes:read", ref)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.environmentDetail(ctx, b.tok, e.ID)
+}
+
+// CreateEnvironment registers the environment before it answers; a build it was
+// asked for goes on as an operation.
+func (b *tokenMCPBackend) CreateEnvironment(ctx context.Context, req mcpserver.CreateEnvironmentRequest) (any, error) {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return nil, err
+	}
+	if err := b.checkMachine(); err != nil {
+		return nil, err
+	}
+	create, err := b.s.planEnvironment(ctx, environmentCreateHTTPRequest{Name: req.Name, Slug: req.Slug, Repos: apiRepos(req.Repos),
+		RecipeSource: req.RecipeSource, Recipe: req.Recipe, Isolated: req.Isolated, Profile: req.Profile, GitHub: req.GitHub, Mode: req.Mode})
+	if err != nil {
+		return nil, err
+	}
+	environment, err := create.register(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"environment": environment}
+	if create.setUp == nil {
+		return out, nil
+	}
+	op, err := b.s.startOp(api.OpEnvironmentCreate, "", func(opCtx context.Context, o *rpc.Out) (any, error) {
+		return create.setUp(keepLoginLimit(opCtx, ctx), environment, o)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out["operation"] = op.info.ID
+	return out, nil
+}
+
+func apiRepos(in []mcpserver.EnvironmentRepo) []api.EnvironmentRepo {
+	if in == nil {
+		return nil
+	}
+	out := make([]api.EnvironmentRepo, len(in))
+	for i, r := range in {
+		out[i] = api.EnvironmentRepo(r)
+	}
+	return out
+}
+
+func (b *tokenMCPBackend) UpdateEnvironmentRepos(ctx context.Context, req mcpserver.UpdateEnvironmentReposRequest) (any, error) {
+	if err := b.checkAdmin(); err != nil {
+		return nil, err
+	}
+	e, err := b.environment("admin", req.Environment)
+	if err != nil {
+		return nil, err
+	}
+	edit := removeRepo(req.Remove)
+	switch {
+	case req.Add != nil:
+		edit = addRepo(api.EnvironmentRepo(*req.Add))
+	case req.Repos != nil:
+		edit = func(api.Environment) ([]api.EnvironmentRepo, error) { return apiRepos(req.Repos), nil }
+	}
+	return b.s.changeRepos(ctx, e.ID, edit)
+}
+
+func (b *tokenMCPBackend) ApplyEnvironmentConfig(ctx context.Context, ref string, boxes []string) (any, error) {
+	e, err := b.environment("admin", ref)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.applyEnvironmentConfig(ctx, b.tok, e.ID, boxes)
+}
+
+func (b *tokenMCPBackend) ReadRecipeFile(ctx context.Context, environment, repo, path, branch string) (any, error) {
+	if err := b.checkAdmin(); err != nil {
+		return nil, err
+	}
+	if environment == "" {
+		return b.s.readRecipeFile(ctx, repo, path, branch, "")
+	}
+	e, err := b.environment("admin", environment)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.environmentRecipeFile(ctx, e, path, branch)
 }
 
 func (b *tokenMCPBackend) WriteRecipeFile(ctx context.Context, req mcpserver.WriteRecipeFileRequest) (any, error) {
-	if err := b.checkRecipe(); err != nil {
+	if err := b.checkAdmin(); err != nil {
 		return nil, err
 	}
-	return b.s.saveRecipeFile(ctx, recipeFileHTTPRequest{Repo: req.Repo, Path: req.Path, Text: req.Text, SHA: req.SHA, Branch: req.Branch, Direct: req.Direct})
+	body := recipeFileHTTPRequest{Repo: req.Repo, Path: req.Path, Text: req.Text, SHA: req.SHA, Branch: req.Branch, Direct: req.Direct}
+	if req.Environment == "" {
+		return b.s.saveRecipeFile(ctx, body)
+	}
+	e, err := b.environment("admin", req.Environment)
+	if err != nil {
+		return nil, err
+	}
+	return b.s.saveEnvironmentRecipeFile(ctx, e.ID, body)
 }
 
-// checkRecipe allows what /v1/github/recipe/file does: an admin token for the
-// whole machine, since it acts as the operator's GitHub account.
-func (b *tokenMCPBackend) checkRecipe() error {
+// checkAdmin allows what /v1's machine-wide admin routes do, such as a recipe
+// file, which is written as the operator's GitHub account.
+func (b *tokenMCPBackend) checkAdmin() error {
 	if err := b.checkScope("admin"); err != nil {
 		return err
 	}

@@ -35,6 +35,15 @@ func loadConfigOn(ctx context.Context, sess *yamux.Session, on string) (*config.
 
 // loadConfigIn is loadConfigOn for the repository at dir.
 func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*config.Config, error) {
+	repo, err := config.FindRepo(dir)
+	if err != nil {
+		return nil, err
+	}
+	return loadConfigFor(ctx, sess, on, repo)
+}
+
+// loadConfigFor is loadConfigOn with repo's environment layer, none when nil.
+func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, repo *config.Repo) (*config.Config, error) {
 	var docs api.Configs
 	if err := rpc.Call(ctx, sess, api.ConfigGet, struct{}{}, &docs); err != nil {
 		return nil, err
@@ -55,10 +64,6 @@ func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*co
 		srv = config.Overlay(srv, own)
 	}
 	usr, err := config.ReadFile(config.User, config.UserPath())
-	if err != nil {
-		return nil, err
-	}
-	repo, err := config.FindRepo(dir)
 	if err != nil {
 		return nil, err
 	}

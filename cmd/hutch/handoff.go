@@ -49,6 +49,7 @@ func handoffCommands() []*cobra.Command {
 	cloud.Flags().StringVar(&o.name, "name", "", "box name (default: generated)")
 	cloud.Flags().StringVar(&o.agent, "agent", "", "only hand over this agent's session")
 	cloud.Flags().StringVar(&o.profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: the environment's, else its GitHub account's, else the default profile)")
+	cloud.Flags().StringVar(&o.environment, "env", "", "environment to move into, ID or slug, when several share this repository")
 	cloud.Flags().BoolVar(&o.noSession, "no-session", false, "move only the code; start a new agent")
 	cloud.MarkFlagsMutuallyExclusive("agent", "no-session")
 
@@ -68,8 +69,8 @@ func handoffCommands() []*cobra.Command {
 // cloudOpts are hutch cloud's flags: the box's name and credential profile, and
 // which agent's session goes with the work (agent), or none.
 type cloudOpts struct {
-	name, agent, profile string
-	noSession            bool
+	name, agent, profile, environment string
+	noSession                         bool
 }
 
 // movedToBox is where hutch cloud put the work: the box, and the thread running
@@ -118,10 +119,21 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	if err != nil {
 		return res, err
 	}
-	environment := false
+	environment, ref := false, ""
 	if repo != nil {
+		ref = repo.ID
+		if o.environment != "" {
+			e, err := environmentFor(ctx, sess, o.environment)
+			if err != nil {
+				return res, err
+			}
+			if !strings.EqualFold(e.RootRepo(), repo.ID) {
+				return res, fmt.Errorf("%s checks out %s at /workspace, not %s: hutch cloud moves work into that repository", e.Slug, cmp.Or(e.RootRepo(), "no repository"), repo.ID)
+			}
+			ref = e.ID
+		}
 		var versions []api.Template
-		if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: repo.ID}, &versions); err != nil {
+		if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: ref}, &versions); err != nil {
 			return res, err
 		}
 		environment = len(versions) > 0
@@ -129,7 +141,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	if !environment {
 		return res, fmt.Errorf("%s has no environment template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
 	}
-	p.Environment, p.Path = repo.ID, laptopPath(repo.Root)
+	p.Environment, p.Path = ref, laptopPath(repo.Root)
 	if err := gitDelta(repo.Root, &p, out); err != nil {
 		return res, err
 	}

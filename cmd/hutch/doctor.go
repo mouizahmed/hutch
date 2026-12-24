@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -23,12 +24,16 @@ func doctorCommand() *cobra.Command {
 
 func doctorCommandFor(target string, fresh bool) *cobra.Command {
 	var template bool
+	var envRef string
 	c := &cobra.Command{
 		Use:     "doctor",
 		Short:   "Check this computer, the machine, its bucket, boxes, and config, with a fix for each problem",
 		GroupID: "setup",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if envRef != "" && !template {
+				return errors.New("--env names the environment --template checks: add --template")
+			}
 			var checks []api.Check
 			local := func(name string, err error, detail, fix string) {
 				c := api.Check{Area: "this computer", Name: name, Status: "ok", Detail: detail}
@@ -72,6 +77,18 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 				if template {
 					var result api.DoctorResult
 					checkErr := func() error {
+						if envRef != "" {
+							e, err := environmentFor(cmd.Context(), sess, envRef)
+							if err != nil {
+								return err
+							}
+							var done struct {
+								Checks api.DoctorResult `json:"checks"`
+							}
+							err = v1Operation(cmd.Context(), sess, environmentPath(e.ID, "doctor"), struct{}{}, &done, os.Stdout)
+							result = done.Checks
+							return err
+						}
 						repo, cfg, err := repoConfig(cmd.Context(), sess)
 						if err != nil {
 							return err
@@ -114,6 +131,7 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&template, "template", false, "build the committed environment twice in temporary boxes, compare fingerprints, and check declared MCP servers")
+	c.Flags().StringVar(&envRef, "env", "", "with --template, check this environment, ID or slug, without a checkout")
 	return c
 }
 

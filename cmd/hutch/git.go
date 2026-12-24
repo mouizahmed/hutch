@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -79,19 +81,22 @@ func gitCommands() []*cobra.Command {
 	diff.Flags().BoolVar(&stat, "stat", false, "only a summary per file")
 	diff.Flags().BoolVar(&asJSON, "json", false, "print as JSON: files with lines added and removed, untracked files, and the patch (not with --stat)")
 
+	var prRepo string
 	pr := &cobra.Command{
 		Use:     "pr <box> [-- <gh pr create flags>]",
 		Short:   "Push a box's branch and open a pull request from it",
 		GroupID: "boxes",
 		Args:    cobra.MinimumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			b, err := boxBranch(ctx, sess, args[0])
+			b, dir, base, err := prRepository(ctx, sess, args[0], prRepo)
 			if err != nil {
 				return err
 			}
 			// Uncommitted work would be left out of the PR without a word, so it's
 			// the agent's or your call what to commit.
-			script := `branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
+			// Without a base of its own, a repository's pull request goes to its default branch.
+			script := `[ -n "$1" ] || set -- "$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')" "${@:2}"
+branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
 if [ "$branch" = "$1" ]; then echo "the box is on $1, the default branch; a pull request needs a branch of its own (git switch -c <name> in the box)" >&2; exit 3; fi
 if [ -n "$(git status --porcelain)" ]; then
   echo "the box has uncommitted changes; commit them first (or ask the agent to):" >&2
@@ -99,15 +104,43 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 3
 fi
 git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" --fill "${@:2}"`
-			argv := append([]string{"bash", "-c", script, "bash", b.Base}, args[1:]...)
-			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace", Argv: argv}, os.Stdout, os.Stderr)
+			argv := append([]string{"bash", "-c", script, "bash", base}, args[1:]...)
+			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: dir, Argv: argv}, os.Stdout, os.Stderr)
 			if err == nil && code != 0 {
 				err = exitError(code)
 			}
 			return err
 		}),
 	}
+	pr.Flags().StringVar(&prRepo, "repo", api.RootPath, "path of the repository under /workspace, in an environment with several")
 	return []*cobra.Command{diff, pr}
+}
+
+// prRepository is the box id, the directory of its repository at path, and the
+// branch a pull request from it goes to ("" for its default one).
+func prRepository(ctx context.Context, sess *yamux.Session, id, path string) (b api.Box, dir, base string, err error) {
+	if path = filepath.ToSlash(filepath.Clean(path)); path == api.RootPath {
+		b, err = boxBranch(ctx, sess, id)
+		return b, boxRepoDir(path), b.Base, err
+	}
+	if b, err = findBox(ctx, sess, id); err != nil {
+		return b, "", "", err
+	}
+	if b.Environment == "" {
+		return b, "", "", fmt.Errorf("%s was not created in an environment", id)
+	}
+	e, err := environmentFor(ctx, sess, b.Environment)
+	if err != nil {
+		return b, "", "", err
+	}
+	paths := make([]string, len(e.Repos))
+	for i, r := range e.Repos {
+		if r.Path == path {
+			return b, boxRepoDir(path), r.Ref, nil
+		}
+		paths[i] = r.Path
+	}
+	return b, "", "", fmt.Errorf("%s has no repository at %q: it has %s", e.Slug, path, cmp.Or(strings.Join(paths, ", "), "none"))
 }
 
 // diffFile is one changed file in hutch diff --json; Binary files count no lines.

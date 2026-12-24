@@ -394,18 +394,20 @@ func (s *Server) httpEnvironmentRecipeFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	q := r.URL.Query()
-	name := q.Get("path")
+	out, err := s.environmentRecipeFile(r.Context(), e, q.Get("path"), strings.TrimSpace(q.Get("branch")))
+	writeResult(w, http.StatusOK, out, err)
+}
+
+// environmentRecipeFile reads a recipe file from where e keeps its recipe.
+func (s *Server) environmentRecipeFile(ctx context.Context, e api.Environment, name, branch string) (recipeFileHTTPResponse, error) {
 	if e.RecipeSource != api.RecipeHutch {
-		out, err := s.readRecipeFile(r.Context(), e.RootRepo(), name, strings.TrimSpace(q.Get("branch")), e.GitHub)
-		writeResult(w, http.StatusOK, out, err)
-		return
+		return s.readRecipeFile(ctx, e.RootRepo(), name, branch, e.GitHub)
 	}
 	if !slices.Contains(recipeFiles, name) {
-		writeJSONError(w, http.StatusBadRequest, "path must be one of "+strings.Join(recipeFiles, ", "))
-		return
+		return recipeFileHTTPResponse{}, rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
 	}
 	content, digest, err := s.store.getRecipeFile(e.ID, name)
-	writeResult(w, http.StatusOK, recipeFileHTTPResponse{Source: api.RecipeHutch, Path: name, Text: string(content), SHA: digest, CanPush: true}, err)
+	return recipeFileHTTPResponse{Source: api.RecipeHutch, Path: name, Text: string(content), SHA: digest, CanPush: true}, err
 }
 
 func (s *Server) httpEnvironmentRecipeFileSave(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -418,24 +420,27 @@ func (s *Server) httpEnvironmentRecipeFileSave(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	out, err := func() (recipeSavedHTTPResponse, error) {
-		defer s.environmentEdit.lock(e.ID)()
-		e, err := s.store.environment(e.ID)
-		if err != nil {
-			return recipeSavedHTTPResponse{}, err
-		}
-		if e.RecipeSource != api.RecipeHutch {
-			req.Repo, req.GitHub = e.RootRepo(), cmp.Or(req.GitHub, e.GitHub)
-			return s.saveRecipeFile(r.Context(), req)
-		}
-		out := recipeSavedHTTPResponse{Source: api.RecipeHutch}
-		if err := checkRecipeContent(req.Path, req.Text); err != nil {
-			return out, err
-		}
-		out.SHA, err = s.store.putRecipeFile(e.ID, req.Path, []byte(req.Text), req.SHA)
-		return out, err
-	}()
+	out, err := s.saveEnvironmentRecipeFile(r.Context(), e.ID, req)
 	writeResult(w, http.StatusOK, out, err)
+}
+
+// saveEnvironmentRecipeFile saves a recipe file where environment id keeps its recipe.
+func (s *Server) saveEnvironmentRecipeFile(ctx context.Context, id string, req recipeFileHTTPRequest) (recipeSavedHTTPResponse, error) {
+	defer s.environmentEdit.lock(id)()
+	e, err := s.store.environment(id)
+	if err != nil {
+		return recipeSavedHTTPResponse{}, err
+	}
+	if e.RecipeSource != api.RecipeHutch {
+		req.Repo, req.GitHub = e.RootRepo(), cmp.Or(req.GitHub, e.GitHub)
+		return s.saveRecipeFile(ctx, req)
+	}
+	out := recipeSavedHTTPResponse{Source: api.RecipeHutch}
+	if err := checkRecipeContent(req.Path, req.Text); err != nil {
+		return out, err
+	}
+	out.SHA, err = s.store.putRecipeFile(e.ID, req.Path, []byte(req.Text), req.SHA)
+	return out, err
 }
 
 func (s *Server) httpEnvironmentRecipeFileDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
