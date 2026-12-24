@@ -34,11 +34,13 @@ export function FleetMenu({
 
   const summary = (
     <>
-      <span
-        className={`h-2 w-2 shrink-0 rounded-full ${
-          !lead ? "bg-ink-3" : offline > 0 ? "bg-err" : attention || draining > 0 ? "bg-warn-dot" : "bg-ok-dot"
-        }`}
-      />
+      <span className="flex w-6 shrink-0 justify-center">
+        <span
+          className={`h-2 w-2 rounded-full ${
+            !lead ? "bg-ink-3" : offline > 0 ? "bg-err" : attention || draining > 0 ? "bg-warn-dot" : "bg-ok-dot"
+          }`}
+        />
+      </span>
       {!lead && !loaded ? (
         <span className="min-w-0 flex-1">
           <span className="flex h-[1.45em] items-center text-ui-body">
@@ -62,14 +64,16 @@ export function FleetMenu({
   );
   return (
     <MenuTrigger>
-      <Button className="group inset-focus flex w-full cursor-pointer items-center gap-2.5 border-y border-line px-4 py-2.5 text-left transition-colors duration-100 data-hovered:bg-surface-2 aria-expanded:bg-surface-2">
-        {summary}
-      </Button>
+      <div className="mx-2 pt-1">
+        <Button className="group inset-focus flex w-full cursor-pointer items-center gap-3 rounded-[2px] border border-line-2 bg-bg px-[7px] py-1.5 text-left transition-colors duration-100 data-hovered:border-line-strong data-hovered:bg-surface-2 aria-expanded:border-line-strong">
+          {summary}
+        </Button>
+      </div>
       <Popover
         placement="bottom"
         offset={4}
         containerPadding={0}
-        className="w-[calc(var(--trigger-width)-12px)] border border-line-2 bg-surface text-ink shadow-lg outline-none"
+        className="w-(--trigger-width) border border-line-2 bg-bg text-ink shadow-lg outline-none"
       >
         <Menu className="max-h-[360px] overflow-y-auto py-1.5 outline-none">
           {workers.length > 1 &&

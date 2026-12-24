@@ -49,49 +49,31 @@ export function appendWorkerSample(
   return trimMetricWindow([...samples, sample], nowMs);
 }
 
-const SPARK_BARS = "▁▂▃▄▅▆▇█";
-
-/**
- * One-row block sparkline (the ▁▂▃▄▅▆▇█ ramp used by ascii.rest/sparkline).
- * Values are scaled 0..max(maxFloor, peak), or, when minSpan is given, to the
- * observed min..max widened to at least minSpan around its midpoint (so a flat
- * series sits mid-height and slow drift still shows). When there are more samples than
- * columns each column shows the peak of its bucket, and fewer samples fill the
- * right-hand columns so the newest sample is always at the right edge.
- */
-export function sparklineBars(values: number[], columns: number, maxFloor = 1, minSpan?: number): string {
-  const cols = Math.floor(columns);
-  if (values.length === 0 || cols <= 0) return "";
-  let lo = 0;
+export function sparklinePoints(
+  values: number[],
+  width: number,
+  height: number,
+  maxFloor = 1,
+): string {
+  if (values.length === 0 || width <= 0 || height <= 0) return "";
+  const pad = 2;
+  const innerH = Math.max(1, height - pad * 2);
   let maxVal = maxFloor;
-  if (minSpan !== undefined) {
-    const finite = values.filter(Number.isFinite);
-    if (finite.length === 0) return "▁".repeat(cols);
-    lo = Math.min(...finite);
-    maxVal = Math.max(...finite);
-    if (maxVal - lo < minSpan) {
-      const mid = (lo + maxVal) / 2;
-      lo = mid - minSpan / 2;
-      maxVal = mid + minSpan / 2;
-    }
-  } else {
-    for (const v of values) {
-      if (Number.isFinite(v) && v > maxVal) maxVal = v;
-    }
+  for (const v of values) {
+    if (Number.isFinite(v) && v > maxVal) maxVal = v;
   }
-  const span = maxVal - lo;
-  const shown = Math.min(cols, values.length);
-  let out = " ".repeat(cols - shown);
-  for (let c = 0; c < shown; c++) {
-    const from = Math.floor((c * values.length) / shown);
-    const to = Math.max(from + 1, Math.floor(((c + 1) * values.length) / shown));
-    let peak = lo;
-    for (let i = from; i < to; i++) {
-      const v = values[i] ?? 0;
-      if (Number.isFinite(v) && v > peak) peak = v;
-    }
-    const level = Math.round(((peak - lo) / span) * (SPARK_BARS.length - 1));
-    out += SPARK_BARS.charAt(Math.max(0, Math.min(SPARK_BARS.length - 1, level)));
+  const yFor = (v: number) => {
+    const clamped = Math.max(0, Number.isFinite(v) ? v : 0);
+    return +(pad + innerH - (clamped / maxVal) * innerH).toFixed(1);
+  };
+  if (values.length === 1) {
+    const y = yFor(values[0] ?? 0);
+    return `0,${y} ${width},${y}`;
   }
-  return out;
+  return values
+    .map((v, i) => {
+      const x = +((i / (values.length - 1)) * width).toFixed(1);
+      return `${x},${yFor(v)}`;
+    })
+    .join(" ");
 }

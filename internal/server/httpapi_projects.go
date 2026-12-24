@@ -577,6 +577,7 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			if err != nil {
 				return opDoneHTTPResponse{}, err
 			}
+			tp.Ref = req.Ref
 			raw, _ := json.Marshal(tp)
 			res, err := s.templateBox(ctx, raw, out)
 			if err != nil {
@@ -653,6 +654,7 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
+		tp.Ref = req.Ref
 		_, notThere := s.store.box(templateBoxID(proj))
 		raw, _ := json.Marshal(tp)
 		res, err := s.templateBox(ctx, raw, out)

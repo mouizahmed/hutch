@@ -385,7 +385,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                 onClick={() => setPrOpen(true)}
                 className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-45"
               >
-                <GitHub className="h-5 w-5" />
+                <GitHub className="h-4 w-4" />
                 Open PR
               </button>
             ))}
@@ -398,7 +398,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
             }}
             className={btn}
           >
-            <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
         </div>
@@ -912,7 +912,7 @@ function WakeGate({ box, onWake }: { box: Box; onWake: () => Promise<void> }) {
         }
         className="mt-4 inline-flex ui-button-primary items-center gap-2 px-4 disabled:opacity-50"
       >
-        <Play className="h-5 w-5" />
+        <Play className="h-4 w-4" />
         {waking ? "Waking..." : "Wake & load changes"}
       </button>
     </div>
@@ -1147,7 +1147,7 @@ function DiffPane({
         </span>
         {diff?.text && (
           <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-ui-meta text-ink-2 hover:text-ink">
-            {copied ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
+            {copied ? <Check className="h-4 w-4 text-ok" /> : <Copy className="h-4 w-4" />}
             {copied ? "Copied" : "Copy patch"}
           </button>
         )}
@@ -1409,10 +1409,10 @@ function WorktreePicker({
           open ? "border-accent-line" : wt ? "border-accent-line bg-accent-bg" : "border-line-2"
         }`}
       >
-        <Folder className="h-5 w-5 text-ink-2" />
+        <Folder className="h-4 w-4 text-ink-2" />
         <span className="max-w-[200px] truncate">{wt ? folderName(wt) : "main checkout"}</span>
         {!wt && extra > 0 && <span className="font-mono text-ui-caption text-ink-3">+{extra}</span>}
-        <ChevronDown className="h-5 w-5 text-ink-2" />
+        <ChevronDown className="h-4 w-4 text-ink-2" />
       </button>
       {open && (
         <div className="absolute top-full left-0 z-30 mt-1 w-[min(380px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">
@@ -1470,7 +1470,7 @@ function WorktreePicker({
                         onClick={() => (there ? openWorktree(there) : void add(b.remote ? b.name.replace(/^[^/]+\//, "") : b.name, false))}
                         className={`${row} h-11 hover:bg-surface-2`}
                       >
-                        <Branch className="h-5 w-5 shrink-0 text-ink-3" />
+                        <Branch className="h-4 w-4 shrink-0 text-ink-3" />
                         <span className={`min-w-0 flex-1 truncate font-mono text-ui-meta ${b.remote ? "text-ink-2" : "text-ink"}`}>{b.name}</span>
                         <span className="shrink-0 text-ui-caption text-ink-3">
                           {there ? `in ${there.main ? "main checkout" : folderName(there.path)}` : b.remote ? "on origin" : ""}
@@ -1505,7 +1505,7 @@ function WorktreePicker({
                           onClick={() => openWorktree(w)}
                           className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-4 text-left disabled:opacity-60"
                         >
-                          {here ? <Check className="h-5 w-5 shrink-0 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                          {here ? <Check className="h-4 w-4 shrink-0 text-accent-ink" /> : <span className="w-4 shrink-0" />}
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-ui-body text-ink">{w.main ? "Main checkout" : w.outside ? w.abs : folderName(w.path)}</span>
                             <span className="block truncate font-mono text-ui-meta text-ink-3">
@@ -1539,7 +1539,7 @@ function WorktreePicker({
                 onClick={() => setAdding(true)}
                 className={`${row} h-11 border-t border-line hover:bg-surface-2`}
               >
-                <Plus className="h-5 w-5 text-ink-2" />
+                <Plus className="h-4 w-4 text-ink-2" />
                 <span className="text-ui-body text-ink">New worktree…</span>
               </button>
             </>
@@ -1572,11 +1572,11 @@ function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: str
         aria-expanded={open}
         title="Start a thread in this worktree"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex ui-button items-center gap-2 border border-line-2 px-4 font-sans text-ink hover:border-line-strong"
+        className="inline-flex ui-button-secondary items-center gap-2 px-4 font-sans"
       >
-        <Terminal className="h-5 w-5 text-ink-2" />
+        <Terminal className="h-4 w-4 text-ink-2" />
         {starting ? "Starting..." : "Start here"}
-        <ChevronDown className="h-5 w-5 text-ink-2" />
+        <ChevronDown className="h-4 w-4 text-ink-2" />
       </button>
       {open && (
         <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[220px] rounded-[2px] border border-line-2 bg-bg py-1 font-sans shadow-lg">
@@ -1587,7 +1587,7 @@ function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: str
             </button>
           ))}
           <button type="button" role="menuitem" disabled={starting} onClick={() => void start(undefined)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-ui-body text-ink hover:bg-surface-2 disabled:opacity-45">
-            <Terminal className="h-5 w-5" />
+            <Terminal className="h-4 w-4" />
             Shell
           </button>
         </div>
@@ -1829,7 +1829,7 @@ function BranchPicker({
                         onClick={() => void choose(item)}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-45"
                       >
-                        {isCurrent ? <Check className="h-5 w-5 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                        {isCurrent ? <Check className="h-4 w-4 text-accent-ink" /> : <span className="w-4 shrink-0" />}
                         <span className={`min-w-0 flex-1 truncate font-mono text-ui-meta ${isCurrent ? "font-medium text-ink" : b.remote ? "text-ink-2" : "text-ink"}`}>
                           {b.name}
                         </span>
@@ -2168,7 +2168,7 @@ function CommitPane({
             disabled={busy}
             title="A new commit that undoes this one"
             onClick={() => onRevert(detail.sha, subject)}
-            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
+            className="ui-button-secondary px-4 disabled:opacity-45"
           >
             Revert
           </button>
@@ -2177,7 +2177,7 @@ function CommitPane({
             disabled={busy || !branch}
             title="Apply this commit's change as a new commit on the current branch"
             onClick={() => onCherryPick(detail.sha, subject)}
-            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
+            className="ui-button-secondary px-4 disabled:opacity-45"
           >
             Cherry-pick onto {branch ?? "HEAD"}
           </button>
@@ -2185,14 +2185,14 @@ function CommitPane({
             type="button"
             disabled={busy}
             onClick={() => onBranchFrom(detail.sha)}
-            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
+            className="ui-button-secondary px-4 disabled:opacity-45"
           >
             Branch from here
           </button>
           <button
             type="button"
             onClick={() => onCompareFrom(detail.sha)}
-            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong"
+            className="ui-button-secondary px-4"
           >
             Compare with…
           </button>

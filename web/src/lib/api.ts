@@ -274,6 +274,25 @@ export interface GitHubSignIn extends GitHubAccount {
   linked: string[];
 }
 
+/** A file of a repository's .hutch/ on GitHub; an empty sha is one that isn't there. */
+export interface RecipeFile {
+  repo: string;
+  path: string;
+  branch: string;
+  text: string;
+  sha: string;
+  account: string;
+  can_push: boolean;
+}
+
+export interface RecipeSaved {
+  /** The branch the commit is on. */
+  branch: string;
+  commit: string;
+  pull_request?: string;
+  note?: string;
+}
+
 export interface GitHubReposResponse {
   connected: boolean;
   repos: GitHubRepo[];
@@ -1533,6 +1552,37 @@ export class HutchAPI {
   /** Every GitHub account's repositories, in one list. */
   listGitHubRepos() {
     return this.request<GitHubReposResponse>("/v1/projects/repos");
+  }
+  /** Which .hutch/ recipe files a GitHub repository has. */
+  checkRecipe(repo: string, ref: string, github: string) {
+    const query = new URLSearchParams({ repo });
+    if (ref) query.set("ref", ref);
+    if (github) query.set("github", github);
+    return this.request<{ checked: boolean; files: string[]; note?: string }>(`/v1/projects/recipe?${query}`);
+  }
+  /** A GitHub repository's branches, the default one first, and its tags. */
+  listBranches(repo: string, github = "") {
+    const query = new URLSearchParams({ repo });
+    if (github) query.set("github", github);
+    return this.request<{ default: string; branches: string[]; tags: string[] }>(`/v1/projects/branches?${query}`);
+  }
+  getRecipeFile(repo: string, path: string, branch = "", github = "") {
+    const query = new URLSearchParams({ repo, path });
+    if (branch) query.set("branch", branch);
+    if (github) query.set("github", github);
+    return this.request<RecipeFile>(`/v1/projects/recipe/file?${query}`);
+  }
+  /** Commits a recipe file, in a pull request unless direct. sha is the version it was edited from. */
+  saveRecipeFile(body: {
+    repo: string;
+    path: string;
+    text: string;
+    sha?: string | undefined;
+    branch?: string | undefined;
+    github?: string | undefined;
+    direct?: boolean | undefined;
+  }) {
+    return this.request<RecipeSaved>("/v1/projects/recipe/file", { method: "PUT", body: JSON.stringify(body) });
   }
   listGitHubAccounts() {
     return this.request<{ main: string; accounts: GitHubAccount[] }>("/v1/github/accounts");

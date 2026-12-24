@@ -123,7 +123,7 @@ export function SkeletonText({ lines = 3, className = "" }: { lines?: number | u
 /** SkeletonList is rows of a list, each a title and a quieter line under it. */
 export function SkeletonList({ rows = 3, className = "", rowClassName = "px-4 py-3" }: { rows?: number | undefined; className?: string | undefined; rowClassName?: string | undefined }) {
   return (
-    <div role="status" aria-label="Loading" className={`divide-y divide-line ${className}`}>
+    <div role="status" aria-label="Loading" className={`divide-y-2 divide-bg ${className}`}>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className={`space-y-2 ${rowClassName}`}>
           <SkeletonLine width={WIDTHS[(i * 3) % WIDTHS.length]} />

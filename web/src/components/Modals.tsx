@@ -39,11 +39,14 @@ export function ModalFrame({
   title,
   footerHint,
   dismissable = true,
+  wide = false,
   onClose,
   children,
 }: {
   title: string;
   footerHint?: string | undefined;
+  /** A wide frame for file-sized content. */
+  wide?: boolean;
   /** False keeps a click outside from closing it: for a secret shown once. */
   dismissable?: boolean;
   onClose: () => void;
@@ -65,9 +68,9 @@ export function ModalFrame({
       }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
     >
-      <Modal className="max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-surface text-ink outline-none sm:max-w-[520px] sm:rounded-[2px]">
+      <Modal className={`max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-surface text-ink outline-none ${wide ? "sm:max-w-[900px]" : "sm:max-w-[520px]"} sm:rounded-[2px]`}>
         <Dialog className="outline-none">
-          <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <div className="flex min-h-[60px] items-center justify-between border-b border-line px-5 py-2">
             <Heading slot="title" className="text-ui-section font-medium">
               {title}
             </Heading>
@@ -75,14 +78,14 @@ export function ModalFrame({
               type="button"
               aria-label="Close"
               onClick={onClose}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
             >
-              <X className="h-5 w-5" />
+              <X className="h-6 w-6" />
             </button>
           </div>
           <div className="p-5">{children}</div>
           {footerHint && (
-            <div className="border-t border-line bg-surface-2 px-5 py-2.5 font-mono text-ui-caption text-ink-3">
+            <div className="border-t border-line bg-surface px-5 py-2.5 font-mono text-ui-caption text-ink-3">
               {footerHint}
             </div>
           )}
@@ -525,7 +528,7 @@ export function CreateBoxModal({
             onClick={() => void handlePlan()}
             disabled={!canPlan || planning}
             title={!canPlan ? "Plans are for project boxes" : "hutch new --dry-run"}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
+            className="ui-button-secondary px-4 disabled:opacity-40"
           >
             {planning ? "Planning..." : "Dry run"}
           </button>
@@ -533,7 +536,7 @@ export function CreateBoxModal({
             <button
               type="button"
               onClick={onClose}
-              className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+              className="ui-button-secondary px-4"
             >
               Cancel
             </button>
@@ -717,7 +720,7 @@ export function ForkModal({
           <button
             type="button"
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>
@@ -817,7 +820,7 @@ export function RestoreSnapshotModal({
           <button
             type="button"
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>
@@ -905,7 +908,7 @@ export function DeleteBoxModal({
           <button
             type="button"
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>
@@ -1018,9 +1021,9 @@ export function CreateKeyModal({
             <button
               type="button"
               onClick={() => void copySecret()}
-              className="inline-flex ui-button items-center gap-1 border border-line-2 px-4 text-ink hover:border-line-strong"
+              className="inline-flex ui-button-secondary items-center gap-1 px-4"
             >
-              {copied ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
+              {copied ? <Check className="h-4 w-4 text-ok" /> : <Copy className="h-4 w-4" />}
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
@@ -1110,7 +1113,7 @@ export function CreateKeyModal({
             <button
               type="button"
               onClick={onClose}
-              className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+              className="ui-button-secondary px-4"
             >
               Cancel
             </button>
@@ -1204,7 +1207,7 @@ export function AddMachineModal({
                 onClick={() => void copyCmd("join", result.join_cmd)}
                 className="inline-flex items-center gap-1 text-ink hover:underline"
               >
-                {copiedKey === "join" ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
+                {copiedKey === "join" ? <Check className="h-4 w-4 text-ok" /> : <Copy className="h-4 w-4" />}
                 {copiedKey === "join" ? "Copied" : "Copy"}
               </button>
             </div>
@@ -1221,7 +1224,7 @@ export function AddMachineModal({
                 onClick={() => void copyCmd("cli", result.cli_cmd)}
                 className="inline-flex items-center gap-1 text-ink hover:underline"
               >
-                {copiedKey === "cli" ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
+                {copiedKey === "cli" ? <Check className="h-4 w-4 text-ok" /> : <Copy className="h-4 w-4" />}
                 {copiedKey === "cli" ? "Copied" : "Copy"}
               </button>
             </div>
@@ -1292,7 +1295,7 @@ export function AddMachineModal({
             <button
               type="button"
               onClick={onClose}
-              className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+              className="ui-button-secondary px-4"
             >
               Cancel
             </button>
@@ -1434,7 +1437,7 @@ export function MakeLeadModal({
     if (alive.current) setPhase({ step: "lost", to });
   };
 
-  const button = "ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
+  const button = "ui-button-secondary px-4";
   return (
     <ModalFrame
       title={`Make ${target.name} the lead`}

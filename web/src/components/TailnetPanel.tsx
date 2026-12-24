@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PixelCopy as Copy, PixelRefresh as RefreshCw, PixelWarning as Warning } from "./PixelIcons";
+import { PixelChevronRight as ChevronRight, PixelCopy as Copy, PixelRefresh as RefreshCw, PixelWarning as Warning } from "./PixelIcons";
 import { api, errText, type TailnetStatus } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad } from "../lib/hooks";
@@ -98,7 +98,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           </p>
         </div>
         <button type="button" className={button} disabled={load.status === "loading"} onClick={() => void reload()}>
-          <RefreshCw className={`h-5 w-5 ${load.status === "loading" ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-4 w-4 ${load.status === "loading" ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
@@ -114,10 +114,10 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         </div>
       )}
 
-      <div className="rounded-[2px] border border-line bg-surface">
+      <div className="rounded-[2px] bg-surface">
         {load.status === "loading" && !st ? (
           <>
-            <div className="flex items-center gap-2 border-b border-line px-5 py-3">
+            <div className="ui-card-header justify-start">
               <SkeletonLine width="72px" className="h-[22px]" />
               <SkeletonLine width="160px" className="h-[13px] opacity-70" />
             </div>
@@ -138,7 +138,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           </>
         ) : (
         <>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <div className="ui-card-header justify-start">
           <span
             className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption uppercase ${
               state === "running"
@@ -167,10 +167,10 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                   <button
                     type="button"
                     aria-label="Copy tailnet URL"
-                    className="inline-flex h-7 items-center rounded-[2px] border border-line-2 px-2 text-ink-2 hover:bg-surface-2"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
                     onClick={() => void copyText(url).then(() => onNotify("Copied the tailnet URL"))}
                   >
-                    <Copy className="h-5 w-5" />
+                    <Copy className="h-6 w-6" />
                   </button>
                   {url.startsWith("http:") && (
                     <span className="basis-full text-ui-meta text-ink-3">
@@ -270,8 +270,8 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                 />
               </div>
             )}
-            <details className="max-w-[480px] text-ui-body">
-              <summary className="w-fit cursor-pointer text-ink-2">Headscale</summary>
+            <details className="group max-w-[480px] text-ui-body">
+              <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Headscale</summary>
               <label htmlFor="tailnet-control-url" className="mt-2 block text-ui-meta font-medium text-ink-2">
                 Control URL (empty for Tailscale)
               </label>

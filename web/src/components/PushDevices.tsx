@@ -136,7 +136,7 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
       )}
 
       {devices.length > 0 && (
-        <ul className="mt-3 divide-y divide-line rounded-[2px] border border-line">
+        <ul className="mt-3 divide-y divide-line rounded-[2px] border border-line bg-bg">
           {devices.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div className="min-w-0 text-ui-body">
@@ -154,7 +154,7 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
                 disabled={busy}
                 aria-label={`Stop notifying ${d.name}`}
                 onClick={() => void remove(d.id)}
-                className="ui-button border border-line-2 px-3 text-ink-2 hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                className="ui-button-secondary px-3 disabled:opacity-40"
               >
                 Remove
               </button>

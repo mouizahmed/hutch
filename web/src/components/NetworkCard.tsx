@@ -115,9 +115,9 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
         : "Open";
 
   return (
-    <div className="rounded-[2px] border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-        <div className="flex items-center gap-2 text-ui-body font-medium text-ink">
+    <div className="rounded-[2px] bg-surface">
+      <div className="ui-card-header">
+        <div className="flex items-center gap-2 text-ui-section font-medium text-ink">
           <Globe className="h-5 w-5 text-ink-2" />
           Network
         </div>
@@ -127,7 +127,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
       </div>
 
       <div className="space-y-5 p-5">
-        <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
+        <div className="flex items-center gap-2.5 rounded-[2px] bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
           <SlidersHorizontal className="h-5 w-5 shrink-0 text-ink-3" />
           <span>
             {net?.source?.egress === "box"
@@ -155,7 +155,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
               }`}
             >
-              <Globe className="h-5 w-5" />
+              <Globe className="h-4 w-4" />
               Open
             </button>
             <button
@@ -170,7 +170,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
               }`}
             >
-              <Lock className="h-5 w-5" />
+              <Lock className="h-4 w-4" />
               Deny all
             </button>
             <button
@@ -182,7 +182,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
               }`}
             >
-              <List className="h-5 w-5" />
+              <List className="h-4 w-4" />
               Allow list
             </button>
           </div>
@@ -261,7 +261,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
               }`}
             >
-              <Shield className="h-5 w-5" />
+              <Shield className="h-4 w-4" />
               Authenticated preview
             </button>
             <button
@@ -273,7 +273,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
               }`}
             >
-              <Lock className="h-5 w-5" />
+              <Lock className="h-4 w-4" />
               Locked (SSH &amp; Console only)
             </button>
           </div>
@@ -295,14 +295,14 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             onClick={() => void handleApply()}
             className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
           >
-            <Check className="h-5 w-5" />
+            <Check className="h-4 w-4" />
             {saving ? "Applying..." : "Apply"}
           </button>
           {dirty && (
             <button
               type="button"
               onClick={handleDiscard}
-              className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+              className="ui-button-secondary px-4"
             >
               Discard
             </button>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, APIError, errText } from "../lib/api";
 import { assemble, parseConflicts, resolved, type Choice, type ConflictBlock } from "../lib/conflicts";
+import { PixelChevronRight as ChevronRight } from "./PixelIcons";
 
 const OPTIONS: Array<{ take: Exclude<Choice["take"], "edit">; label: (o: string, t: string) => string }> = [
   { take: "ours", label: (o) => o },
@@ -112,7 +113,7 @@ export function MergeEditor({
           {path} · {decided}/{blocks.length} conflict{blocks.length === 1 ? "" : "s"} decided
         </span>
         <span className="flex gap-2">
-          <button type="button" onClick={load} className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink">
+          <button type="button" onClick={load} className="ui-button-secondary px-4">
             Reload
           </button>
           <button
@@ -239,8 +240,8 @@ function ConflictView({
         {side(theirsName, block.theirsLabel, block.theirs, "add", take === "theirs" || take === "ours-theirs" || take === "theirs-ours")}
       </div>
       {block.base && block.base.length > 0 && (
-        <details className="border-t border-line px-3 py-1 font-sans text-ui-meta text-ink-3">
-          <summary className="cursor-pointer">Common ancestor ({block.base.length} lines)</summary>
+        <details className="group border-t border-line px-3 py-1 font-sans text-ui-meta text-ink-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Common ancestor ({block.base.length} lines)</summary>
           <pre className="mt-1 font-mono text-ui-meta whitespace-pre-wrap text-ink-2">{block.base.join("\n")}</pre>
         </details>
       )}

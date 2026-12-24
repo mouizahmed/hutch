@@ -788,11 +788,21 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		if err != nil {
 			return b, err
 		}
+		b.Branch, b.Base, err = s.templateBranch(ctx, w, id, p.Ref, stderr)
+		if err != nil {
+			// Left behind, the box would answer the next try without its ref.
+			return b, errors.Join(err, s.removeBox(context.WithoutCancel(ctx), id))
+		}
 		// As a build does, so the setup agent can start in it.
 		if err := s.installAgents(ctx, w, id, stdout, stderr); err != nil {
 			return b, err
 		}
-		b.Branch, b.Base, err = s.checkoutBranch(ctx, w, id, "hutch/template", "", stderr)
+		// And so what's tried in it has the files a build would.
+		secrets, _, err := s.projectSecretFiles(proj.ID)
+		if err == nil && len(secrets) > 0 {
+			step(stdout, "project secrets (%d files)", len(secrets))
+			err = s.writeSecrets(ctx, w, id, secrets)
+		}
 		return b, err
 	}
 	defer unpin()
@@ -825,8 +835,32 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
-	b.Branch, b.Base, err = s.checkoutBranch(ctx, w, id, "hutch/template", "", stderr)
+	b.Branch, b.Base, err = s.templateBranch(ctx, w, id, p.Ref, stderr)
 	return b, err
+}
+
+// templateBranch puts a new template box on hutch/template, started from ref if
+// there is one, else as checkoutBranch does.
+func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, ref string, stderr io.Writer) (branch, base string, err error) {
+	branch, base, err = s.checkoutBranch(ctx, w, id, "hutch/template", "", stderr)
+	if ref = strings.TrimSpace(ref); err != nil || ref == "" {
+		return branch, base, err
+	}
+	commit, err := s.resolveRemoteCommitInBox(ctx, w, id, ref)
+	if err != nil {
+		return branch, base, err
+	}
+	if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"git", "checkout", "-q", "--no-track", "-B", branch, commit}}, io.Discard, stderr); err != nil {
+		return branch, base, fmt.Errorf("checkout %s: %w", ref, err)
+	}
+	// Its changes are counted against the branch it started from; a tag or
+	// commit has none, so against the default one.
+	if _, _, code, err := s.execCaptureInBox(ctx, w, id, []string{"git", "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref}); err != nil {
+		return branch, base, err
+	} else if code == 0 {
+		base = ref
+	}
+	return branch, base, s.store.setBoxGit(id, branch, base)
 }
 
 // forkProject creates a box from the project's newest template version and checks

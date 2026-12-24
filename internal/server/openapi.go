@@ -206,6 +206,16 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/projects/repos": {
 		"get": {summary: "List every GitHub account's repositories in one list", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
 	},
+	"/v1/projects/branches": {
+		"get": {summary: "List a GitHub repository's branches and tags, before or after it's a project", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the project's, or for a repository that's no project one that can push")}, resp: ty[projectBranchesHTTPResponse]()},
+	},
+	"/v1/projects/recipe": {
+		"get": {summary: "Check a GitHub repository for a .hutch/ recipe, before or after it's a project", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("ref", "A branch, tag or commit; the default branch without it"), q("github", "The GitHub account to ask as; without it, the first that can see the repository")}, resp: ty[projectRecipeHTTPResponse]()},
+	},
+	"/v1/projects/recipe/file": {
+		"get": {summary: "Read a recipe file from a GitHub repository (admin)", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it"), q("github", "The GitHub account to read as; without it, the project's, or for a repository that's no project one that can push")}, resp: ty[recipeFileHTTPResponse]()},
+		"put": {summary: "Save a recipe file to a GitHub repository, in a pull request or straight to its branch (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
+	},
 	"/v1/projects/profile": {
 		"put": {summary: "Set the credential profile a project's boxes take (admin)", body: ty[projectProfileHTTPRequest](), resp: ty[api.Project]()},
 	},

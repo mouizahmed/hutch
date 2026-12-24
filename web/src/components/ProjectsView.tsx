@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Button,
+  ComboBox,
+  Disclosure,
+  DisclosureGroup,
+  DisclosurePanel,
+  Heading,
+  ListBox,
+  ListBoxItem,
+  Popover,
+} from "react-aria-components";
+import {
   PixelArrowLeft as ArrowLeft,
   PixelCamera as Camera,
   PixelCheck as Check,
+  PixelChevronDown as ChevronDown,
+  PixelChevronRight as ChevronRight,
   PixelClose as X,
   PixelExternalLink as ExternalLink,
   PixelLock as Lock,
@@ -12,11 +25,15 @@ import {
   PixelSearch as Search,
   PixelShield as Shield,
   PixelTerminal as Terminal,
+  PixelSettingsCog as SettingsCog,
   PixelTrash as Trash2,
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
+import { ComboInput } from "./ComboInput";
+import { RefPicker } from "./RefPicker";
+import { asFile, SETUP_SCRIPT, SetupScriptCard } from "./SetupScript";
 import {
   api,
   type Box,
@@ -29,7 +46,7 @@ import {
   errText,
 } from "../lib/api";
 import { DataTable } from "./DataTable";
-import { SkeletonLine, SkeletonList, Spinner } from "./Loading";
+import { SkeletonLine, Spinner } from "./Loading";
 import { useProfiles } from "../lib/hooks";
 
 export interface ActiveOperation {
@@ -55,6 +72,20 @@ export interface ActiveOperation {
   onRetry?: (() => void) | undefined;
 }
 
+// Installers colour their output for a terminal; this log shows plain text.
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])/g;
+
+/** Joins neighbouring chunks of a stream, so a sequence split between two is whole, then strips. */
+function plainLogs(logs: ActiveOperation["logs"]): ActiveOperation["logs"] {
+  const joined: ActiveOperation["logs"] = [];
+  for (const chunk of logs) {
+    const last = joined.at(-1);
+    if (last?.stream === chunk.stream) last.text += chunk.text;
+    else joined.push({ ...chunk });
+  }
+  return joined.map((c) => ({ ...c, text: c.text.replace(ANSI, "") }));
+}
+
 export function OperationLogDrawer({
   op,
   onClose,
@@ -73,8 +104,8 @@ export function OperationLogDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/75">
       <div className="flex h-full w-full max-w-[760px] flex-col border-l border-line bg-bg">
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="min-w-0">
+        <div className="ui-card-header">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2.5">
               {op.running ? (
                 <Spinner className="text-accent" />
@@ -102,16 +133,16 @@ export function OperationLogDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line text-ink-2 hover:border-line-strong hover:text-ink"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
               title={op.running ? "Close. The operation continues on the machine." : "Close"}
             >
-              <X className="h-5 w-5" />
+              <X className="h-6 w-6" />
             </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
-          <div className="min-h-[260px] rounded-[2px] border border-line bg-surface p-4 font-mono text-ui-meta leading-relaxed text-ink">
+          <div className="min-h-[260px] rounded-[2px] bg-surface p-4 font-mono text-ui-meta leading-relaxed text-ink">
             {op.logs.length === 0 ? (
               <div className="flex items-center gap-2.5 text-ink-3">
                 {op.running ? (
@@ -125,7 +156,7 @@ export function OperationLogDrawer({
               </div>
             ) : (
               <pre className="whitespace-pre-wrap break-words">
-                {op.logs.map((chunk, i) => (
+                {plainLogs(op.logs).map((chunk, i) => (
                   <span key={i} className={chunk.stream === "stderr" ? "text-warn" : "text-ink"}>
                     {chunk.text}
                   </span>
@@ -143,11 +174,11 @@ export function OperationLogDrawer({
           )}
 
           {op.checks && op.checks.length > 0 && (
-            <div className="mt-4 rounded-[2px] border border-line bg-surface">
+            <div className="mt-4 rounded-[2px] bg-surface">
               <div className="border-b border-line px-4 py-2.5 text-ui-meta font-medium text-ink-3">
                 Doctor Checks ({op.checks.length})
               </div>
-              <div className="divide-y divide-line">
+              <div className="divide-y-2 divide-bg">
                 {op.checks.map((c, idx) => (
                   <div key={idx} className="px-4 py-3 text-ui-body">
                     <div className="flex items-center gap-2">
@@ -207,7 +238,7 @@ export function OperationLogDrawer({
                   }}
                   className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-4 text-ui-body text-ink hover:bg-surface-2"
                 >
-                  <Terminal className="h-5 w-5" />
+                  <Terminal className="h-4 w-4" />
                   Open Console
                 </button>
               )}
@@ -244,6 +275,20 @@ function previewNormalizedRepo(raw: string): string {
   return s.toLowerCase();
 }
 
+const SETUP_MODES = [
+  {
+    value: "build_snapshot",
+    label: "Build & snapshot now",
+    desc: "Register, clone remote repo, build .hutch/ (or base image), and snapshot v1 so + Box works immediately.",
+  },
+  {
+    value: "template_box",
+    label: "Boot template box",
+    desc: "Register and clone into <slug>-template so you can open Console to customize .hutch/ before snapshotting.",
+  },
+  { value: "register", label: "Register only", desc: "Add the project record without booting a VM yet." },
+] as const;
+
 export function AddProjectModal({
   onClose,
   onStartCreate,
@@ -259,6 +304,10 @@ export function AddProjectModal({
     image?: string | undefined;
     profile?: string | undefined;
     github?: string | undefined;
+    /** A file sealed into the project before anything is built. */
+    secret?: { path: string; text: string } | undefined;
+    /** The setup script, committed to a branch the first build uses. */
+    setup?: string | undefined;
   }) => Promise<void>;
 }) {
   const [repo, setRepo] = useState("");
@@ -274,9 +323,10 @@ export function AddProjectModal({
   const [ghConnected, setGhConnected] = useState(false);
   const [ghError, setGhError] = useState<string | null>(null);
   const [ghRepos, setGhRepos] = useState<GitHubRepo[]>([]);
-  const [ghSearch, setGhSearch] = useState("");
-  const [mode, setMode] = useState<"build_snapshot" | "template_box" | "register">("build_snapshot");
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [pickedMode, setMode] = useState<"build_snapshot" | "template_box" | "register" | null>(null);
+  const [setupText, setSetupText] = useState("");
+  const [secretPath, setSecretPath] = useState(".env");
+  const [secretText, setSecretText] = useState("");
   const [refName, setRefName] = useState("");
   const [vcpus, setVcpus] = useState("");
   const [memGB, setMemGB] = useState("");
@@ -305,20 +355,64 @@ export function AddProjectModal({
     void loadGitHubRepos();
   }, [loadGitHubRepos]);
 
-  const filteredRepos = useMemo(() => {
-    const q = ghSearch.trim().toLowerCase();
-    if (!q) return ghRepos;
-    return ghRepos.filter(
-      (r) =>
-        r.full_name.toLowerCase().includes(q) ||
-        (r.description ?? "").toLowerCase().includes(q) ||
-        r.account.toLowerCase().includes(q) ||
-        (r.language ?? "").toLowerCase().includes(q),
-    );
-  }, [ghRepos, ghSearch]);
   const severalAccounts = new Set(ghRepos.map((r) => r.account)).size > 1;
 
   const normalized = useMemo(() => previewNormalizedRepo(repo), [repo]);
+  // The repository's recipe, asked for once typing stops. Its key says which
+  // repository, account and branch an answer is for.
+  const [recipe, setRecipe] = useState<{ key: string; checked: boolean; files: string[]; note?: string } | null>(null);
+  const checkable = /^github\.com\/[^/]+\/[^/]+$/.test(normalized);
+  const ref = refName.trim();
+  const recipeKey = [normalized, account, ref].join(" ");
+  useEffect(() => {
+    if (!checkable) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      void api
+        .checkRecipe(normalized, ref, account)
+        .catch((e: unknown) => ({ checked: false, files: [], note: errText(e) }))
+        .then((r) => {
+          if (!stale) setRecipe({ key: recipeKey, ...r });
+        });
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [checkable, normalized, ref, account, recipeKey]);
+  const found = checkable && recipe?.key === recipeKey ? recipe : null;
+  const noRecipe = !!found?.checked && found.files.length === 0;
+  // Without a recipe a build installs nothing of the project's, so an agent
+  // writing one comes first, unless a mode was chosen by hand.
+  const hasScript = !!found?.files.includes(SETUP_SCRIPT);
+  // In a template box the agent writes the script, so none is taken here.
+  const showSetup = !!found?.checked && pickedMode !== "template_box";
+  const setup = showSetup && !hasScript && setupText.trim() ? asFile(setupText) : undefined;
+  const mode = pickedMode ?? (noRecipe && !setup ? "template_box" : "build_snapshot");
+  const [script, setScript] = useState({ key: "", text: "" });
+  useEffect(() => {
+    if (!hasScript) return;
+    let stale = false;
+    void api
+      .getRecipeFile(normalized, SETUP_SCRIPT, ref, account)
+      .then((f) => f.text, errText)
+      .then((text) => {
+        if (!stale) setScript({ key: recipeKey, text });
+      });
+    return () => {
+      stale = true;
+    };
+  }, [hasScript, normalized, ref, account, recipeKey]);
+  const checking = checkable && !found;
+  const repoKey = (r: GitHubRepo) => `${r.account} ${r.id}`;
+  const picked = ghRepos.find((r) => r.account === account && r.id.toLowerCase() === normalized.toLowerCase());
+  // What is typed in the repository box. It holds the chosen repository's name
+  // once one is picked, which must not narrow the list to that one.
+  const [ghSearch, setGhSearch] = useState("");
+  const q = ghSearch === picked?.full_name ? "" : ghSearch.trim().toLowerCase();
+  const filteredRepos = ghRepos.filter((r) =>
+    [r.full_name, r.description, r.account, r.language].some((v) => v?.toLowerCase().includes(q)),
+  );
 
   const submit = async () => {
     if (!repo.trim()) return;
@@ -338,6 +432,8 @@ export function AddProjectModal({
         image: image.trim() || undefined,
         profile: profile || undefined,
         github: account || undefined,
+        setup,
+        secret: secretText && secretPath.trim() ? { path: secretPath.trim(), text: secretText } : undefined,
       });
     } catch (e) {
       setErr(errText(e));
@@ -353,15 +449,15 @@ export function AddProjectModal({
       }}
     >
       <div className="max-h-[90dvh] w-full max-w-[600px] overflow-y-auto rounded-[2px] border border-line-2 bg-surface">
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+        <div className="ui-card-header">
           <h2 className="text-ui-section font-medium text-ink">Add project</h2>
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="text-ink-3 hover:text-ink disabled:opacity-40"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink disabled:opacity-40"
           >
-            <X className="h-5 w-5" />
+            <X className="h-6 w-6" />
           </button>
         </div>
 
@@ -395,8 +491,14 @@ export function AddProjectModal({
           {sourceTab === "github" ? (
             <div>
               {ghLoading ? (
-                <div className="rounded-[2px] border border-line bg-bg">
-                  <SkeletonList rows={4} />
+                <div className="flex items-center gap-2">
+                  <div className="ui-field flex min-w-0 flex-1 items-center gap-2.5 border border-line-2 bg-bg px-3">
+                    <Search className="h-5 w-5 shrink-0 text-ink-3" />
+                    <SkeletonLine width="45%" className="h-[11px]" />
+                  </div>
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-3">
+                    <RefreshCw className="h-6 w-6 opacity-45" />
+                  </div>
                 </div>
               ) : !ghConnected ? (
                 <div className="rounded-[2px] border border-line bg-bg p-4 text-ui-body text-ink-2">
@@ -408,24 +510,84 @@ export function AddProjectModal({
               ) : (
                 <div className="space-y-2.5">
                   <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
+                    <ComboBox
+                      aria-label="Repository"
+                      menuTrigger="focus"
+                      allowsEmptyCollection
+                      defaultFilter={() => true}
+                      inputValue={ghSearch}
+                      onInputChange={setGhSearch}
+                      value={picked ? repoKey(picked) : null}
+                      onChange={(key) => {
+                        const r = ghRepos.find((r) => repoKey(r) === key);
+                        if (!r) return;
+                        setRepo(r.id);
+                        setAccount(r.account);
+                        setRefName("");
+                        setGhSearch(r.full_name);
+                      }}
+                      className="group relative min-w-0 flex-1"
+                    >
                       <Search className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-ink-3" />
-                      <input
-                        type="text"
-                        autoFocus
-                        value={ghSearch}
-                        onChange={(e) => setGhSearch(e.target.value)}
-                        placeholder="Search repositories..."
-                        className="ui-input w-full pl-10"
-                      />
-                    </div>
+                      <ComboInput placeholder="Search repositories..." className="ui-input w-full pr-10 pl-10" />
+                      <Button className="absolute top-0 right-0 flex h-11 w-10 cursor-pointer items-center justify-center text-ink-2 outline-none">
+                        <ChevronDown className="h-4 w-4 transition-transform duration-150 group-data-open:rotate-180" />
+                      </Button>
+                      <Popover
+                        placement="bottom start"
+                        offset={4}
+                        className="w-(--trigger-width) border border-line-2 bg-bg text-ink shadow-lg outline-none"
+                      >
+                        <ListBox
+                          className="max-h-[260px] divide-y divide-line overflow-y-auto outline-none"
+                          renderEmptyState={() => (
+                            <div className="px-4 py-6 text-center text-ui-body text-ink-3">No matching repositories.</div>
+                          )}
+                        >
+                          {filteredRepos.map((r) => (
+                            <ListBoxItem
+                              key={repoKey(r)}
+                              id={repoKey(r)}
+                              textValue={r.full_name}
+                              isDisabled={r.registered}
+                              className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-focused:bg-surface-2 data-hovered:bg-surface-2"
+                            >
+                              {({ isSelected }) => (
+                                <>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 font-mono text-ui-body font-medium text-ink">
+                                      {r.private && <Lock className="h-4 w-4 shrink-0 text-ink-3" />}
+                                      <span className="truncate">{r.full_name}</span>
+                                    </div>
+                                    {r.description && (
+                                      <div className="mt-0.5 truncate text-ui-meta text-ink-3">{r.description}</div>
+                                    )}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2 font-mono text-ui-meta text-ink-3">
+                                    {r.language && <span>{r.language}</span>}
+                                    {severalAccounts && <span className="text-ink-2">{r.account}</span>}
+                                    {r.registered ? (
+                                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 text-ui-caption text-ink-2">
+                                        added
+                                      </span>
+                                    ) : isSelected ? (
+                                      <Check className="h-4 w-4 text-accent" />
+                                    ) : null}
+                                  </div>
+                                </>
+                              )}
+                            </ListBoxItem>
+                          ))}
+                        </ListBox>
+                      </Popover>
+                    </ComboBox>
                     <button
                       type="button"
                       onClick={() => void loadGitHubRepos()}
-                      className="inline-flex h-9.5 w-9.5 items-center justify-center rounded-[2px] border border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
                       title="Refresh GitHub repos"
                     >
-                      <RefreshCw className="h-5 w-5" />
+                      <RefreshCw className="h-6 w-6" />
                     </button>
                   </div>
 
@@ -434,59 +596,6 @@ export function AddProjectModal({
                       {ghError}
                     </div>
                   )}
-
-                  <div className="max-h-[220px] divide-y divide-line overflow-y-auto rounded-[2px] border border-line bg-bg">
-                    {filteredRepos.length === 0 ? (
-                      <div className="px-4 py-6 text-center text-ui-body text-ink-3">
-                        No matching repositories.
-                      </div>
-                    ) : (
-                      filteredRepos.map((r) => {
-                        const selected = account === r.account && normalized.toLowerCase() === r.id.toLowerCase();
-                        return (
-                          <button
-                            key={`${r.account} ${r.id}`}
-                            type="button"
-                            disabled={r.registered}
-                            onClick={() => {
-                              setRepo(r.id);
-                              setAccount(r.account);
-                            }}
-                            className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition ${
-                              r.registered
-                                ? "cursor-not-allowed opacity-45"
-                                : selected
-                                  ? "bg-accent-bg text-ink"
-                                  : "hover:bg-surface-2"
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 font-mono text-ui-body font-medium text-ink">
-                                {r.private && <Lock className="h-5 w-5 shrink-0 text-ink-3" />}
-                                <span className="truncate">{r.full_name}</span>
-                              </div>
-                              {r.description && (
-                                <div className="mt-0.5 truncate text-ui-meta text-ink-3">
-                                  {r.description}
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2 font-mono text-ui-meta text-ink-3">
-                              {r.language && <span>{r.language}</span>}
-                              {severalAccounts && <span className="text-ink-2">{r.account}</span>}
-                              {r.registered ? (
-                                <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 text-ui-caption text-ink-2">
-                                  added
-                                </span>
-                              ) : selected ? (
-                                <Check className="h-5 w-5 text-ink" />
-                              ) : null}
-                            </div>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
                 </div>
               )}
               {normalized && (
@@ -502,16 +611,15 @@ export function AddProjectModal({
             </div>
           ) : (
             <div>
-              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">
-                Git repository URL
-              </label>
               <input
                 type="text"
+                aria-label="Git repository URL"
                 autoFocus
                 value={repo}
                 onChange={(e) => {
                   setRepo(e.target.value);
                   setAccount("");
+                  setRefName("");
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !busy && repo.trim()) void submit();
@@ -544,75 +652,116 @@ export function AddProjectModal({
                   ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
                 ]}
               />
-              <p className="mt-1.5 text-ui-meta text-ink-3">
-                Its boxes and template builds take this profile&apos;s agent logins.
-              </p>
             </div>
           )}
 
           <div>
             <div className="mb-1.5 text-ui-meta font-medium text-ink-2">Setup mode</div>
-            <div className="grid grid-cols-1 gap-2">
-              {(
-                [
-                  {
-                    id: "build_snapshot",
-                    title: "Build & snapshot now",
-                    desc: "Register, clone remote repo, build .hutch/ (or base image), and snapshot v1 so + Box works immediately.",
-                  },
-                  {
-                    id: "template_box",
-                    title: "Boot template box",
-                    desc: "Register and clone into <slug>-template so you can open Console to customize .hutch/ before snapshotting.",
-                  },
-                  {
-                    id: "register",
-                    title: "Register only",
-                    desc: "Add the project record without booting a VM yet (good if you want to upload project secrets first).",
-                  },
-                ] as const
-              ).map((opt) => {
-                const active = mode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setMode(opt.id)}
-                    className={`rounded-[2px] border px-3.5 py-2.5 text-left transition ${
-                      active
-                        ? "border-accent-line bg-accent-bg text-ink"
-                        : "border-line bg-bg text-ink-2 hover:border-line-2 hover:text-ink"
-                    }`}
-                  >
-                    <div className="text-ui-body font-medium text-ink">{opt.title}</div>
-                    <div className="mt-0.5 text-ui-meta text-ink-3">{opt.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
+            <PixelSelect
+              ariaLabel="Setup mode"
+              mono={false}
+              value={mode}
+              onChange={setMode}
+              options={[...SETUP_MODES]}
+            />
+            {checkable && (
+              <p className={`mt-1.5 text-ui-meta ${noRecipe && !setup && mode === "build_snapshot" ? "text-warn" : "text-ink-3"}`}>
+                {!found
+                  ? "Checking for .hutch/…"
+                  : setup
+                    ? "Your setup commands go in a pull request; the first build uses its branch."
+                    : !found.checked
+                    ? `Couldn't check for .hutch/: ${found.note ?? "no answer"}`
+                    : !noRecipe
+                      ? `Found .hutch/: ${found.files.join(", ")}`
+                      : mode === "template_box"
+                        ? "No .hutch/ recipe: your default agent will write one in the box."
+                        : mode === "build_snapshot"
+                          ? "No .hutch/ recipe: the project's dependencies won't be installed."
+                          : "No .hutch/ recipe."}
+              </p>
+            )}
           </div>
 
-          {mode !== "register" && (
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="text-ui-meta text-ink-2 underline underline-offset-4 hover:text-ink"
-              >
-                {showAdvanced ? "Hide build overrides" : "Build overrides (branch, size, image)"}
-              </button>
-              {showAdvanced && (
-                <div className="mt-3 grid grid-cols-2 gap-3 rounded-[2px] border border-line bg-bg p-3.5">
-                  <div className="col-span-2">
+          {/* One section open at a time, so the dialog stays short enough not to scroll. */}
+          <DisclosureGroup className="divide-y divide-line rounded-[2px] border border-line bg-bg">
+            {showSetup && (
+              <Disclosure id="setup">
+                <Heading>
+                  <Button slot="trigger" className="group inset-focus flex h-11 w-full cursor-pointer items-center gap-2 px-3 text-left text-ui-meta text-ink-2 outline-none hover:bg-surface-2 hover:text-ink">
+                    <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-aria-expanded:rotate-90" />
+                    Setup commands ({hasScript ? `found .hutch/${SETUP_SCRIPT}` : "npm install and the like"})
+                  </Button>
+                </Heading>
+                <DisclosurePanel>
+                  <div className="p-3 pt-1">
+                    {hasScript ? (
+                      <pre className="max-h-[110px] overflow-auto rounded-[2px] bg-surface p-3 font-mono text-ui-meta text-ink">
+                        {script.key === recipeKey ? script.text : "Loading…"}
+                      </pre>
+                    ) : (
+                      <textarea
+                        rows={4}
+                        spellCheck={false}
+                        aria-label="Setup commands"
+                        value={setupText}
+                        onChange={(e) => setSetupText(e.target.value)}
+                        placeholder={"npm install --prefer-offline\nnpm run db:migrate"}
+                        className="ui-textarea block w-full resize-none"
+                      />
+                    )}
+                  </div>
+                </DisclosurePanel>
+              </Disclosure>
+            )}
+            <Disclosure id="secrets">
+              <Heading>
+                <Button slot="trigger" className="group inset-focus flex h-11 w-full cursor-pointer items-center gap-2 px-3 text-left text-ui-meta text-ink-2 outline-none hover:bg-surface-2 hover:text-ink">
+                  <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-aria-expanded:rotate-90" />
+                  Secrets ({secretText ? secretPath : ".env and other files"})
+                </Button>
+              </Heading>
+              <DisclosurePanel>
+                <div className="space-y-2 p-3 pt-1">
+                  <input
+                    type="text"
+                    aria-label="Relative path in /workspace"
+                    value={secretPath}
+                    onChange={(e) => setSecretPath(e.target.value)}
+                    className="ui-input w-full"
+                  />
+                  <textarea
+                    rows={3}
+                    aria-label="Secret file content"
+                    value={secretText}
+                    onChange={(e) => setSecretText(e.target.value)}
+                    placeholder={"DATABASE_URL=...\nSTRIPE_SECRET=..."}
+                    className="ui-textarea block w-full resize-none"
+                  />
+                </div>
+              </DisclosurePanel>
+            </Disclosure>
+            {mode !== "register" && (
+            <Disclosure id="build">
+              <Heading>
+                <Button slot="trigger" className="group inset-focus flex h-11 w-full cursor-pointer items-center gap-2 px-3 text-left text-ui-meta text-ink-2 outline-none hover:bg-surface-2 hover:text-ink">
+                  <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-aria-expanded:rotate-90" />
+                  Build overrides (branch, size, image)
+                </Button>
+              </Heading>
+              <DisclosurePanel>
+                <div className="grid grid-cols-3 gap-2 p-3 pt-1">
+                  <div>
                     <label className="mb-1 block text-ui-meta text-ink-3">
-                      Branch / Ref (default: remote HEAD)
+                      Build from
                     </label>
-                    <input
-                      type="text"
+                    <RefPicker
+                      key={`${normalized} ${account}`}
+                      ariaLabel="Build from"
+                      repo={normalized}
+                      account={account}
                       value={refName}
-                      onChange={(e) => setRefName(e.target.value)}
-                      placeholder="main"
-                      className="ui-input w-full"
+                      onChange={setRefName}
                     />
                   </div>
                   <div>
@@ -648,7 +797,7 @@ export function AddProjectModal({
                       className="ui-input w-full"
                     />
                   </div>
-                  <div>
+                  <div className="col-span-2">
                     <label className="mb-1 block text-ui-meta text-ink-3">Base image</label>
                     <input
                       type="text"
@@ -659,9 +808,10 @@ export function AddProjectModal({
                     />
                   </div>
                 </div>
-              )}
-            </div>
-          )}
+              </DisclosurePanel>
+            </Disclosure>
+            )}
+          </DisclosureGroup>
 
           {err && (
             <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
@@ -674,13 +824,13 @@ export function AddProjectModal({
               type="button"
               disabled={busy}
               onClick={onClose}
-              className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink disabled:opacity-40"
+              className="ui-button-secondary px-4 disabled:opacity-40"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={busy || !repo.trim()}
+              disabled={busy || !repo.trim() || (checking && !pickedMode)}
               onClick={() => void submit()}
               className="ui-button-primary border border-cta px-4 disabled:opacity-45"
             >
@@ -721,7 +871,12 @@ export function ProjectsPage({
   const showProfiles = profiles.length > 1;
   // A filter whose profile was deleted or renamed shows everything.
   const filter = showProfiles && profiles.some((p) => p.name === profileFilter) ? profileFilter : "";
-  const shown = filter ? projects.filter((p) => p.box_profile === filter) : projects;
+  const [githubFilter, setGitHubFilter] = useState("");
+  const accounts = [...new Set(projects.flatMap((p) => (p.github ? [p.github] : [])))].sort();
+  // A filter whose account no project uses any more shows everything.
+  // "-" is the projects with no account; a GitHub login can't start with a hyphen.
+  const github = githubFilter === "-" || accounts.includes(githubFilter) ? githubFilter : "";
+  const shown = projects.filter((p) => (!filter || p.box_profile === filter) && (!github || (p.github || "-") === github));
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -729,6 +884,16 @@ export function ProjectsPage({
           <h1 className="text-ui-title font-medium tracking-[-0.01em]">Projects</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {accounts.length > 0 && (
+            <div className="w-[200px]">
+              <PixelSelect
+                ariaLabel="Filter by GitHub account"
+                value={github}
+                onChange={setGitHubFilter}
+                options={[{ value: "", label: "All GitHub accounts" }, ...accounts.map((a) => ({ value: a, label: a })), { value: "-", label: "None" }]}
+              />
+            </div>
+          )}
           {showProfiles && (
             <div className="w-[200px]">
               <PixelSelect
@@ -747,7 +912,7 @@ export function ProjectsPage({
             onClick={onAddProject}
             className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4"
           >
-            <Plus className="h-5 w-5" />
+            <Plus className="h-4 w-4" />
             Add project
           </button>
         </div>
@@ -775,9 +940,7 @@ export function ProjectsPage({
         or run <span className="font-mono">hutch init</span> inside a repo.
         </>
         ) : shown.length === 0 ? (
-        <>
-        No projects take the profile <span className="font-mono">{filter}</span>.
-        </>
+        <>No projects match these filters.</>
         ) : null
         }
       >
@@ -798,7 +961,7 @@ export function ProjectsPage({
               <td className="font-mono text-ui-body whitespace-nowrap text-ink-2">{p.github || "—"}</td>
               {showProfiles && (
                 <td className="font-mono text-ui-meta">
-                  <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
+                  <span className="rounded-[2px] border border-line-2 bg-bg px-2 py-0.5 text-ink-2">
                     {p.box_profile}
                   </span>
                   {!p.profile && (
@@ -839,15 +1002,16 @@ export function ProjectsPage({
                       onClick={() => onNewBoxForProject(p.id)}
                       className="inline-flex ui-button-secondary items-center gap-1 px-4"
                     >
-                      <Plus className="h-5 w-5" />
+                      <Plus className="h-4 w-4" />
                       Box
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => onOpenProject(p.id)}
-                      className="inline-flex ui-button items-center gap-1 border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+                      className="inline-flex ui-button-secondary items-center gap-1 px-4"
                     >
+                      <SettingsCog className="h-4 w-4" />
                       Setup
                     </button>
                   )}
@@ -906,7 +1070,7 @@ function ProjectGitHubCard({
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-line bg-surface px-5 py-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] bg-surface px-5 py-4">
       <div className="min-w-0 flex-1">
         <h2 className="text-ui-section font-medium text-ink">GitHub account</h2>
         <p className="mt-1 text-ui-meta text-ink-3">
@@ -977,7 +1141,7 @@ function ProjectProfileCard({
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-line bg-surface px-5 py-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] bg-surface px-5 py-4">
       <div className="min-w-0 flex-1">
         <h2 className="text-ui-section font-medium text-ink">Credential profile</h2>
         <p className="mt-1 text-ui-meta text-ink-3">
@@ -1004,6 +1168,10 @@ function ProjectProfileCard({
     </div>
   );
 }
+
+/** A build's ref in words: "remote" and "head" are the API's names for these two. */
+const refLabel = (ref: string) =>
+  !ref || ref === "remote" ? "default branch" : ref === "head" ? "template box's commit" : ref;
 
 export function ProjectDetailPage({
   projectId,
@@ -1096,7 +1264,7 @@ export function ProjectDetailPage({
   const handleBuild = () => {
     onRunOperation(
       "Build template",
-      `${projectId} (${effectiveRef || "remote HEAD"})`,
+      `${projectId} (${refLabel(effectiveRef)})`,
       "/v1/projects/template-build",
       { id: projectId, ref: effectiveRef || undefined },
       {
@@ -1107,12 +1275,12 @@ export function ProjectDetailPage({
     );
   };
 
-  const handleSnapshot = () => {
+  const handleSnapshot = (ref = effectiveRef) => {
     onRunOperation(
       "Snapshot template",
-      `${projectId} (${effectiveRef || "remote HEAD"})`,
+      `${projectId} (${refLabel(ref)})`,
       "/v1/projects/template-snapshot",
-      { id: projectId, ref: effectiveRef || undefined },
+      { id: projectId, ref: ref || undefined },
       {
         onDone: () => {
           void load();
@@ -1124,7 +1292,7 @@ export function ProjectDetailPage({
   const handleDoctor = () => {
     onRunOperation(
       "Template doctor",
-      `${projectId} (${effectiveRef || "remote HEAD"})`,
+      `${projectId} (${refLabel(effectiveRef)})`,
       "/v1/projects/doctor",
       { id: projectId, ref: effectiveRef || undefined },
       {
@@ -1208,7 +1376,7 @@ export function ProjectDetailPage({
             onClick={onBack}
             className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
           >
-            <ArrowLeft className="h-5 w-5" />
+            <ArrowLeft className="h-4 w-4" />
             Projects
           </button>
           <div role="status" aria-label="Loading project" className="flex flex-wrap items-start justify-between gap-4">
@@ -1228,12 +1396,12 @@ export function ProjectDetailPage({
             </div>
           </div>
         </div>
-        <div className="rounded-[2px] border border-line bg-surface p-5 space-y-3">
+        <div className="rounded-[2px] bg-surface p-5 space-y-3">
           <SkeletonLine width="140px" className="h-[13px]" />
           <SkeletonLine width="70%" className="h-[11px] opacity-70" />
           <SkeletonLine width="52%" className="h-[11px] opacity-70" />
         </div>
-        <div className="rounded-[2px] border border-line bg-surface p-5 space-y-3">
+        <div className="rounded-[2px] bg-surface p-5 space-y-3">
           <SkeletonLine width="120px" className="h-[13px]" />
           <SkeletonLine width="62%" className="h-[11px] opacity-70" />
           <SkeletonLine width="44%" className="h-[11px] opacity-70" />
@@ -1250,7 +1418,7 @@ export function ProjectDetailPage({
           onClick={onBack}
           className="mb-4 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-4 w-4" />
           Projects
         </button>
         <div className="rounded-[2px] border border-err-line bg-err-bg p-6 text-ui-body text-err">
@@ -1271,7 +1439,7 @@ export function ProjectDetailPage({
           onClick={onBack}
           className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-4 w-4" />
           Projects
         </button>
 
@@ -1304,47 +1472,47 @@ export function ProjectDetailPage({
               title={!latest ? "Snapshot a template version first" : "Create a new box from this project"}
               className="inline-flex ui-button-primary items-center gap-1.5 border border-cta pl-3.5 pr-4 leading-none disabled:opacity-40"
             >
-              <Plus className="h-5 w-5 shrink-0" />
+              <Plus className="h-4 w-4 shrink-0" />
               New box
             </button>
             <button
               type="button"
               onClick={handleOpenTemplateShell}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 px-3 text-ui-body font-medium leading-none rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
             >
-              <Terminal className="h-5 w-5 shrink-0" />
+              <Terminal className="h-6 w-6" />
               Template shell
             </button>
             <button
               type="button"
               onClick={handleBuild}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 px-3 text-ui-body font-medium leading-none rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
             >
-              <Play className="h-5 w-5 shrink-0" />
+              <Play className="h-6 w-6" />
               Build
             </button>
             <button
               type="button"
-              onClick={handleSnapshot}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
+              onClick={() => handleSnapshot()}
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 px-3 text-ui-body font-medium leading-none rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
             >
-              <Camera className="h-5 w-5 shrink-0" />
+              <Camera className="h-6 w-6" />
               Snapshot
             </button>
             <button
               type="button"
               onClick={handleDoctor}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 px-3 text-ui-body font-medium leading-none rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
             >
-              <Shield className="h-5 w-5 shrink-0" />
+              <Shield className="h-6 w-6" />
               Doctor
             </button>
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="inline-flex ui-button items-center gap-1.5 border border-err-line bg-err-bg px-4 leading-none text-err hover:opacity-90"
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 px-3 text-ui-body font-medium leading-none rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err"
             >
-              <Trash2 className="h-5 w-5 shrink-0" />
+              <Trash2 className="h-6 w-6" />
               Remove
             </button>
           </div>
@@ -1352,22 +1520,22 @@ export function ProjectDetailPage({
       </div>
 
       {/* Build source selector & status strip */}
-      <div className="grid grid-cols-1 divide-y divide-line rounded-[2px] border border-line bg-surface lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+      <div className="grid grid-cols-1 divide-y-2 divide-bg rounded-[2px] bg-surface lg:grid-cols-[1.4fr_1fr_1fr] lg:divide-x-2 lg:divide-y-0">
         <div className="px-5 py-3.5">
-          <div className="text-ui-meta text-ink-3">Build source ref</div>
-          <div className="mt-2 grid w-full grid-cols-3 divide-x divide-line rounded-[2px] border border-line bg-bg">
+          <div className="text-ui-meta text-ink-3">Build from</div>
+          <div className="mt-2 grid w-full grid-cols-[1fr_1.4fr_1.1fr] divide-x divide-line rounded-[2px] border border-line bg-bg">
             {(
               [
-                { id: "remote", label: "origin/HEAD" },
-                { id: "head", label: "Template HEAD" },
-                { id: "custom", label: "Custom" },
+                { id: "remote", label: "Default" },
+                { id: "head", label: "Template box" },
+                { id: "custom", label: "Other ref" },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setRefTarget(opt.id)}
-                className={`h-9.5 px-2 font-mono text-ui-body transition-colors ${
+                className={`h-9.5 px-1 font-mono text-ui-body whitespace-nowrap transition-colors ${
                   refTarget === opt.id
                     ? "bg-accent-bg font-medium text-ink"
                     : "text-ink-2 hover:bg-surface-2 hover:text-ink"
@@ -1377,15 +1545,10 @@ export function ProjectDetailPage({
               </button>
             ))}
           </div>
-          {refTarget === "custom" && (
-            <input
-              type="text"
-              value={customRef}
-              onChange={(e) => setCustomRef(e.target.value)}
-              placeholder="branch, tag, or commit SHA"
-              className="ui-input mt-2 w-full"
-            />
-          )}
+          {/* Always there, so its list is loaded by the time it's shown. */}
+          <div className={refTarget === "custom" ? "mt-2" : "hidden"}>
+            <RefPicker key={projectId} ariaLabel="Build from" repo={projectId} value={customRef} onChange={setCustomRef} />
+          </div>
         </div>
 
         <div className="px-5 py-3.5">
@@ -1461,7 +1624,7 @@ export function ProjectDetailPage({
       />
 
       {/* Template Versions */}
-      <div className="rounded-[2px] border border-line bg-surface">
+      <div className="rounded-[2px] bg-surface">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
           <h2 className="text-ui-section font-medium text-ink">Template versions</h2>
           <span className="font-mono text-ui-meta text-ink-3">{detail.templates.length} stored</span>
@@ -1522,9 +1685,9 @@ export function ProjectDetailPage({
                     type="button"
                     aria-label={`Remove template v${t.version}`}
                     onClick={() => setVersionToRemove(t.version)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err"
                   >
-                    <Trash2 className="h-5 w-5" />
+                    <Trash2 className="h-6 w-6" />
                   </button>
                 )}
               </td>
@@ -1533,17 +1696,19 @@ export function ProjectDetailPage({
         </DataTable>
       </div>
 
+      <SetupScriptCard key={projectId} projectId={projectId} onBuild={handleSnapshot} />
+
       {/* Sealed Project Secrets */}
       <div>
-        <div className="rounded-[2px] border border-line bg-surface">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-2.5">
+        <div className="rounded-[2px] bg-surface">
+          <div className="ui-card-header">
             <h2 className="text-ui-section font-medium text-ink">Project secrets</h2>
             <button
               type="button"
               onClick={() => setShowAddSecret((v) => !v)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-ui-body text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5"
             >
-              <Plus className="h-5 w-5" />
+              <Plus className="h-4 w-4" />
               {showAddSecret ? "Cancel" : "Add / update file"}
             </button>
           </div>
@@ -1617,7 +1782,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={secretSaving}
                 onClick={() => setShowAddSecret(false)}
-                className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink"
+                className="ui-button-secondary px-4"
               >
                 Cancel
               </button>
@@ -1633,7 +1798,7 @@ export function ProjectDetailPage({
           </div>
         )}
 
-        <div className="divide-y divide-line">
+        <div className="divide-y-2 divide-bg">
           {detail.secrets_files.length === 0 ? (
             <div className="px-5 py-6 text-center text-ui-body text-ink-3">
               No project secrets sealed yet.
@@ -1649,11 +1814,12 @@ export function ProjectDetailPage({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleDeleteSecret(f.path)}
-                  className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-3 text-ui-body text-err hover:border-err-line hover:bg-err-bg"
+                  onClick={() => { if (window.confirm(`Remove secret ${f.path}?`)) void handleDeleteSecret(f.path); }}
+                  aria-label={`Remove secret ${f.path}`}
+                  title={`Remove secret ${f.path}`}
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err"
                 >
-                  <Trash2 className="h-5 w-5" />
-                  Remove
+                  <Trash2 className="h-6 w-6" />
                 </button>
               </div>
             ))
@@ -1666,8 +1832,8 @@ export function ProjectDetailPage({
       </div>
 
       {/* Active Boxes for this project */}
-      <div className="rounded-[2px] border border-line bg-surface">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+      <div className="rounded-[2px] bg-surface">
+        <div className="ui-card-header">
           <h2 className="text-ui-section font-medium text-ink">Boxes</h2>
           <span className="font-mono text-ui-meta text-ink-3">
             {detail.active_boxes.length} active
@@ -1678,7 +1844,7 @@ export function ProjectDetailPage({
             No boxes created for this project yet.
           </div>
         ) : (
-          <div className="divide-y divide-line">
+          <div className="divide-y-2 divide-bg">
             {detail.active_boxes.map((b) => (
               <div
                 key={b.id}
@@ -1742,7 +1908,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={deleting}
                 onClick={() => setConfirmDelete(false)}
-                className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink"
+                className="ui-button-secondary px-4"
               >
                 Cancel
               </button>
@@ -1818,7 +1984,7 @@ function RemoveTemplateVersionModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>

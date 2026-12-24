@@ -17,7 +17,7 @@ import { Spinner } from "./Loading";
 const field = "ui-input w-full";
 const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 const secondaryBtn =
-  "inline-flex ui-button items-center justify-center gap-1.5 border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
+  "inline-flex ui-button-secondary items-center justify-center gap-1.5 px-4";
 const primaryBtn =
   "inline-flex ui-button-primary items-center justify-center gap-1.5 px-4 disabled:opacity-45";
 
@@ -187,9 +187,9 @@ export function OAuthLoginModal({
                   window.setTimeout(() => setCopied(false), 1500);
                 })
               }
-              className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-ink-2 hover:border-line-strong hover:text-ink"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-3"
             >
-              <Copy className="h-5 w-5" />
+              <Copy className="h-4 w-4" />
               {copied ? "Copied" : "Copy"}
             </button>
           </div>

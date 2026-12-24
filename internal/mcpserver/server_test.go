@@ -203,6 +203,18 @@ func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, 
 	return f.checkErrLocked("RemoveTemplateVersion")
 }
 
+func (f *fakeBackend) ReadRecipeFile(_ context.Context, repo, path, _ string) (any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return map[string]string{"repo": repo, "path": path, "sha": "s1"}, f.checkErrLocked("ReadRecipeFile")
+}
+
+func (f *fakeBackend) WriteRecipeFile(_ context.Context, req WriteRecipeFileRequest) (any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return map[string]string{"branch": "from-" + req.SHA}, f.checkErrLocked("WriteRecipeFile")
+}
+
 func (f *fakeBackend) StartCommand(_ context.Context, req ExecRequest) (CommandInfo, error) {
 	return CommandInfo{ID: "cmd_1", Box: req.Box, Status: "running"}, nil
 }
@@ -521,6 +533,8 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_sleep_box",
 		"hutch_remove_box",
 		"hutch_remove_template_version",
+		"hutch_read_recipe_file",
+		"hutch_write_recipe_file",
 		"hutch_fork_box",
 		"hutch_wait",
 		"hutch_list_mcp_sign_ins",
@@ -829,6 +843,28 @@ func TestToolsCallAllTools(t *testing.T) {
 				}
 				if out["ok"] != true || out["project"] != "github.com/acme/demo" || out["version"] != float64(2) {
 					t.Fatalf("unexpected remove version result: %+v", out)
+				}
+			},
+		},
+		{
+			name:        "hutch_read_recipe_file",
+			op:          "ReadRecipeFile",
+			validArgs:   `{"repo":"github.com/acme/demo","path":"on-create.sh"}`,
+			invalidArgs: `{"repo":"github.com/acme/demo"}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if !strings.Contains(res.Content[0].Text, "s1") {
+					t.Fatalf("unexpected read recipe result: %+v", res)
+				}
+			},
+		},
+		{
+			name:        "hutch_write_recipe_file",
+			op:          "WriteRecipeFile",
+			validArgs:   `{"repo":"github.com/acme/demo","path":"on-create.sh","text":"npm ci","sha":"s1"}`,
+			invalidArgs: `{"repo":"github.com/acme/demo","path":"on-create.sh"}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if !strings.Contains(res.Content[0].Text, "from-s1") {
+					t.Fatalf("unexpected write recipe result: %+v", res)
 				}
 			},
 		},

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AgentIcon,
-  PixelClose as X,
+  PixelChevronRight as ChevronRight,
   PixelLock as Lock,
 } from "./PixelIcons";
 import {
@@ -11,10 +11,8 @@ import {
   errText,
 } from "../lib/api";
 import { SkeletonLine, SkeletonText } from "./Loading";
+import { ModalFrame } from "./Modals";
 import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
-
-const secondaryBtn =
-  "inline-flex ui-button items-center justify-center border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
 
 function ErrorBox({ error }: { error: string | null }) {
   if (!error) return null;
@@ -86,15 +84,14 @@ export function UserLayerPage({
 
       {onTabChange && <AgentsTabs active="config" onChange={onTabChange} />}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line bg-surface-2 px-5 py-3.5 text-ui-body text-ink-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] bg-surface px-5 py-3.5 text-ui-body text-ink-2">
         <span>
           Read-only view of local config synced from your computer with{" "}
-          <code className="font-mono text-ink">hutch user sync</code>. MCP and
-          gateway secrets are sealed on hutchd; boxes receive placeholders.
+          <code className="font-mono text-ink">hutch user sync</code>.
         </span>
         {view && (
           <span className="shrink-0 font-mono text-ui-meta text-ink-3">
-            {view.version > 0 ? `Synced · v${view.version}` : "Not synced yet"}
+            {view.version > 0 ? "Synced" : "Not synced yet"}
           </span>
         )}
       </div>
@@ -103,8 +100,8 @@ export function UserLayerPage({
 
       {!view && loading && (
         <div role="status" aria-label="Loading agent config" className="space-y-6">
-          <div className="rounded-[2px] border border-line bg-surface">
-            <div className="border-b border-line px-5 py-3">
+          <div className="rounded-[2px] bg-surface">
+            <div className="ui-card-header">
               <SkeletonLine width="110px" className="h-[13px]" />
             </div>
             <div className="grid gap-4 p-5 sm:grid-cols-2">
@@ -119,11 +116,11 @@ export function UserLayerPage({
             </div>
           </div>
           {[0, 1].map((i) => (
-            <div key={i} className="rounded-[2px] border border-line bg-surface">
-              <div className="border-b border-line px-5 py-3">
+            <div key={i} className="rounded-[2px] bg-surface">
+              <div className="ui-card-header">
                 <SkeletonLine width={i === 0 ? "76px" : "62px"} className="h-[13px]" />
               </div>
-              <div className="divide-y divide-line">
+              <div className="divide-y-2 divide-bg">
                 {[0, 1].map((j) => (
                   <div key={j} className="flex items-center justify-between gap-3 px-5 py-3.5">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -146,10 +143,12 @@ export function UserLayerPage({
             .filter((a) => a.sources.length > 0 || a.files.length > 0 || a.mcp)
             .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0) || a.name.localeCompare(b.name))
             .map((a) => (
-              <div key={a.name} className="rounded-[2px] border border-line bg-surface">
-                <div className="flex items-center gap-2.5 border-b border-line px-5 py-3">
-                  <AgentIcon agent={a.name} className="h-5 w-5 shrink-0" />
-                  <span className="text-ui-body font-medium">{a.display_name || a.name}</span>
+              <div key={a.name} className="rounded-[2px] bg-surface">
+                <div className="ui-card-header">
+                  <div className="flex items-center gap-2.5">
+                    <AgentIcon agent={a.name} className="h-6 w-6 shrink-0" />
+                    <span className="text-ui-section font-medium">{a.display_name || a.name}</span>
+                  </div>
                 </div>
                 {a.files.length === 0 ? (
                   <p className="px-5 py-4 text-ui-body text-ink-3">
@@ -220,12 +219,13 @@ function FileList({
     </li>
   );
   return (
-    <ul className="divide-y divide-line">
+    <ul className="divide-y-2 divide-bg">
       {loose.map((f) => row(f))}
       {[...groups].map(([dir, files]) => (
         <li key={dir}>
-          <details open={files.length <= OPEN_LIMIT}>
+          <details className="group" open={files.length <= OPEN_LIMIT}>
             <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-2.5 hover:bg-surface-2">
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />
               <span className="min-w-0 flex-1 truncate font-mono text-ui-body text-ink-2">
                 {dir}
               </span>
@@ -250,12 +250,12 @@ function IdentityCard({ view }: { view: UserLayerView }) {
     <span className="min-w-0 truncate font-mono text-ui-body text-ink">{v || <span className="text-ink-3">Not set</span>}</span>
   );
   return (
-    <div className="rounded-[2px] border border-line bg-surface">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line px-5 py-3">
-        <span className="text-ui-body font-medium">Git identity and setup</span>
+    <div className="rounded-[2px] bg-surface">
+      <div className="ui-card-header">
+        <span className="text-ui-section font-medium">Git identity and setup</span>
         <span className="text-ui-meta text-ink-3">Fallback for boxes without a GitHub account.</span>
       </div>
-      <div className="divide-y divide-line">
+      <div className="divide-y-2 divide-bg">
         <div className={row}>
           <span className={label}>Git name</span>
           {value(view.git_name)}
@@ -315,73 +315,35 @@ function FileViewer({
     };
   }, [adapter.name, path]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   return (
-    <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-[var(--scrim)] sm:items-center sm:p-4">
-      <div className="flex h-full w-full flex-col border-line-2 bg-surface text-ink sm:h-[88vh] sm:max-w-[900px] sm:rounded-[2px] sm:border">
-        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-ui-section font-medium">{path}</h2>
-            <p className="truncate font-mono text-ui-meta text-ink-3">
-              {adapter.name} · read-only
-            </p>
+    <ModalFrame wide title={path} footerHint="Edit locally and run hutch user sync." onClose={onClose}>
+      <div className="space-y-3">
+        <p className="font-mono text-ui-meta text-ink-3">{adapter.name} · read-only</p>
+        {kind === "mcp" && adapter.mcp && (
+          <p className="text-ui-meta text-ink-2">
+            MCP secrets ({adapter.mcp.secret_fields.join(", ")}) are sealed on hutchd and omitted from this view.
+          </p>
+        )}
+        {sealed.length > 0 && (
+          <p className="flex items-center gap-1.5 text-ui-meta text-ink-2">
+            <Lock className="h-5 w-5 shrink-0" />
+            Sealed on hutchd: <span className="font-mono">{sealed.join(", ")}</span>
+          </p>
+        )}
+        {loading ? (
+          <div className="rounded-[2px] border border-line-2 bg-bg p-4">
+            <SkeletonText lines={8} className="font-mono" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+        ) : (
+          <pre
+            aria-label="File content"
+            className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink"
           >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-3">
-          {kind === "mcp" && adapter.mcp && (
-            <p className="text-ui-meta text-ink-2">
-              MCP secrets ({adapter.mcp.secret_fields.join(", ")}) are sealed on
-              hutchd and omitted from this view.
-            </p>
-          )}
-          {sealed.length > 0 && (
-            <p className="flex items-center gap-1.5 text-ui-meta text-ink-2">
-              <Lock className="h-5 w-5 shrink-0" />
-              Sealed on hutchd:{" "}
-              <span className="font-mono">{sealed.join(", ")}</span>
-            </p>
-          )}
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            {loading ? (
-              <div className="min-h-0 flex-1 rounded-[2px] border border-line-2 bg-bg p-4">
-                <SkeletonText lines={8} className="font-mono" />
-              </div>
-            ) : (
-              <pre
-                aria-label="File content"
-                className="min-h-0 flex-1 overflow-auto rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink"
-              >
-                {content}
-              </pre>
-            )}
-          </div>
-          <ErrorBox error={error} />
-        </div>
-        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-3">
-          <span className="text-ui-meta text-ink-3">
-            Edit locally and run{" "}
-            <code className="font-mono text-ink-2">hutch user sync</code>.
-          </span>
-          <button type="button" onClick={onClose} className={secondaryBtn}>
-            Close
-          </button>
-        </div>
+            {content}
+          </pre>
+        )}
+        <ErrorBox error={error} />
       </div>
-    </div>
+    </ModalFrame>
   );
 }

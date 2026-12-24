@@ -12,6 +12,7 @@ import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from "reac
 import { PushDevices } from "./PushDevices";
 import { TailnetPanel } from "./TailnetPanel";
 import {
+  PixelChevronRight as ChevronRight,
   PixelCheck as Check,
   PixelCopy as Copy,
   PixelPause as Pause,
@@ -58,7 +59,7 @@ import {
   type EffectiveLayerFilter,
 } from "../lib/configEffective";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
-import { appendWorkerSample, diskUsedPercent, sparklineBars, trimMetricWindow } from "../lib/machineMetrics";
+import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
 import { SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
 
 export interface EventRow {
@@ -185,8 +186,8 @@ function BucketPanel({
 
   if (loading && !bucket) {
     return (
-      <div role="status" aria-label="Loading backup bucket" className="mb-6 rounded-[2px] border border-line bg-surface">
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+      <div role="status" aria-label="Loading backup bucket" className="mb-6 rounded-[2px] bg-surface">
+        <div className="ui-card-header">
           <div className="flex items-center gap-2.5">
             <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
             <SkeletonLine width="96px" className="h-[13px]" />
@@ -236,7 +237,7 @@ function BucketPanel({
           onClick={copySetup}
           className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-4"
         >
-          <Copy className="h-5 w-5" />
+          <Copy className="h-4 w-4" />
           Copy command
         </button>
       </div>
@@ -247,11 +248,11 @@ function BucketPanel({
   const versioningLabel = bucket.versioning || "unknown";
 
   return (
-    <div className="mb-6 rounded-[2px] border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+    <div className="mb-6 rounded-[2px] bg-surface">
+      <div className="ui-card-header">
         <div className="flex items-center gap-2.5">
           <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-          <span className="text-ui-body font-medium text-ink">Backup bucket</span>
+          <span className="text-ui-section font-medium text-ink">Backup bucket</span>
           <span className="font-mono text-ui-body font-semibold text-ink">{bucket.name}</span>
         </div>
         <span className="font-mono text-ui-meta text-ink-3">
@@ -353,7 +354,7 @@ export function SnapshotsPage({
           onClick={handleRefresh}
           className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
         >
-          <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
@@ -368,7 +369,7 @@ export function SnapshotsPage({
         />
       )}
 
-      <div className="mb-4 inline-flex overflow-hidden rounded-[2px] border border-line-2">
+      <div className="mb-4 inline-flex overflow-hidden rounded-[2px] border border-line-2 bg-surface">
         {(
           [
             ["all", "All"],
@@ -482,7 +483,7 @@ function MachineLogs({ id }: { id: string }) {
       {error && <div className="mb-2 text-ui-body text-err">{error}</div>}
       <pre
         ref={box}
-        className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-ui-meta leading-[1.5] whitespace-pre-wrap text-ink-2"
+        className="h-72 overflow-auto rounded-[2px] bg-surface-2 p-3 font-mono text-ui-meta leading-[1.5] whitespace-pre-wrap text-ink-2"
       >
         {lines.length > 0 ? (
           lines.join("\n")
@@ -575,7 +576,7 @@ function MachineDoctorPanel({
             onClick={onRerun}
             className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-45"
           >
-            <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             {loading ? "Running..." : "Re-run"}
           </button>
         </div>
@@ -590,11 +591,11 @@ function MachineDoctorPanel({
       {!doctor ? (
         loading && (
           <div role="status" aria-label="Running machine doctor" className="space-y-4">
-            <div className="rounded-[2px] border border-line bg-surface">
-              <div className="border-b border-line px-5 py-2.5">
-                <SkeletonLine width="72px" className="h-[11px] opacity-70" />
+            <div className="rounded-[2px] bg-surface">
+              <div className="ui-card-header">
+                <SkeletonLine width="72px" className="h-[14px] opacity-70" />
               </div>
-              <div className="divide-y divide-line">
+              <div className="divide-y-2 divide-bg">
                 {[0, 1, 2].map((i) => (
                   <div key={i} className="space-y-2 px-5 py-3.5">
                     <div className="flex items-center gap-2">
@@ -609,17 +610,17 @@ function MachineDoctorPanel({
           </div>
         )
       ) : groups.length === 0 ? (
-        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-ui-body text-ink-3">
+        <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
           No checks returned.
         </div>
       ) : (
         <div className="space-y-4">
           {groups.map((g) => (
-            <div key={g.area} className="rounded-[2px] border border-line bg-surface">
-              <div className="border-b border-line px-5 py-2.5 font-mono text-ui-meta font-medium text-ink-3">
+            <div key={g.area} className="rounded-[2px] bg-surface">
+              <div className="ui-card-header text-ui-section font-medium">
                 {g.area}
               </div>
-              <div className="divide-y divide-line">
+              <div className="divide-y-2 divide-bg">
                 {g.checks.map((c, idx) => (
                   <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-ui-body">
                     <div className="flex flex-wrap items-center gap-2">
@@ -643,44 +644,35 @@ function Sparkline({
   values,
   stroke,
   maxFloor = 1,
-  minSpan,
   label,
 }: {
   values: number[];
   stroke: string;
   maxFloor?: number;
-  minSpan?: number;
   label: string;
 }) {
-  const boxRef = useRef<HTMLDivElement>(null);
-  const probeRef = useRef<HTMLSpanElement>(null);
-  const [columns, setColumns] = useState(32);
-  useEffect(() => {
-    const box = boxRef.current;
-    const probe = probeRef.current;
-    if (!box || !probe) return;
-    const fit = () => {
-      const charW = probe.getBoundingClientRect().width / 10;
-      if (charW > 0) setColumns(Math.max(1, Math.floor(box.clientWidth / charW)));
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, []);
+  const pts = sparklinePoints(values, 140, 48, maxFloor);
   return (
-    <div
-      ref={boxRef}
+    <svg
+      viewBox="0 0 140 48"
+      preserveAspectRatio="none"
       role="img"
       aria-label={label}
-      className="relative mt-1.5 h-6 overflow-hidden whitespace-pre font-mono text-ui-title leading-6"
-      style={{ color: stroke }}
+      className="mt-1.5 h-12 w-full rounded-[1px] border border-line bg-surface-2"
     >
-      <span ref={probeRef} aria-hidden className="invisible absolute left-0 top-0">
-        {"▁".repeat(10)}
-      </span>
-      {sparklineBars(values, columns, maxFloor, minSpan)}
-    </div>
+      {pts && <polygon fill={stroke} fillOpacity="0.15" points={`0,48 ${pts} 140,48`} />}
+      {pts && (
+        <polyline
+          fill="none"
+          stroke={stroke}
+          strokeWidth="1.5"
+          vectorEffect="non-scaling-stroke"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          points={pts}
+        />
+      )}
+    </svg>
   );
 }
 
@@ -837,7 +829,7 @@ export function MachinesPage({
                 }}
                 className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
               >
-                <ShieldCheck className="h-5 w-5" />
+                <ShieldCheck className="h-4 w-4" />
                 Doctor
               </button>
               <button
@@ -859,7 +851,7 @@ export function MachinesPage({
             onClick={onAddMachine}
             className="inline-flex ui-button-primary items-center gap-1.5 px-4"
           >
-            <Plus className="h-5 w-5" />
+            <Plus className="h-4 w-4" />
             Add machine
           </button>
         </div>
@@ -872,7 +864,7 @@ export function MachinesPage({
             setUpgradeOpen(false);
             onUpgrade(upgradeVersion.trim() || undefined);
           }}
-          className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-[2px] border border-line bg-surface p-4"
+          className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-[2px] bg-surface p-4"
         >
           <div className="min-w-[240px] flex-1">
             <label htmlFor="upgrade-version" className="block text-ui-meta font-medium text-ink-2">
@@ -906,8 +898,8 @@ export function MachinesPage({
       )}
 
       {workers.length > 0 && (
-        <details className="mb-4 text-ui-body">
-          <summary className="w-fit cursor-pointer text-ink-2">Check a custom box size</summary>
+        <details className="group mb-4 text-ui-body">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Check a custom box size</summary>
           <form
             className="mt-2 flex flex-wrap items-end gap-2.5"
             onSubmit={(ev) => {
@@ -941,8 +933,8 @@ export function MachinesPage({
 
       <div className="space-y-4">
         {!loaded ? (
-          <div role="status" aria-label="Loading machines" className="rounded-[2px] border border-line bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div role="status" aria-label="Loading machines" className="rounded-[2px] bg-surface">
+            <div className="ui-card-header">
               <div className="flex items-center gap-2.5">
                 <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
                 <SkeletonLine width="96px" className="h-[13px]" />
@@ -978,7 +970,7 @@ export function MachinesPage({
             </div>
           </div>
         ) : workers.length === 0 ? (
-          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-ui-body text-ink-3">
+          <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
             No worker machines connected.
           </div>
         ) : (
@@ -1004,8 +996,8 @@ export function MachinesPage({
             const psiSome = w.mem_pressure?.some_avg10;
 
             return (
-              <div key={w.id} className="rounded-[2px] border border-line bg-surface">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+              <div key={w.id} className="rounded-[2px] bg-surface">
+                <div className="ui-card-header">
                   <div className="flex items-center gap-2.5">
                     <span className={`h-2 w-2 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
                     <span className="font-mono text-ui-body font-semibold text-ink">{w.name}</span>
@@ -1045,7 +1037,7 @@ export function MachinesPage({
                         (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
                       className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
                     >
-                      <Copy className="h-5 w-5" />
+                      <Copy className="h-4 w-4" />
                       Copy SSH
                     </button>
                     {canLogs && w.online && (
@@ -1081,9 +1073,9 @@ export function MachinesPage({
                         type="button"
                         disabled={busyId === w.id}
                         onClick={() => void handleRemove(w)}
-                        className="inline-flex ui-button items-center gap-1 border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                        className="inline-flex ui-button items-center gap-1 border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                       >
-                        <Trash2 className="h-5 w-5" />
+                        <Trash2 className="h-4 w-4" />
                         Remove
                       </button>
                     )}
@@ -1109,7 +1101,7 @@ export function MachinesPage({
                         {formatGiB(w.used_mib ?? 0)} / {formatGiB(w.reserved_mib ?? 0)} res / {formatGiB(w.mem_mib)}
                       </span>
                     </div>
-                    <div className="relative mt-2 h-1.5 overflow-hidden rounded-[1px] border border-line bg-surface-2">
+                    <div className="relative mt-2 h-1.5 overflow-hidden rounded-[1px] bg-surface-2">
                       <div className="absolute inset-y-0 left-0 bg-accent-line/40" style={{ width: `${resPct}%` }} />
                       <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${usedPct}%` }} />
                     </div>
@@ -1137,7 +1129,7 @@ export function MachinesPage({
                       </span>
                     </div>
                     {diskTotal > 0 && (
-                      <div className="mt-2 h-1.5 overflow-hidden rounded-[1px] border border-line bg-surface-2">
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-[1px] bg-surface-2">
                         <div
                           className={`h-full ${diskUsedPct >= 90 ? "bg-err" : diskUsedPct >= 80 ? "bg-warn-dot" : "bg-ok-dot"}`}
                           style={{ width: `${Math.min(100, Math.round(diskUsedPct))}%` }}
@@ -1155,7 +1147,7 @@ export function MachinesPage({
                       </div>
                       <Sparkline
                         values={loadSeries}
-                        stroke="var(--accent)"
+                        stroke="var(--err)"
                         maxFloor={Math.max(1, w.cpus)}
                         label={`${w.name} 1h CPU load history`}
                       />
@@ -1180,7 +1172,7 @@ export function MachinesPage({
                       <Sparkline
                         values={diskSeries}
                         stroke={diskUsedPct >= 90 ? "var(--err)" : diskUsedPct >= 80 ? "var(--warn)" : "var(--ok-dot)"}
-                        minSpan={5}
+                        maxFloor={100}
                         label={`${w.name} 1h disk use history`}
                       />
                     </div>
@@ -1280,12 +1272,12 @@ export function APIKeysPage({
           onClick={onCreateKey}
           className="inline-flex ui-button-primary items-center gap-1.5 px-4"
         >
-          <Plus className="h-5 w-5" />
+          <Plus className="h-4 w-4" />
           Create key
         </button>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-surface px-5 py-2">
         <div>
           <h2 className="text-ui-section font-medium">MCP client</h2>
           <p className="mt-1 text-ui-meta text-ink-2">
@@ -1298,7 +1290,7 @@ export function APIKeysPage({
             (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
           className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
         >
-          <Copy className="h-5 w-5" />
+          <Copy className="h-4 w-4" />
           Copy MCP config
         </button>
       </div>
@@ -1332,7 +1324,7 @@ export function APIKeysPage({
                   {tok.scopes.map((sc) => (
                     <span
                       key={sc}
-                      className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2"
+                      className="rounded-[2px] border border-line-2 bg-bg px-1.5 py-0.5 font-mono text-ui-caption text-ink-2"
                     >
                       {sc}
                     </span>
@@ -1353,14 +1345,14 @@ export function APIKeysPage({
               </td>
               <td className="text-right">
                 {isCurrent ? (
-                  <span className="inline-block rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-ui-caption text-ink-3">
+                  <span className="inline-block rounded-[2px] border border-line-2 bg-bg px-2 py-0.5 font-mono text-ui-caption text-ink-3">
                     this session
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => void handleRevoke(tok)}
-                    className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg"
+                    className="ui-button border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg"
                   >
                     Revoke
                   </button>
@@ -1440,7 +1432,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
         <h1 className="text-ui-title font-medium tracking-[-0.01em]">Webhooks</h1>
       </div>
 
-      <div className="rounded-[2px] border border-line bg-surface p-4">
+      <div className="rounded-[2px] bg-surface p-4">
         <div className="flex flex-wrap gap-2">
           <input
             type="url"
@@ -1456,7 +1448,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
             onClick={() => void add()}
             className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-50"
           >
-            <Plus className="h-5 w-5" />
+            <Plus className="h-4 w-4" />
             Add webhook
           </button>
         </div>
@@ -1512,9 +1504,9 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
                 <button
                   type="button"
                   onClick={() => void copyText(secret).then(() => onNotify("Copied webhook secret"))}
-                  className="inline-flex ui-button shrink-0 items-center gap-1 border border-line-2 px-4 text-ink hover:border-line-strong"
+                  className="inline-flex ui-button-secondary shrink-0 items-center gap-1 px-4"
                 >
-                  <Copy className="h-5 w-5" />
+                  <Copy className="h-4 w-4" />
                   Copy
                 </button>
               </div>
@@ -1557,7 +1549,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
                 type="button"
                 disabled={busy === h.id}
                 onClick={() => void test(h)}
-                className="mr-2 ui-button border border-line-2 px-4 text-ink-2 hover:bg-surface-2 disabled:opacity-50"
+                className="mr-2 ui-button-secondary px-4 disabled:opacity-50"
               >
                 Test
               </button>
@@ -1565,7 +1557,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
                 type="button"
                 disabled={busy === h.id}
                 onClick={() => remove(h)}
-                className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
+                className="ui-button border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
               >
                 Remove
               </button>
@@ -1835,10 +1827,10 @@ function BoxIdentityPanel({
   };
 
   return (
-    <div className="rounded-[2px] border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+    <div className="rounded-[2px] bg-surface">
+      <div className="ui-card-header">
         <div>
-          <span className="text-ui-body font-medium">Box identity</span>
+          <span className="text-ui-section font-medium">Box identity</span>
           <p className="mt-0.5 text-ui-meta text-ink-2">
             Signed <code>X-Hutch-Identity</code> JWTs attached by the proxy for listed HTTPS hosts.
           </p>
@@ -1863,7 +1855,7 @@ function BoxIdentityPanel({
             }
             className="inline-flex ui-button-secondary items-center gap-1.5 px-3 disabled:opacity-45"
           >
-            <Copy className="h-5 w-5" />
+            <Copy className="h-4 w-4" />
             Copy keys
           </button>
         </div>
@@ -1874,25 +1866,25 @@ function BoxIdentityPanel({
           <div className="text-ui-meta font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
           {identity ? (
             <>
-              <div className="rounded-[2px] border border-line bg-surface-2 px-3 py-2 text-ui-meta">
+              <div className="rounded-[2px] bg-surface-2 px-3 py-2 text-ui-meta">
                 <span className="text-ink-3">Issuer: </span>
                 <code className="break-all font-mono text-ink">{identity.issuer}</code>
               </div>
-              <pre className="max-h-56 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-ui-meta leading-relaxed text-ink-2">
+              <pre className="max-h-56 overflow-auto rounded-[2px] bg-surface-2 p-3 font-mono text-ui-meta leading-relaxed text-ink-2">
                 {identityJSON}
               </pre>
             </>
           ) : loading ? (
             <>
-              <div className="flex h-[36px] items-center rounded-[2px] border border-line bg-surface-2 px-3">
+              <div className="flex h-[36px] items-center rounded-[2px] bg-surface-2 px-3">
                 <SkeletonLine width="65%" className="h-[11px]" />
               </div>
-              <div className="h-44 rounded-[2px] border border-line bg-surface-2 p-3">
+              <div className="h-44 rounded-[2px] bg-surface-2 p-3">
                 <SkeletonText lines={6} className="font-mono" />
               </div>
             </>
           ) : (
-            <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-ui-body text-ink-3">
+            <div className="rounded-[2px] bg-surface-2 px-4 py-6 text-center text-ui-body text-ink-3">
               Box identity keys unavailable.
             </div>
           )}
@@ -1920,29 +1912,29 @@ function BoxIdentityPanel({
               disabled={savingHost}
               className="inline-flex ui-button-secondary shrink-0 items-center gap-1.5 px-3 disabled:opacity-45"
             >
-              <Plus className="h-5 w-5" />
+              <Plus className="h-4 w-4" />
               {savingHost ? "Saving..." : "Add host"}
             </button>
           </form>
           {hostError && <p className="text-ui-meta text-err">{hostError}</p>}
 
-          <div className="divide-y divide-line rounded-[2px] border border-line">
+          <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
             {hosts.length === 0 && loading && !userConfig ? (
               <SkeletonList rows={2} />
             ) : hosts.length === 0 ? (
               <div className="px-4 py-5 text-center text-ui-body text-ink-3">No identity hosts configured.</div>
             ) : (
               hosts.map((host) => (
-                <div key={host} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <div key={host} className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2">
                   <span className="truncate font-mono text-ui-body text-ink">{host}</span>
                   <button
                     type="button"
                     disabled={savingHost}
                     onClick={() => void handleRemoveHost(host)}
                     aria-label={`Remove ${host}`}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-ui-meta text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                    className="inline-flex ui-button shrink-0 items-center gap-1.5 border border-line-2 bg-bg px-3.5 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                   >
-                    <Trash2 className="h-5 w-5" />
+                    <Trash2 className="h-4 w-4" />
                     Remove
                   </button>
                 </div>
@@ -1998,7 +1990,7 @@ export function EventsPage({
             onClick={onTogglePause}
             className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
           >
-            {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+            {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             {paused ? "Resume" : "Pause"}
           </button>
         </div>
@@ -2040,13 +2032,13 @@ function layerBadgeClass(layer: string, isOverride: boolean): string {
   if (isOverride) return "border-accent-line bg-accent-bg text-ink";
   switch (layer) {
     case "project":
-      return "border-ok/40 bg-surface-2 text-ok";
+      return "border-ok/40 bg-bg text-ok";
     case "user":
-      return "border-line-strong bg-surface-2 text-ink";
+      return "border-line-strong bg-bg text-ink";
     case "machine":
-      return "border-warn/50 bg-surface-2 text-warn";
+      return "border-warn/50 bg-bg text-warn";
     default:
-      return "border-line text-ink-3";
+      return "border-line-2 bg-bg text-ink-3";
   }
 }
 
@@ -2229,7 +2221,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               onClick={() => void handleSave()}
               className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-40"
             >
-              <Check className="h-5 w-5" />
+              <Check className="h-4 w-4" />
               {saving ? "Saving..." : "Save"}
             </button>
           </div>
@@ -2286,10 +2278,10 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         ))}
         {withoutOverride.length > 0 && (
           <MenuTrigger>
-            <AriaButton className="ui-button cursor-pointer border border-dashed border-line-2 bg-surface px-3 font-mono text-ink-2 outline-none hover:border-line-strong hover:text-ink data-focus-visible:border-accent-line aria-expanded:border-line-strong aria-expanded:text-ink">
+            <AriaButton className="ui-button cursor-pointer border border-dashed border-line-2 bg-bg px-3 font-mono text-ink-2 outline-none hover:border-line-strong hover:bg-surface-2 hover:text-ink data-focus-visible:border-accent-line aria-expanded:border-line-strong aria-expanded:text-ink">
               + Add machine override
             </AriaButton>
-            <Popover placement="bottom start" offset={4} className="min-w-(--trigger-width) border border-line-2 bg-surface text-ink shadow-lg outline-none">
+            <Popover placement="bottom start" offset={4} className="min-w-(--trigger-width) border border-line-2 bg-bg text-ink shadow-lg outline-none">
               <Menu
                 aria-label="Add machine override"
                 onAction={(key) => startMachineOverride(String(key))}
@@ -2299,7 +2291,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                   <MenuItem
                     key={m}
                     id={m}
-                    className="cursor-pointer px-3 py-2 font-mono text-ui-body text-ink-2 outline-none select-none data-focused:bg-surface-3 data-focused:text-ink data-hovered:bg-surface-3"
+                    className="cursor-pointer px-3 py-2 font-mono text-ui-body text-ink-2 outline-none select-none data-focused:bg-surface-2 data-focused:text-ink data-hovered:bg-surface-2 data-hovered:text-ink"
                   >
                     {m}
                   </MenuItem>
@@ -2318,7 +2310,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
       {target.kind === "effective" ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-end gap-3 rounded-[2px] border border-line bg-surface p-4">
+          <div className="flex flex-wrap items-end gap-3 rounded-[2px] bg-surface p-4">
             <label className="grid min-w-[200px] flex-1 gap-1 text-ui-meta text-ink-2">
               Project
               <PixelSelect
@@ -2370,7 +2362,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               onClick={() => void reloadExplain()}
               className="inline-flex ui-button-secondary items-center gap-1.5 px-3.5"
             >
-              <RefreshCw className={`h-5 w-5 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-4 w-4 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
               Refresh
             </button>
           </div>
@@ -2381,8 +2373,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-ui-meta text-ink-2">
+          <div className="overflow-x-auto rounded-[2px] bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-bg px-4 py-2.5 text-ui-meta text-ink-2">
               {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
                 <SkeletonLine width="148px" className="h-[12px]" />
               ) : (
@@ -2459,7 +2451,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </div>
           )}
 
-          <div className="relative overflow-hidden rounded-[2px] border border-line bg-surface">
+          <div className="relative overflow-hidden rounded-[2px] bg-surface">
             {loading && !draft && <SkeletonText lines={8} className="pointer-events-none absolute inset-x-4 top-4 font-mono" />}
             <textarea
               value={draft}
@@ -2482,7 +2474,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </>
       )}
 
-      <div className="mt-6 rounded-[2px] border border-line bg-surface p-4">
+      <div className="mt-6 rounded-[2px] bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-ui-section font-medium">Notifications</h2>

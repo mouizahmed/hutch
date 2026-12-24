@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Worker, WorkerMetricSample } from "./api.ts";
-import { appendWorkerSample, diskUsedPercent, sparklineBars, trimMetricWindow } from "./machineMetrics.ts";
+import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "./machineMetrics.ts";
 
 test("diskUsedPercent prefers used_pct and falls back to total/free", () => {
   assert.equal(diskUsedPercent({ total: 100, free: 40, used_pct: 61.5 }), 61.5);
@@ -42,22 +42,9 @@ test("appendWorkerSample appends live worker metrics", () => {
   assert.equal(first.mem_pressure?.some_avg10, 4.2);
 });
 
-test("sparklineBars scales values onto block characters", () => {
-  assert.equal(sparklineBars([], 8), "");
-  assert.equal(sparklineBars([1], 0), "");
-  assert.equal(sparklineBars([0, 0.5, 1], 3, 1), "▁▅█");
-  assert.equal(sparklineBars([0, 2, 4], 3, 1), "▁▅█");
-  assert.equal(sparklineBars([Number.NaN, -1], 2, 1), "▁▁");
-});
-
-test("sparklineBars right-aligns short series and keeps bucket peaks", () => {
-  assert.equal(sparklineBars([1, 1], 4, 1), "  ██");
-  assert.equal(sparklineBars([0, 1, 0, 0, 0, 1], 2, 1), "██");
-  assert.equal(sparklineBars([0, 0, 0, 1], 2, 1), "▁█");
-});
-
-test("sparklineBars with minSpan autoscales and centres a flat series", () => {
-  assert.equal(sparklineBars([39, 39, 39], 3, 100, 5), "▅▅▅");
-  assert.equal(sparklineBars([39, 40, 41, 44], 4, 100, 5), "▁▂▄█");
-  assert.equal(sparklineBars([Number.NaN], 2, 100, 5), "▁▁");
+test("sparklinePoints scales single and multi-point series", () => {
+  assert.equal(sparklinePoints([], 100, 24), "");
+  assert.equal(sparklinePoints([0.5], 100, 24, 1), "0,12 100,12");
+  const pts = sparklinePoints([0, 2, 4], 100, 24, 1);
+  assert.equal(pts, "0,22 50,12 100,2");
 });

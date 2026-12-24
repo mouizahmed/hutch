@@ -45,12 +45,12 @@ export function DataTable({
   empty?: ReactNode;
   children?: ReactNode;
 }) {
-  const wrapper = `overflow-x-auto ${bordered ? "rounded-[2px] border border-line bg-surface" : ""} ${className}`.trim();
+  const wrapper = `overflow-x-auto ${bordered ? "rounded-[2px] bg-surface" : ""} ${className}`.trim();
   return (
     <div className={wrapper}>
       <table className={`w-full border-collapse text-left ${DENSITY[density]}`}>
         <thead>
-          <tr className="border-b border-line text-ui-meta font-medium text-ink-3">
+          <tr className="border-b-2 border-bg text-ui-meta font-medium text-ink-3">
             {columns.map((col, i) => (
               <th key={i} className={col.right ? "text-right" : undefined}>
                 {col.srOnly ? <span className="sr-only">{col.header}</span> : col.header}
@@ -58,7 +58,7 @@ export function DataTable({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-line">
+        <tbody className="divide-y-2 divide-bg">
           {loading ? (
             <SkeletonRows cols={columns.length} rows={skeletonRows} rowHeightClass={skeletonRowHeightClass} />
           ) : empty ? (

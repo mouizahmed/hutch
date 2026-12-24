@@ -1,0 +1,344 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// Recipe files read and written on GitHub, so a project's setup can be changed
+// without a checkout. The repository stays their only home: nothing is kept here.
+
+const maxRecipeFileBytes = 256 << 10
+
+// recipeFiles are the files in .hutch/ that make a recipe.
+var recipeFiles = []string{"Dockerfile", "services", "on-create.sh", "verify.sh", "hutch.toml"}
+
+type recipeFileHTTPResponse struct {
+	Repo    string `json:"repo"`
+	Path    string `json:"path" doc:"The file's name in .hutch/"`
+	Branch  string `json:"branch" doc:"The branch it was read from"`
+	Text    string `json:"text" doc:"Empty when the file isn't there"`
+	SHA     string `json:"sha" doc:"The version read, to send back when saving; empty when the file isn't there"`
+	Account string `json:"account" doc:"The GitHub account it was read as"`
+	CanPush bool   `json:"can_push" doc:"Whether that account can save it"`
+}
+
+type recipeFileHTTPRequest struct {
+	Repo   string `json:"repo" doc:"The repository's URL or host/owner/name"`
+	Path   string `json:"path" doc:"The file's name in .hutch/, such as on-create.sh"`
+	Text   string `json:"text"`
+	SHA    string `json:"sha,omitempty" doc:"The version this edit started from; empty for a new file. A file changed since is a 409"`
+	Branch string `json:"branch,omitempty" doc:"The branch to change; the default branch without it"`
+	GitHub string `json:"github,omitempty" doc:"The GitHub account to save as; without it, the project's, or for a repository that's no project one that can push"`
+	Direct bool   `json:"direct,omitempty" doc:"Commit to the branch itself rather than open a pull request"`
+}
+
+type recipeSavedHTTPResponse struct {
+	Branch      string `json:"branch" doc:"The branch the commit is on, which a template can be built from"`
+	Commit      string `json:"commit"`
+	PullRequest string `json:"pull_request,omitempty"`
+	Note        string `json:"note,omitempty" doc:"Why there's no pull request, when the commit was pushed but opening one failed"`
+}
+
+// githubRepoAs is a repository and the account it's reached as.
+type githubRepoAs struct {
+	account githubAccount
+	access  repoAccess
+	path    string // its path in GitHub's API
+	branch  string // its default branch
+}
+
+// reachRepo picks the account to reach a repository as: login, else the
+// project's own, else for a repository that's no project the first that can
+// push to it, or see it.
+func (s *Server) reachRepo(ctx context.Context, project, login string) (githubRepoAs, error) {
+	none := githubRepoAs{}
+	repo, ok := githubRepo(project)
+	if !ok {
+		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", project)
+	}
+	c, err := s.githubAccounts()
+	if err != nil {
+		return none, err
+	}
+	accounts := c.Accounts
+	if login != "" {
+		a, err := c.named(login)
+		if err != nil {
+			return none, err
+		}
+		accounts = []githubAccount{*a}
+	} else if _, err := s.store.project(project); err == nil {
+		a, err := s.projectAccount(project)
+		if err != nil {
+			return none, err
+		}
+		if a == nil {
+			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch project github <account>", project)
+		}
+		accounts = []githubAccount{*a}
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	best := none
+	var failed error
+	for _, a := range accounts {
+		access, branch, err := githubRepoInfo(ctx, a.Secret.Real, repo)
+		if err != nil {
+			failed = fmt.Errorf("%s couldn't be asked: %w", a.Login, err)
+			continue
+		}
+		if access == accessPush || access == accessRead && best.access == "" {
+			best = githubRepoAs{account: a, access: access, branch: branch, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)}
+		}
+		if access == accessPush {
+			break
+		}
+	}
+	if best.access != "" {
+		return best, nil
+	}
+	if failed != nil {
+		return none, failed
+	}
+	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", project)
+}
+
+// readRecipeFile reads one file of .hutch/ from a branch ("" for the default).
+func (s *Server) readRecipeFile(ctx context.Context, repo, path, branch, login string) (recipeFileHTTPResponse, error) {
+	project, err := recipeTarget(repo, path)
+	if err != nil {
+		return recipeFileHTTPResponse{}, err
+	}
+	r, err := s.reachRepo(ctx, project, login)
+	if err != nil {
+		return recipeFileHTTPResponse{}, err
+	}
+	return r.recipeFile(ctx, project, path, branch)
+}
+
+func recipeTarget(repo, path string) (project string, err error) {
+	if !slices.Contains(recipeFiles, path) {
+		return "", rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
+	}
+	if project, err = normalizeProjectRepo(repo); err != nil {
+		return "", rpc.Errorf(rpc.Invalid, "%v", err)
+	}
+	return project, nil
+}
+
+func (r githubRepoAs) recipeFile(ctx context.Context, project, path, branch string) (recipeFileHTTPResponse, error) {
+	token := r.account.Secret.Real
+	out := recipeFileHTTPResponse{Repo: project, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
+	if branch == "" {
+		out.Branch = r.branch
+	} else if _, err := r.head(ctx, branch); err != nil {
+		return out, err
+	}
+	var file struct {
+		Type    string `json:"type"`
+		SHA     string `json:"sha"`
+		Size    int    `json:"size"`
+		Content string `json:"content"`
+	}
+	status, _, err := githubGet(ctx, token, r.path+"/contents/.hutch/"+path+"?ref="+url.QueryEscape(out.Branch), &file)
+	if status == http.StatusNotFound {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	if file.Type != "file" || file.Size > maxRecipeFileBytes {
+		return out, rpc.Errorf(rpc.Invalid, ".hutch/%s isn't a regular file of at most %d KB", path, maxRecipeFileBytes>>10)
+	}
+	text, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+	if err != nil {
+		return out, errors.New("GitHub's answer can't be read")
+	}
+	out.Text, out.SHA = string(text), file.SHA
+	return out, nil
+}
+
+// head is the commit a branch is at.
+func (r githubRepoAs) head(ctx context.Context, branch string) (string, error) {
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	status, _, err := githubGet(ctx, r.account.Secret.Real, r.path+"/git/ref/heads/"+escapeBranch(branch), &ref)
+	if status == http.StatusNotFound {
+		return "", rpc.Errorf(rpc.Invalid, "the repository has no branch %q", branch)
+	}
+	return ref.Object.SHA, err
+}
+
+// escapeBranch escapes a branch for a URL path, keeping its slashes.
+func escapeBranch(branch string) string {
+	return strings.ReplaceAll(url.PathEscape(branch), "%2F", "/")
+}
+
+// saveRecipeFile commits one file of .hutch/, on a new branch with a pull
+// request unless p.Direct.
+func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (recipeSavedHTTPResponse, error) {
+	var out recipeSavedHTTPResponse
+	project, err := recipeTarget(p.Repo, p.Path)
+	if err != nil {
+		return out, err
+	}
+	if strings.TrimSpace(p.Text) == "" {
+		return out, rpc.Errorf(rpc.Invalid, "text is required")
+	}
+	if len(p.Text) > maxRecipeFileBytes {
+		return out, rpc.Errorf(rpc.Invalid, "text is over %d KB", maxRecipeFileBytes>>10)
+	}
+	r, err := s.reachRepo(ctx, project, strings.TrimSpace(p.GitHub))
+	if err != nil {
+		return out, err
+	}
+	if r.access != accessPush {
+		return out, rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, project)
+	}
+	now, err := r.recipeFile(ctx, project, p.Path, strings.TrimSpace(p.Branch))
+	if err != nil {
+		return out, err
+	}
+	changed := rpc.Errorf(rpc.Conflict, ".hutch/%s has changed on %s since it was read", p.Path, now.Branch)
+	if now.SHA != p.SHA {
+		return out, changed
+	}
+	if now.SHA != "" && now.Text == p.Text {
+		return out, rpc.Errorf(rpc.Invalid, "nothing changed")
+	}
+	token := r.account.Secret.Real
+	out.Branch = now.Branch
+	if !p.Direct {
+		from, err := r.head(ctx, now.Branch)
+		if err != nil {
+			return out, err
+		}
+		out.Branch = "hutch/setup-" + randomHex(4)
+		if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/refs", map[string]string{"ref": "refs/heads/" + out.Branch, "sha": from}, nil); err != nil {
+			return out, fmt.Errorf("create the branch %s: %w", out.Branch, err)
+		}
+	}
+	verb := "Update"
+	if now.SHA == "" {
+		verb = "Add"
+	}
+	title := verb + " .hutch/" + p.Path
+	commit := map[string]any{"message": title, "content": base64.StdEncoding.EncodeToString([]byte(p.Text)), "branch": out.Branch}
+	if now.SHA != "" {
+		commit["sha"] = now.SHA
+	}
+	// As its boxes commit, which hutch github set can change.
+	if a := r.account; a.GitName != "" && a.GitEmail != "" {
+		commit["committer"] = map[string]string{"name": a.GitName, "email": a.GitEmail}
+	}
+	var done struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	status, err := githubSend(ctx, token, http.MethodPut, r.path+"/contents/.hutch/"+p.Path, commit, &done)
+	if err != nil {
+		if !p.Direct {
+			_, _ = githubSend(context.WithoutCancel(ctx), token, http.MethodDelete, r.path+"/git/refs/heads/"+escapeBranch(out.Branch), nil, nil)
+		}
+		if status == http.StatusConflict && p.Direct {
+			return out, rpc.Errorf(rpc.Conflict, "GitHub refused the commit to %s, which may have changed or be protected: %v", out.Branch, err)
+		}
+		return out, fmt.Errorf("commit .hutch/%s: %w", p.Path, err)
+	}
+	out.Commit = done.Commit.SHA
+	if p.Direct {
+		return out, nil
+	}
+	var pr struct {
+		URL string `json:"html_url"`
+	}
+	if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/pulls", map[string]string{"title": title, "head": out.Branch, "base": now.Branch}, &pr); err != nil {
+		out.Note = fmt.Sprintf("pushed to %s, but its pull request couldn't be opened: %v", out.Branch, err)
+	}
+	out.PullRequest = pr.URL
+	return out, nil
+}
+
+type projectBranchesHTTPResponse struct {
+	Default  string   `json:"default"`
+	Branches []string `json:"branches" doc:"The default branch first, then the others by name; at most 500"`
+	Tags     []string `json:"tags" doc:"At most 100"`
+}
+
+// httpProjectBranches lists a GitHub repository's branches and tags.
+func (s *Server) httpProjectBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	q := r.URL.Query()
+	id, err := normalizeProjectRepo(q.Get("repo"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out, err := s.branchesOnGitHub(r.Context(), id, strings.TrimSpace(q.Get("github")))
+	writeResult(w, http.StatusOK, out, err)
+}
+
+func (s *Server) branchesOnGitHub(ctx context.Context, project, login string) (projectBranchesHTTPResponse, error) {
+	var out projectBranchesHTTPResponse
+	r, err := s.reachRepo(ctx, project, login)
+	if err != nil {
+		return out, err
+	}
+	out.Default, out.Branches, out.Tags = r.branch, []string{r.branch}, []string{}
+	type named struct {
+		Name string `json:"name"`
+	}
+	var tags []named
+	var tagsErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _, tagsErr = githubGet(ctx, r.account.Secret.Real, r.path+"/tags?per_page=100", &tags) })
+	defer wg.Wait()
+	for page := 1; page <= 5; page++ {
+		var got []named
+		if _, _, err := githubGet(ctx, r.account.Secret.Real, fmt.Sprintf("%s/branches?per_page=100&page=%d", r.path, page), &got); err != nil {
+			return out, err
+		}
+		for _, b := range got {
+			if b.Name != r.branch {
+				out.Branches = append(out.Branches, b.Name)
+			}
+		}
+		if len(got) < 100 {
+			break
+		}
+	}
+	wg.Wait()
+	for _, t := range tags {
+		out.Tags = append(out.Tags, t.Name)
+	}
+	return out, tagsErr
+}
+
+func (s *Server) httpRecipeFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	q := r.URL.Query()
+	out, err := s.readRecipeFile(r.Context(), q.Get("repo"), q.Get("path"), strings.TrimSpace(q.Get("branch")), strings.TrimSpace(q.Get("github")))
+	writeResult(w, http.StatusOK, out, err)
+}
+
+func (s *Server) httpRecipeFileSave(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	req, err := decodeBody[recipeFileHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out, err := s.saveRecipeFile(r.Context(), req)
+	writeResult(w, http.StatusOK, out, err)
+}

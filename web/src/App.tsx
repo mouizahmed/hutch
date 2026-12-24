@@ -14,7 +14,7 @@ import {
   PixelSend as Send,
   PixelSignal as Activity,
   PixelSliders as SlidersHorizontal,
-  PixelSparkles as Sparkles,
+  PixelRobot as Robot,
   PixelSun as Sun,
 } from "./components/PixelIcons";
 import {
@@ -53,6 +53,7 @@ import {
   RestoreSnapshotModal,
   ShortcutsModal,
 } from "./components/Modals";
+import { SETUP_SCRIPT } from "./components/SetupScript";
 import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
 import {
@@ -816,64 +817,64 @@ export function App() {
       />
 
       {/* Navigation */}
-      <nav className="flex flex-1 flex-col pt-2">
+      <nav className="flex flex-1 flex-col gap-0.5 px-2 pt-2">
         <NavItem
           active={route.page === "boxes" || route.page === "box" || route.page === "git" || route.page === "files"}
           onClick={() => navigate({ page: "boxes" })}
-          icon={<PixelBox className="h-5 w-5" />}
+          icon={<PixelBox className="h-6 w-6" />}
           label="Boxes"
           right={fleetLoaded ? `${runningCount}/${boxes.length}` : <SkeletonLine width="26px" className="h-[11px]" />}
         />
         <NavItem
           active={route.page === "snapshots"}
           onClick={() => navigate({ page: "snapshots" })}
-          icon={<Camera className="h-5 w-5" />}
+          icon={<Camera className="h-6 w-6" />}
           label="Snapshots"
         />
         <NavItem
           active={route.page === "projects" || route.page === "project"}
           onClick={() => navigate({ page: "projects" })}
-          icon={<FolderGit2 className="h-5 w-5" />}
+          icon={<FolderGit2 className="h-6 w-6" />}
           label="Projects"
           right={projects.length > 0 ? String(projects.length) : undefined}
         />
         <NavItem
           active={route.page === "keys"}
           onClick={() => navigate({ page: "keys" })}
-          icon={<KeyRound className="h-5 w-5" />}
+          icon={<KeyRound className="h-6 w-6" />}
           label="API Keys & MCP"
         />
         <NavItem
           active={route.page === "agents" || route.page === "user-layer"}
           onClick={() => navigate({ page: "agents" })}
-          icon={<Sparkles className="h-5 w-5" />}
+          icon={<Robot className="h-6 w-6" />}
           label="Agents"
         />
         <NavItem
           active={route.page === "events"}
           onClick={() => navigate({ page: "events" })}
-          icon={<Activity className="h-5 w-5" />}
+          icon={<Activity className="h-6 w-6" />}
           label="Events"
           liveDot={sseLive}
         />
         <NavItem
           active={route.page === "webhooks"}
           onClick={() => navigate({ page: "webhooks" })}
-          icon={<Send className="h-5 w-5" />}
+          icon={<Send className="h-6 w-6" />}
           label="Webhooks"
         />
         <NavItem
           active={route.page === "config"}
           onClick={() => navigate({ page: "config" })}
-          icon={<SlidersHorizontal className="h-5 w-5" />}
+          icon={<SlidersHorizontal className="h-6 w-6" />}
           label="Config"
         />
       </nav>
 
       {/* Pinned bottom: who is signed in, then version, shortcuts and theme */}
-      <div className="mt-6 border-t border-line">
+      <div className="mx-2 mt-6 border-t border-line py-1">
         {!session ? (
-          <div className="px-4 py-2.5">
+          <div className="px-2 py-2.5">
             <span className="flex h-[1.45em] items-center text-ui-caption">
               <SkeletonLine width="42%" className="opacity-60" />
             </span>
@@ -883,7 +884,7 @@ export function App() {
           </div>
         ) : session.auth_method === "tailscale" && session.tailscale ? (
           <PreviewTrigger delay={150}>
-            <Button className="inset-focus block w-full cursor-default px-4 py-2.5 text-left data-hovered:bg-surface-2">
+            <Button className="inset-focus block w-full cursor-default rounded-[2px] px-2 py-2.5 text-left data-hovered:bg-surface-2">
               <span className="block text-ui-caption tracking-[0.06em] text-ink-3 uppercase">Tailscale</span>
               <span className="block truncate text-ui-meta text-ink">{tailscaleName(session.tailscale)}</span>
             </Button>
@@ -891,13 +892,13 @@ export function App() {
               placement="top"
               offset={4}
               containerPadding={8}
-              className="w-[calc(var(--trigger-width)-24px)] rounded-[2px] border border-line-2 bg-bg px-3 py-2 text-ui-meta text-ink-2 shadow-lg outline-none"
+              className="w-(--trigger-width) rounded-[2px] border border-line-2 bg-bg px-3 py-2 text-ui-meta text-ink-2 shadow-lg outline-none"
             >
               api.tailscale_allow lets this device in, so there's no session to sign out of.
             </Popover>
           </PreviewTrigger>
         ) : (
-          <div className="flex items-center gap-2 py-2.5 pr-2 pl-4">
+          <div className="flex items-center gap-2 py-2.5 pl-2">
             <span className="min-w-0 flex-1">
               <span className="block text-ui-caption tracking-[0.06em] text-ink-3 uppercase">Signed in</span>
               <span className="block truncate text-ui-meta text-ink">{session.token?.name || "API key"}</span>
@@ -907,40 +908,42 @@ export function App() {
               onClick={() => void handleSignOut()}
               aria-label="Sign out"
               title={session.tailscale ? `Sign out; Tailscale signs you back in as ${tailscaleName(session.tailscale)}` : "Sign out"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
             >
-              <LogOut className="h-5 w-5" />
+              <LogOut className="h-6 w-6" />
             </button>
           </div>
         )}
 
-        <div className="flex h-11 items-center gap-3 border-t border-line pr-2 pl-4 text-ui-meta text-ink-3">
-          <span className="truncate">{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
-          <button type="button" onClick={() => setOverlay({ kind: "shortcuts" })} className="ml-auto hover:text-ink">
-            ? keys
-          </button>
-          <div className="flex" role="group" aria-label="Theme">
+        <div className="border-t border-line py-1">
+          <div className="flex overflow-hidden rounded-[2px] border border-line-2 bg-bg" role="group" aria-label="Theme">
             {(
               [
-                ["light", "Light theme", <Sun key="sun" className="h-5 w-5" />],
-                ["dark", "Dark theme", <Moon key="moon" className="h-5 w-5" />],
+                ["light", "Light", <Sun key="sun" className="h-5 w-5" />],
+                ["dark", "Dark", <Moon key="moon" className="h-5 w-5" />],
               ] as const
             ).map(([t, label, icon]) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setTheme(t)}
-                aria-label={label}
                 aria-pressed={theme === t}
-                title={label}
-                className={`flex h-8 w-8 items-center justify-center rounded-[2px] ${
-                  theme === t ? "bg-surface-3 text-ink" : "text-ink-3 hover:text-ink"
+                className={`inset-focus flex h-10 flex-1 items-center justify-center gap-2 text-ui-meta ${
+                  theme === t ? "bg-surface-2 font-medium text-ink" : "text-ink-3 hover:text-ink"
                 }`}
               >
                 {icon}
+                {label}
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="flex h-11 items-center gap-3 border-t border-line px-2 text-ui-meta text-ink-3">
+          <span className="truncate">{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
+          <button type="button" onClick={() => setOverlay({ kind: "shortcuts" })} className="ml-auto whitespace-nowrap hover:text-ink">
+            ? keys
+          </button>
         </div>
       </div>
     </div>
@@ -975,9 +978,9 @@ export function App() {
               type="button"
               aria-label="Menu"
               onClick={() => setMobileNavOpen((v) => !v)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line-2 text-ink"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border border-line-2 bg-surface text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              {mobileNavOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
             </button>
             <HutchWordmark className="h-5.5 w-auto text-ink" />
           </div>
@@ -988,12 +991,12 @@ export function App() {
             }}
             className="inline-flex ui-button items-center gap-1 bg-cta px-4 text-cta-ink"
           >
-            <Plus className="h-5 w-5" />
+            <Plus className="h-4 w-4" />
             New box
           </button>
         </header>
 
-        <main className="flex-1 px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-8">
+        <main className="flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-7 lg:py-6">
           {/* Boxes list */}
           {route.page === "boxes" && (
             <div className="w-full">
@@ -1006,7 +1009,7 @@ export function App() {
                   }}
                   className="hidden ui-button-primary items-center gap-2 px-5 md:inline-flex"
                 >
-                  <Plus className="h-5 w-5" />
+                  <Plus className="h-4 w-4" />
                   New
                 </button>
               </div>
@@ -1066,7 +1069,7 @@ export function App() {
                   ‹ Boxes
                 </button>
                 {fleetLoaded ? (
-                  <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-ui-body text-ink-3">
+                  <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
                     Box <span className="font-mono text-ink">{route.id}</span> not found.
                   </div>
                 ) : (
@@ -1086,12 +1089,12 @@ export function App() {
                       ))}
                     </div>
                     <div className="grid gap-5 lg:grid-cols-2">
-                      <div className="space-y-3 rounded-[2px] border border-line bg-surface p-5">
+                      <div className="space-y-3 rounded-[2px] bg-surface p-5">
                         <SkeletonLine width="30%" className="h-[13px]" />
                         <SkeletonLine width="75%" className="h-[11px] opacity-70" />
                         <SkeletonLine width="55%" className="h-[11px] opacity-70" />
                       </div>
-                      <div className="space-y-3 rounded-[2px] border border-line bg-surface p-5">
+                      <div className="space-y-3 rounded-[2px] bg-surface p-5">
                         <SkeletonLine width="35%" className="h-[13px]" />
                         <SkeletonLine width="65%" className="h-[11px] opacity-70" />
                         <SkeletonLine width="45%" className="h-[11px] opacity-70" />
@@ -1307,8 +1310,38 @@ export function App() {
       {overlay?.kind === "addProject" && (
         <AddProjectModal
           onClose={close}
-          onStartCreate={async (req) => {
+          onStartCreate={async ({ secret, setup, ...req }) => {
+            // Secrets need the project to exist, and they and the setup script
+            // must be there for the first build: register, save them, then build.
+            let id = "";
+            let pull = "";
+            if (secret || setup) {
+              id = (await api.createProject({ ...req, mode: "register" })).project.id;
+              let what = "secret";
+              try {
+                if (secret) await api.upsertProjectSecret({ project: id, mode: 0o600, ...secret });
+                what = "setup script";
+                if (setup) {
+                  const res = await api.saveRecipeFile({ repo: id, path: SETUP_SCRIPT, text: setup, branch: req.ref });
+                  req.ref = res.branch;
+                  pull = res.pull_request ?? res.note ?? "";
+                }
+              } catch (e) {
+                close();
+                await loadFleet();
+                notify(`Registered ${id}, but its ${what} wasn't saved, so nothing was built: ${errText(e)}`);
+                navigate({ page: "project", id });
+                return;
+              }
+            }
             if (req.mode === "register") {
+              if (id) {
+                close();
+                await loadFleet();
+                notify(`Registered ${id}${pull ? `. Setup script: ${pull}` : ""}`);
+                navigate({ page: "project", id });
+                return;
+              }
               const res = await api.createProject(req);
               close();
               await loadFleet();
@@ -1319,14 +1352,18 @@ export function App() {
             close();
             runStreamingOp(
               req.mode === "build_snapshot" ? "Add project · build & snapshot" : "Add project · boot template box",
-              req.repo,
-              "/v1/projects",
-              req,
+              pull ? `${req.repo} · setup script: ${pull}` : req.repo,
+              !id ? "/v1/projects" : req.mode === "build_snapshot" ? "/v1/projects/template-snapshot" : "/v1/projects/template-box",
+              !id
+                ? req
+                : { id, ref: req.ref, vcpus: req.vcpus, mem_mib: req.mem_mib, disk_gb: req.disk_gb, image: req.image },
               {
                 onDone: (ev) => {
-                  if (ev.project?.id) {
-                    navigate({ page: "project", id: ev.project.id });
+                  const done = id || ev.project?.id;
+                  if (done) {
+                    navigate({ page: "project", id: done });
                   }
+                  if (pull) notify(`New boxes run the setup script once it's merged: ${pull}`);
                 },
               },
             );
@@ -1462,10 +1499,10 @@ function NavItem({
     <button
       type="button"
       onClick={onClick}
-      className={`inset-focus flex h-11 w-full items-center gap-3 border-l-2 pr-4 pl-[calc(1rem+1px)] text-left text-ui-section transition ${
+      className={`inset-focus flex h-11 w-full items-center gap-3 rounded-[2px] px-2 text-left text-ui-body transition ${
         active
-          ? "border-accent bg-accent-bg font-medium text-ink"
-          : "border-transparent text-ink-2 hover:bg-surface-2 hover:text-ink"
+          ? "bg-surface-2 font-medium text-ink"
+          : "text-ink-2 hover:bg-surface-2 hover:text-ink"
       }`}
     >
       <span className={active ? "text-ink" : "text-ink-2"}>{icon}</span>

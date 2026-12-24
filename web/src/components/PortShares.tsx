@@ -76,18 +76,18 @@ export function PortShareForm({
             <button
               type="button"
               onClick={() => void copy()}
-              className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-4 text-ink hover:border-line-strong hover:bg-surface"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
             >
-              <Copy className="h-5 w-5" />
+              <Copy className="h-4 w-4" />
               Copy
             </button>
             <button
               type="button"
               aria-label="Close"
               onClick={onClose}
-              className="inline-flex h-11 items-center rounded-[2px] border border-line-2 px-3 text-ink-2 hover:border-line-strong hover:text-ink"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
             >
-              <X className="h-5 w-5" />
+              <X className="h-6 w-6" />
             </button>
           </div>
         </>
@@ -110,7 +110,7 @@ export function PortShareForm({
           <button
             type="button"
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>
@@ -146,7 +146,7 @@ export function ShareList({
   return (
     <div className="border-t border-line">
       <div className="px-5 pt-3 text-ui-meta text-ink-2">Share links</div>
-      <div className="divide-y divide-line">
+      <div className="divide-y-2 divide-bg">
         {shares.map((sh) => (
           <div key={sh.id} className="flex items-center justify-between gap-2 px-5 py-2.5">
             <div className="min-w-0">
