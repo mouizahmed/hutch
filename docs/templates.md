@@ -69,7 +69,7 @@ An environment has one recipe, a small set of files that Hutch keeps. Builds rea
 | `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. Boxes run it again after an agent's turns too: see [checking an agent's work](#checking-agent-work). |
 | `hutch.toml` | Environment settings: box size, disk, idle timeout, and requests like private network targets. |
 
-None of them is required: without a Dockerfile, the default image is used. `image = "node:22"` in `hutch.toml` uses a published image instead, and takes the place of the Dockerfile.
+None of them is required: without a Dockerfile, the default image is used. `image = "node:22"` in `hutch.toml` uses a published image instead, and takes the place of the Dockerfile. It needs `/bin/sh`; Hutch [installs](reference/recipe.md#build-order) the tools it lacks, sudo included.
 
 The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24, uv, build-essential, an SSH server, and the tools in [seeing what agents build](#seeing-what-agents-build). Every box adds a `dev` user (uid 1000) with passwordless sudo and the agents' CLIs. There's no systemd: long-running services go in `services`.
 

@@ -500,8 +500,10 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 		}
 	}
 	step(stdout, "install agent-browser and tuistory")
-	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
-		return fmt.Errorf("install agent-browser and tuistory: %w", err)
+	for _, user := range []string{"root", "dev"} {
+		if err := s.run(ctx, w, box, api.ExecParams{User: user, Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
+			return fmt.Errorf("install agent-browser and tuistory: %w", err)
+		}
 	}
 	if l.UserSetup != "" {
 		step(stdout, "user-setup.sh (as dev)")
@@ -637,9 +639,10 @@ func (s *Server) hasCommand(ctx context.Context, w *workerConn, box, command str
 	return len(f) > 0 && s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", "command -v " + f[0]}}, io.Discard, io.Discard) == nil
 }
 
-// agentTools are what agents and their installers expect in any box: downloads,
-// process listing (Codex's background server uses ps), and git.
-var agentTools = map[string]string{"curl": "curl", "ps": "procps", "git": "git"}
+// agentTools are what Hutch, agents and their installers expect in a template's
+// box: bash for recipe scripts, downloads, process listing (Codex's background
+// server uses ps), git, and the dev user's sudo.
+var agentTools = map[string]string{"bash": "bash", "curl": "curl", "ps": "procps", "git": "git", "sudo": "sudo"}
 
 // ensureTools installs the agent tools an image lacks, with its own package manager.
 func (s *Server) ensureTools(ctx context.Context, w *workerConn, box string, stdout, stderr io.Writer) error {
@@ -654,10 +657,15 @@ func (s *Server) ensureTools(ctx context.Context, w *workerConn, box string, std
 	}
 	sort.Strings(missing)
 	pkgs := strings.Join(missing, " ")
-	step(stdout, "install %s (agents need them; the image lacks them)", pkgs)
+	step(stdout, "install %s (the image lacks them)", pkgs)
 	script := `if command -v apt-get >/dev/null; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates $0 >/dev/null
-elif command -v apk >/dev/null; then apk add -q ca-certificates bash $0
+elif command -v apk >/dev/null; then apk add -q ca-certificates $0
 elif command -v dnf >/dev/null; then dnf install -yq ca-certificates $0
-else echo "no package manager to install $0 with; add them to the image" >&2; exit 1; fi`
+elif command -v microdnf >/dev/null; then microdnf install -y ca-certificates $0
+else
+  # Without a package manager, the dev user just has no sudo.
+  need=; for p in $0; do [ $p = sudo ] || need="$need $p"; done
+  [ -z "$need" ] || { echo "the image lacks$need and has no apt-get, apk or dnf to install with: add them to the image" >&2; exit 1; }
+fi`
 	return s.run(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-c", script, pkgs}}, stdout, stderr)
 }

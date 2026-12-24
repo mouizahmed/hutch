@@ -70,8 +70,6 @@ var knownBugs = []knownBug{
 		user/image-default/v1/credentials
 		user/image/mcp/credentials
 		user/image/v1/credentials`},
-	{ticket: "HUTCH-337: a template from a published image without sudo can't be built", cells: `
-		build/image-without-sudo`},
 	{ticket: "HUTCH-346: copying a box while it is resized answers 500", cells: `
 		overlap/copy+resize/ends
 		overlap/resize+copy/ends`},
