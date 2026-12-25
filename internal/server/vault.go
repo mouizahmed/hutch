@@ -735,6 +735,15 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		s.pruneHeads(ctx)
 	}
 	keys := map[string]durable.Key{}
+	unused, err := s.pruneTemplates(ctx, st, dryRun, keys)
+	for _, obj := range unused {
+		r.Pruned++
+		r.PrunedBytes += obj.Size
+		skipped[obj.Key] = true
+	}
+	if err != nil {
+		return r, err
+	}
 	keyFor := func(ctx context.Context, obj bucket.Object) (durable.Key, bool, error) {
 		if skipped[obj.Key] {
 			return durable.Key{}, false, nil
@@ -760,16 +769,6 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		}
 		if err != nil {
 			return durable.Key{}, false, fmt.Errorf("environment record: %w", err)
-		}
-		// A default template that was rebuilt or lost, where that didn't get to
-		// the bucket: a lead killed meanwhile, or restored from before.
-		if ns := string(id); strings.HasPrefix(ns, durable.SharedPrefix) && !s.templateRecorded(ns) {
-			if !dryRun {
-				s.dropTemplate(ctx, ns)
-			}
-			r.Pruned++
-			r.PrunedBytes += obj.Size
-			return durable.Key{}, false, nil
 		}
 		k := s.master.EnvironmentKey(string(id))
 		keys[parts[1]] = k
@@ -836,6 +835,55 @@ func (s *Server) namespaces() ([]string, error) {
 		}
 	}
 	return nss, nil
+}
+
+// pruneTemplates deletes the default templates that were rebuilt or lost where
+// that didn't get to the bucket: a lead killed meanwhile, or restored from
+// before. It comes before the sweep lists the bucket: a box's first upload that
+// finishes after that finds its template gone, and stores every chunk itself. It
+// puts the key of each namespace kept in keys, by its place in the bucket.
+func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun bool, keys map[string]durable.Key) ([]bucket.Object, error) {
+	objs, err := st.Bucket.List(ctx, durable.EnvironmentsPrefix)
+	if err != nil {
+		return nil, err
+	}
+	unused := map[string]string{}
+	for _, o := range objs {
+		parts := strings.Split(o.Key, "/")
+		if len(parts) != 3 || parts[2] != "id" {
+			continue
+		}
+		id, err := st.GetObject(ctx, s.master.ServerKey(), o.Key)
+		if errors.Is(err, bucket.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("environment record %s: %w", o.Key, err)
+		}
+		if ns := string(id); strings.HasPrefix(ns, durable.SharedPrefix) && !s.templateRecorded(ns) {
+			unused[parts[1]] = ns
+		} else {
+			keys[parts[1]] = s.master.EnvironmentKey(ns)
+		}
+	}
+	var pruned []bucket.Object
+	for _, o := range objs {
+		parts := strings.Split(o.Key, "/")
+		if unused[parts[1]] == "" || parts[2] == "id" {
+			continue
+		}
+		if !dryRun {
+			if err := st.Bucket.Delete(ctx, o.Key); err != nil {
+				return pruned, err
+			}
+		}
+		pruned = append(pruned, o)
+	}
+	if !dryRun {
+		for _, ns := range unused {
+			s.dropTemplate(ctx, ns)
+		}
+	}
+	return pruned, nil
 }
 
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is

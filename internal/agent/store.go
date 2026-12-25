@@ -107,7 +107,7 @@ func (u *uploader) store(box string, st *worker.Store) (*durable.Store, durable.
 }
 
 func (u *uploader) run(ctx context.Context) {
-	failed := map[string]failure{}
+	failed := map[string]failure{} // by place in the bucket: a rebuilt template has its old one's name
 	for {
 		select {
 		case <-ctx.Done():
@@ -128,14 +128,14 @@ func (u *uploader) run(ctx context.Context) {
 			st, err := u.w.Upload(ctx, b.ID, s, k)
 			if err != nil {
 				log.Printf("upload %s: %v", b.ID, err)
-				failed[b.ID] = failure{time.Now(), failed[b.ID].tries + 1}
+				failed[b.Store.Prefix] = failure{time.Now(), failed[b.Store.Prefix].tries + 1}
 				if strings.HasPrefix(b.Store.Environment, durable.SharedPrefix) {
 					u.kick() // which boxes are due has changed
 					break
 				}
 				continue
 			}
-			delete(failed, b.ID)
+			delete(failed, b.Store.Prefix)
 			if u.onUpload != nil {
 				u.onUpload()
 			}
@@ -174,10 +174,12 @@ func due(boxes []*worker.Box, failed map[string]failure, now time.Time) []*worke
 	var templates, rest []*worker.Box
 	waiting := map[string]bool{} // templates whose boxes wait for them
 	for _, b := range boxes {
-		f := failed[b.ID]
+		if !b.Pending() {
+			continue
+		}
+		f := failed[b.Store.Prefix]
 		recent := now.Sub(f.at) < time.Minute
 		switch {
-		case !b.Pending():
 		case recent && strings.HasPrefix(b.Store.Environment, durable.SharedPrefix):
 			waiting[b.Store.Environment] = f.tries < templateTries
 		case recent:

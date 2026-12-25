@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -252,7 +253,17 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 		return fmt.Errorf("refused manifest %s: %w", p.Key, err)
 	}
 	err = v.bucket.Put(ctx, p.Key, p.Data, true)
-	if errors.Is(err, bucket.ErrExists) {
+	if errors.Is(err, bucket.ErrExists) && strings.HasPrefix(st.Prefix, s.environmentPrefix(st.Environment)+"/templates/") {
+		// Other machines run a template version: it never changes. One stored by a
+		// try the machine didn't record is as good as this.
+		var have *durable.Manifest
+		if have, err = (&durable.Store{Bucket: v.bucket}).GetManifest(ctx, k, p.Key); err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(have.Files, m.Files) {
+			return fmt.Errorf("refused manifest %s: the template version is stored already, with other contents", p.Key)
+		}
+	} else if errors.Is(err, bucket.ErrExists) {
 		// Left by a try the machine didn't record, so this one replaces it (see
 		// worker.Upload). Only the newest: a machine can't undo older backups.
 		if aOwner, aGen, ok, aerr := s.store.anchor(st.Prefix); aerr != nil || ok && durable.Newer(aOwner, aGen, owner, gen) {

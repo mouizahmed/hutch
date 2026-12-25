@@ -166,7 +166,7 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 // gen in the bucket under its own namespace.
 func storedAnywhere(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen int) *api.Store {
 	t.Helper()
-	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
+	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, Uploaded: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putMeta(id, boxMeta{uid: "b-" + id}); err != nil {

@@ -87,10 +87,16 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 			return st, err
 		} else if ref == nil && b.Store.Shared != "" {
 			// A fork of the template itself: its manifest is in the bucket alone.
-			if ref, err = s.GetManifest(ctx, *s.Shared, b.RefFrom); err != nil {
+			// Another box's, which the template's key doesn't open, was copied
+			// here with the fork; if that was lost, the fork uploads everything.
+			data, err := s.Bucket.Get(ctx, b.RefFrom)
+			if err != nil {
 				return st, err
 			}
-			ref.Reference(true)
+			if m, err := durable.OpenManifest(*s.Shared, b.RefFrom, data); err == nil {
+				m.Reference(true)
+				ref = m
+			}
 		}
 	}
 	name := ManifestName(b.Store, b.Generation)

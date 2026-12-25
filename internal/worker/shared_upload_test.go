@@ -355,3 +355,18 @@ func TestTemplateIsStoredWithoutItsMemory(t *testing.T) {
 	}
 	c.restores("b")
 }
+
+// A fork of a box, not of the template, whose copy of its source's manifest was
+// lost, uploads everything rather than failing for as long as its source is there.
+func TestForkWithoutItsReferenceUploadsEverything(t *testing.T) {
+	c := fromTemplate(t)
+	c.upload("tmpl")
+	c.fork("tmpl", "b", "")
+	c.upload("b")
+	c.fork("b", "d", "")
+	if err := os.Remove(c.w.refDir("d") + "/manifest.json"); err != nil {
+		t.Fatal(err)
+	}
+	c.upload("d")
+	c.restores("d")
+}

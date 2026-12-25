@@ -196,6 +196,56 @@ func TestUnusedDefaultTemplatesAreCollected(t *testing.T) {
 	}
 }
 
+// listHook runs after once the whole bucket was listed, as the sweep does.
+type listHook struct {
+	bucket.Bucket
+	after func()
+}
+
+func (l *listHook) List(ctx context.Context, prefix string) ([]bucket.Object, error) {
+	objs, err := l.Bucket.List(ctx, prefix)
+	if prefix == "" && l.after != nil {
+		l.after()
+	}
+	return objs, err
+}
+
+// A box's first upload that ends during a sweep, which hasn't listed its
+// manifest, keeps the chunks it shares with a template the sweep drops: it looks
+// whether the template is there before and after storing its manifest.
+func TestTemplateIsDroppedBeforeTheSweep(t *testing.T) {
+	s, fake := bucketServer(t)
+	ctx := t.Context()
+	fake.Now = func() time.Time { return time.Now().Add(-100 * 24 * time.Hour) }
+	hook := &listHook{Bucket: s.vault.Load().bucket}
+	s.vault.Store(&vault{bucket: hook, cfg: fake.Config})
+	st := &durable.Store{Bucket: fake}
+	store := s.templateStore("b-rebuilt")
+	s.environmentRecord(ctx, store.Environment)
+	key := s.master.EnvironmentKey(store.Environment)
+	f, _, err := st.PutFile(ctx, key, bytes.NewReader([]byte("disk")), 4, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := durable.ManifestName(store.Prefix, "", 1)
+	if err := st.PutManifest(ctx, key, template, &durable.Manifest{Files: map[string]*durable.File{"rootfs.ext4": f}}); err != nil {
+		t.Fatal(err)
+	}
+	listed, stored := false, false
+	hook.after = func() {
+		listed = true
+		_, err := fake.Head(ctx, template)
+		stored = err == nil // the upload's last look, once its own manifest is there
+	}
+	if _, err := s.gc(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err = fake.Head(ctx, durable.ChunkKey(f.Chunks[0]))
+	if !listed || stored && err != nil {
+		t.Fatalf("listed %v; the box's backup kept %v, but its chunk: %v", listed, stored, err)
+	}
+}
+
 // Each machine has its own default template: one that says it has another's
 // neither takes it over nor gets its key.
 func TestAnotherMachinesDefaultTemplate(t *testing.T) {

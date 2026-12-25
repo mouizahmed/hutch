@@ -549,7 +549,7 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 	if err != nil {
 		return b, err
 	}
-	if have, err := s.storedGeneration(ctx, store); err != nil || have < b.Generation {
+	if !s.stored(ctx, b.ID, store, b.Generation) {
 		return b, fmt.Errorf("generation %d isn't in the bucket yet", b.Generation)
 	}
 	r, err := s.move(ctx, b.ID, moveOpts{mode: moveForWake}, io.Discard, io.Discard)

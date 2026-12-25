@@ -114,7 +114,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		}
 	}
 	fmt.Fprintf(stdout, "Waiting for snapshot %d to reach the bucket...\n", b.Generation)
-	if err := s.waitStored(mctx, store, b.Generation, 30*time.Minute); err != nil {
+	if err := s.waitStored(mctx, id, store, b.Generation, 30*time.Minute); err != nil {
 		return r, cancelled(err)
 	}
 	s.hostEnvironment(mctx, w, store.Environment)
@@ -178,12 +178,24 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	return r, nil
 }
 
-// waitStored waits until the bucket has a box's generation gen.
-func (s *Server) waitStored(ctx context.Context, store *api.Store, gen int, timeout time.Duration) error {
+// stored reports whether the bucket has box id's generation gen. Its machine has
+// to say it uploaded it: a machine put back to an earlier state, or that lost its
+// last saves in a power cut, uses the numbers of snapshots the bucket has again.
+func (s *Server) stored(ctx context.Context, id string, store *api.Store, gen int) bool {
+	b, err := s.store.box(id)
+	if err != nil || b.Uploaded < gen {
+		return false
+	}
+	have, err := s.storedGeneration(ctx, store)
+	return err == nil && have >= gen
+}
+
+// waitStored waits until the bucket has box id's generation gen.
+func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, gen int, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		if have, err := s.storedGeneration(ctx, store); err == nil && have >= gen {
+		if s.stored(ctx, id, store, gen) {
 			return nil
 		}
 		select {
@@ -321,7 +333,7 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			if err != nil {
 				return stop(err.Error())
 			}
-			if err := s.waitStored(ctx, store, b.Generation, 30*time.Minute); err != nil {
+			if err := s.waitStored(ctx, b.ID, store, b.Generation, 30*time.Minute); err != nil {
 				return stop("(a template version) isn't in the bucket: " + err.Error())
 			}
 			continue

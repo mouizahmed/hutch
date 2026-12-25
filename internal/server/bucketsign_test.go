@@ -236,6 +236,37 @@ func TestBucketPut(t *testing.T) {
 		t.Fatal("a machine replaced an older backup")
 	}
 
+	// A template version, which other machines run, never changes: sent again it's
+	// as stored, and with other contents it's refused.
+	if _, err := s.store.addEnvironment(api.Environment{ID: "p", Slug: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "p-v1", Worker: "w-a", State: api.BoxAsleep, Class: "c", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("p-v1", boxMeta{environment: "p", kind: api.BoxVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.addTemplate(api.Template{Environment: "p", Version: 1, Box: "p-v1", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	version := s.versionStore("p", "c", 1)
+	vname := durable.ManifestName(version.Prefix, "", 1)
+	put := func(files map[string]*durable.File) error {
+		return s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "p-v1", Store: *version, Key: vname, Data: manifest(k, vname, files)})
+	}
+	for try := 1; try <= 2; try++ {
+		if err := put(map[string]*durable.File{"rootfs.ext4": f}); err != nil {
+			t.Fatalf("a template version, try %d: %v", try, err)
+		}
+	}
+	if err := put(nil); err == nil {
+		t.Fatal("a machine changed a template version")
+	}
+	if m, err := st.GetManifest(ctx, k, vname); err != nil || len(m.Files) != 1 {
+		t.Fatalf("the template version is now %+v, %v", m, err)
+	}
+
 	// A chunk sent through the lead, where presigned creates aren't enforced.
 	mem := bucket.NewMem()
 	other := &durable.Store{Bucket: mem}
