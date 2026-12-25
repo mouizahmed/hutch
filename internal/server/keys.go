@@ -717,9 +717,13 @@ mkdir -p "$(dirname "$3")" "$(dirname "$4")" /etc/ssl/certs
 if [ "$(cat "$3" 2>/dev/null)" != "$1" ]; then
   printf '%s\n' "$1" > "$3"; chmod 644 "$3"
   if command -v update-ca-certificates >/dev/null; then update-ca-certificates >/dev/null 2>&1 || true; fi
-  b=/etc/ssl/certs/ca-certificates.crt
-  grep -qF "$(sed -n 2p "$3")" "$b" 2>/dev/null || cat "$3" >> "$b"
 fi
+# Looked for each time: installing packages may have rewritten the bundle.
+b=/etc/ssl/certs/ca-certificates.crt
+# Red Hat's images keep their bundle elsewhere: appending to a new file here
+# would leave programs trusting only this CA.
+[ -e "$b" ] || [ ! -e /etc/pki/tls/certs/ca-bundle.crt ] || ln -s /etc/pki/tls/certs/ca-bundle.crt "$b"
+grep -qF "$(sed -n 2p "$3")" "$b" 2>/dev/null || cat "$3" >> "$b"
 printf '%s' "$2" > "$4"; chmod 644 "$4"`
 	return s.run(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-c", script, "sh", strings.TrimSpace(string(cert)), env, keys.CAPath, guestproto.EnvPath}}, io.Discard, io.Discard)
 }
