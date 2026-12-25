@@ -237,17 +237,19 @@ func TestRecoverStuckVM(t *testing.T) {
 	}
 }
 
-// The mount command holds the box's folder, so one that outlives its hutchd is
-// waited for before the disk is mounted again.
+// A mount or umount that outlives its hutchd is waited for before the box's disk
+// is mounted again.
 func TestMountWaitsForACutOne(t *testing.T) {
 	w := &Worker{Root: t.TempDir()}
 	if err := os.MkdirAll(w.boxDir("b"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	script := "#!/bin/sh\nreadlink /proc/$$/fd/3 >" + bin + "/held\n"
-	if err := os.WriteFile(filepath.Join(bin, "mount"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"mount", "umount"} {
+		script := "#!/bin/sh\nreadlink /proc/$$/fd/3 >" + bin + "/" + name + ".held\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	cut, err := lockMount(w.boxDir("b"))
@@ -265,8 +267,18 @@ func TestMountWaitsForACutOne(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if held, _ := os.ReadFile(filepath.Join(bin, "held")); strings.TrimSpace(string(held)) != w.boxDir("b") {
-		t.Fatalf("mount holds %q, not the box's folder", held)
+	lock, err := lockMount(w.boxDir("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := runLocked(lock, "umount", "x"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"mount", "umount"} {
+		if held, _ := os.ReadFile(filepath.Join(bin, name+".held")); strings.TrimSpace(string(held)) != w.boxDir("b") {
+			t.Fatalf("%s holds %q, not the box's folder", name, held)
+		}
 	}
 }
 

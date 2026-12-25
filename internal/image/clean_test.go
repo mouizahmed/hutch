@@ -54,22 +54,29 @@ func TestClean(t *testing.T) {
 	}
 }
 
-// A default image cut as its layout was replaced has the new one.
-func TestCleanFinishesTheDefaultLayout(t *testing.T) {
-	b := &Builder{Root: t.TempDir()}
-	for _, f := range []string{"buildkit/build.lock", "images/base/image.json", "images/base/oci.tmp/index.json"} {
-		path := filepath.Join(b.Root, f)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+// There is no moment without a whole layout: images are built FROM it.
+func TestSwap(t *testing.T) {
+	dir := t.TempDir()
+	staged, layout := filepath.Join(dir, "oci.tmp"), filepath.Join(dir, "oci")
+	read := func(path string) string {
+		data, _ := os.ReadFile(filepath.Join(path, "index.json"))
+		return string(data)
+	}
+	for _, c := range []struct{ put, left string }{{"first", ""}, {"second", "first"}} {
+		if err := os.RemoveAll(staged); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
+		if err := os.Mkdir(staged, 0o755); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := b.Clean(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(b.Dir(Default), "oci", "index.json")); err != nil {
-		t.Fatal(err)
+		if err := os.WriteFile(filepath.Join(staged, "index.json"), []byte(c.put), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := swap(staged, layout); err != nil {
+			t.Fatal(err)
+		}
+		if got, left := read(layout), read(staged); got != c.put || left != c.left {
+			t.Fatalf("the layout is %q and %q is left, want %q and %q", got, left, c.put, c.left)
+		}
 	}
 }

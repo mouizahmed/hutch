@@ -327,10 +327,14 @@ func (w *Worker) discard(dir, id string) {
 
 // removeDir deletes a box's folder, never descending into its mounted disk.
 func removeDir(dir string) error {
-	if f, err := lockMount(dir); err == nil {
-		defer f.Close()
+	f, err := lockMount(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
 	}
-	if err := unmount(filepath.Join(dir, "root")); err != nil {
+	defer f.Close()
+	if err := unmount(f, filepath.Join(dir, "root")); err != nil {
 		return err
 	}
 	return os.RemoveAll(dir)

@@ -160,8 +160,8 @@ func (w *Worker) runscContext(ctx context.Context, v string, args ...string) ([]
 	return out, nil
 }
 
-// lockMount waits for a mount in the box folder dir that a killed hutchd had begun:
-// the mount command holds the folder until it ends.
+// lockMount locks box folder dir for mounting or unmounting its disk. The command
+// that does it holds the lock too, so one that outlives its hutchd is waited for.
 func lockMount(dir string) (*os.File, error) {
 	f, err := os.Open(dir)
 	if err != nil {
@@ -177,9 +177,7 @@ func lockMount(dir string) (*os.File, error) {
 	}
 }
 
-// mountDisk loop-mounts a box's disk as its sandbox's root. One mounted already is
-// a cut start's, and maybe of a disk replaced since: a box on it would lose what
-// it writes.
+// mountDisk loop-mounts a box's disk afresh as its sandbox's root.
 func (w *Worker) mountDisk(id string) error {
 	dir := w.mountDir(id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -190,13 +188,17 @@ func (w *Worker) mountDisk(id string) error {
 		return err
 	}
 	defer f.Close()
-	if err := unmount(dir); err != nil {
+	if err := unmount(f, dir); err != nil {
 		return err
 	}
-	cmd := exec.Command("mount", "-o", "loop,noatime", filepath.Join(w.boxDir(id), "rootfs.ext4"), dir)
-	cmd.ExtraFiles = []*os.File{f}
+	return runLocked(f, "mount", "-o", "loop,noatime", filepath.Join(w.boxDir(id), "rootfs.ext4"), dir)
+}
+
+func runLocked(lock *os.File, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.ExtraFiles = []*os.File{lock}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("mount %s: %w: %s", dir, err, bytes.TrimSpace(out))
+		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, bytes.TrimSpace(out))
 	}
 	return nil
 }
@@ -209,14 +211,14 @@ func (w *Worker) unmountDisk(id string) error {
 		return err
 	}
 	defer f.Close()
-	return unmount(w.mountDir(id))
+	return unmount(f, w.mountDir(id))
 }
 
 // unmount takes everything mounted at dir off it, waiting for a sandbox that has
 // just ended to let go.
-func unmount(dir string) error {
+func unmount(lock *os.File, dir string) error {
 	for tries := 0; mounted(dir); tries++ {
-		if err := run("umount", dir); err != nil {
+		if err := runLocked(lock, "umount", dir); err != nil {
 			if tries == 20 {
 				return err
 			}

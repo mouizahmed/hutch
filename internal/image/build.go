@@ -134,26 +134,17 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 	staged := layout + ".tmp"
 	files := map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}
 	build := func(out io.Writer) (Info, error) {
-		// Held until the layout is replaced: Clean takes one staged for a cut build's.
-		lock, err := b.lock()
-		if err != nil {
-			return Info{}, err
-		}
-		defer lock.Close()
 		if err := os.RemoveAll(staged); err != nil {
 			return Info{}, err
 		}
 		if err := os.MkdirAll(b.Dir(Default), 0o755); err != nil {
 			return Info{}, err
 		}
-		info, err := b.build(ctx, Default, files, nil, out, "--output", "type=oci,tar=false,dest="+staged)
+		info, err := b.build(ctx, Default, files, nil, out, func() error { return swap(staged, layout) }, "--output", "type=oci,tar=false,dest="+staged)
 		if err != nil {
 			return info, err
 		}
-		if err := os.RemoveAll(layout); err != nil {
-			return Info{}, err
-		}
-		return info, os.Rename(staged, layout)
+		return info, os.RemoveAll(staged)
 	}
 	var log bytes.Buffer
 	info, err := build(io.MultiWriter(out, &log))
@@ -162,6 +153,15 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 		return build(out)
 	}
 	return info, err
+}
+
+// swap puts staged in place of dir in one step, leaving what dir was as staged.
+func swap(staged, dir string) error {
+	err := unix.Renameat2(unix.AT_FDCWD, staged, unix.AT_FDCWD, dir, unix.RENAME_EXCHANGE)
+	if errors.Is(err, unix.ENOENT) {
+		return os.Rename(staged, dir)
+	}
+	return err
 }
 
 func transientProvenanceError(log string) bool {
@@ -208,13 +208,8 @@ func (b *Builder) Build(ctx context.Context, name string, files map[string][]byt
 	if opts.NoCache {
 		args = append(args, "--no-cache", "--opt", "image-resolve-mode=pull")
 	}
-	lock, err := b.lock()
-	if err != nil {
-		return Info{}, err
-	}
-	defer lock.Close()
 	var log bytes.Buffer
-	info, err := b.build(ctx, name, files, sourcePolicy(opts.Pins), io.MultiWriter(out, &log), args...)
+	info, err := b.build(ctx, name, files, sourcePolicy(opts.Pins), io.MultiWriter(out, &log), nil, args...)
 	if err != nil && strings.Contains(log.String(), "source denied by policy") {
 		return Info{}, errDownload
 	}
@@ -280,17 +275,13 @@ func layoutDigest(layout string) (string, error) {
 	return index.Manifests[0].Digest, nil
 }
 
-// lock keeps BuildKit's settings, and what the build stages, as they are until closed.
-func (b *Builder) lock() (*os.File, error) {
+// build builds an image. It calls built, if any, last before the image is recorded.
+func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, policy []byte, out io.Writer, built func() error, extra ...string) (Info, error) {
 	lock, err := lockBuildkit(b.Root, b.buildkitReady, b.ensure)
 	if err != nil {
-		return nil, fmt.Errorf("start buildkit: %w", err)
+		return Info{}, fmt.Errorf("start buildkit: %w", err)
 	}
-	return lock, nil
-}
-
-// build runs a build, under the caller's lock.
-func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, policy []byte, out io.Writer, extra ...string) (Info, error) {
+	defer lock.Close()
 	if err := firewall(); err != nil {
 		return Info{}, err
 	}
@@ -370,7 +361,11 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 	if err != nil {
 		return Info{}, err
 	}
-	// The description is what makes the folder a built image.
+	if built != nil {
+		if err := built(); err != nil {
+			return Info{}, err
+		}
+	}
 	path := filepath.Join(dir, "image.json")
 	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0o644); err != nil {
 		return Info{}, err
@@ -391,15 +386,6 @@ func (b *Builder) Clean() error {
 		return nil
 	} else if err != nil {
 		return err
-	}
-	// The default image's layout is replaced after the image itself: with the
-	// old one gone, the new one is whole.
-	layout := filepath.Join(b.Dir(Default), "oci")
-	_, built := os.Stat(filepath.Join(b.Dir(Default), "image.json"))
-	if _, err := os.Stat(layout); built == nil && errors.Is(err, os.ErrNotExist) {
-		if err := os.Rename(layout+".tmp", layout); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
 	}
 	var cut []string
 	for _, pattern := range []string{"tmp/build-*", "images/*/rootfs.ext4.tmp", "images/*/image.json.tmp", "images/*/oci.tmp"} {
