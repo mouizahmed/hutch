@@ -184,6 +184,33 @@ func TestBoundedStep(t *testing.T) {
 	}
 }
 
+// hutchd's stop doesn't wait for a build that nobody waits for.
+func TestStopDoesNotWaitForADefaultTemplateBuild(t *testing.T) {
+	entered := make(chan struct{})
+	s, w := buildServer(t, func(ctx context.Context) error {
+		close(entered)
+		<-ctx.Done()
+		return ctx.Err()
+	}, works)
+	op, err := s.startDefaultTemplate(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	drained := make(chan struct{})
+	go func() {
+		s.Drain(time.Hour)
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stop waits for the build")
+	}
+	op.cancel()
+	<-op.done
+}
+
 // The template is ready only once its build has finished: a hutchd that stops
 // mid-build leaves a box that the next caller replaces.
 func TestHalfBuiltDefaultTemplateIsNotReady(t *testing.T) {

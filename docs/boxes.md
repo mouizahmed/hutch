@@ -34,7 +34,7 @@ hutch new --image base --cpus 1 --mem 1024 --cmd bash --name scratch
 
 A box outside an environment is backed up, moved and restored like any other. Its snapshots are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
 
-A new box outside an environment is a fork of its machine's default template, the default image with the agents installed. The first one builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
+A new box outside an environment is a fork of its machine's default template, the default image with the agents installed. The first one builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A stop of `hutchd` waits for the new boxes that need it, and a build that nobody waits for is cut short and started again later. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
 
 If the machines are full, or `limits.awake_boxes` (8) boxes are already awake, a new box queues and starts when there's room. `hutch ls` shows why it's waiting.
 
