@@ -56,16 +56,16 @@ func (s *Server) apiMux() rpc.Mux {
 		api.WebLogin:           s.webLogin,
 		api.UserGet:            s.userGet,
 		api.UserPutConfig:      s.userPutConfig,
-		api.ProviderList:       s.providerRPC(s.httpProviderList, "provider"),
-		api.ProviderAdd:        s.providerRPC(s.httpProviderAdd, "provider"),
-		api.ProviderRm:         s.providerRPC(s.httpProviderRm, "provider"),
-		api.ProviderKeyPut:     s.providerRPC(s.httpProviderKeyPut, "provider"),
-		api.ProviderKeyRm:      s.providerRPC(s.httpProviderKeyRm, "provider"),
-		api.ProviderKeyUse:     s.providerRPC(s.httpProviderKeyUse, "provider"),
-		api.ProviderOAuth:      s.providerRPC(s.httpProviderOAuth, "provider"),
-		api.ProviderSignInRm:   s.providerRPC(s.httpProviderSignInRemove, "provider"),
-		api.ProviderSignInUse:  s.providerRPC(s.httpProviderSignInUse, "provider"),
-		api.AgentProvider:      s.providerRPC(s.httpAgentProvider, "agent"),
+		api.ProviderList:       s.providerRPC(s.httpProviderList, "provider", providerBody[struct{}]),
+		api.ProviderAdd:        s.providerRPC(s.httpProviderAdd, "provider", providerBody[api.ProviderAddParams]),
+		api.ProviderRm:         s.providerRPC(s.httpProviderRm, "provider", providerBody[struct{}]),
+		api.ProviderKeyPut:     s.providerRPC(s.httpProviderKeyPut, "provider", providerBody[api.ProviderKeyParams]),
+		api.ProviderKeyRm:      s.providerRPC(s.httpProviderKeyRm, "provider", providerBody[struct{}]),
+		api.ProviderKeyUse:     s.providerRPC(s.httpProviderKeyUse, "provider", providerBody[api.ProviderKeyUseParams]),
+		api.ProviderOAuth:      s.providerRPC(s.httpProviderOAuth, "provider", providerBody[api.ProviderOAuthParams]),
+		api.ProviderSignInRm:   s.providerRPC(s.httpProviderSignInRemove, "provider", providerBody[struct{}]),
+		api.ProviderSignInUse:  s.providerRPC(s.httpProviderSignInUse, "provider", providerBody[api.ProviderSignInParams]),
+		api.AgentProvider:      s.providerRPC(s.httpAgentProvider, "agent", providerBody[api.AgentProviderParams]),
 		api.AuthOAuthStart:     s.githubOAuthStartRPC,
 		api.AuthOAuthComplete:  s.authOAuthComplete,
 		api.AuthUsage:          s.authUsage,
@@ -525,6 +525,9 @@ func (s *Server) newCopy(n *newBox) error {
 			return rpc.Errorf(rpc.Invalid, "%s is in no environment, so its copy has no branch to name", src.ID)
 		}
 		return nil
+	}
+	if n.Branch != "" && len(n.netEnv.Repos) == 0 {
+		return rpc.Errorf(rpc.Invalid, "branch doesn't apply: the environment of %s has no repository, so its copy has no branch to name", src.ID)
 	}
 	if strings.HasPrefix(n.Branch, "-") {
 		return rpc.Errorf(rpc.Invalid, "invalid branch name %q", n.Branch)

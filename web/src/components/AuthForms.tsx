@@ -45,7 +45,6 @@ export function SealAuthModal({
       const entry = await api.addProvider({
         name: target,
         profile,
-        kind: "provider",
         api_key: key.trim(),
         base_url: baseURL.trim(),
         protocol,

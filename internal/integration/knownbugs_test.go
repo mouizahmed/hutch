@@ -29,11 +29,6 @@ var knownBugs = []knownBug{
 		crash/create/not-recorded
 		crash/create/setting-up
 		crash/publish/renamed`},
-	{ticket: "HUTCH-329", cells: `
-		inputs/oncreate/fails-over-v1
-		inputs/size/cpus-beyond-any-machine
-		inputs/size/disk-smaller-than-template
-		inputs/size/memory-beyond-any-machine`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

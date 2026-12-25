@@ -206,6 +206,7 @@ func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
 	if v2.Version != 2 || v2.Box != "app-v2" || v2.RootCommit() != "c1" || v2.Image != "ubuntu@sha256:1" {
 		t.Fatalf("v2 = %+v", v2)
 	}
+	p.Agents = s.agentNames(p.Recipe["hutch.toml"])
 	if raw, _ := s.store.templateParams(refreshEnvironment, 2); raw != func() string { b, _ := json.Marshal(p); return string(b) }() {
 		t.Errorf("v2 params = %s", raw)
 	}

@@ -1580,3 +1580,14 @@ func TestProviderAndModelTools(t *testing.T) {
 		}
 	}
 }
+
+// Every tool refuses an argument it doesn't have, by name.
+func TestEveryToolRefusesAnUnknownArgument(t *testing.T) {
+	s := New(&fakeBackend{}, "test")
+	for _, tool := range toolDefinitions() {
+		_, rpcErr := s.handleToolCall(t.Context(), json.RawMessage(`{"name":"`+tool.Name+`","arguments":{"no_such_argument":1}}`))
+		if rpcErr == nil || !strings.Contains(rpcErr.Message, `unknown field "no_such_argument"`) {
+			t.Errorf("%s: %+v, want the unknown argument refused", tool.Name, rpcErr)
+		}
+	}
+}

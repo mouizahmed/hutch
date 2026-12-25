@@ -33,7 +33,7 @@ import {
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
-import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, liveWorkers, withWarnings } from "./lib/fleet";
 import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { UserLayerPage } from "./components/UserLayerPage";
@@ -164,7 +164,10 @@ function doneMessage(ev: OpStreamEvent): string {
     }
     return parts.join("; ") + (ev.upgrade.lead_restarting ? " (lead restarting)." : ".");
   }
-  if (ev.box) return `Ready: ${ev.box.id}`;
+  if (ev.box) {
+    const ready = ev.thread_error ? `Ready: ${ev.box.id}, but its agent didn't start: ${ev.thread_error}` : `Ready: ${ev.box.id}`;
+    return withWarnings(ready, ev.box);
+  }
   return "Completed.";
 }
 
@@ -461,6 +464,7 @@ export function App() {
               reconnecting: false,
               onCancel: undefined,
               doneMessage: doneMessage(ev),
+              partial: !!(ev.thread_error || ev.box?.warnings?.length || ev.upgrade?.skipped?.length),
               checks: ev.checks?.checks,
               resultBox: past ? undefined : ev.box,
             });
@@ -1355,12 +1359,13 @@ export function App() {
               }
             }
             close();
-            const { ref, refs, vcpus, mem_mib, disk_gb, image } = req;
+            // The size and image are in its recipe by now, if it's registered.
+            const { ref, refs } = req;
             runStreamingOp(
               req.mode === "build_snapshot" ? "Add environment: build & snapshot" : "Add environment: boot template box",
               req.slug ?? "",
               id ? environmentURL(id, `/${build}`) : "/v1/environments",
-              id ? { ref, refs, vcpus, mem_mib, disk_gb, image } : { ...createEnvironmentBody(req) },
+              id ? { ref, refs } : { ...createEnvironmentBody(req) },
               {
                 onDone: (ev) => {
                   const done = id || ev.environment?.id;
@@ -1390,7 +1395,10 @@ export function App() {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });
             const without = withheldSummary(box.withheld);
-            const say = (msg: string) => (without ? notify(`${msg}. Not granted to its environment: ${without}`, 12000) : notify(msg));
+            const say = (msg: string) => {
+              const all = withWarnings(without ? `${msg}. Not granted to its environment: ${without}` : msg, box);
+              notify(all, all === msg ? undefined : 12000);
+            };
             if (box.thread_error) {
               say(`Created ${box.id}, but its terminal failed: ${box.thread_error}`);
             } else if (box.thread) {
@@ -1410,7 +1418,7 @@ export function App() {
           onForked={(forked) => {
             setBoxes((prev) => [forked, ...prev.filter((b) => b.id !== forked.id)]);
             navigate({ page: "box", id: forked.id });
-            notify(`Forked ${overlay.box.id} → ${forked.id}`);
+            notify(withWarnings(`Forked ${overlay.box.id} → ${forked.id}`, forked), forked.warnings?.length ? 12000 : undefined);
           }}
         />
       )}
@@ -1422,7 +1430,7 @@ export function App() {
           onRestored={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });
-            notify(`Restored ${overlay.snapshot.id} → ${box.id}`);
+            notify(withWarnings(`Restored ${overlay.snapshot.id} → ${box.id}`, box), box.warnings?.length ? 12000 : undefined);
           }}
         />
       )}

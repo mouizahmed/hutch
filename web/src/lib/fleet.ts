@@ -175,3 +175,8 @@ export function isBehindLead(w: Worker, lead?: Worker): boolean {
   if (b[3] === "") return true;
   return a[3] < b[3];
 }
+
+/** msg about a box just made, with what failed or was skipped in setting it up. */
+export function withWarnings(msg: string, box: { warnings?: string[] | undefined }): string {
+  return box.warnings?.length ? `${msg}. Warning: ${box.warnings.join("; ")}` : msg;
+}

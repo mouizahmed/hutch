@@ -95,11 +95,8 @@ func claudePluginInstalls(data []byte) ([]string, error) {
 // paths. Failed downloads never prevent a template from being built.
 func (s *Server) restoreClaudePlugins(ctx context.Context, w *workerConn, box string, files []guestproto.File, stdout, stderr io.Writer) {
 	warn := func(message string) {
-		if stderr == io.Discard {
-			log.Printf("warning: %s: %s", box, message)
-		} else {
-			fmt.Fprintln(stderr, "warning:", message)
-		}
+		log.Printf("warning: %s: %s", box, message)
+		s.warnBox(box, stderr, "%s", message)
 	}
 	var installed, known []byte
 	for _, f := range files {
