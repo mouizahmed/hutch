@@ -15,13 +15,14 @@ import (
 // A box has one holder at a time (HUTCH-346): whatever changes it, or needs it
 // to stay as it is, holds it first. Copies share it. Reads never take it.
 //
-// Lock order: environmentEdit and templateRemoval, then a box's hold, then networks and templateNumber for it, then s.mu, s.movesMu and
-// s.holdsMu, which are held for no I/O (defaultMu starts a default template's
-// build, and is held by nobody who holds a box). One exception: a --from-box copy takes
-// templateRemoval while it holds its source, a work box, which nothing holding
-// templateRemoval ever waits for. Nobody waits for a box while holding another:
-// a create takes its new box only if nobody has it. What a holder calls gets the
-// holder's context, so taking the box again costs nothing.
+// Lock order: environmentEdit and templateRemoval, then a box's hold, then
+// networks and templateNumber for it, then s.mu, s.movesMu and s.holdsMu, which
+// are held for no I/O. defaultMu starts a default template's build; nobody who
+// holds a box takes it. One exception: a --from-box copy takes templateRemoval
+// while it holds its source, a work box, which nothing holding templateRemoval
+// ever waits for. Nobody waits for a box while holding another: a create takes
+// its new box only if nobody has it. What a holder calls gets the holder's
+// context, so taking the box again costs nothing.
 
 // holdKind says what using a box does while it is held.
 type holdKind int
