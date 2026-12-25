@@ -376,7 +376,6 @@ func (s *store) changed() {
 // migrations add columns to tables from earlier versions; each may already be done.
 var migrations = []string{
 	`ALTER TABLE box_meta ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE templates ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE boxes ADD COLUMN state_since TIMESTAMP`,
 	`UPDATE boxes SET state_since = updated WHERE state_since IS NULL`,
@@ -898,22 +897,35 @@ type boxMeta struct {
 	kind          api.BoxKind
 	uid           string // the box's name in the bucket; set once
 	verified      bool
-	secrets       string // digest of the environment secrets a template box was built with
-	version       int    // the template version a box was forked from
-	image         string // a template box's image: what it was built from, pinned
-	isolated      bool   // its disk never held the operator's logins or user layer
-	agents        string // a template box's agent set key: what it was installed with
+	secrets       secretRecord // the secret files Hutch put on its disk
+	version       int          // the template version a box was forked from
+	image         string       // a template box's image: what it was built from, pinned
+	isolated      bool         // its disk never held the operator's logins or user layer
+	agents        string       // a template box's agent set key: what it was installed with
 }
 
 func (s *store) putMeta(box string, m boxMeta) error {
 	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
 			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
-			verified = excluded.verified, secrets = excluded.secrets, version = excluded.version,
+			verified = excluded.verified, version = excluded.version,
 			isolated = excluded.isolated,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets, m.version, m.uid, m.isolated)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets.encode(), m.version, m.uid, m.isolated)
 	return err
+}
+
+// setBoxSecrets records the secret files of a box, which putMeta sets only for
+// a box it first records.
+func (s *store) setBoxSecrets(box string, r secretRecord) error {
+	res, err := s.exec(`UPDATE box_meta SET secrets = ? WHERE box_id = ?`, r.encode(), box)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, fmt.Errorf("%s has no record to keep its secret files in", box))
+	}
+	return nil
 }
 
 // nextOwner hands out a new ownership number at term.
@@ -1047,14 +1059,17 @@ func (s *store) setAgents(box, key string) error {
 
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
-	var commits string
+	var commits, secrets string
 	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &m.secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated)
+		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}
 	if err == nil {
 		err = json.Unmarshal([]byte(commits), &m.commits)
+	}
+	if err == nil && secrets != "" {
+		err = json.Unmarshal([]byte(secrets), &m.secrets)
 	}
 	return m, err
 }
@@ -1417,8 +1432,8 @@ func (s *store) updateEnvironment(e api.Environment) error {
 }
 
 func (s *store) addTemplate(t api.Template) error {
-	_, err := s.exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Secrets, t.Image, t.Agents)
+	_, err := s.exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Image, t.Agents)
 	return err
 }
 
@@ -1433,13 +1448,13 @@ func (s *store) latestTemplate(environment string) (api.Template, error) {
 
 // templates lists an environment's versions, newest first.
 func (s *store) templates(environment string) ([]api.Template, error) {
-	return queryAll(s.db, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents,
+	return queryAll(s.db, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents,
 		(SELECT COALESCE(MAX(revision), 0) FROM recipe_revisions r WHERE r.environment_id = t.environment_id AND r.digest = t.recipe_digest AND r.created <= t.created)
 		FROM templates t WHERE environment_id = ? ORDER BY version DESC`,
 		func(rows *sql.Rows) (api.Template, error) {
 			t := api.Template{Environment: environment}
 			var commits string
-			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image, &t.Agents, &t.RecipeRevision)
+			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Image, &t.Agents, &t.RecipeRevision)
 			if err == nil {
 				err = json.Unmarshal([]byte(commits), &t.Commits)
 			}

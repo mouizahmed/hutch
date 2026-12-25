@@ -191,7 +191,7 @@ func TestStoreMetaReadsUIDAndVersion(t *testing.T) {
 		commits:     map[string]string{api.RootPath: "abc123"},
 		uid:         "uid-999",
 		verified:    true,
-		secrets:     "sec-digest",
+		secrets:     secretRecord{".env": {"sec-digest"}},
 		version:     7,
 	}
 	if err := st.putMeta("b1", want); err != nil {

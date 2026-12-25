@@ -2,8 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
+	"slices"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
@@ -65,11 +69,16 @@ func (s *Server) secretsPut(_ context.Context, params json.RawMessage, _ *rpc.Ou
 	}
 	p.Environment = e.ID
 	seen := make(map[string]bool, len(p.Files))
+	size := 0
 	for _, f := range p.Files {
+		size += len(f.Data) + len(f.Path) + 256
 		if seen[f.Path] {
 			return nil, fmt.Errorf("duplicate secret path %q", f.Path)
 		}
 		seen[f.Path] = true
+	}
+	if size > api.MaxSecretsSize {
+		return nil, rpc.Errorf(rpc.Invalid, "too large: an environment's secret files are limited to %d MiB together, counting each file's path and 256 bytes; this would make %d bytes", api.MaxSecretsSize>>20, size)
 	}
 	plain, err := json.Marshal(p.Files)
 	if err != nil {
@@ -83,3 +92,88 @@ func (s *Server) secretsPut(_ context.Context, params json.RawMessage, _ *rpc.Ou
 	}
 	return res, s.store.putEnvironmentSecrets(p.Environment, res.Digest, sealed)
 }
+
+// secretRecord is the secret files on a box's disk that Hutch wrote: by path,
+// the SHA-256 of each content it may have left there. One whose files are those
+// of its environment has one for each, of its contents.
+type secretRecord map[string][]string
+
+func recordOf(files []guestproto.File) secretRecord {
+	r := secretRecord{}
+	for _, f := range files {
+		r[f.Path] = []string{fmt.Sprintf("%x", sha256.Sum256(f.Data))}
+	}
+	return r
+}
+
+func (r secretRecord) equal(o secretRecord) bool { return maps.EqualFunc(r, o, slices.Equal) }
+
+func (r secretRecord) encode() string {
+	data, _ := json.Marshal(r)
+	return string(data)
+}
+
+// bringSecrets makes box's secret files those of environment e: it writes them,
+// deletes those it wrote that e no longer has, and keeps Git from committing
+// them. With keep, a file changed in the box since is left, and named in the
+// error. Without any to change it does nothing. It reports whether it changed
+// them. The caller holds the box.
+func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environment string, keep bool, stdout io.Writer) (bool, error) {
+	files, _, err := s.environmentSecretFiles(environment)
+	if err != nil {
+		return false, err
+	}
+	m, err := s.store.meta(box)
+	if err != nil {
+		return false, err
+	}
+	want := recordOf(files)
+	if m.secrets.equal(want) {
+		return false, nil
+	}
+	step(stdout, "environment secrets (%d files)", len(files))
+	// Recorded first, as either: a write cut short must not pass for done, or for
+	// someone's edit.
+	either := maps.Clone(want)
+	for path, had := range m.secrets {
+		either[path] = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(had), either[path]...))))
+	}
+	if err := s.store.setBoxSecrets(box, either); err != nil {
+		return false, err
+	}
+	send := guestproto.Files{Root: workspace, Keep: keep}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
+		send.Files = append(send.Files, guestproto.File{Path: f.Path, Mode: 0o600, Data: f.Data, Was: m.secrets[f.Path]})
+	}
+	for _, path := range slices.Sorted(maps.Keys(m.secrets)) {
+		if want[path] == nil {
+			send.Files = append(send.Files, guestproto.File{Path: path, Remove: true, Was: m.secrets[path]})
+		}
+	}
+	// Excluded before they're there to commit.
+	if len(paths) > 0 {
+		if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: append([]string{"sh", "-c", excludeSecretsScript, "sh"}, paths...)}, io.Discard, io.Discard); err != nil {
+			return false, err
+		}
+	}
+	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: send}, nil); err != nil {
+		return false, err
+	}
+	return true, s.store.setBoxSecrets(box, want)
+}
+
+// excludeSecretsScript excludes each path, relative to /workspace, in every
+// repository that holds it: the root one and any nested around it, but none
+// behind a symlink.
+const excludeSecretsScript = `for p; do
+  d=. rest=$p
+  while [ ! -h "$d" ]; do
+    if [ -e "$d/.git" ]; then
+      (cd "$d" && x=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$x")" &&
+        { grep -qxF "/$rest" "$x" 2>/dev/null || echo "/$rest" >> "$x"; }) || exit
+    fi
+    case $rest in */*) d=$d/${rest%%/*} rest=${rest#*/} ;; *) break ;; esac
+  done
+done`

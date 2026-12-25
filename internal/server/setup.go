@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -178,8 +179,12 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 			step(stdout, "read Git work from %s", n.source.ID)
 			// Spooled before the box is placed: a failed read leaves no box,
 			// and a queued create holds no source open.
-			if work, err = s.captureBoxWork(ctx, n.source, n.FromWorktree, n.version.RootCommit()); err != nil {
+			var left strings.Builder
+			if work, err = s.captureBoxWork(ctx, n.source, n.FromWorktree, n.version.RootCommit(), &left); err != nil {
 				return api.Box{}, nil, err
+			}
+			for line := range strings.Lines(left.String()) {
+				n.skip(stderr, strings.TrimPrefix(strings.TrimSpace(line), "warning: "))
 			}
 			defer os.Remove(work.Name())
 			defer work.Close()
@@ -265,6 +270,13 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		b.Warnings = recorded.Warnings
 	}
 	return b, w, nil
+}
+
+// skip tells out what the box will go without, before there is a box to record
+// it on.
+func (n *newBox) skip(out io.Writer, msg string) {
+	fmt.Fprintf(out, "warning: %s\n", msg)
+	n.skipped = append(n.skipped, msg)
 }
 
 // disk is the box whose disk n's starts as, "" for an image.
@@ -457,9 +469,7 @@ func (n *newBox) checkoutRepos(stderr io.Writer) ([]api.EnvironmentRepo, error) 
 		}
 	}
 	for _, r := range skipped {
-		msg := fmt.Sprintf("%s was added after template v%d, so the box doesn't have it: rebuild the template", r.Repo, n.version.Version)
-		fmt.Fprintf(stderr, "warning: %s\n", msg)
-		n.skipped = append(n.skipped, msg)
+		n.skip(stderr, fmt.Sprintf("%s was added after template v%d, so the box doesn't have it: rebuild the template", r.Repo, n.version.Version))
 	}
 	return repos, nil
 }
@@ -655,8 +665,19 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 			return err
 		}
 	}
+	// A template box's, once its network is locked; other boxes' come with
+	// their checkout.
+	if n.row.code == codeCloneBranch || n.row.code == codeTemplate {
+		submodules := n.env.Repos
+		if n.row.code == codeTemplate {
+			submodules, _ = checkoutRepos(n.env, n.version.Commits)
+		}
+		if err := s.initSubmodules(ctx, w, b.ID, submodules, stderr); err != nil {
+			return err
+		}
+	}
 	if n.row.secrets == secretsCurrent {
-		if _, err := s.installSecrets(ctx, w, b.ID, n.env, stdout); err != nil {
+		if _, err := s.bringSecrets(ctx, w, b.ID, n.env.ID, false, stdout); err != nil {
 			return err
 		}
 	}
@@ -741,9 +762,9 @@ func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b
 		var err error
 		switch {
 		case r.Path != api.RootPath:
-			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, stderr)
+			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, true, stderr)
 		case work != nil:
-			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, n.source.Base, work)
+			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, n.source.Base, work, stderr)
 		case n.Branch != "":
 			step(stdout, "your changes")
 			err = s.takeOver(ctx, w, n, b, stderr)

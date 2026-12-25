@@ -160,31 +160,31 @@ func (s *Server) readMirror(ctx context.Context, mirror, input string, args ...s
 }
 
 // fetchMirror brings a mirror of repo up to date and returns its branches and
-// tags, one "object ref" a line.
-func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (string, error) {
+// tags, one "object ref" a line, and the name of its default branch.
+func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (refs, head string, err error) {
 	unlock, err := s.mirrors.lockContext(ctx, mirror)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer unlock()
 	cfg, err := s.settings()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	reserve := cfg.Percent("machine.disk_reserve") / 100
 	if err := s.makeMirror(mirror); err != nil {
-		return "", err
+		return "", "", err
 	}
 	full := rpc.Errorf(rpc.Unavailable, "the lead's disk is below machine.disk_reserve: free space there")
 	if !diskAboveReserve(leadDisk(mirror), reserve) {
-		return "", full
+		return "", "", full
 	}
 	if _, err := s.readMirror(ctx, mirror, "", "init", "-q", "--bare"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	proxy, stop, err := publicProxy()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer stop()
 
@@ -204,20 +204,45 @@ func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (string, 
 			}
 		}
 	}()
+	remote := []string{"-c", "http.proxy=" + proxy,
+		"-c", "http.lowSpeedLimit=1000", "-c", fmt.Sprintf("http.lowSpeedTime=%d", leadStall)}
+	// The default branch is asked for alongside the fetch, which doesn't say.
+	symref, symSaid := s.mirrorGit(ctx, mirror, append(remote, "ls-remote", "--symref", remoteURL(repo), "HEAD")...)
+	asked := &capped{max: maxMessage}
+	symref.Stdout = asked
+	symErr := make(chan error, 1)
+	go func() { symErr <- symref.Run() }()
 	// Nothing is ever collected: a box may be reading objects from the mirror.
-	cmd, said := s.mirrorGit(ctx, mirror,
-		"-c", "http.proxy="+proxy,
-		"-c", "http.lowSpeedLimit=1000", "-c", fmt.Sprintf("http.lowSpeedTime=%d", leadStall),
+	cmd, said := s.mirrorGit(ctx, mirror, append(remote,
 		"-c", "gc.auto=0", "-c", "maintenance.auto=false",
-		"fetch", "-q", "--prune", "--no-write-fetch-head", remoteURL(repo), "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
-	if err := cmd.Run(); err != nil {
-		removeUnfinished(mirror)
-		if cause := context.Cause(ctx); cause != nil {
-			return "", cause
-		}
-		return "", refused(withOutput(err, said.String()), said.String())
+		"fetch", "-q", "--prune", "--no-write-fetch-head", remoteURL(repo), "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")...)
+	err = cmd.Run()
+	cause := context.Cause(ctx)
+	if err != nil {
+		abort(nil) // the fetch says why: the other has nothing to add
 	}
-	return s.readMirror(ctx, mirror, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags")
+	headErr := <-symErr
+	if err != nil {
+		removeUnfinished(mirror)
+		if cause != nil {
+			return "", "", cause
+		}
+		return "", "", refused(withOutput(err, said.String()), said.String())
+	}
+	if headErr != nil {
+		return "", "", refused(withOutput(headErr, symSaid.String()), symSaid.String())
+	}
+	for line := range strings.Lines(asked.String()) {
+		if ref, ok := strings.CutPrefix(strings.TrimSpace(line), "ref: refs/heads/"); ok {
+			head, _ = strings.CutSuffix(ref, "\tHEAD")
+		}
+	}
+	refs, err = s.readMirror(ctx, mirror, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags")
+	// A name that isn't one of its branches is nothing to point at.
+	if !strings.Contains(refs, " refs/heads/"+head+"\n") {
+		head = ""
+	}
+	return refs, head, err
 }
 
 // removeUnfinished removes what a fetch that was stopped left half written.

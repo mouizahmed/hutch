@@ -307,7 +307,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	for _, r := range cloneOrder(environment.Repos) {
 		commit := p.Commits[r.Path]
 		step(stdout, "checkout %.12s (%s)", commit, r.Path)
-		if err := s.run(ctx, w, id, api.ExecParams{Dir: repoDir(r.Path), Argv: []string{"git", "checkout", "-q", "--detach", commit}}, stdout, stderr); err != nil {
+		if err := s.run(ctx, w, id, api.ExecParams{Dir: repoDir(r.Path), Argv: []string{"git", "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", commit}}, stdout, stderr); err != nil {
 			return fail(fmt.Errorf("commit %.12s of %s is not on the remote (push it first): %w", commit, r.Repo, err))
 		}
 	}
@@ -328,9 +328,12 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if err := lock(); err != nil {
 		return fail(err)
 	}
+	// Under the limit: a submodule's address is the repository's to choose.
+	if err := s.initSubmodules(ctx, w, id, environment.Repos, stderr); err != nil {
+		return fail(err)
+	}
 	limited = p.Egress.Restricted()
-	secrets, err := s.installSecrets(ctx, w, id, environment, stdout)
-	if err != nil {
+	if _, err := s.bringSecrets(ctx, w, id, environment.ID, false, stdout); err != nil {
 		return fail(err)
 	}
 	if _, ok := p.Recipe["services"]; ok {
@@ -370,7 +373,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if diagnostic {
 		kind = ""
 	}
-	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, configVersion: environment.ConfigVersion, verified: true, secrets: secrets, isolated: environment.Isolated}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, configVersion: environment.ConfigVersion, verified: true, isolated: environment.Isolated}); err != nil {
 		return b, err
 	}
 	if err := s.store.setAgents(id, agents); err != nil {
@@ -550,7 +553,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 		return nil, err
 	}
 	b, _ := s.store.box(id)
-	digest, _, err := s.store.environmentSecrets(environment.ID)
+	secrets, _, err := s.environmentSecretFiles(environment.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -558,7 +561,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	reuse := m.verified && m.agents == agents && m.secrets == digest && m.recipeDigest == p.RecipeDigest &&
+	reuse := m.verified && m.agents == agents && m.secrets.equal(recordOf(secrets)) && m.recipeDigest == p.RecipeDigest &&
 		b.State == api.BoxRunning &&
 		m.isolated == environment.Isolated && m.commits[api.RootPath] == p.RootCommit()
 	if reuse {
@@ -686,7 +689,7 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 	if err := s.store.putMeta(vid, m); err != nil {
 		return api.Template{}, err
 	}
-	t := api.Template{Environment: environment.ID, Version: n, Commits: p.Commits, RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image, Agents: built.agents}
+	t := api.Template{Environment: environment.ID, Version: n, Commits: p.Commits, RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Image: built.image, Agents: built.agents}
 	if err := s.store.addTemplate(t); err != nil {
 		return api.Template{}, err
 	}
@@ -1060,7 +1063,7 @@ func (s *Server) templateBranches(ctx context.Context, w *workerConn, id string,
 // templateBranch puts the checkout at dir on templateBranchName, started from ref if
 // there is one, else as checkoutDir does.
 func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref string, stderr io.Writer) (base string, err error) {
-	base, err = s.checkoutDir(ctx, w, id, dir, templateBranchName, "", stderr)
+	base, err = s.checkoutDir(ctx, w, id, dir, templateBranchName, "", false, stderr)
 	if err != nil || ref == "" {
 		return base, err
 	}
@@ -1068,7 +1071,7 @@ func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref
 	if err != nil {
 		return base, err
 	}
-	if err := s.run(ctx, w, id, api.ExecParams{Dir: dir, Argv: []string{"git", "checkout", "-q", "--no-track", "-B", templateBranchName, commit}}, io.Discard, stderr); err != nil {
+	if err := s.run(ctx, w, id, api.ExecParams{Dir: dir, Argv: []string{"git", "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--no-track", "-B", templateBranchName, commit}}, io.Discard, stderr); err != nil {
 		return base, fmt.Errorf("checkout %s: %w", ref, err)
 	}
 	// Its changes are counted against the branch it started from; a tag or
@@ -1086,77 +1089,10 @@ func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref
 // (empty: the default branch).
 func (s *Server) branchFork(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
 	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", gitShell + `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
 git switch -q --no-track -C "$1"
 echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"`, "sh", branch, base}}, &out, stderr); err != nil {
 		return "", fmt.Errorf("branch %s: %w", branch, err)
-	}
-	return strings.TrimSpace(out.String()), nil
-}
-
-// installSecrets writes the environment's secrets into a box being set up and
-// returns their digest.
-func (s *Server) installSecrets(ctx context.Context, w *workerConn, box string, environment api.Environment, stdout io.Writer) (string, error) {
-	files, digest, err := s.environmentSecretFiles(environment.ID)
-	if err != nil || len(files) == 0 {
-		return digest, err
-	}
-	step(stdout, "environment secrets (%d files)", len(files))
-	return digest, s.writeSecrets(ctx, w, box, files)
-}
-
-// writeSecrets puts environment secrets under /workspace and keeps Git from
-// ever committing them, so an agent's "git add -A" can't push them.
-func (s *Server) writeSecrets(ctx context.Context, w *workerConn, box string, files []guestproto.File) error {
-	var paths []string
-	out := make([]guestproto.File, len(files))
-	for i, f := range files {
-		out[i] = guestproto.File{Path: workspace + "/" + f.Path, Mode: 0o600, Data: f.Data}
-		paths = append(paths, f.Path)
-	}
-	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: out}}, nil); err != nil {
-		return err
-	}
-	return s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: append([]string{"sh", "-c", excludeSecretsScript, "sh"}, paths...)}, io.Discard, io.Discard)
-}
-
-// excludeSecretsScript excludes each path, relative to /workspace, in every
-// repository that holds it: the root one and any nested around it.
-const excludeSecretsScript = `for p; do
-  d=. rest=$p
-  while :; do
-    if [ -d "$d/.git" ]; then
-      mkdir -p "$d/.git/info"
-      grep -qxF "/$rest" "$d/.git/info/exclude" 2>/dev/null || echo "/$rest" >> "$d/.git/info/exclude" || exit
-    fi
-    case $rest in */*) d=$d/${rest%%/*} rest=${rest#*/} ;; *) break ;; esac
-  done
-done`
-
-// checkoutBranch puts a box's /workspace on its own branch as checkoutDir does
-// and records it. It returns the branch and base.
-func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch, base string, stderr io.Writer) (string, string, error) {
-	base, err := s.checkoutDir(ctx, w, box, workspace, branch, base, stderr)
-	if err != nil {
-		return "", "", err
-	}
-	return branch, base, s.store.setBoxGit(box, branch, base)
-}
-
-// checkoutDir puts the checkout at dir on branch, continuing it if it is already
-// on origin, else starting it from base: a branch, tag or commit (empty: the
-// default branch). It returns the branch its changes are counted against, which is
-// the default one for a base that is no branch.
-func (s *Server) checkoutDir(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
-	var out, said bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `default=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
-base=${2:-$default}
-from="origin/$base"
-git rev-parse -q --verify "refs/remotes/$from" >/dev/null || { from=$base; base=$default; }
-git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && from="origin/$1"
-git checkout -q --no-track -B "$1" "$from"
-echo "$base"`, "sh", branch, base}}, &out, io.MultiWriter(stderr, &said)); err != nil {
-		return "", fmt.Errorf("checkout: %w: %s", err, strings.TrimSpace(said.String()))
 	}
 	return strings.TrimSpace(out.String()), nil
 }

@@ -27,9 +27,12 @@ func failingEnv(t *testing.T) (*copyEnv, string) {
 		api.BoxSnapshot: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return e.s.store.box(p.ID)
 		}),
-		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, _ *rpc.Out) (any, error) {
+		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			if slices.Contains(p.Argv, recipeDir+"/on-create.sh") {
 				return rpc.ExitCode(1), nil
+			}
+			if slices.ContainsFunc(p.Argv, func(arg string) bool { return strings.Contains(arg, "git switch") }) {
+				return rpc.ExitCode(0), out.Stdout([]byte("main\n"))
 			}
 			return rpc.ExitCode(0), nil
 		}),
@@ -90,6 +93,35 @@ func TestFailedOnCreateStaysOnTheBox(t *testing.T) {
 	}
 	if b, err := e.s.store.box("copy"); err != nil || b.Warnings != nil {
 		t.Errorf("a removed box's warnings stayed: %q %v", b.Warnings, err)
+	}
+}
+
+// A repository added since the template was built is left out, and the box
+// keeps saying so.
+func TestLeftOutRepositoryStaysOnTheBox(t *testing.T) {
+	e, _ := failingEnv(t)
+	environment, err := e.s.store.addEnvironment(api.Environment{Slug: "two", Repos: []api.EnvironmentRepo{
+		{Repo: "github.com/me/app", Path: api.RootPath}, {Repo: "github.com/me/lib", Path: "lib"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	githubBox(t, e.s, "two-v1", environment.ID, api.BoxAsleep)
+	for _, err := range []error{
+		e.s.store.putMeta("two-v1", boxMeta{environment: environment.ID, kind: api.BoxVersion}),
+		e.s.store.setBoxCredentials("two-v1", []string{}),
+		e.s.store.addTemplate(api.Template{Environment: environment.ID, Version: 1, Box: "two-v1", Commits: map[string]string{api.RootPath: "c1"}, VCPUs: 1, MemMiB: 1024, Created: time.Now()}),
+		e.s.store.addTemplateBuild(environment.ID, 1, "c1", "two-v1"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	made, _, err := e.s.createBoxFromReq(t.Context(), &api.APIToken{Scopes: []string{"admin"}}, createBoxHTTPRequest{ID: "partial", Environment: environment.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(made.Warnings, func(w string) bool { return strings.HasPrefix(w, "github.com/me/lib was added after template v1") }) {
+		t.Errorf("warnings %q", made.Warnings)
 	}
 }
 

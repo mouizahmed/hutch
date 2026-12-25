@@ -129,7 +129,13 @@ hutch template snapshot    # freeze the build as the next template version
 
 Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build. `hutch template snapshot` publishes a finished build in the template box as it is, so it refuses them then.
 
-A build runs, in order: the image, the checkout, the agents' CLIs, the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
+A build runs, in order: the image, the checkout, the agents' CLIs, [submodules](#new-boxes-start-on-the-latest-code), the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
+
+### New boxes start on the latest code
+
+A new box fetches its repositories and checks out each one's base branch as it is on origin now, or its default branch, also after that was renamed. The checkout is forced: changes the build left to files Git tracks are dropped, so put what every box needs in `on-create.sh`, which runs after it. Repository hooks don't run. A base branch that's gone from origin fails the create.
+
+Submodules are initialised in builds and new boxes, with the box's own GitHub login (their SSH addresses on GitHub are fetched over HTTPS) and under the box's network limit: in a `deny` or `allowlist` environment, list any other host they're on in `network.domains`. They're fetched over HTTPS or SSH only, and one that can't be fetched fails the build or the create.
 
 ### The network during a build
 
@@ -218,6 +224,14 @@ hutch env secrets ls <slug>
 
 They're stored encrypted on the machine and written into each template build. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box made from that template, and in its snapshots: treat them as visible to every agent in the environment.
 
+An environment's secret files can be 1 MiB together, counting each file's path and 256 bytes of its own. One that would go over is refused when you add it.
+
+A secret file is only written inside the checkout. If a folder in its path is a symlink in the box, the file is refused and named, and nothing is written where the link leads.
+
+[Apply config](#after-a-change-to-an-environment) brings a running box's files up to date. It replaces and deletes files that still hold what Hutch wrote there. A file you've edited in the box, or one of your own at a secret's path, is left as it is: the result names it and the box stays outdated. Delete it in the box and apply again to get the environment's file, or nothing if it was removed. An edited file whose secret hasn't changed is left without a word. Renaming a secret removes the old path and writes the new one. A removed secret that had replaced a file in the repository leaves it deleted; `git checkout` brings the repository's back.
+
+Removing or changing a secret doesn't take it out of template versions or a box's earlier backups, or out of what a build or a running service made of it. Revoke a key that leaked at its provider.
+
 ## Check a recipe
 
 ```sh
@@ -249,7 +263,7 @@ Mark an environment `isolated` (in the console's **Add environment** dialog, or 
 
 ## After a change to an environment
 
-Each change to what boxes are set up with raises the environment's `config_version`. The latest template is then `template_stale`, with `stale_reasons` (`repos`, `recipe`, `secrets`, `settings`), and boxes set up with older config are listed in `outdated_boxes`. **Apply config** on the environment's page (`POST /v1/environments/{id}/apply-config`) brings running boxes up to the current secret files, logins and network policy without restarting them. Sleeping boxes are reported and left alone. Changed repositories and recipes are on a box's disk: rebuild the template, and make new boxes from it.
+Each change to what boxes are set up with raises the environment's `config_version`. The latest template is then `template_stale`, with `stale_reasons` (`repos`, `recipe`, `secrets`, `settings`), and boxes set up with older config are listed in `outdated_boxes`. **Apply config** on the environment's page (`POST /v1/environments/{id}/apply-config`) brings running boxes up to the current [secret files](#files-outside-git), logins and network policy without restarting them or their services. Sleeping boxes are reported and left alone. Changed repositories and recipes are on a box's disk: rebuild the template, and make new boxes from it.
 
 ## Remove an environment
 

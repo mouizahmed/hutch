@@ -87,21 +87,22 @@ func (s *Server) takeOverBranch(ctx context.Context, w *workerConn, box string, 
 	if err := s.writeDelta(ctx, w, box, p.Delta); err != nil {
 		return "", "", err
 	}
-	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", `base=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
+	out, err := s.gitSetup(ctx, w, box, workspace, gitShell+freshShell+submodulesShell()+`base=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
 branch=$1
 if [ "$branch" = "$base" ]; then branch=hutch/$3; fi
-d=` + deltaDir + `
-if [ -s $d/bundle ]; then git fetch -q $d/bundle HEAD; fi
-git checkout -q --no-track -B "$branch" "$2"
+d=`+deltaDir+`
+if [ -s $d/bundle ]; then git fetch -q --no-recurse-submodules $d/bundle HEAD; fi
+fresh "$branch" "$2"
 if [ -s $d/staged ]; then git apply --index $d/staged; fi
 if [ -s $d/unstaged ]; then git apply $d/unstaged; fi
 if [ -s $d/files ]; then tar -xf $d/files; fi
 rm -rf $d
-echo "$branch $base"`, "sh", p.Branch, p.Commit, box}}, &out, stderr); err != nil {
+submodules
+echo "$branch $base"`, nil, stderr, p.Branch, p.Commit, box)
+	if err != nil {
 		return "", "", fmt.Errorf("apply your changes: %w", err)
 	}
-	branch, base, _ := strings.Cut(strings.TrimSpace(out.String()), " ")
+	branch, base, _ := strings.Cut(out, " ")
 	return branch, base, s.store.setBoxGit(box, branch, base)
 }
 

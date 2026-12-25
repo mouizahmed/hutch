@@ -1512,18 +1512,18 @@ fi
 echo "$c"`
 		args = []string{"sh", "-c", script}
 	default:
-		script = `
+		script = gitShell + notBranchShell + `
 ref=$1
 if c=$(git rev-parse --verify -q "refs/remotes/origin/${ref}^{commit}" 2>/dev/null); then
   echo "$c"
-elif c=$(git rev-parse --verify -q "${ref}^{commit}" 2>/dev/null); then
+elif not_branch "$ref" && c=$(git rev-parse --verify -q "${ref}^{commit}" 2>/dev/null); then
   if [ -z "$(git branch -r --contains "$c")" ]; then
     echo "ref $ref ($c) is not on origin; push it first" >&2
     exit 3
   fi
   echo "$c"
 else
-  echo "could not resolve ref $ref" >&2
+  echo "could not resolve ref $ref: origin has no such branch" >&2
   exit 2
 fi`
 		args = []string{"sh", "-c", script, "_", ref}
