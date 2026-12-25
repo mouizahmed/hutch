@@ -608,3 +608,36 @@ func TestJailPathsFitASocket(t *testing.T) {
 		t.Errorf("jail ids: %s %s", JailID(long+"a"), JailID(long+"b"))
 	}
 }
+
+// A VM that died leaves how it ended and its last lines, not a guess (HUTCH-372).
+func TestRollBackSaysHowTheVMDied(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(w.Root, "boxes", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	for _, how := range []string{"signal: bus error", ""} {
+		if err := w.save(&Box{ID: "b", State: Running, PID: pid}); err != nil {
+			t.Fatal(err)
+		}
+		want := "for an unknown reason"
+		if how != "" {
+			want = how
+			w.exits.Store(pid, how)
+		}
+		if err := os.WriteFile(w.ConsolePath("b"), []byte("Kernel panic - not syncing\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b, d, err := w.RollBack("b")
+		if err != nil || b.State != Failed || d.How != want || d.OutOfMemory || !strings.Contains(d.Last, "console.log: Kernel panic") {
+			t.Fatalf("%+v, %+v, %v; want %q", b, d, err, want)
+		}
+		if _, kept := w.exits.Load(pid); kept {
+			t.Fatal("its exit is kept after the box was rolled back")
+		}
+	}
+}

@@ -1513,6 +1513,7 @@ type Crash struct {
 	Box   string    `json:"box"`
 	State BoxState  `json:"state"`
 	Since time.Time `json:"since"`
+	How   string    `json:"how"` // how its VM ended, in a few words
 }
 
 type BoxReport struct {
