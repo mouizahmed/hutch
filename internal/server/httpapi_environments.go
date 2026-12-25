@@ -708,7 +708,7 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 		}
 
 		// mode == "build_snapshot"
-		tp, err := s.resolveWebTemplateParams(ctx, environment, tplReq, out)
+		tp, err := s.templateBuildParams(ctx, environment, tplReq, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -1066,13 +1066,14 @@ func (s *Server) startSetupAgent(ctx context.Context, environment api.Environmen
 }
 
 func (s *Server) httpEnvironmentTemplateBuild(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	s.templateOp(w, r, tok, api.OpTemplateBuild, func(ctx context.Context, tp api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+	s.templateOp(w, r, tok, api.OpTemplateBuild, func(ctx context.Context, _ api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
 		res, err := s.templateBuild(ctx, raw, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
 		b := res.(api.Box)
-		return opDoneHTTPResponse{Box: &b, Commit: tp.RootCommit()}, nil
+		m, err := s.store.meta(b.ID)
+		return opDoneHTTPResponse{Box: &b, Commit: m.commits[api.RootPath]}, err
 	})
 }
 
@@ -1139,7 +1140,12 @@ func (s *Server) runTemplateOp(w http.ResponseWriter, r *http.Request, tok *api.
 		return
 	}
 	s.runOp(w, r, kind, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
+		params := s.templateBuildParams
+		// Doctor builds boxes of its own, at commits settled beforehand.
+		if kind == api.OpTemplateDoctor {
+			params = s.resolveWebTemplateParams
+		}
+		tp, err := params(ctx, environment, req, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -1384,10 +1390,34 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 	return p, s.setTemplateNetwork(environment, &p)
 }
 
-// resolveWebTemplateParams ensures the environment's template box has its
-// repositories cloned, fetches each and resolves the target pushed commits.
-// An isolated environment's template box has no network to fetch with, so its
-// commits are read in a box of their own, cloned fresh and removed again.
+// templateBuildParams is what a build into the environment's template box takes.
+// A box already there has the commits fetched in it, for a snapshot to compare
+// with what it holds. With none, the build resolves the refs from its own clone.
+func (s *Server) templateBuildParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
+	if _, err := s.store.box(templateBoxID(environment)); err == nil {
+		return s.resolveWebTemplateParams(ctx, environment, req, out)
+	}
+	p, err := s.baseWebTemplateParams(environment, req)
+	p.Refs = req.targetRefs()
+	return p, err
+}
+
+// targetRefs is refs, with ref as the root repository's unless refs names one.
+func (req environmentTemplateHTTPRequest) targetRefs() map[string]string {
+	refs := maps.Clone(req.Refs)
+	if ref := strings.TrimSpace(req.Ref); ref != "" && refs[api.RootPath] == "" {
+		if refs == nil {
+			refs = map[string]string{}
+		}
+		refs[api.RootPath] = ref
+	}
+	return refs
+}
+
+// resolveWebTemplateParams fetches each repository in the environment's template
+// box and resolves the target pushed commits. With no template box, or an
+// isolated one, which has no network to fetch with, they are read in a box of
+// their own, cloned fresh and removed again.
 func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	stdout, stderr := out.Writers()
 	base, err := s.baseWebTemplateParams(environment, req)
@@ -1397,7 +1427,9 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 
 	id := templateBoxID(environment)
 	var w *workerConn
-	if environment.Isolated {
+	_, noBox := s.store.box(id)
+	fresh := environment.Isolated || noBox != nil
+	if fresh {
 		id = environment.Slug + "-resolve"
 		remove := func() error {
 			if _, err := s.store.box(id); err != nil {
@@ -1419,16 +1451,8 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		if _, w, err = s.bootTemplateBuild(ctx, environment, probe, id, stdout, stderr, false); err != nil {
 			return api.TemplateParams{}, err
 		}
-	} else {
-		if _, err := s.store.box(id); err != nil {
-			raw, _ := json.Marshal(base)
-			if _, err := s.templateBox(ctx, raw, out); err != nil {
-				return api.TemplateParams{}, err
-			}
-		}
-		if w, err = s.awake(ctx, id); err != nil {
-			return api.TemplateParams{}, err
-		}
+	} else if w, err = s.awake(ctx, id); err != nil {
+		return api.TemplateParams{}, err
 	}
 	// A template box from before a repository was added doesn't have it yet.
 	for _, r := range cloneOrder(environment.Repos) {
@@ -1437,14 +1461,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		}
 	}
 
-	refs := maps.Clone(req.Refs)
-	if ref := strings.TrimSpace(req.Ref); ref != "" && refs[api.RootPath] == "" {
-		if refs == nil {
-			refs = map[string]string{}
-		}
-		refs[api.RootPath] = ref
-	}
-	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, !environment.Isolated, stdout)
+	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, req.targetRefs(), nil, !fresh, stdout)
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
