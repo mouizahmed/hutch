@@ -145,8 +145,7 @@ func (w *Worker) Release(ctx context.Context, b *Box) error { return w.runtime(b
 
 // restoreGuestTimeout is how long a restored box's hutch-guest has to answer
 // Hello and finish Restore (including ssh-keygen on a cold disk). A 4 GB host
-// with a cold page cache can take >6 s even without prefetch contention
-// (HUTCH-213).
+// with a cold page cache can take >6 s (HUTCH-213).
 const restoreGuestTimeout = 30 * time.Second
 
 // microVM runs boxes as Firecracker microVMs.
@@ -173,25 +172,17 @@ func (r microVM) linkBase(b *Box, gen, dir string) error {
 }
 
 func (r microVM) startFork(ctx context.Context, b *Box) error {
-	if err := r.restore(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base.vmstate")); err != nil {
-		return err
-	}
-	// Prefetch only after restore succeeds so a large cold memory file does not
-	// saturate the disk while guestRestore is racing its timeout (HUTCH-213).
-	prefetchFile(b.BaseMem)
-	return nil
+	return r.restore(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base.vmstate"))
 }
 
 func (r microVM) wake(ctx context.Context, b *Box, gen string) error {
 	b.BaseMem = filepath.Join(gen, "mem")
-	if err := r.restore(ctx, b, filepath.Join(gen, "vmstate")); err != nil {
-		return err
-	}
-	prefetchFile(b.BaseMem)
-	return nil
+	return r.restore(ctx, b, filepath.Join(gen, "vmstate"))
 }
 
 // restore starts b from the VM state at state, with b.BaseMem its memory.
+// Nothing reads that file ahead: the VM loads the pages it touches, so a wake
+// costs the disk what the box uses, not its size (HUTCH-339).
 func (r microVM) restore(ctx context.Context, b *Box, state string) error {
 	return r.w.start(ctx, b, map[string]string{
 		jailRootfs: filepath.Join(r.w.boxDir(b.ID), "rootfs.ext4"),
@@ -314,11 +305,7 @@ func (r sandbox) startFork(ctx context.Context, b *Box) error {
 }
 
 func (r sandbox) wake(ctx context.Context, b *Box, gen string) error {
-	if err := r.w.startSandbox(ctx, b, gen, restoreGuestTimeout); err != nil {
-		return err
-	}
-	prefetchFile(filepath.Join(gen, "pages.img"))
-	return nil
+	return r.w.startSandbox(ctx, b, gen, restoreGuestTimeout)
 }
 
 func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {

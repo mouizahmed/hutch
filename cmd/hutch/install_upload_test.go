@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -146,4 +147,33 @@ func TestConcurrentRemoteUploadsPublishCompleteFiles(t *testing.T) {
 		}
 	}
 	t.Fatal("concurrent transfers published mixed or incomplete file contents")
+}
+
+// Setup waits for a slow start, and ends with the log when hutchd exits.
+func TestRestartHutchd(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "s")
+	for name, body := range map[string]string{
+		"sudo": `exec "$@"`,
+		// It answers, or exits and is started again, one second after a restart.
+		"systemctl": `case $1 in
+restart) date +%s%N >$DIR/at ;;
+show) [ $(( $(date +%s%N) - $(cat $DIR/at) )) -gt 1000000000 ] || { echo 4; exit; }
+  if [ $HOW = exits ]; then echo 5; else echo 4; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' $DIR/s 2>/dev/null || true; fi ;;
+esac`,
+		"journalctl": `echo "the log"`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for how, want := range map[string]string{"answers": "", "exits": "hutchd did not start:\nthe log\n"} {
+		c := exec.Command("bash", "-c", "set -euo pipefail; "+strings.ReplaceAll(restartHutchd, "/run/hutch/api.sock", sock))
+		c.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "DIR="+dir, "HOW="+how)
+		os.Remove(sock)
+		out, err := c.CombinedOutput()
+		if string(out) != want || (err != nil) != (want != "") {
+			t.Errorf("%s: %q, %v", how, out, err)
+		}
+	}
 }
