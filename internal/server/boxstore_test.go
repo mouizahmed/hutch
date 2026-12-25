@@ -200,7 +200,18 @@ func TestDrainMovesBoxesOutsideEnvironments(t *testing.T) {
 		mu       sync.Mutex
 		restores = map[string]api.RestoreParams{}
 	)
-	serveWorker(t, s, "w-src", info("src"), rpc.Mux{})
+	serveWorker(t, s, "w-src", info("src"), rpc.Mux{api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+		if b, err := s.store.box("y"); p.ID == "hutch-default-src" && (err != nil || b.Worker != "w-dst") {
+			t.Errorf("the default template went before y, which may share its chunks, had moved: %+v, %v", b, err)
+		}
+		return nil, nil
+	})})
+	if err := s.store.putBox(api.Box{ID: "hutch-default-src", Worker: "w-src", State: api.BoxAsleep, Created: time.Unix(1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("hutch-default-src", boxMeta{kind: api.BoxDefault, uid: "b-tmpl"}); err != nil {
+		t.Fatal(err)
+	}
 	serveWorker(t, s, "w-dst", info("dst"), rpc.Mux{api.BoxRestore: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 		var p api.RestoreParams
 		_ = json.Unmarshal(raw, &p)

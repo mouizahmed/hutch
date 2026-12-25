@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,15 @@ type countingBucket struct {
 	*bucket.Mem
 	chunks atomic.Int64
 	onPut  func(key string)
+	// linked: a linked machine's, which only creates objects.
+	linked bool
+}
+
+func (c *countingBucket) Delete(ctx context.Context, key string) error {
+	if c.linked {
+		return fmt.Errorf("%s: %w", key, errors.ErrUnsupported)
+	}
+	return c.Mem.Delete(ctx, key)
 }
 
 func (c *countingBucket) Put(ctx context.Context, key string, data []byte, ifAbsent bool) error {

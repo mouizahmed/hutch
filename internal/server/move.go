@@ -275,6 +275,17 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 	if err != nil {
 		return err
 	}
+	// The default template last: a box not uploaded yet uploads in full without it.
+	slices.SortStableFunc(boxes, func(a, b api.Box) int {
+		if a.Kind == b.Kind {
+			return 0
+		} else if a.Kind == api.BoxDefault {
+			return 1
+		} else if b.Kind == api.BoxDefault {
+			return -1
+		}
+		return 0
+	})
 	for _, b := range boxes {
 		if b.Worker != w.ID {
 			continue

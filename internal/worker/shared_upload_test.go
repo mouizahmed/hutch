@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -154,6 +155,58 @@ func TestRewrittenTemplateChunkStaysShared(t *testing.T) {
 		t.Fatalf("b wrote %d chunks, want 1", n)
 	}
 	c.restores("b")
+}
+
+// The template is rebuilt around an upload that stored its manifest and wasn't
+// recorded: the box's later backups don't depend on chunks no manifest lists.
+func TestTemplateGoesBeforeAnUploadIsRecorded(t *testing.T) {
+	for _, linked := range []bool{true, false} {
+		t.Run(fmt.Sprintf("linked=%v", linked), func(t *testing.T) {
+			c := fromTemplate(t)
+			c.upload("tmpl")
+			c.fork("tmpl", "b", "")
+			// A crash after the manifest is stored: the machine's side is as before.
+			before, err := c.w.load("b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := t.TempDir() + "/ref"
+			if err := cloneDir(c.w.refDir("b"), ref); err != nil {
+				t.Fatal(err)
+			}
+			c.upload("b")
+			os.RemoveAll(c.w.refDir("b"))
+			if err := os.Rename(ref, c.w.refDir("b")); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.w.save(before); err != nil {
+				t.Fatal(err)
+			}
+			c.forget("tmpl")
+			c.bk.linked = linked
+			c.upload("b")
+			c.bk.linked = false // the lead collects
+			c.collect()
+			c.restores("b")
+
+			// Saved again, unchanged: nothing more to store.
+			b, err := c.w.load("b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cloneDir(c.w.genDir("b", 1), c.w.genDir("b", 2)); err != nil {
+				t.Fatal(err)
+			}
+			b.Generation = 2
+			if err := c.w.save(b); err != nil {
+				t.Fatal(err)
+			}
+			if n := c.upload("b"); n != 0 {
+				t.Errorf("wrote %d chunks for a box that didn't change", n)
+			}
+			c.restores("b")
+		})
+	}
 }
 
 // Without the template, or its key, a box uploads all of itself.

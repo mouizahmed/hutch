@@ -74,14 +74,16 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	ref := w.reference(id)
 	// A copy reuses its source's chunks, which garbage collection keeps only while
 	// the source's manifest is there. Without it, every chunk is read and checked.
+	gone := false
 	switch {
 	case b.Store.Shared != "" && s.Shared == nil:
-		ref = nil // without the template's key, the box uploads everything
+		// Without the template's key, the box uploads everything.
+		ref, gone = nil, b.RefFrom != ""
 	case b.RefFrom != "":
 		// A box that shares with a template may read the source's manifest no
 		// more once the source is removed: it then uploads everything.
 		if _, err := s.Bucket.Head(ctx, b.RefFrom); errors.Is(err, bucket.ErrNotFound) || err != nil && b.Store.Shared != "" {
-			ref = nil
+			ref, gone = nil, true
 		} else if err != nil {
 			return st, err
 		} else if ref == nil && b.Store.Shared != "" {
@@ -91,6 +93,12 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 			}
 			ref.Reference(true)
 		}
+	}
+	name := ManifestName(b.Store, b.Generation)
+	if stored, err := storedBefore(ctx, s, k, name, gone); err != nil {
+		return st, err
+	} else if stored != nil {
+		return st, w.recordUpload(id, work, b, stored)
 	}
 	m := &durable.Manifest{Created: time.Now().UTC(), Files: map[string]*durable.File{},
 		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class,
@@ -119,9 +127,7 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 		}
 	}
 	m.Box.Archived = m.Files["mem"] == nil && m.Files["pages.img"] == nil
-	name := ManifestName(b.Store, b.Generation)
-	// Already there: an earlier attempt stored it before failing to record that.
-	if err := s.PutManifest(ctx, k, name, m); err != nil && !errors.Is(err, bucket.ErrExists) {
+	if err := s.PutManifest(ctx, k, name, m); err != nil {
 		return st, err
 	}
 	// Looked at again now the copy's own manifest holds the chunks: a source
@@ -134,11 +140,40 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 			return st, fmt.Errorf("upload %s: the box it was copied from went away, so it uploads again: %w", id, err)
 		}
 	}
-	data, _ := json.Marshal(m)
-	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
-		return st, err
+	return st, w.recordUpload(id, work, b, m)
+}
+
+// storedBefore returns the manifest an earlier attempt stored under name before
+// failing to record it, or nil. The next upload must build on that one: another
+// attempt's chunks can differ, and nothing in the bucket would list them. With
+// the source of a copy gone, its chunks may have been collected, so it's deleted
+// and stored again, except by a machine that can't delete: the lead checked every
+// chunk of that manifest before writing it.
+func storedBefore(ctx context.Context, s *durable.Store, k durable.Key, name string, gone bool) (*durable.Manifest, error) {
+	if _, err := s.Bucket.Head(ctx, name); errors.Is(err, bucket.ErrNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
-	return st, w.finishUpload(id, work, b)
+	if gone {
+		if err := s.Bucket.Delete(ctx, name); !errors.Is(err, errors.ErrUnsupported) {
+			return nil, err
+		}
+	}
+	return s.GetManifest(ctx, k, name)
+}
+
+// recordUpload records that uploaded's generation, whose files are in work, is
+// in the bucket as m.
+func (w *Worker) recordUpload(id, work string, uploaded *Box, m *durable.Manifest) error {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
+		return err
+	}
+	return w.finishUpload(id, work, uploaded)
 }
 
 // reference is what the box's next upload compares with, if it's on this machine.

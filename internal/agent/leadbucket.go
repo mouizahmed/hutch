@@ -184,11 +184,11 @@ func (l *leadBucket) Put(ctx context.Context, key string, data []byte, ifAbsent 
 }
 
 func (l *leadBucket) Delete(_ context.Context, key string) error {
-	return fmt.Errorf("%s: this machine doesn't delete from the bucket", key)
+	return fmt.Errorf("%s: this machine doesn't delete from the bucket: %w", key, errors.ErrUnsupported)
 }
 
 func (l *leadBucket) DeleteIfMatch(_ context.Context, key, _ string) error {
-	return fmt.Errorf("%s: this machine doesn't delete from the bucket", key)
+	return fmt.Errorf("%s: this machine doesn't delete from the bucket: %w", key, errors.ErrUnsupported)
 }
 
 func (l *leadBucket) List(_ context.Context, prefix string) ([]bucket.Object, error) {
