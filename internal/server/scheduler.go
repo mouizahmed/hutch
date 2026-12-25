@@ -408,18 +408,22 @@ func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, request
 
 // copyVersion makes sure a worker has a template build, copying it from the bucket.
 func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template, buildBox string, out io.Writer) error {
+	there := func() (bool, error) {
+		have, err := s.store.versionWorkers(buildBox)
+		return slices.Contains(have, w.id), err
+	}
+	if have, err := there(); err != nil || have {
+		return err
+	}
+	fmt.Fprintf(out, "Copying template v%d to %s from the bucket.\n", v.Version, w.info.Name)
 	// Boxes forked at once onto a new worker copy the build there once.
 	unlock, err := s.copying.lockContext(ctx, buildBox+"@"+w.id)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	have, err := s.store.versionWorkers(buildBox)
-	if err != nil {
+	if have, err := there(); err != nil || have {
 		return err
-	}
-	if slices.Contains(have, w.id) {
-		return nil
 	}
 	src, err := s.store.box(buildBox)
 	if err != nil {
@@ -430,7 +434,6 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 		var gen int
 		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
 			s.hostEnvironment(ctx, w, v.Environment)
-			fmt.Fprintf(out, "Copying template v%d to %s from the bucket.\n", v.Version, w.info.Name)
 			copying, cancel := context.WithTimeout(ctx, fetchTimeout)
 			defer cancel()
 			err = rpc.Call(copying, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)

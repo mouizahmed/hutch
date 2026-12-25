@@ -117,8 +117,8 @@ func step(out io.Writer, format string, args ...any) {
 var stepStall = 5 * time.Minute
 
 // setupStall is stepStall for the setup of a box as a whole, much of which
-// prints nothing.
-const setupStall = 10 * time.Minute
+// prints nothing. It leaves a silent fetch its whole fetchTimeout.
+const setupStall = fetchTimeout + 5*time.Minute
 
 // bounded runs one step of making a box, and stops it once it has written
 // nothing to stdout or stderr for limit.

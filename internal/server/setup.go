@@ -600,6 +600,9 @@ func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b
 	if work != nil {
 		fetch = slices.DeleteFunc(slices.Clone(repos), func(r api.EnvironmentRepo) bool { return r.Path == api.RootPath })
 	}
+	if len(fetch) > 0 {
+		step(stdout, "fetch from origin")
+	}
 	if err := s.fetchOrigins(ctx, w, b.ID, fetch); err != nil {
 		return err
 	}
