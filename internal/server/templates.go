@@ -1050,15 +1050,15 @@ func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch,
 // default branch). It returns the branch its changes are counted against, which is
 // the default one for a base that is no branch.
 func (s *Server) checkoutDir(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
-	var out bytes.Buffer
+	var out, said bytes.Buffer
 	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `default=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
 base=${2:-$default}
 from="origin/$base"
 git rev-parse -q --verify "refs/remotes/$from" >/dev/null || { from=$base; base=$default; }
 git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && from="origin/$1"
 git checkout -q --no-track -B "$1" "$from"
-echo "$base"`, "sh", branch, base}}, &out, stderr); err != nil {
-		return "", fmt.Errorf("checkout: %w", err)
+echo "$base"`, "sh", branch, base}}, &out, io.MultiWriter(stderr, &said)); err != nil {
+		return "", fmt.Errorf("checkout: %w: %s", err, strings.TrimSpace(said.String()))
 	}
 	return strings.TrimSpace(out.String()), nil
 }

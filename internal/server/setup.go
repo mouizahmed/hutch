@@ -222,8 +222,10 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err := s.finish(cctx, b.ID, method, setup); err != nil {
 		return api.Box{}, w, err
 	}
-	if err := s.setStage(b.ID, api.CreatingOnCreate); err != nil {
-		return api.Box{}, w, err
+	if n.row.onCreate || n.row.agents == agentsImage {
+		if err := s.setStage(b.ID, api.CreatingOnCreate); err != nil {
+			return api.Box{}, w, err
+		}
 	}
 	if n.row.onCreate {
 		s.onCreate(cctx, w, n, b.ID, stdout, stderr)

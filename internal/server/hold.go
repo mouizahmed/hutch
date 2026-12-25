@@ -65,6 +65,15 @@ type calloff struct {
 
 type heldKey string
 
+// unwaking marks the context of what a wake of a box would wait for: a copy of
+// it, and whatever writes its logins, which a wake does too. If its machine puts
+// the box to sleep, their commands fail, as nothing could wake it.
+type unwaking string
+
+func withoutWake(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, unwaking(id), true)
+}
+
 // held is the hold on id that ctx carries, if it still is one.
 func (s *Server) held(ctx context.Context, id string) *holding {
 	h, _ := ctx.Value(heldKey(id)).(*holding)
@@ -184,11 +193,12 @@ func (s *Server) hold(ctx context.Context, id string, kind holdKind, doing strin
 }
 
 // share holds box id for a copy of it, along with any other copies.
-func (s *Server) share(ctx context.Context, id, doing string, out io.Writer) (func(), error) {
+func (s *Server) share(ctx context.Context, id string, out io.Writer) (context.Context, func(), error) {
 	if s.held(ctx, id) != nil {
-		return func() {}, nil
+		return ctx, func() {}, nil
 	}
-	return s.take(ctx, id, nil, doing, out)
+	release, err := s.take(ctx, id, nil, "being copied", out)
+	return withoutWake(ctx, id), release, err
 }
 
 // markCreating says that ctx, which holds box id, is creating it.

@@ -209,7 +209,7 @@ func TestCommandsWaitForARestoringMove(t *testing.T) {
 		},
 		"copy": {
 			func(f *movingFixture) error {
-				release, err := f.s.share(f.t.Context(), "x", "being copied", io.Discard)
+				_, release, err := f.s.share(f.t.Context(), "x", io.Discard)
 				if err == nil {
 					release()
 				}

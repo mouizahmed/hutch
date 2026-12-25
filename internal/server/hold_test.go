@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -145,7 +147,7 @@ func TestDeleteDuringAQueuedCopy(t *testing.T) {
 	f := newMovingFixture(t)
 	_, release, _ := f.s.tryHold(t.Context(), "x", holdSleep, "being put to sleep")
 	copied := background(func() error {
-		release, err := f.s.share(t.Context(), "x", "being copied", nil)
+		_, release, err := f.s.share(t.Context(), "x", nil)
 		if err == nil {
 			release()
 		}
@@ -278,5 +280,97 @@ func TestBoxBeingCreated(t *testing.T) {
 			}
 			holdsNothing(t, s)
 		})
+	}
+}
+
+// A machine short of memory puts a box to sleep whoever has it. Only its holder
+// could wake it, so its holder's command does; a copy of it is refused.
+func TestBoxPutToSleepUnderItsHolder(t *testing.T) {
+	f := newMovingFixture(t)
+	w, err := f.s.worker("w-src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := func(ctx context.Context) error {
+		dial := f.s.commandConn(w, "x")
+		for {
+			if conn, err := dial(ctx); err == nil {
+				conn.Close()
+			} else if rpc.KindOf(err) == rpc.Conflict || ctx.Err() != nil {
+				return err
+			}
+		}
+	}
+	shared, release, err := f.s.share(t.Context(), "x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ends(t, background(func() error { return command(shared) })); !strings.Contains(err.Error(), "x was put to sleep meanwhile") {
+		t.Fatal(err)
+	}
+	release()
+
+	held, release, _ := f.s.tryHold(t.Context(), "x", holdOpen, "being created")
+	ctx, cancel := context.WithCancel(held)
+	done := background(func() error { return command(ctx) })
+	eventually(t, "its holder didn't wake it", func() bool { return f.asked("src:" + api.BoxWake) })
+	cancel()
+	ends(t, done)
+	release()
+	holdsNothing(t, f.s)
+}
+
+// A move that waited for the box and gave up isn't listed again when the
+// holder's own move ends.
+func TestQueuedMoveThatLeft(t *testing.T) {
+	f := newMovingFixture(t)
+	held, release, _ := f.s.tryHold(t.Context(), "x", holdOpen, "being resized")
+	ctx, cancel := context.WithCancel(t.Context())
+	queued := background(func() error {
+		_, err := f.s.move(ctx, "x", moveOpts{to: "dst"}, io.Discard, io.Discard)
+		return err
+	})
+	waits(t, queued)
+	_, _, _, done, err := f.s.startMove(held, "x", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := ends(t, queued); err == nil {
+		t.Fatal("moved without the box")
+	}
+	done()
+	release()
+	if n := len(f.s.moves); n != 0 {
+		t.Fatalf("%d moves still listed", n)
+	}
+	holdsNothing(t, f.s)
+}
+
+// A wake writes the box's logins. Put to sleep again meanwhile, those commands
+// end rather than wait for the wake they are part of.
+func TestBoxPutToSleepAsItWakes(t *testing.T) {
+	f := newMovingFixture(t)
+	// Its guest is gone each time, as for a box put to sleep.
+	serveWorkerWithStreams(t, f.s, "w-src", api.Worker{Name: "src", Class: "intel"}, rpc.Mux{
+		api.BoxWake: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			t.Error("woken by its own wake")
+			return nil, errors.New("asleep")
+		},
+	}, rpc.Streams{api.BoxGuest: func(context.Context, json.RawMessage, net.Conn) error { return nil }})
+	w, err := f.s.worker("w-src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, release, _ := f.s.tryHold(t.Context(), "x", holdOpen, "being woken")
+	defer release()
+	for name, write := range map[string]func() error{
+		"logins": func() error { return f.s.writeLogins(held, w, "x") },
+		"keys":   func() error { return f.s.boxKeys(held, w, "x") },
+		"GitHub": func() error { return f.s.writeGitHub(held, w, "x", false, false) },
+	} {
+		if err := ends(t, background(write)); rpc.KindOf(err) != rpc.Conflict {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

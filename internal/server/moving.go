@@ -20,6 +20,7 @@ type movingBox struct {
 	cancel    context.CancelCauseFunc
 	restoring bool  // past cancelling: the destination is being given the box
 	stopped   error // what asked for the box meanwhile
+	ended     bool
 }
 
 // unlist ends id's being listed as moving, and returns what asked for it
@@ -27,6 +28,7 @@ type movingBox struct {
 func (s *Server) unlist(id string, m *movingBox) error {
 	s.movesMu.Lock()
 	defer s.movesMu.Unlock()
+	m.ended = true
 	if s.moves[id] == m {
 		delete(s.moves, id)
 	}
@@ -69,11 +71,11 @@ func (s *Server) startMove(ctx context.Context, id string, out io.Writer) (hctx,
 	}
 	return hctx, mctx, m, sync.OnceFunc(func() {
 		s.unlist(id, m)
-		if other != nil {
-			s.movesMu.Lock()
+		s.movesMu.Lock()
+		if other != nil && !other.ended {
 			s.moves[id] = other
-			s.movesMu.Unlock()
 		}
+		s.movesMu.Unlock()
 		release()
 		cancel(nil)
 	}), nil

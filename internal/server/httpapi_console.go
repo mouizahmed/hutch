@@ -724,11 +724,11 @@ func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Bo
 		// It can't run on without its policy, so it is put to sleep even if
 		// something else has it.
 		ctx, release, _ := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
-		defer release()
 		s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", err))
 		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
 			log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
 		}
+		release()
 	}
 }
 

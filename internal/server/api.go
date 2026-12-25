@@ -435,8 +435,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		}
 		// A copy is made from the box as it is once whatever changes it has ended,
 		// and holds it until it has what it needs.
-		release, err := s.share(ctx, from, "being copied", stderr)
-		if err != nil {
+		var release func()
+		var err error
+		if ctx, release, err = s.share(ctx, from, stderr); err != nil {
 			return nil, err
 		}
 		n.taken = release

@@ -78,6 +78,16 @@ func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (n
 			switch {
 			case b.State == api.BoxArchived || b.State == api.BoxFailed:
 				return nil, rpc.Errorf(rpc.Conflict, "the command is gone: box %s is %s", box, b.State)
+			case b.State == api.BoxAsleep && ctx.Value(unwaking(box)) != nil:
+				return nil, rpc.Errorf(rpc.Conflict, "%s was put to sleep meanwhile: try again", box)
+			// Its machine put it to sleep for want of memory, and everyone else waits
+			// for whoever has the box.
+			case b.State == api.BoxAsleep && s.held(ctx, box) != nil:
+				if _, err := s.awake(ctx, box); err != nil {
+					return nil, err
+				}
+				since = time.Now()
+				continue
 			// Waited for as a sleeping box is: there is nothing to connect to.
 			case b.State == api.BoxAsleep || kind != holdOpen:
 				since = time.Now()
