@@ -24,7 +24,7 @@ type forkOnly struct{ guestRuntime }
 
 func (r *forkOnly) startFork(_ context.Context, b *Box) error { b.State = Asleep; return r.w.save(b) }
 func (r *forkOnly) stop(*Box)                                 {}
-func (r *forkOnly) beforeRemove(string) error                 { return nil }
+func (r *forkOnly) owns(*Box) bool                            { return false }
 
 // copies is a worker with a sleeping box "a", uploaded, and a bucket that counts
 // the chunks written to it.
@@ -112,7 +112,7 @@ func (c *copies) upload(id string) int64 {
 // fork copies src to id, then changes one chunk of the copy and puts it to sleep.
 func (c *copies) fork(src, id, environment string) {
 	c.t.Helper()
-	if _, err := c.w.Fork(c.t.Context(), src, id, Idle{}, nil, c.place(id, environment), false); err != nil {
+	if _, err := c.w.Fork(c.t.Context(), src, id, Idle{}, nil, c.place(id, environment), false, false); err != nil {
 		c.t.Fatal(err)
 	}
 	disk := filepath.Join(c.w.boxDir(id), "rootfs.ext4")

@@ -58,6 +58,9 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 	kp := keys.NewProxy()
 	w.Keys = kp
 	w.Recover(ctx)
+	if err := (&image.Builder{Root: w.Root}).Clean(); err != nil {
+		log.Printf("clear cut builds: %v", err)
+	}
 	u := newUploader(w)
 	m := newMonitor(w, u)
 	u.onUpload = m.kick
@@ -150,18 +153,6 @@ func (a *Agent) Link(ctx context.Context, dir link.Dir) {
 		}
 		backoff = min(backoff*2, limit)
 	}
-}
-
-// creating marks a box just made, when the lead is still creating it.
-func creating(w *worker.Worker, b *worker.Box, err error, is bool) (*worker.Box, error) {
-	if err != nil || !is {
-		return b, err
-	}
-	if _, err := w.SetCreating(b.ID, true); err != nil {
-		return b, err
-	}
-	b.Creating = true
-	return b, nil
 }
 
 func toAPI(w *worker.Worker, b *worker.Box) api.Box {
@@ -263,18 +254,18 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return info, nil
 		}),
 		api.BoxBoot: boxHandler(w, m, u, func(ctx context.Context, p api.BootParams) (*worker.Box, error) {
-			b, err := w.Boot(ctx, p.ID, p.Image, p.VCPUs, p.MemMiB, p.DiskBytes, worker.Idle(p.Idle), p.Allow, toStore(p.Store), keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			b, err := w.Boot(ctx, p.ID, p.Image, p.VCPUs, p.MemMiB, p.DiskBytes, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.Creating, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 			if err != nil {
 				log.Printf("boot %s (image %s): kind=%q: %v", p.ID, p.Image, rpc.KindOf(err), err)
 			}
-			return creating(w, b, err, p.Creating)
+			return b, err
 		}),
 		api.BoxFork: boxHandler(w, m, u, func(ctx context.Context, p api.ForkParams) (*worker.Box, error) {
-			b, err := w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			b, err := w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, p.Creating, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 			if err != nil {
 				log.Printf("fork %s from %s: kind=%q: %v", p.ID, p.Source, rpc.KindOf(err), err)
 			}
-			return creating(w, b, err, p.Creating)
+			return b, err
 		}),
 		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
 			if err := images.SetRegistryMirrors(p.RegistryMirrors); err != nil {

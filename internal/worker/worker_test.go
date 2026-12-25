@@ -37,7 +37,7 @@ func TestBootMissingImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &Worker{Root: root}
-	_, err := w.Boot(t.Context(), "probe", "default", 1, 1024, 0, Idle{}, nil, nil)
+	_, err := w.Boot(t.Context(), "probe", "default", 1, 1024, 0, Idle{}, nil, nil, false)
 	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "images here: base") || strings.Contains(err.Error(), "half") {
 		t.Fatalf("Boot with a missing image: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestBootInterruptedDisk(t *testing.T) {
 					t.Skipf("needs a filesystem with reflink: %v", err)
 				}
 			}
-			b, err := w.Boot(t.Context(), "probe", "base", 1, 1024, 0, Idle{}, nil, nil)
+			b, err := w.Boot(t.Context(), "probe", "base", 1, 1024, 0, Idle{}, nil, nil, false)
 			if record == "" {
 				if err != nil || b == nil || b.State != Running || rt.colds != 1 || rt.coldDisk != "base image" {
 					t.Fatalf("rebuild = %v, %v; starts %d, disk %q", b, err, rt.colds, rt.coldDisk)
@@ -495,7 +495,7 @@ func TestForkFreshGuest(t *testing.T) {
 			}
 			rt := &guestRuntime{w: w}
 			w.fake = rt
-			b, err := w.Fork(t.Context(), "src", "fork", Idle{}, nil, nil, tc.fresh)
+			b, err := w.Fork(t.Context(), "src", "fork", Idle{}, nil, nil, tc.fresh, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -563,6 +563,8 @@ func TestRestoreGuestTimeout(t *testing.T) {
 }
 
 type failedSave struct{ boxRuntime }
+
+func (failedSave) owns(b *Box) bool { return processAlive(b.PID) }
 
 func (failedSave) snapshot(context.Context, *Box, bool) (func(), error) {
 	return nil, errors.New("checkpoint failed")

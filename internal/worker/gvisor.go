@@ -134,31 +134,6 @@ func (w *Worker) mountDir(id string) string  { return filepath.Join(w.boxDir(id)
 
 func sandboxID(id string) string { return fmt.Sprintf("H%x", sha256.Sum256([]byte(id))) }
 
-func (b *Box) sandboxID() string {
-	if b.RunscID != "" {
-		return b.RunscID
-	}
-	return b.ID
-}
-
-// Legacy IDs may be prefixes of other boxes. Never pass an absent legacy name
-// to runsc: its abbreviation lookup could target a different container.
-func (w *Worker) legacySandboxExists(b *Box) (bool, error) {
-	if _, err := os.Stat(runscRoot); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	out, err := w.runsc(b.GVisor, "list", "--quiet")
-	if err != nil {
-		return false, err
-	}
-	for _, id := range strings.Fields(string(out)) {
-		if id == b.ID {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // runsc runs a runsc command for a box of gVisor version v, with the flags every
 // call must agree on.
 func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
@@ -288,20 +263,6 @@ func capName(i int) string { return "CAP_" + capNames[i] }
 // boot, or a restore from the checkpoint in from. It then sends hutch-guest the
 // restore message. On failure everything it created is undone.
 func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTimeout time.Duration) error {
-	if b.RunscID == "" {
-		// A previous daemon may have stopped partway through a legacy start.
-		// Exact existence is required before cleaning up its old OCI name.
-		exists, err := w.legacySandboxExists(b)
-		if err != nil {
-			return err
-		}
-		if exists {
-			if _, err := w.runsc(b.GVisor, "delete", "--force", b.ID); err != nil {
-				return err
-			}
-		}
-		b.RunscID = sandboxID(b.ID)
-	}
 	s, err := w.newNetwork(b.ID, b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains})
 	if err != nil {
 		return err
@@ -327,11 +288,11 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 		return fail(err)
 	}
 	fmt.Fprintf(console, "\n--- hutchd: starting %s at %s ---\n", b.ID, time.Now().UTC().Format(time.RFC3339))
-	w.runsc(b.GVisor, "delete", "--force", b.sandboxID()) // left by a hutchd that stopped mid-start
-	args := []string{"create", "--bundle", w.bundleDir(b.ID), b.sandboxID()}
+	w.runsc(b.GVisor, "delete", "--force", sandboxID(b.ID)) // left by a hutchd that stopped mid-start
+	args := []string{"create", "--bundle", w.bundleDir(b.ID), sandboxID(b.ID)}
 	if from != "" {
 		// Pages load in the background: the box answers before all its memory is in.
-		args = []string{"restore", "--detach", "--background", "--bundle", w.bundleDir(b.ID), "--image-path", from, b.sandboxID()}
+		args = []string{"restore", "--detach", "--background", "--bundle", w.bundleDir(b.ID), "--image-path", from, sandboxID(b.ID)}
 	}
 	cmd := exec.Command(filepath.Join(w.Root, "gvisor", b.GVisor, "runsc"), append(append([]string{}, runscFlags...), args...)...)
 	cmd.Stdout, cmd.Stderr = console, console
@@ -342,7 +303,7 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 		return fail(fmt.Errorf("runsc %s: %w (see hutch console %s)", args[0], err, b.ID))
 	}
 	if from == "" {
-		if _, err := w.runsc(b.GVisor, "start", b.sandboxID()); err != nil {
+		if _, err := w.runsc(b.GVisor, "start", sandboxID(b.ID)); err != nil {
 			return fail(err)
 		}
 	}
@@ -360,7 +321,7 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 }
 
 func (w *Worker) sandboxPID(b *Box) (int, error) {
-	out, err := w.runsc(b.GVisor, "state", b.sandboxID())
+	out, err := w.runsc(b.GVisor, "state", sandboxID(b.ID))
 	if err != nil {
 		return 0, err
 	}
@@ -368,7 +329,7 @@ func (w *Worker) sandboxPID(b *Box) (int, error) {
 		PID int    `json:"pid"`
 		ID  string `json:"id"`
 	}
-	if err := json.Unmarshal(out, &st); err != nil || st.PID == 0 || st.ID != b.sandboxID() {
+	if err := json.Unmarshal(out, &st); err != nil || st.PID == 0 || st.ID != sandboxID(b.ID) {
 		return 0, fmt.Errorf("runsc state %s: no pid", b.ID)
 	}
 	return st.PID, nil
@@ -376,27 +337,14 @@ func (w *Worker) sandboxPID(b *Box) (int, error) {
 
 // killSandbox stops a box's sandbox and unmounts its disk.
 func (w *Worker) killSandbox(b *Box) {
-	exists := true
-	if b.RunscID == "" {
-		var err error
-		if exists, err = w.legacySandboxExists(b); err != nil {
-			// Killing by its exact ID is safe even if it's gone; leaving it
-			// running while its box is removed isn't.
-			log.Printf("%s: list sandboxes: %v; killing it anyway", b.ID, err)
-			exists = true
-		}
+	id := sandboxID(b.ID)
+	if _, err := w.runsc(b.GVisor, "kill", id, "KILL"); err != nil {
+		w.runsc(b.GVisor, "delete", "--force", id) // a paused sandbox takes no signal
 	}
-	if exists {
-		if _, err := w.runsc(b.GVisor, "kill", b.sandboxID(), "KILL"); err != nil {
-			w.runsc(b.GVisor, "delete", "--force", b.sandboxID()) // a paused sandbox takes no signal
-		}
-	}
-	for i := 0; i < 200 && b.PID > 0 && processAlive(b.PID); i++ {
+	for i := 0; i < 200 && b.PID > 0 && (sandbox{w}).owns(b); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if exists {
-		w.runsc(b.GVisor, "delete", "--force", b.sandboxID())
-	}
+	w.runsc(b.GVisor, "delete", "--force", id)
 	b.PID = 0
 	if err := w.unmountDisk(b.ID); err != nil {
 		time.Sleep(200 * time.Millisecond)
@@ -435,11 +383,11 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 		b.GVisorFeatures = nil
 	}
 	w.syncGuest(ctx, b)
-	if _, err := w.runsc(b.GVisor, "pause", b.sandboxID()); err != nil {
+	if _, err := w.runsc(b.GVisor, "pause", sandboxID(b.ID)); err != nil {
 		return err
 	}
 	resume := func(err error) error {
-		w.runsc(b.GVisor, "resume", b.sandboxID())
+		w.runsc(b.GVisor, "resume", sandboxID(b.ID))
 		return err
 	}
 	if err := w.syncDisk(b.ID); err != nil {
@@ -453,7 +401,7 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 	}
 	// Left running even to sleep: otherwise a checkpoint that fails partway,
 	// on a full disk say, takes the sandbox with it.
-	_, err := w.runsc(b.GVisor, "checkpoint", "--leave-running", "--image-path", gen, b.sandboxID())
+	_, err := w.runsc(b.GVisor, "checkpoint", "--leave-running", "--image-path", gen, sandboxID(b.ID))
 	w.leaveSaveCgroup(b)
 	if err != nil {
 		return resume(err)
@@ -462,7 +410,7 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 		return resume(err)
 	}
 	if leaveRunning {
-		_, err := w.runsc(b.GVisor, "resume", b.sandboxID())
+		_, err := w.runsc(b.GVisor, "resume", sandboxID(b.ID))
 		return err
 	}
 	return nil
@@ -471,13 +419,19 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 // snapshotSandbox writes a gVisor box's next generation, like snapshotGen.
 func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool) (cleanup func(), err error) {
 	prev := b.Generation
-	gen := w.genDir(b.ID, prev+1)
-	os.RemoveAll(gen)
-	if err := os.MkdirAll(gen, 0o755); err != nil {
+	gen, commit, err := w.stage(b.ID, prev+1)
+	if err != nil {
 		return nil, err
 	}
 	if err := w.checkpointSandbox(ctx, b, gen, leaveRunning); err != nil {
 		os.RemoveAll(gen)
+		return nil, err
+	}
+	if err := commit(); err != nil {
+		os.RemoveAll(gen)
+		if !leaveRunning {
+			w.runsc(b.GVisor, "resume", sandboxID(b.ID))
+		}
 		return nil, err
 	}
 	b.Generation, b.Checkpointed = prev+1, time.Now().UTC()

@@ -14,6 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -276,19 +279,48 @@ func (m *vm) createFullSnapshot(ctx context.Context, statePath, memPath string) 
 func (m *vm) kill() { m.w.killFirecracker(m.box) }
 
 // killFirecracker stops the box's Firecracker and removes its jail and cgroup.
+// It kills what is in the box's cgroup, and b.PID only when that is the box's VM.
 func (w *Worker) killFirecracker(b *Box) {
-	if b.PID > 0 && processAlive(b.PID) {
-		syscall.Kill(b.PID, syscall.SIGKILL)
-		for i := 0; i < 500 && processAlive(b.PID); i++ {
-			time.Sleep(10 * time.Millisecond)
+	var pids []int
+	procs, _ := os.ReadFile(filepath.Join(w.fcCgroup(b.ID), "cgroup.procs"))
+	for _, s := range strings.Fields(string(procs)) {
+		if pid, err := strconv.Atoi(s); err == nil {
+			pids = append(pids, pid)
 		}
+	}
+	// Before its jailer has joined the cgroup, only its number names it.
+	if b.PID > 0 && isVM(b.PID, b.ID) {
+		pids = append(pids, b.PID)
+	}
+	for _, pid := range pids {
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
+	for i := 0; i < 500 && slices.ContainsFunc(pids, processAlive); i++ {
+		time.Sleep(10 * time.Millisecond)
 	}
 	w.exits.Delete(b.PID)
 	b.PID = 0
 	w.saveFCLog(b.ID)
 	os.RemoveAll(filepath.Dir(w.jailRoot(b.ID)))
 	os.Remove(w.consoleInPath(b.ID))
-	os.Remove(filepath.Join("/sys/fs/cgroup/firecracker", JailID(b.ID)))
+	os.Remove(w.fcCgroup(b.ID))
+}
+
+func (w *Worker) fcCgroup(id string) string {
+	return filepath.Join("/sys/fs/cgroup/firecracker", JailID(id))
+}
+
+// cmdline is the arguments of the process pid; none once it has exited.
+func cmdline(pid int) []string {
+	data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	return strings.Split(string(data), "\x00")
+}
+
+// isVM reports whether pid is box id's jailer, or the Firecracker it became.
+func isVM(pid int, id string) bool {
+	args := cmdline(pid)
+	i := slices.Index(args, "--id")
+	return i >= 0 && i+1 < len(args) && args[i+1] == JailID(id)
 }
 
 // saveFCLog appends the log of the box's last Firecracker run, which lives in the

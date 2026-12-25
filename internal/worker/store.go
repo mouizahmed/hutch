@@ -260,8 +260,8 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 		return nil, err
 	}
 	defer unlock()
-	if _, err := os.Stat(w.boxDir(id)); err == nil {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)
+	if err := w.free(id); err != nil {
+		return nil, err
 	}
 	name := ManifestName(store, gen)
 	m, err := s.GetManifest(ctx, k, name)
@@ -272,7 +272,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 		return nil, fmt.Errorf("%s is not a box snapshot", name)
 	}
 	warm := w.restoresWarm(m.Box)
-	tmp := filepath.Join(w.Root, "boxes", ".restore-"+id)
+	tmp := filepath.Join(w.Root, "boxes", restorePrefix+id)
 	os.RemoveAll(tmp)
 	ok := false
 	defer func() {
@@ -327,12 +327,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	}
 	// The record is written before the directory takes the box's name, so a
 	// stop never leaves a box without one.
-	b.stamp()
-	record, err := json.MarshalIndent(b, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "box.json"), record, 0o600); err != nil {
+	if err := writeRecord(filepath.Join(tmp, "box.json"), b); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, w.boxDir(id)); err != nil {
@@ -366,17 +361,41 @@ func (w *Worker) Archive(id string) (*Box, error) {
 // archive makes a sleeping box's disk a new generation of its own and drops
 // the old one with its memory. The caller holds the box's lock.
 func (w *Worker) archive(b *Box) error {
-	gen := w.genDir(b.ID, b.Generation+1)
-	if err := os.MkdirAll(gen, 0o755); err != nil {
-		return err
-	}
-	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
-		os.RemoveAll(gen)
-		return err
-	}
+	return w.diskOnly(b, filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), 0)
+}
+
+// diskOnly records b as archived at a new generation holding only disk, grown to
+// size when that is larger, which becomes the box's disk.
+func (w *Worker) diskOnly(b *Box, disk string, size int64) (err error) {
 	prev := b.Generation
+	gen, commit, err := w.stage(b.ID, prev+1)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(gen)
+			os.RemoveAll(w.genDir(b.ID, prev+1))
+		}
+	}()
+	staged := filepath.Join(gen, "rootfs.ext4")
+	if err := clone(disk, staged); err != nil {
+		return err
+	}
+	if err := growDisk(staged, size); err != nil {
+		return err
+	}
+	if err := commit(); err != nil {
+		return err
+	}
+	if size > 0 {
+		if err := resetDisk(filepath.Join(w.genDir(b.ID, prev+1), "rootfs.ext4"), disk); err != nil {
+			return err
+		}
+	}
 	b.State, b.Generation = Archived, prev+1
 	if err := w.save(b); err != nil {
+		b.Generation = prev
 		return err
 	}
 	os.RemoveAll(w.genDir(b.ID, prev))
@@ -418,37 +437,24 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 		if diskBytes < fi.Size() {
 			return nil, fmt.Errorf("disks only grow: %s is %d GB", id, fi.Size()>>30)
 		}
-		if err := growDisk(rootfs, diskBytes); err != nil {
-			return nil, err
-		}
 	}
-	gen := w.genDir(id, b.Generation+1)
-	if err := os.MkdirAll(gen, 0o755); err != nil {
-		return nil, err
-	}
-	if err := clone(rootfs, filepath.Join(gen, "rootfs.ext4")); err != nil {
-		os.RemoveAll(gen)
-		return nil, err
-	}
-	prev := b.Generation
 	if vcpus > 0 {
 		b.VCPUs = vcpus
 	}
 	if memMiB > 0 {
 		b.MemMiB = memMiB
 	}
-	b.State, b.Generation = Archived, prev+1
-	if err := w.save(b); err != nil {
+	if err := w.diskOnly(b, rootfs, diskBytes); err != nil {
 		return nil, err
 	}
-	os.RemoveAll(w.genDir(id, prev))
 	return b, nil
 }
 
 // RollBack resets a box whose VM died (killed when the worker ran out of memory)
 // to its newest snapshot: memory and the disk copy taken with it, so they match.
 // It is then asleep, or archived if that snapshot kept only the disk. A box never
-// snapshotted can't be rolled back and is marked failed.
+// snapshotted can't be rolled back and is marked failed. The newest snapshot is
+// the newest completely written, recorded or not.
 func (w *Worker) RollBack(id string) (*Box, Death, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
@@ -481,7 +487,7 @@ type Death struct {
 
 // deathOf reads how b's VM ended, before what it left is cleared away.
 func (w *Worker) deathOf(b *Box) Death {
-	cgroup := filepath.Join("/sys/fs/cgroup/firecracker", JailID(b.ID))
+	cgroup := w.fcCgroup(b.ID)
 	if b.GVisor != "" {
 		cgroup = filepath.Join("/sys/fs/cgroup", w.cgroupPath(b.ID))
 	}
@@ -501,6 +507,10 @@ func (w *Worker) deathOf(b *Box) Death {
 // rollBackStopped tears down a stopped box's network slot and resets it to its
 // newest snapshot (asleep/archived), or marks it failed if none exists or rollback fails.
 func (w *Worker) rollBackStopped(b *Box) error {
+	// A save may have been written completely and not recorded.
+	if b.State == Running {
+		w.adopt(b)
+	}
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))
 	}

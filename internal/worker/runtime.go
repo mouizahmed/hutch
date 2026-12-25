@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,8 +39,9 @@ type boxRuntime interface {
 	// pause freezes b's guest, so it writes nothing more to its disk.
 	pause(ctx context.Context, b *Box) error
 	stop(b *Box)
-	// beforeRemove readies b's directory to be deleted.
-	beforeRemove(id string) error
+	// owns reports whether b.PID is b's VM or sandbox still: the number alone
+	// may have been used again.
+	owns(b *Box) bool
 	guest(b *Box) *guestproto.Client
 	cpuTime(b *Box) (time.Duration, error)
 	memUse(b *Box) (int, error)
@@ -217,8 +219,8 @@ func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume
 func (r microVM) pause(ctx context.Context, b *Box) error {
 	return r.w.running(b).api.Pause(ctx)
 }
-func (r microVM) stop(b *Box)               { r.w.killFirecracker(b) }
-func (r microVM) beforeRemove(string) error { return nil }
+func (r microVM) stop(b *Box)      { r.w.killFirecracker(b) }
+func (r microVM) owns(b *Box) bool { return isVM(b.PID, b.ID) }
 
 // guest is the box's hutch-guest over vsock.
 func (r microVM) guest(b *Box) *guestproto.Client {
@@ -325,17 +327,14 @@ func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 
 func (r sandbox) resume(_ context.Context, b *Box) {
 	r.w.leaveSaveCgroup(b) // where a stopped hutchd left it
-	r.w.runsc(b.GVisor, "resume", b.sandboxID())
+	r.w.runsc(b.GVisor, "resume", sandboxID(b.ID))
 }
 func (r sandbox) pause(_ context.Context, b *Box) error {
-	_, err := r.w.runsc(b.GVisor, "pause", b.sandboxID())
+	_, err := r.w.runsc(b.GVisor, "pause", sandboxID(b.ID))
 	return err
 }
-func (r sandbox) stop(b *Box) { r.w.killSandbox(b) }
-
-// beforeRemove unmounts the sandbox's disk: deleting must never descend into
-// its mounted filesystem.
-func (r sandbox) beforeRemove(id string) error { return r.w.unmountDisk(id) }
+func (r sandbox) stop(b *Box)      { r.w.killSandbox(b) }
+func (r sandbox) owns(b *Box) bool { return slices.Contains(cmdline(b.PID), sandboxID(b.ID)) }
 
 // guest is the box's hutch-guest over TCP with the machine's token, through
 // the address DNATed to it.

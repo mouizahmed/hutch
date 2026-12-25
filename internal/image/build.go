@@ -131,15 +131,23 @@ func (b *Builder) BuildDefaultDiagnostic(ctx context.Context, name string, out i
 // images built FROM it.
 func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error) {
 	layout := filepath.Join(b.Dir(Default), "oci")
+	staged := layout + ".tmp"
 	files := map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}
 	build := func(out io.Writer) (Info, error) {
-		if err := os.RemoveAll(layout); err != nil {
+		if err := os.RemoveAll(staged); err != nil {
 			return Info{}, err
 		}
 		if err := os.MkdirAll(b.Dir(Default), 0o755); err != nil {
 			return Info{}, err
 		}
-		return b.build(ctx, Default, files, out, "--output", "type=oci,tar=false,dest="+layout)
+		info, err := b.build(ctx, Default, files, nil, out, "--output", "type=oci,tar=false,dest="+staged)
+		if err != nil {
+			return info, err
+		}
+		if err := os.RemoveAll(layout); err != nil {
+			return Info{}, err
+		}
+		return info, os.Rename(staged, layout)
 	}
 	var log bytes.Buffer
 	info, err := build(io.MultiWriter(out, &log))
@@ -194,17 +202,8 @@ func (b *Builder) Build(ctx context.Context, name string, files map[string][]byt
 	if opts.NoCache {
 		args = append(args, "--no-cache", "--opt", "image-resolve-mode=pull")
 	}
-	policy := filepath.Join(b.Root, "tmp", name+"-policy.json")
-	if err := os.MkdirAll(filepath.Dir(policy), 0o755); err != nil {
-		return Info{}, err
-	}
-	if err := os.WriteFile(policy, sourcePolicy(opts.Pins), 0o644); err != nil {
-		return Info{}, err
-	}
-	defer os.Remove(policy)
-	args = append(args, "--source-policy-file", policy)
 	var log bytes.Buffer
-	info, err := b.build(ctx, name, files, io.MultiWriter(out, &log), args...)
+	info, err := b.build(ctx, name, files, sourcePolicy(opts.Pins), io.MultiWriter(out, &log), args...)
 	if err != nil && strings.Contains(log.String(), "source denied by policy") {
 		return Info{}, errDownload
 	}
@@ -270,7 +269,7 @@ func layoutDigest(layout string) (string, error) {
 	return index.Manifests[0].Digest, nil
 }
 
-func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, out io.Writer, extra ...string) (Info, error) {
+func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, policy []byte, out io.Writer, extra ...string) (Info, error) {
 	lock, err := lockBuildkit(b.Root, b.buildkitReady, b.ensure)
 	if err != nil {
 		return Info{}, fmt.Errorf("start buildkit: %w", err)
@@ -301,6 +300,14 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			return Info{}, err
 		}
+	}
+
+	if policy != nil {
+		path := filepath.Join(tmp, "policy.json")
+		if err := os.WriteFile(path, policy, 0o644); err != nil {
+			return Info{}, err
+		}
+		extra = append(extra, "--source-policy-file", path)
 	}
 
 	// The tar export keeps owners and xattrs; a directory export would not.
@@ -347,7 +354,51 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 	if err != nil {
 		return Info{}, err
 	}
-	return info, os.WriteFile(filepath.Join(dir, "image.json"), append(data, '\n'), 0o644)
+	// The description is what makes the folder a built image.
+	path := filepath.Join(dir, "image.json")
+	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0o644); err != nil {
+		return Info{}, err
+	}
+	return info, os.Rename(path+".tmp", path)
+}
+
+// Clean removes what builds cut short left, unless one is running now.
+func (b *Builder) Clean() error {
+	lock, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // nothing was ever built here
+	} else if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var cut []string
+	for _, pattern := range []string{"tmp/build-*", "images/*/rootfs.ext4.tmp", "images/*/image.json.tmp", "images/*/oci.tmp"} {
+		found, err := filepath.Glob(filepath.Join(b.Root, pattern))
+		if err != nil {
+			return err
+		}
+		cut = append(cut, found...)
+	}
+	images, err := filepath.Glob(filepath.Join(b.Root, "images", "*"))
+	if err != nil {
+		return err
+	}
+	for _, dir := range images {
+		if _, err := os.Stat(filepath.Join(dir, "image.json")); errors.Is(err, os.ErrNotExist) {
+			cut = append(cut, dir)
+		}
+	}
+	for _, path := range cut {
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // provenance reads the build's base images from BuildKit's provenance attestation.

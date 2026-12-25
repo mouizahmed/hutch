@@ -109,7 +109,7 @@ func TestSnapshotExport(t *testing.T) {
 	}
 	id := "exchange-source"
 	st := &Store{Environment: "synthetic", Prefix: "fixture"}
-	b, err := w.Boot(t.Context(), id, "base", 1, 1024, 0, Idle{}, nil, st)
+	b, err := w.Boot(t.Context(), id, "base", 1, 1024, 0, Idle{}, nil, st, false)
 	if b != nil {
 		t.Cleanup(func() { _ = w.Remove(id) })
 	}
