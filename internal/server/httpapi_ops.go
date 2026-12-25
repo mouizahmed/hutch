@@ -348,8 +348,8 @@ func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, 
 	}
 	o.Agent, o.Cmd = strings.TrimSpace(o.Agent), strings.TrimSpace(o.Cmd)
 	o.Model, o.Provider = strings.TrimSpace(o.Model), strings.TrimSpace(o.Provider)
-	if o.Cmd != "" && (o.Agent != "" || o.Model != "" || o.Provider != "") {
-		return http.StatusBadRequest, errors.New("thread.cmd cannot be combined with thread.agent, thread.model or thread.provider")
+	if err := checkThreadFields("thread.", o.Agent, o.Cmd, o.Model, o.Provider); err != nil {
+		return http.StatusBadRequest, err
 	}
 	if o.Provider == "" {
 		return 0, nil
@@ -393,7 +393,7 @@ type boxPlanHTTPResponse struct {
 }
 
 func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
-	if err := req.checkFrom(); err != nil {
+	if err := req.checkFields(); err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
 	if req.From != "" {
@@ -408,8 +408,6 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 			return boxPlanHTTPResponse{}, 0, err
 		}
 		req.Environment = source.Environment
-	} else if req.FromWorktree != "" {
-		return boxPlanHTTPResponse{}, 0, errFromWorktree
 	}
 	if strings.TrimSpace(req.Environment) == "" {
 		if tok.Environment != "" {
@@ -438,7 +436,10 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	p := api.ForkParams{Environment: req.Environment, FromBox: req.FromBox, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: req.Profile, Egress: egressMode, Domains: domains}
+	p := api.PlanParams{ForkParams: api.ForkParams{ID: strings.TrimSpace(req.ID), Environment: req.Environment, FromBox: req.FromBox, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: req.Profile, Egress: egressMode, Domains: domains}}
+	if t := req.Thread; t != nil && t.Cmd == "" {
+		p.Terminal, p.Agent = true, t.Agent
+	}
 	raw, _ := json.Marshal(p)
 	res, err := s.boxPlan(ctx, raw, nil)
 	if err != nil {

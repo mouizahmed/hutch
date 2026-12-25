@@ -623,6 +623,12 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 	for name, text := range req.Recipe {
 		files[name] = []byte(text)
 	}
+	if mode == "register" && (strings.TrimSpace(req.Ref) != "" || len(req.Refs) > 0) {
+		return none, rpc.Errorf(rpc.Invalid, "ref and refs choose what a build takes, and mode register builds nothing: set each repository's ref in repos")
+	}
+	if err := sizeRecipe(files, req); err != nil {
+		return none, err
+	}
 	if err := checkRecipe(files); err != nil {
 		return none, err
 	}
@@ -648,7 +654,7 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 	add.Profile, add.GitHub = req.Profile, req.GitHub
 	register := func(ctx context.Context) (api.Environment, error) {
 		environment, err := s.addEnvironment(ctx, add)
-		if err != nil || len(req.Recipe) == 0 {
+		if err != nil || len(files) == 0 {
 			return environment, err
 		}
 		if _, err := s.store.editRecipe(environment.ID, "Added with the environment", func(have map[string][]byte) error {
@@ -681,14 +687,8 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 	}
 
 	return environmentCreation{register: register, setUp: func(ctx context.Context, environment api.Environment, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tplReq := environmentTemplateHTTPRequest{
-			Ref:    req.Ref,
-			Refs:   req.Refs,
-			VCPUs:  req.VCPUs,
-			MemMiB: req.MemMiB,
-			DiskGB: req.DiskGB,
-			Image:  req.Image,
-		}
+		// The size and image are the recipe's by now.
+		tplReq := environmentTemplateHTTPRequest{Ref: req.Ref, Refs: req.Refs}
 
 		if mode == "template_box" {
 			tp, err := s.baseWebTemplateParams(environment, tplReq)
@@ -720,6 +720,65 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 		t := tmpl.(api.Template)
 		return opDoneHTTPResponse{Environment: &environment, Template: &t}, nil
 	}}, nil
+}
+
+// sizeRecipe writes the size and image asked for a new environment into its
+// hutch.toml, so every build of it has them, not only the first.
+func sizeRecipe(files map[string][]byte, req environmentCreateHTTPRequest) error {
+	if req.VCPUs < 0 || req.MemMiB < 0 || req.DiskGB < 0 {
+		return rpc.Errorf(rpc.Invalid, "vcpus, mem_mib and disk_gb can't be negative")
+	}
+	type setting struct {
+		key   []string
+		value any
+		asked bool
+	}
+	for _, set := range []setting{
+		{[]string{"size", "cpu"}, int64(req.VCPUs), req.VCPUs > 0},
+		{[]string{"size", "memory"}, fmt.Sprintf("%dM", req.MemMiB), req.MemMiB > 0},
+		{[]string{"disk", "size"}, fmt.Sprintf("%dG", req.DiskGB), req.DiskGB > 0},
+		{[]string{"image"}, strings.TrimSpace(req.Image), strings.TrimSpace(req.Image) != ""},
+	} {
+		if !set.asked {
+			continue
+		}
+		text := files["hutch.toml"]
+		if text == nil {
+			text = []byte("version = 1\n")
+		}
+		text, err := config.Set(text, set.key, set.value)
+		if err != nil {
+			return rpc.Errorf(rpc.Invalid, "hutch.toml: %v", err)
+		}
+		files["hutch.toml"] = text
+	}
+	return nil
+}
+
+// override is the field of req that says how to make a box, "" when none does.
+func (req environmentTemplateHTTPRequest) override() string {
+	switch {
+	case req.VCPUs != 0:
+		return "vcpus"
+	case req.MemMiB != 0:
+		return "mem_mib"
+	case req.DiskGB != 0:
+		return "disk_gb"
+	case req.Image != "":
+		return "image"
+	}
+	return ""
+}
+
+// refField is the field of req that names what to check out, "" when none does.
+func (req environmentTemplateHTTPRequest) refField() string {
+	switch {
+	case req.Ref != "":
+		return "ref"
+	case len(req.Refs) > 0:
+		return "refs"
+	}
+	return ""
 }
 
 type environmentDeletedHTTPResponse struct {
@@ -952,6 +1011,12 @@ func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	if field := cmp.Or(req.override(), req.refField()); field != "" {
+		if _, err := s.store.box(templateBoxID(environment)); err == nil {
+			writeJSONError(w, http.StatusConflict, fmt.Sprintf("%s doesn't apply: %s is there already and stays as it is. Leave it out, or replace the box with template-build", field, templateBoxID(environment)))
+			return
+		}
+	}
 	s.runOp(w, r, api.OpTemplateBox, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		tp, err := s.baseWebTemplateParams(environment, req)
 		if err != nil {
@@ -1012,7 +1077,24 @@ func (s *Server) httpEnvironmentTemplateBuild(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	s.templateOp(w, r, tok, api.OpTemplateSnapshot, func(ctx context.Context, _ api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	environment, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	// A verified build in the template box is published as it is, whatever
+	// size or image was asked for.
+	if field := req.override(); field != "" {
+		if m, err := s.store.meta(templateBoxID(environment)); err == nil && m.verified {
+			writeJSONError(w, http.StatusConflict, fmt.Sprintf("%s doesn't apply: the build in %s is published as it is. Run template-build with it first, or leave it out", field, templateBoxID(environment)))
+			return
+		}
+	}
+	s.runTemplateOp(w, r, tok, api.OpTemplateSnapshot, req, func(ctx context.Context, _ api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
 		res, err := s.templateSnapshot(ctx, raw, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err

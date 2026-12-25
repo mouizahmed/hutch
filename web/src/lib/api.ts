@@ -42,6 +42,8 @@ export interface Box {
   state: BoxState;
   /** In the answer that made the box: what its environment asks for and it didn't get. */
   withheld?: ConfigSetting[];
+  /** What failed or was skipped when it was set up; it stays until the box is removed. */
+  warnings?: string[];
   /** Set while it is being created: in "setup" only delete works; in "on_create" terminals, files, ports and commands do too. */
   creating?: "setup" | "on_create";
   machine?: string;
@@ -407,6 +409,8 @@ export interface OpStreamEvent {
   box?: Box;
   template?: EnvironmentTemplate;
   commit?: string;
+  /** Why the agent in a new template box didn't start. */
+  thread_error?: string;
   checks?: DoctorResult;
   result?: { from: string; to: string; kind: string };
   upgrade?: UpgradeResult;
@@ -900,7 +904,6 @@ export interface AuthSetBody {
   name: string;
   /** The credential profile to seal it in; empty is the default. */
   profile?: string | undefined;
-  kind: "api_key" | "provider";
   api_key: string;
   base_url?: string | undefined;
   protocol?: "anthropic" | "openai" | "http" | undefined;

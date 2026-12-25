@@ -264,9 +264,13 @@ func TestHTTPLoginScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"boxes", "run", "boxes/source/fork"} {
-		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/"+path, narrow.Secret,
-			map[string]any{"image": "ubuntu", "command": "true", "credentials": []string{"gh"}})
+	for path, asked := range map[string]map[string]any{
+		"boxes":             {"image": "ubuntu"},
+		"run":               {"image": "ubuntu", "command": "true"},
+		"boxes/source/fork": {},
+	} {
+		asked["credentials"] = []string{"gh"}
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/"+path, narrow.Secret, asked)
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "token lacks logins scope") || !strings.Contains(string(body), `"code":"forbidden"`) {

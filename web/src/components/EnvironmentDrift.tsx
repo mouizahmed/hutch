@@ -5,6 +5,13 @@ import { PixelWarning as AlertTriangle } from "./PixelIcons";
 
 const banner = "flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn px-4 py-3 text-ui-body text-ink";
 
+/** The heading over what applying a config did to each box. */
+function appliedSummary(version: number, boxes: number, failed: number): string {
+  if (!failed) return `Applied config v${version}`;
+  if (failed === boxes) return `Couldn't apply config v${version}`;
+  return `Applied config v${version} to ${boxes - failed} of ${boxes} boxes`;
+}
+
 /** What has moved on since the template was snapshotted and boxes were made. */
 export function DriftBanners({
   detail,
@@ -19,6 +26,7 @@ export function DriftBanners({
   const [result, setResult] = useState<AppliedConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const outdated = detail.outdated_boxes ?? [];
+  const failed = result?.applied.filter((a) => a.error).length ?? 0;
 
   const apply = async () => {
     setApplying(true);
@@ -59,7 +67,7 @@ export function DriftBanners({
       {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">{error}</div>}
       {result && (
         <div className="space-y-1 rounded-[2px] bg-surface px-5 py-4 text-ui-meta">
-          <div className="text-ui-body text-ink">Applied config v{result.config_version}</div>
+          <div className={`text-ui-body ${failed ? "text-err" : "text-ink"}`}>{appliedSummary(result.config_version, result.applied.length, failed)}</div>
           {result.applied.map((a) => (
             <div key={a.box} className={`font-mono ${a.error ? "text-err" : "text-ink-2"}`}>
               {a.box}: {a.error ?? (a.changes.join(", ") || "no changes")}

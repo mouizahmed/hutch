@@ -12,9 +12,19 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
+// providerBody is the part of a CLI request that is its /v1 route's body, a T:
+// the rest is in its path and query, and a route refuses a field it lacks.
+func providerBody[T any](raw json.RawMessage) ([]byte, error) {
+	var body T
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	return json.Marshal(body)
+}
+
 // providerRPC invokes the same provider handlers as /v1, preserving their
 // validation, authorization and error semantics over the local RPC transport.
-func (s *Server) providerRPC(handler func(http.ResponseWriter, *http.Request, *api.APIToken), pathField string) rpc.Handler {
+func (s *Server) providerRPC(handler func(http.ResponseWriter, *http.Request, *api.APIToken), pathField string, bodyOf func(json.RawMessage) ([]byte, error)) rpc.Handler {
 	return func(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 		var p struct {
 			Name    string `json:"name"`
@@ -26,8 +36,12 @@ func (s *Server) providerRPC(handler func(http.ResponseWriter, *http.Request, *a
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, rpc.Errorf(rpc.Invalid, "invalid parameters: %v", err)
 		}
+		body, err := bodyOf(raw)
+		if err != nil {
+			return nil, rpc.Errorf(rpc.Invalid, "invalid parameters: %v", err)
+		}
 		q := url.Values{"profile": {p.Profile}, "agent": {p.Agent}, "account": {p.Account}, "hint": {p.Hint}}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/?"+q.Encode(), bytes.NewReader(raw))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/?"+q.Encode(), bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}

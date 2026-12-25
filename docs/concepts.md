@@ -52,10 +52,13 @@ Hutch runs boxes with one of two runtimes, chosen per machine:
 | Isolation | The VM boundary, by KVM, with Firecracker run in a jail | gVisor's boundary, which intercepts every system call |
 | The box's kernel | Hutch's guest kernel (`uname -r`: `6.1.…-hutch`) | gVisor's (`uname -r`: `4.19.0-gvisor`) |
 | Speed | Close to the machine's | Builds and system-call-heavy work run slower: setup estimates about 1.5× for builds |
+| Saving a running box: a sleep, a copy, or a regular snapshot | Writes the memory that changed since the last save | Writes all the memory in use, with the box paused |
 
 Setup picks Firecracker when the machine has `/dev/kvm`, and gVisor when it doesn't. Bare-metal servers have KVM; most cloud instances don't, unless their type supports nested virtualization and it's turned on.
 
 gVisor implements most of Linux, but not all of it, so a program that depends on unusual kernel features, or on kernel modules, may behave differently or fail. Run your environment's `verify.sh` on the machine you'll use: a template build that passes there is the test that matters. See the [security model](security.md) for how the two isolate boxes.
+
+So a gVisor box that uses much memory stops for a moment at each regular snapshot. On a cloud VM's ordinary disk, one with 100 MB in use paused for 0.1 s, and one with 900 MB for 3.5 s, writing as much to the disk each time. If that's in the way, raise [`checkpoint.interval`](reference/settings.md): boxes pause less often, and losing the machine loses more work.
 
 Machines of different runtimes can work together: boxes are placed on any machine that fits. What can't cross is a box's memory, as the next section explains.
 
