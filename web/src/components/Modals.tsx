@@ -218,7 +218,8 @@ export function CreateBoxModal({
     let thread: CreateThreadOptions | undefined;
     if (start === "agent") {
       thread = {
-        agent: chosenAgent || undefined,
+        // A model or provider is one of the menus' agent, so that one is named.
+        agent: chosenAgent || (model.trim() || provider.trim() ? agent : undefined),
         model: model.trim() || undefined,
         provider: provider.trim() || undefined,
         prompt: prompt.trim() || undefined,

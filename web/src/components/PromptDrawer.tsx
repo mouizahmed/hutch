@@ -59,7 +59,8 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         box.id,
         {
           prompt: text,
-          agent: agentChoice || undefined,
+          // A model or provider is one of the menus' agent, so that one is named.
+          agent: agentChoice || (model || provider ? agent : undefined),
           model: model || undefined,
           provider: provider || undefined,
           autonomy: autonomy || undefined,
