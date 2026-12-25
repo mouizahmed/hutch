@@ -114,7 +114,7 @@ func (s *suite) publishedEnvironment(name string) *world {
 	s.t.Helper()
 	w := &world{suite: s, sources: map[string]string{}}
 	w.env = s.environment(name, map[string]string{
-		"hutch.toml":   "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n",
+		"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n",
 		// A reader that closes the pipe late must not end the service: its next ID
 		// would look like lost memory.
 		"services":     `trap '' PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/svc.fifo 2>/dev/null; while :; do echo "$n" > /tmp/svc.fifo; sleep 0.2; done` + "\n",
