@@ -151,6 +151,8 @@ type newBox struct {
 	recipe  *api.TemplateParams // a build's or template box's
 	imageID string              // a diagnostic build's own image
 	from    string              // what a built image was built from
+	// skipped is what of the environment the box goes without, for its warnings.
+	skipped []string
 	// settings are what applySettings read them from.
 	settings *config.Config
 	// then is what only this row does, after the setup every box gets.
@@ -252,14 +254,42 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	// installed now. A failed install leaves a usable box.
 	if n.row.agents == agentsImage {
 		if err := s.installAgents(cctx, w, b.ID, nil, stdout, stderr); err != nil {
-			fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
+			s.warnBox(b.ID, stderr, "agents and their tools weren't all installed (%v)", err)
 		}
 	}
 	if err := deletedWhileCreating(cctx, b.ID); err != nil {
 		return api.Box{}, w, err
 	}
 	b.Withheld = withheld(n.settings, n.env)
+	if recorded, err := s.store.box(b.ID); err == nil {
+		b.Warnings = recorded.Warnings
+	}
 	return b, w, nil
+}
+
+// disk is the box whose disk n's starts as, "" for an image.
+func (n *newBox) disk() string {
+	switch n.row.disk {
+	case diskVersion:
+		return n.version.Box
+	case diskSource:
+		return n.source.ID
+	case diskDefault:
+		return n.Source
+	case diskImage:
+	}
+	return ""
+}
+
+// warnBox records that something of box id's setup failed or was skipped, so
+// the box says so from then on, and tells out.
+func (s *Server) warnBox(id string, out io.Writer, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(out, "warning: %s\n", msg)
+	if err := s.store.addWarning(id, msg); err != nil {
+		log.Printf("record a warning of %s (%s): %v", id, msg, err)
+	}
+	s.store.event(id, "warning", msg)
 }
 
 func (n *newBox) releaseSource() {
@@ -427,7 +457,9 @@ func (n *newBox) checkoutRepos(stderr io.Writer) ([]api.EnvironmentRepo, error) 
 		}
 	}
 	for _, r := range skipped {
-		fmt.Fprintf(stderr, "warning: %s was added after template v%d, so the box doesn't have it: rebuild the template\n", r.Repo, n.version.Version)
+		msg := fmt.Sprintf("%s was added after template v%d, so the box doesn't have it: rebuild the template", r.Repo, n.version.Version)
+		fmt.Fprintf(stderr, "warning: %s\n", msg)
+		n.skipped = append(n.skipped, msg)
 	}
 	return repos, nil
 }
@@ -569,6 +601,18 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 	}
 	if n.unpin != nil {
 		n.unpin()
+	}
+	// What its disk was set up without, it lacks too.
+	if err := s.store.copyWarnings(n.disk(), b.ID); err != nil {
+		return err
+	}
+	if from, err := s.store.box(b.ID); err == nil {
+		for _, w := range from.Warnings {
+			fmt.Fprintf(stderr, "warning: %s\n", w)
+		}
+	}
+	for _, msg := range n.skipped {
+		s.warnBox(b.ID, io.Discard, "%s", msg)
 	}
 	if n.recipe != nil && n.row.disk == diskImage || n.row.name == templateRefresh.name {
 		if err := s.store.setImage(b.ID, n.from); err != nil {
@@ -797,6 +841,6 @@ fi`, "bash", recipeDir + "/on-create.sh"}}
 		if n.Egress.Restricted() {
 			note = limitNote(n.Egress)
 		}
-		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway%s\n", err, note)
+		s.warnBox(box, stderr, "on-create.sh failed (%v), and the box is created anyway, without what it sets up: run it in the box to see why, with bash -eo pipefail %s/on-create.sh%s", err, recipeDir, note)
 	}
 }

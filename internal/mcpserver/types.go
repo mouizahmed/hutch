@@ -44,6 +44,8 @@ type BoxInfo struct {
 	Unpushed    int    `json:"unpushed,omitempty"`
 	// Expires is when the box is removed, for one created with a ttl.
 	Expires *time.Time `json:"expires,omitempty"`
+	// Warnings are what failed or was skipped when the box was set up.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ProfileInfo is a credential profile: what a box that takes it runs when a
@@ -207,6 +209,7 @@ type RunOnceResult struct {
 	TimedOut bool   `json:"timed_out"`
 	// Withheld is as CreateBoxResult's.
 	Withheld []api.ConfigSetting `json:"withheld,omitempty"`
+	Warnings []string            `json:"warnings,omitempty"`
 }
 
 // FileContent represents the contents of a file or directory listing in a sandbox.

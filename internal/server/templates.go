@@ -655,6 +655,9 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 	if err != nil {
 		return api.Template{}, err
 	}
+	if p.Agents == nil {
+		p.Agents = s.agentNames(p.Recipe["hutch.toml"])
+	}
 	// What the build checked out, which p may name only some of.
 	if built.commits != nil {
 		p.Commits = built.commits
@@ -669,6 +672,9 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 		return api.Template{}, err
 	}
 	if err := s.store.setBoxCredentials(vid, logins); err != nil {
+		return api.Template{}, err
+	}
+	if err := s.store.copyWarnings(id, vid); err != nil {
 		return api.Template{}, err
 	}
 	if err := s.store.deleteBox(id, "snapshotted as "+vid); err != nil {
@@ -810,6 +816,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 			}
 			// A version built with other agents gets the current ones first.
 			if agents != v.Agents {
+				p.Agents = nil
 				if err := s.installAgents(ctx, w, id, p.Recipe["hutch.toml"], io.Discard, io.Discard); err != nil {
 					return err
 				}

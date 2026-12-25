@@ -25,6 +25,7 @@ A box name has up to 63 lowercase letters, digits and hyphens, and starts with a
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a box, running or asleep, as `hutch fork` does (below), and start an agent in the copy. Takes `--branch`, `--cpus` and `--mem` too. |
+| `--cpus <n>`, `--mem <MiB>` | With `--image` or `--from`. A box of an environment is the size its template was built with: these are refused, so change `size.cpu` and `size.memory` in its `hutch.toml` and rebuild, or `hutch resize` the box. |
 | `--ttl 2h` | Remove the box after this long, running or asleep, with its snapshots; `hutch ls` shows when. Unpushed work goes with it. |
 | `--dry-run` | Say which template, logins, and network access the box would get, and start nothing. |
 
@@ -107,6 +108,16 @@ hutch wake <box>
 ```
 
 A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
+
+## Setup problems
+
+A box can be made without everything asked of it: its `on-create.sh` failed, an agent couldn't be installed (in an image of your own that lacks what it needs, say), or a repository was added after the template was built. The box is usable, and keeps a list of what went wrong:
+
+- the create says so as it happens, `/v1` and MCP answer with `warnings`, and the box's events record each one;
+- `hutch ls` marks the box `setup problem`, `hutch status <box>` lists them, the console shows them on the box's page, and `GET /v1/boxes/{id}` and `hutch_get_box` have `warnings`;
+- a copy of the box, and a template version published from it, have them too, since they have its disk. A dry run lists the template's.
+
+The list stays for as long as the box does, even after you fix the box by hand: it says how the box was made. A box made anew doesn't have them.
 
 ## Two things at once
 

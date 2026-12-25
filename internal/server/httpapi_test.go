@@ -1546,6 +1546,9 @@ func TestHTTPDoctor(t *testing.T) {
 		t.Fatalf("GET /v1/doctor = %+v, want %+v", got, want)
 	}
 	for i := range want.Checks {
+		// The link's round trip is timed afresh by each.
+		got.Checks[i].Detail, _, _ = strings.Cut(got.Checks[i].Detail, ", round trip")
+		want.Checks[i].Detail, _, _ = strings.Cut(want.Checks[i].Detail, ", round trip")
 		if got.Checks[i] != want.Checks[i] {
 			t.Fatalf("check[%d] = %+v, want %+v", i, got.Checks[i], want.Checks[i])
 		}

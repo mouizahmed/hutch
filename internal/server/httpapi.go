@@ -343,7 +343,7 @@ func decodeBody[T any](r *http.Request, allowEmpty bool) (T, error) {
 		}
 		return v, fmt.Errorf("empty request body")
 	}
-	err = json.Unmarshal(trimmed, &v)
+	err = api.DecodeStrict(trimmed, &v)
 	return v, err
 }
 
@@ -536,12 +536,12 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 type createBoxHTTPRequest struct {
 	ID          string `json:"id" doc:"The new box's name: up to 63 lowercase letters, digits and hyphens, not one an environment keeps for its templates; generated when empty"`
 	Environment string `json:"environment"`
-	Image       string `json:"image"`
-	Branch      string `json:"branch"`
+	Image       string `json:"image" doc:"Image to boot, for a box outside an environment"`
+	Branch      string `json:"branch" doc:"The base branch of an environment's box, or a copy's own branch; not for a box booted from an image"`
 	Worker      string `json:"worker"`
-	VCPUs       int    `json:"vcpus"`
-	MemMiB      int    `json:"mem_mib"`
-	DiskBytes   int64  `json:"disk_bytes"`
+	VCPUs       int    `json:"vcpus" doc:"With image or from: a box of an environment is the size its template was built with, and is refused one"`
+	MemMiB      int    `json:"mem_mib" doc:"As vcpus"`
+	DiskBytes   int64  `json:"disk_bytes" doc:"With image only"`
 	From        string `json:"from" doc:"A box to copy, as POST /v1/boxes/{id}/fork does: what it holds now"`
 	// FromState is fork's from: which state of From is copied.
 	FromState    string   `json:"from_state,omitempty" doc:"With from: now (the default) checkpoints a running source first; snapshot copies its last snapshot"`
@@ -643,13 +643,42 @@ func (s *Server) createLogins(tok *api.APIToken, req createBoxHTTPRequest) ([]st
 	return s.requestLogins(tok, req.Credentials, req.forkSource(s))
 }
 
-// checkFrom refuses what a copy can't be asked for, and what only one can.
-func (req createBoxHTTPRequest) checkFrom() error {
+// checkFields refuses a field that doesn't apply to what's being made, which
+// would otherwise be ignored.
+func (req createBoxHTTPRequest) checkFields() error {
 	switch {
 	case req.From == "" && req.FromState != "":
 		return errors.New("from_state goes with from")
 	case req.From != "" && (req.Environment != "" || req.Image != "" || req.DiskBytes != 0):
 		return errors.New("from copies a box as it is: it can't be combined with environment, image or disk_bytes")
+	case req.FromBox == "" && req.FromWorktree != "":
+		return errFromWorktree
+	case req.Environment == "" && req.FromBox == "":
+		if req.From == "" && req.Branch != "" {
+			return errors.New("branch doesn't apply to a box booted from an image, which has no repository: name an environment, or leave branch out")
+		}
+		return nil
+	}
+	const resize = ", or resize the box once it's made (hutch resize, or POST /v1/boxes/{id}/resize)"
+	const built = " doesn't apply to a box of an environment, which starts as its template was built: set "
+	switch {
+	case req.Image != "":
+		return errors.New("image" + built + "image in the environment's hutch.toml and rebuild its template, or leave out environment to boot an image")
+	case req.VCPUs != 0:
+		return errors.New("vcpus" + built + "size.cpu in the environment's hutch.toml and rebuild its template" + resize)
+	case req.MemMiB != 0:
+		return errors.New("mem_mib" + built + "size.memory in the environment's hutch.toml and rebuild its template" + resize)
+	case req.DiskBytes != 0:
+		return errors.New("disk_bytes" + built + "disk.size in the environment's hutch.toml and rebuild its template, or grow the box's disk once it's made (hutch resize, or POST /v1/boxes/{id}/resize)")
+	}
+	return nil
+}
+
+// checkThreadFields refuses what a terminal running a command would ignore.
+// Its prompt isn't: it titles the terminal.
+func checkThreadFields(at, agent, cmd, model, provider string) error {
+	if strings.TrimSpace(cmd) != "" && strings.TrimSpace(agent+model+provider) != "" {
+		return fmt.Errorf("%scmd runs a command, not an agent: it can't be combined with %sagent, %smodel or %sprovider", at, at, at, at)
 	}
 	return nil
 }
@@ -726,8 +755,6 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		if status, err := s.authorizeFromBox(tok, req); err != nil {
 			return api.Box{}, status, err
 		}
-	} else if req.FromWorktree != "" {
-		return api.Box{}, 0, errFromWorktree
 	}
 	environment, refErr := s.resolveEnvironmentRef(req.Environment)
 	if tok.Environment != "" {
@@ -746,7 +773,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if req.Environment != "" && len(tok.Boxes) > 0 {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
 	}
-	if err := req.checkFrom(); err != nil {
+	if err := req.checkFields(); err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
 	// A copy is fork's, with its options.
@@ -1000,6 +1027,9 @@ func (req *execHTTPRequest) bound() error {
 // dir) as the user, with env.
 func (req execHTTPRequest) params(id string) (api.ExecParams, error) {
 	argv := req.Argv
+	if len(argv) > 0 && strings.TrimSpace(req.Command) != "" {
+		return api.ExecParams{}, rpc.Errorf(rpc.Invalid, "command doesn't apply with argv, which is what runs: give one of the two")
+	}
 	if len(argv) == 0 && strings.TrimSpace(req.Command) != "" {
 		argv = []string{"sh", "-lc", req.Command}
 	}
@@ -1462,6 +1492,10 @@ func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api
 		return
 	}
 	p.Box = r.PathValue("id")
+	if err := checkThreadFields("", p.Agent, p.Cmd, p.Model, p.Provider); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		writeErr(w, err)
@@ -1692,6 +1726,7 @@ func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 		Changes:     b.Changes,
 		Unpushed:    b.Unpushed,
 		Expires:     b.Expires,
+		Warnings:    b.Warnings,
 	}
 }
 

@@ -301,6 +301,8 @@ func TestSleepUnsyncedLeavesAReplacedBox(t *testing.T) {
 		holdsNothing(t, s)
 		if !removed {
 			eventually(t, "a removal that failed left it awake", func() bool { return slept.Load() == before+1 })
+			// Counted inside the sleep, which still holds the box.
+			holdsNothing(t, s)
 		}
 		want("after the removal", before+map[bool]int32{false: 1}[removed])
 	}

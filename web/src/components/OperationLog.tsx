@@ -14,6 +14,8 @@ export interface ActiveOperation {
   error?: string | null | undefined;
   doneMessage?: string | null | undefined;
   checks?: DoctorCheck[] | undefined;
+  /** It finished, but part of it failed or was left out. */
+  partial?: boolean | undefined;
   /** A box to open a shell in: what it made, or the one a failure left running. */
   resultBox?: Box | undefined;
   /** hutchd's ID for it, once it has started; Cancel needs it. */
@@ -120,7 +122,7 @@ export function OperationLogDrawer({
     <SidePanel label={op.title} onClose={onClose} className={TERMINAL_WIDTH}>
       <div className="flex h-11 shrink-0 items-stretch border-b border-line">
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3.5 font-mono text-ui-body">
-          {op.running ? <Spinner className="text-accent" /> : <span className={`h-2 w-2 shrink-0 rounded-full ${bad ? "bg-err" : "bg-ok-dot"}`} />}
+          {op.running ? <Spinner className="text-accent" /> : <span className={`h-2 w-2 shrink-0 rounded-full ${bad ? "bg-err" : op.partial ? "bg-warn" : "bg-ok-dot"}`} />}
           <h2 className="truncate font-medium text-ink">{op.title}</h2>
           {op.subtitle && <span className="truncate text-ui-meta text-ink-3">{op.subtitle}</span>}
         </div>
@@ -181,7 +183,7 @@ export function OperationLogDrawer({
             {op.reconnecting ? "Connection to hutchd lost; reconnecting…" : op.canceling ? "Cancelling…" : "It keeps running on the machine if you close this."}
           </span>
         ) : (
-          <div role="status" className={`max-h-[30vh] min-w-0 flex-1 overflow-y-auto break-words whitespace-pre-wrap ${bad ? "text-err" : "text-ok"}`}>
+          <div role="status" className={`max-h-[30vh] min-w-0 flex-1 overflow-y-auto break-words whitespace-pre-wrap ${bad ? "text-err" : op.partial ? "text-warn" : "text-ok"}`}>
             {op.error || op.doneMessage}
             {op.boxNote && <div className="text-ink-2">{op.boxNote}</div>}
           </div>

@@ -640,6 +640,9 @@ type Box struct {
 	// Withheld is, in the answer that made the box, what its environment's
 	// hutch.toml asks for and it didn't get.
 	Withheld []ConfigSetting `json:"withheld,omitempty"`
+	// Warnings are what failed or was skipped when it was set up. They stay
+	// with its disk: a copy or a template version of it has them too.
+	Warnings []string `json:"warnings,omitempty" doc:"What failed or was skipped when the box was set up, like a failed on-create.sh. The box is usable. They stay until the box is removed, and a copy of it has them too"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`
@@ -853,6 +856,15 @@ type Secrets struct {
 	Warning     string            `json:"warning,omitempty"` // set when storing them needs the user's attention
 }
 
+// PlanParams asks what a ForkParams would make, without making it.
+type PlanParams struct {
+	ForkParams
+	// Terminal says an agent's terminal would be started in the box: Agent's,
+	// else the default one's.
+	Terminal bool   `json:"terminal,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+}
+
 // TemplateParams describes a build: the environment's recipe and its
 // repositories at Commits, in a fresh VM of the environment's size.
 type TemplateParams struct {
@@ -889,6 +901,9 @@ type TemplateParams struct {
 	Worker string `json:"worker,omitempty"`
 	// Twice makes doctor build again and compare the two.
 	Twice bool `json:"twice,omitempty"`
+	// Agents are the agents its build installed, set when it's published, so a
+	// dry run can say which one a box would lack.
+	Agents []string `json:"agents,omitempty"`
 }
 
 // RootCommit is the commit to build of the repository at /workspace.

@@ -49,11 +49,6 @@ var knownBugs = []knownBug{
 		crash/create/not-recorded
 		crash/create/setting-up
 		crash/publish/renamed`},
-	{ticket: "HUTCH-329", cells: `
-		inputs/oncreate/fails-over-v1
-		inputs/size/cpus-beyond-any-machine
-		inputs/size/disk-smaller-than-template
-		inputs/size/memory-beyond-any-machine`},
 	{ticket: "HUTCH-348: a secret file of a few MB is accepted, and then no template can be built", cells: `
 		inputs/secret/large`},
 	{ticket: "HUTCH-348: applying a secret under a symlinked folder writes it outside the checkout", cells: `

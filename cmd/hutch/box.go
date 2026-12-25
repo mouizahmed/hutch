@@ -167,6 +167,9 @@ checkout is unchanged.`,
 			if image == "" && from == "" && fromBox == "" && repo == nil && envRef == "" {
 				image = api.DefaultImage
 			}
+			if image == "" && from == "" && (cpus != 0 || memMiB != 0) {
+				return errors.New("--cpus and --mem don't apply to a box of an environment, which is the size its template was built with: set size.cpu and size.memory in its hutch.toml and rebuild, or hutch resize the box once it's made")
+			}
 			if image != "" {
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: on, Profile: profile, Agents: true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
@@ -196,6 +199,8 @@ checkout is unchanged.`,
 				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Branch: branch, VCPUs: cpus, MemMiB: memMiB, Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
+				// Nothing of the copy was shown as it was made.
+				printWarnings(b.Warnings)
 			}
 			// Asked about before it was made, unless its environment wasn't known.
 			if !asked {
@@ -251,6 +256,7 @@ name). The copy is made on the machine the box is on.`,
 				enc.SetIndent("", "  ")
 				return enc.Encode(b)
 			}
+			printWarnings(b.Warnings)
 			fmt.Printf("%s %s, forked from %s in %s\n", b.ID, b.State, args[0], time.Since(start).Round(time.Millisecond))
 			return nil
 		}),
@@ -319,6 +325,9 @@ name). The copy is made on the machine the box is on.`,
 					name := b.ID
 					if g := gitSummary(b); g != "" {
 						name += "  " + g
+					}
+					if len(b.Warnings) > 0 {
+						name += "  setup problem"
 					}
 					expires := ""
 					if expiring {
@@ -726,6 +735,9 @@ box's model requests through the keys proxy came to since the machine started:
 				return enc.Encode(b)
 			}
 			fmt.Println(boxSummary(b))
+			for _, w := range b.Warnings {
+				fmt.Printf("warning: %s\n", w)
+			}
 			if b.Base != "" {
 				fmt.Printf("branch %s (compared with %s)", b.Branch, b.Base)
 				if b.Unpushed > 0 || b.Changes > 0 {
@@ -817,11 +829,19 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 	return cmd
 }
 
+// printWarnings says what a box was set up without.
+func printWarnings(warnings []string) {
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+}
+
 // printPlan shows what hutch new would do: where the box goes and why, and what
 // it would get.
 func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags, asked bool) error {
 	var plan api.Plan
-	if err := rpc.Call(ctx, sess, api.BoxPlan, p, &plan); err != nil {
+	ask := api.PlanParams{ForkParams: p, Terminal: agent.cmd == "", Agent: agent.agent}
+	if err := rpc.Call(ctx, sess, api.BoxPlan, ask, &plan); err != nil {
 		return err
 	}
 	where := plan.Worker
