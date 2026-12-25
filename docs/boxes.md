@@ -113,7 +113,7 @@ A warm wake brings back memory too, so programs carry on mid-command; a cold one
 
 A box can be made without everything asked of it: its `on-create.sh` failed, an agent couldn't be installed (in an image of your own that lacks what it needs, say), or a repository was added after the template was built. The box is usable, and keeps a list of what went wrong:
 
-- the create says so as it happens, `/v1` and MCP answer with `warnings`, and the box's events record each one;
+- the create says so as it happens, `/v1` and MCP answer with `warnings`, and `/v1/events` sends the box with them;
 - `hutch ls` marks the box `setup problem`, `hutch status <box>` lists them, the console shows them on the box's page, and `GET /v1/boxes/{id}` and `hutch_get_box` have `warnings`;
 - a copy of the box, and a template version published from it, have them too, since they have its disk. A dry run lists the template's.
 
