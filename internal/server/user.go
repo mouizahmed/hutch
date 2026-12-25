@@ -671,7 +671,7 @@ func (s *Server) ensureTools(ctx context.Context, w *workerConn, box string, std
 	pkgs := strings.Join(missing, " ")
 	step(stdout, "install %s (the image lacks them)", pkgs)
 	script := `if command -v apt-get >/dev/null; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates $0 >/dev/null
-elif command -v apk >/dev/null; then apk add -q ca-certificates $0
+elif command -v apk >/dev/null; then apk add -q ca-certificates libstdc++ $0
 elif command -v dnf >/dev/null; then dnf install -yq ca-certificates $0
 elif command -v microdnf >/dev/null; then microdnf install -y ca-certificates $0
 else
