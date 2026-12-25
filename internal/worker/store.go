@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
@@ -448,21 +449,53 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 // to its newest snapshot: memory and the disk copy taken with it, so they match.
 // It is then asleep, or archived if that snapshot kept only the disk. A box never
 // snapshotted can't be rolled back and is marked failed.
-func (w *Worker) RollBack(id string) (*Box, error) {
+func (w *Worker) RollBack(id string) (*Box, Death, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
-		return nil, err
+		return nil, Death{}, err
 	}
 	defer unlock()
 	b, err := w.load(id)
 	if err != nil {
-		return nil, err
+		return nil, Death{}, err
 	}
 	if b.State != Running || w.Alive(b) {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
+		return nil, Death{}, fmt.Errorf("box %q is %s", id, b.State)
 	}
+	d := w.deathOf(b)
 	w.stop(b)
-	return b, w.rollBackStopped(b)
+	for _, path := range []string{w.FCLogPath(id), w.ConsolePath(id)} {
+		if tail := strings.TrimSpace(fileTail(path, 1024)); tail != "" {
+			d.Last += "\n" + filepath.Base(path) + ": " + tail
+		}
+	}
+	return b, d, w.rollBackStopped(b)
+}
+
+// Death is what is known of how a box's VM ended.
+type Death struct {
+	OutOfMemory bool   // the kernel killed it when memory ran out
+	How         string // in a few words
+	Last        string // the last lines of its logs
+}
+
+// deathOf reads how b's VM ended, before what it left is cleared away.
+func (w *Worker) deathOf(b *Box) Death {
+	cgroup := filepath.Join("/sys/fs/cgroup/firecracker", JailID(b.ID))
+	if b.GVisor != "" {
+		cgroup = filepath.Join("/sys/fs/cgroup", w.cgroupPath(b.ID))
+	}
+	events, _ := os.ReadFile(filepath.Join(cgroup, "memory.events"))
+	for line := range strings.Lines(string(events)) {
+		if n, ok := strings.CutPrefix(line, "oom_kill "); ok && strings.TrimSpace(n) != "0" {
+			return Death{OutOfMemory: true, How: "out of memory"}
+		}
+	}
+	// Known only to the hutchd that started it.
+	if how, ok := w.exits.Load(b.PID); ok {
+		return Death{How: how.(string)}
+	}
+	return Death{How: "for an unknown reason"}
 }
 
 // rollBackStopped tears down a stopped box's network slot and resets it to its

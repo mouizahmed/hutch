@@ -51,6 +51,8 @@ type Worker struct {
 
 	// diskPaused is the boxes PauseForDisk froze, by id.
 	diskPaused sync.Map
+	// exits is how the VMs this hutchd started ended, by process ID (deathOf).
+	exits sync.Map
 
 	// coldWakes are refused-snapshot fallbacks waiting for the agent's next report.
 	coldWakeMu sync.Mutex
