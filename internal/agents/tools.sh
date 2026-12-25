@@ -1,12 +1,12 @@
 # agent-browser (a browser CLI for agents) with Chrome for Testing, and tuistory
-# (a scripted terminal), pinned, so agents can see what they build. It runs as
-# root in the default image's build, and as dev, with sudo, wherever agents are
-# installed, where it adds what the image lacks and the tools' skills.
-sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
+# (a scripted terminal), pinned, so agents can see what they build. Run as root
+# it adds what the image lacks, then run as dev the tools' skills: the image
+# needs no sudo.
+if [ "$(id -u)" = 0 ]; then
 if command -v npm >/dev/null; then
   # Both tools' READMEs install with npm.
   command -v agent-browser >/dev/null && command -v tuistory >/dev/null ||
-    $sudo "$(command -v npm)" install -g --no-fund --no-audit agent-browser@0.45.0 tuistory@0.12.0
+    npm install -g --no-fund --no-audit agent-browser@0.45.0 tuistory@0.12.0
 else
   echo "agent-browser, tuistory: skipped, the image has no npm"
 fi
@@ -15,8 +15,8 @@ fi
 # names where the release renamed them.
 if [ "$(uname -m)" = x86_64 ] && ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null; then
   if command -v apt-get >/dev/null; then
-    $sudo apt-get -o Acquire::Retries=3 update
-    pkgs=unzip
+    apt-get -o Acquire::Retries=3 update
+    pkgs="unzip curl ca-certificates"
     for p in libxcb-shm0 libx11-xcb1 libx11-6 libxcb1 libxext6 libxrandr2 libxcomposite1 libxcursor1 \
       libxdamage1 libxfixes3 libxi6 libgtk-3-0 libpangocairo-1.0-0 libpango-1.0-0 libatk1.0-0 \
       libcairo-gobject2 libcairo2 libgdk-pixbuf-2.0-0 libxrender1 libasound2 libfreetype6 libfontconfig1 \
@@ -25,22 +25,23 @@ if [ "$(uname -m)" = x86_64 ] && ! command -v google-chrome >/dev/null && ! comm
       apt-cache show "${p}t64" >/dev/null 2>&1 && p=${p}t64
       pkgs="$pkgs $p"
     done
-    $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
-    $sudo rm -rf /var/lib/apt/lists/*
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
+    rm -rf /var/lib/apt/lists/*
     curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o /tmp/chrome.zip \
       https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64/chrome-linux64.zip
     echo "ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  /tmp/chrome.zip" | sha256sum -c --quiet
-    $sudo unzip -q /tmp/chrome.zip -d /opt
+    unzip -q /tmp/chrome.zip -d /opt
     rm /tmp/chrome.zip
-    $sudo ln -sf /opt/chrome-linux64/chrome /usr/local/bin/google-chrome
+    ln -sf /opt/chrome-linux64/chrome /usr/local/bin/google-chrome
   else
     echo "Chrome for agent-browser: skipped, the image has no apt-get"
   fi
 fi
+exit 0
+fi
 # Each tool's skill, at its release, for Claude Code (whose skills OpenCode
 # reads too) and Codex, unless one of that name is there already, as synced
 # from your computer.
-[ -n "$sudo" ] || exit 0
 for s in "agent-browser vercel-labs/agent-browser/f0a98351ec920bd826b22c98dacf8414f04b9832" \
   "tuistory remorses/tuistory/7a6acd89c465060559c4b2ecbaf1566e87464f08"; do
   set -- $s

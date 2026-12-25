@@ -70,8 +70,6 @@ var knownBugs = []knownBug{
 		user/image-default/v1/credentials
 		user/image/mcp/credentials
 		user/image/v1/credentials`},
-	{ticket: "HUTCH-337: a template from a published image without sudo can't be built", cells: `
-		build/image-without-sudo`},
 	{ticket: "HUTCH-329", cells: `
 		inputs/oncreate/fails-over-v1
 		inputs/size/cpus-beyond-any-machine
