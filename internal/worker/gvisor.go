@@ -389,16 +389,11 @@ func (w *Worker) sandboxPID(b *Box) (int, error) {
 	return st.PID, nil
 }
 
-// killSandbox stops a box's sandbox and unmounts its disk.
+// killSandbox stops a box's sandbox and unmounts its disk. It kills the processes
+// itself: runsc asks the sandbox, and waits forever for one that doesn't answer.
 func (w *Worker) killSandbox(b *Box) {
-	id := sandboxID(b.ID)
-	if _, err := w.runsc(b.GVisor, "kill", id, "KILL"); err != nil {
-		w.runsc(b.GVisor, "delete", "--force", id) // a paused sandbox takes no signal
-	}
-	for i := 0; i < 200 && b.PID > 0 && (sandbox{w}).owns(b); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
-	w.runsc(b.GVisor, "delete", "--force", id)
+	killProcesses(filepath.Join("/sys/fs/cgroup", w.cgroupPath(b.ID)), b.PID, b.PID > 0 && (sandbox{w}).owns(b))
+	w.runsc(b.GVisor, "delete", "--force", sandboxID(b.ID))
 	b.PID = 0
 	if err := w.unmountDisk(b.ID); err != nil {
 		log.Printf("%s: its disk stays mounted until its next start: %v", b.ID, err)

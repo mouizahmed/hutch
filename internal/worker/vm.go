@@ -281,29 +281,34 @@ func (m *vm) kill() { m.w.killFirecracker(m.box) }
 // killFirecracker stops the box's Firecracker and removes its jail and cgroup.
 // It kills what is in the box's cgroup, and b.PID only when that is the box's VM.
 func (w *Worker) killFirecracker(b *Box) {
-	var pids []int
-	procs, _ := os.ReadFile(filepath.Join(w.fcCgroup(b.ID), "cgroup.procs"))
-	for _, s := range strings.Fields(string(procs)) {
-		if pid, err := strconv.Atoi(s); err == nil {
-			pids = append(pids, pid)
-		}
-	}
-	// Before its jailer has joined the cgroup, only its number names it.
-	if b.PID > 0 && isVM(b.PID, b.ID) {
-		pids = append(pids, b.PID)
-	}
-	for _, pid := range pids {
-		syscall.Kill(pid, syscall.SIGKILL)
-	}
-	for i := 0; i < 500 && slices.ContainsFunc(pids, processAlive); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
+	killProcesses(w.fcCgroup(b.ID), b.PID, b.PID > 0 && isVM(b.PID, b.ID))
 	w.exits.Delete(b.PID)
 	b.PID = 0
 	w.saveFCLog(b.ID)
 	os.RemoveAll(filepath.Dir(w.jailRoot(b.ID)))
 	os.Remove(w.consoleInPath(b.ID))
 	os.Remove(w.fcCgroup(b.ID))
+}
+
+// killProcesses kills what is in a box's cgroup, and pid when it's the box's: a
+// process outside its cgroup, as while starting, is named only by its number.
+func killProcesses(cgroup string, pid int, owned bool) {
+	var pids []int
+	procs, _ := os.ReadFile(filepath.Join(cgroup, "cgroup.procs"))
+	for _, s := range strings.Fields(string(procs)) {
+		if p, err := strconv.Atoi(s); err == nil {
+			pids = append(pids, p)
+		}
+	}
+	if owned {
+		pids = append(pids, pid)
+	}
+	for _, p := range pids {
+		syscall.Kill(p, syscall.SIGKILL)
+	}
+	for i := 0; i < 500 && slices.ContainsFunc(pids, processAlive); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (w *Worker) fcCgroup(id string) string {
