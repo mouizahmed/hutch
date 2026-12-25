@@ -39,8 +39,6 @@ var knownBugs = []knownBug{
 		git/merge-in-progress
 		git/renamed-default
 		git/replaced-branch`},
-	{ticket: "HUTCH-314", cells: `
-		refusals/removed-secret`},
 	{ticket: "HUTCH-326", cells: `
 		crash/copy/dir-made
 		crash/copy/not-recorded
@@ -75,10 +73,6 @@ var knownBugs = []knownBug{
 		inputs/size/cpus-beyond-any-machine
 		inputs/size/disk-smaller-than-template
 		inputs/size/memory-beyond-any-machine`},
-	{ticket: "HUTCH-348: a secret file of a few MB is accepted, and then no template can be built", cells: `
-		inputs/secret/large`},
-	{ticket: "HUTCH-348: applying a secret under a symlinked folder writes it outside the checkout", cells: `
-		inputs/secret/symlinked-folder`},
 	{ticket: "HUTCH-310: --from-box silently drops a repository inside the checkout", cells: `
 		inputs/git/nested`},
 	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `

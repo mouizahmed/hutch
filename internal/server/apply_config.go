@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -125,6 +126,14 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 	if b.Creating != "" {
 		return nil, stillCreating(b.ID)
 	}
+	ctx, release, err := s.hold(ctx, b.ID, holdOpen, "having config applied", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if b, err = s.store.box(b.ID); err != nil {
+		return nil, err
+	}
 	if b.State != api.BoxRunning {
 		return nil, errors.New("box is asleep; wake it to apply config")
 	}
@@ -136,14 +145,9 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 	if err != nil {
 		return nil, err
 	}
-	files, digest, err := s.environmentSecretFiles(e.ID)
-	if err != nil {
-		return nil, err
-	}
-	if digest != m.secrets && len(files) > 0 {
-		if err := s.writeSecrets(ctx, w, b.ID, files); err != nil {
-			return nil, fmt.Errorf("write secrets: %w", err)
-		}
+	// A file it can't change doesn't keep the rest of the config from the box.
+	wrote, secretsErr := s.bringSecrets(ctx, w, b.ID, e.ID, true, io.Discard)
+	if wrote {
 		changes = append(changes, "secrets")
 	}
 	settings := changed[changedSettings] > m.configVersion
@@ -203,7 +207,10 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 			changes = append(changes, "egress")
 		}
 	}
-	m.configVersion, m.secrets = e.ConfigVersion, digest
+	if secretsErr != nil {
+		return changes, fmt.Errorf("secrets: %w", secretsErr)
+	}
+	m.configVersion = e.ConfigVersion
 	// The operator's files are on it once it has them.
 	m.isolated = m.isolated && (e.Isolated || !settings)
 	return changes, s.store.putMeta(b.ID, m)

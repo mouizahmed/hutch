@@ -825,7 +825,6 @@ type Template struct {
 	VCPUs          int       `json:"vcpus"`
 	MemMiB         int       `json:"mem_mib"`
 	Created        time.Time `json:"created"`
-	Secrets        string    `json:"secrets,omitempty"` // digest of the environment secrets it was built with
 	// Image is what its image was built from: the base images, pinned by digest.
 	Image string `json:"image,omitempty"`
 	// Agents is the agent set it was installed with (Server.agentSetKey); the
@@ -835,6 +834,10 @@ type Template struct {
 
 // RootCommit is the commit of the repository at /workspace.
 func (t Template) RootCommit() string { return t.Commits[RootPath] }
+
+// MaxSecretsSize bounds an environment's secret files together: they travel to
+// a box in one message. Each counts its contents, its path and 256 bytes.
+const MaxSecretsSize = 1 << 20
 
 // Secrets are an environment's secret files; Digest identifies their contents.
 type Secrets struct {
