@@ -126,7 +126,7 @@ A box is **being created** until it's set up and its `on-create.sh` has ended. `
 | | A second move | Refused |
 | Delete | A command already running | Ends: its box was deleted |
 
-A box that goes while something waits for it answers as any missing box. A caller that disconnects stops waiting. Idle sleep, periodic saves, `limits.box_max_awake` and memory moves leave a box being created alone.
+A box that goes while something waits for it answers as any missing box. A caller that disconnects stops waiting. Idle sleep, periodic saves, `limits.box_max_awake` and memory moves leave a box being created alone. A machine that runs out of memory can still put one to sleep: it's woken again and its create goes on.
 
 ## Fork a box
 
