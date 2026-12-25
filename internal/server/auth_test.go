@@ -53,6 +53,7 @@ func newTestServer(t *testing.T) *Server {
 	}
 	t.Cleanup(func() {
 		s.keyProxy.Shutdown()
+		s.selectionPushes.Wait()
 		s.store.close()
 	})
 	return s

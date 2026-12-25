@@ -196,7 +196,7 @@ type Server struct {
 	// whoIsCache keeps callers' Tailscale identities for whoIsTTL.
 	whoIsMu    sync.Mutex
 	whoIsCache map[string]whoIsEntry
-	// selectionPushes tracks running boxes' updates after a credential switch.
+	// selectionPushes tracks running boxes' updates after a credential switch or refresh.
 	selectionPushes sync.WaitGroup
 	// keyOps serialises changes to a provider's set of keys.
 	keyOps sync.Mutex
