@@ -3,8 +3,9 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"github.com/mouizahmed/hutch/internal/api"
 	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
 )
 
 // ProtocolVersion is the MCP protocol version implemented by this server.

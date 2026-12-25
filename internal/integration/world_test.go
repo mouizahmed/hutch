@@ -657,7 +657,7 @@ func (w *world) makeBox(y way, n int) (made, error) {
 	}
 	m.want = w.expect(y, m.id, source)
 	if y.name == "image-run/mcp" {
-		m.want.vcpus, m.want.mem = 2, 2048 // it takes no size
+		m.want.vcpus, m.want.mem = 4, 8192 // it takes no size, so size.* decide
 	}
 	w.ran = ""
 	cleanupBox(w.t, m.id)
