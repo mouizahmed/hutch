@@ -494,6 +494,10 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 			fmt.Fprintf(stdout, "%s: the image has it\n", a.Name)
 			continue
 		}
+		if check := imageNeeds[a.Needs]; check != "" && !s.boxSays(ctx, w, box, check) {
+			fmt.Fprintf(stdout, "%s: skipped, installing it needs %s, which the image lacks\n", a.Name, a.Needs)
+			continue
+		}
 		step(stdout, "install %s", a.Name)
 		if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install %s: %w", a.Name, err)
@@ -636,8 +640,16 @@ func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) (er
 // hasCommand reports whether a box has the program a command line starts with.
 func (s *Server) hasCommand(ctx context.Context, w *workerConn, box, command string) bool {
 	f := strings.Fields(command)
-	return len(f) > 0 && s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", "command -v " + f[0]}}, io.Discard, io.Discard) == nil
+	return len(f) > 0 && s.boxSays(ctx, w, box, "command -v "+f[0])
 }
+
+// boxSays reports whether a shell test passes in box, as dev.
+func (s *Server) boxSays(ctx context.Context, w *workerConn, box, test string) bool {
+	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", test}}, io.Discard, io.Discard) == nil
+}
+
+// imageNeeds tests for what an agent's install needs (agents.Adapter.Needs).
+var imageNeeds = map[string]string{"npm": "command -v npm", "glibc": "getconf GNU_LIBC_VERSION"}
 
 // agentTools are what Hutch, agents and their installers expect in a template's
 // box: bash for recipe scripts, downloads, process listing (Codex's background

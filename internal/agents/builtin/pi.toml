@@ -4,6 +4,7 @@ display_order = 3
 providers = { anthropic = ["key"], openai = ["key"], openrouter = ["key"], google = ["key"], deepseek = ["key"] }
 # Pi's npm package ships a shrinkwrap, so the major version pins its dependencies.
 install     = "npm install -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent@1"
+needs       = "npm"
 start       = "pi {prompt}"
 autonomy    = { full = [], ask = [] } # pi has no approval prompts
 pick            = "pi --continue"

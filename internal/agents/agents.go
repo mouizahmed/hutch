@@ -44,6 +44,7 @@ func ParseAutonomy(s Autonomy) (Autonomy, error) {
 type Adapter struct {
 	Name     string                `toml:"name"`
 	Install  string                `toml:"install"` // shell, as dev, at template build and in login boxes
+	Needs    string                `toml:"needs"`   // what the install needs that a published image may lack: npm or glibc
 	Start    string                `toml:"start"`   // command; {prompt} is filled in
 	Autonomy map[Autonomy][]string `toml:"autonomy"`
 

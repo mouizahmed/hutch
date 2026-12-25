@@ -27,7 +27,7 @@ A build uses the newest revision. A box has the recipe it was built with in `/va
 1. **Image.** The published image named by `image` in `hutch.toml`, if set; else the `Dockerfile`, with the recipe as its context; else Hutch's default image. The machine caches layers, up to `machine.build_cache`.
 2. **Boot** the template box from the image, with a `dev` user (uid 1000) added. An image's own uid-1000 user is taken over. Hutch then installs what the image lacks of bash, curl, ps, git and sudo, with `apt-get`, `apk`, `dnf` or `microdnf`, and gives `dev` passwordless sudo. The image needs `/bin/sh`. Without one of those package managers it needs bash, curl, ps and git too, and `dev` has sudo only if the image does.
 3. **Checkout** of each repository under `/workspace`, owned by `dev`.
-4. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command; then agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
+4. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command, or lacks what installing it needs (npm for pi, glibc for agy); then agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
 5. **Secrets.** The environment's secret files, under `/workspace`, excluded from Git.
 6. **Services.** `services` is installed and its commands start.
 7. **`on-create.sh`**, with `bash -eo pipefail`.
