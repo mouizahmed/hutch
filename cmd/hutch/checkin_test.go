@@ -19,7 +19,7 @@ func TestCheckInError(t *testing.T) {
 		}
 	}
 	other := errors.New("refused")
-	if err := checkInError(t.Context(), "lab", other); err != other {
+	if err := checkInError(t.Context(), "lab", other); !errors.Is(err, other) || err.Error() != "refused" {
 		t.Errorf("an error that wasn't the time limit: %v", err)
 	}
 }
