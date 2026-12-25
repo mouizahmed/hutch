@@ -100,7 +100,7 @@ func TestRecoverCutSteps(t *testing.T) {
 		{name: "sleep: memory half written, VM gone", record: running(1),
 			files: []map[string]string{{"b/rootfs.ext4": "live", "b/snapshots/.2.tmp/mem": "half"}, gen("1", "one")},
 			// Left for the monitor, which rolls it back and says its VM died.
-			want: `b/` + "\n" + `b/box.json["b","running",1]` + "\nb/rootfs.ext4=live\nb/snapshots/\nb/snapshots/.2.tmp/\nb/snapshots/.2.tmp/mem\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+			want: `b/` + "\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
 		{name: "checkpoint: committed, not recorded", record: running(1), alive: true, resumed: 1,
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two")},
 			want:  `b/` + "\n" + `b/box.json["b","running",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},

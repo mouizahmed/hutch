@@ -130,9 +130,9 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 			return err
 		}
 		log.Printf("%s: finished saving it: %s at snapshot %d", id, b.State, b.Generation)
-	default:
-		return nil // its VM died: rolled back and reported like any that does
 	}
+	// A box whose VM died with nothing newer is rolled back, and reported, by
+	// the monitor like any that does.
 	return w.tidy(b)
 }
 
