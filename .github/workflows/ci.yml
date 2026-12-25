@@ -81,11 +81,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      - name: Build the site and docs, and check their links
+      - name: Build the site and check its links
         working-directory: site
         run: |
           npm ci
           npm run check
+      - name: Check the docs and their links
+        working-directory: docs
+        env:
+          DO_NOT_TRACK: '1'
+        run: |
+          npx --yes mint@4.3.206 validate --no-build
+          npx --yes mint@4.3.206 broken-links --check-anchors
 
   console:
     runs-on: ubuntu-latest
