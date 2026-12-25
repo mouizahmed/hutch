@@ -128,33 +128,31 @@ checkout is unchanged.`,
 				return err
 			}
 			var environment api.Environment
-			load := func() (*config.Config, error) { return loadConfig(ctx, sess) }
 			if envRef != "" {
 				if environment, err = environmentFor(ctx, sess, envRef); err != nil {
 					return err
 				}
-				load = func() (*config.Config, error) { return loadConfigFor(ctx, sess, "", &environment) }
 				// Another repository's checkout has no say in this environment's box.
 				if repo != nil && !strings.EqualFold(repo.ID, environment.RootRepo()) {
 					repo = nil
 				}
 			}
-			cfg, err := load()
+			ref := environment.ID
+			if ref == "" && repo != nil && image == "" && from == "" {
+				ref = repo.ID
+			}
+			asked, err := offerGrants(ctx, sess, ref)
 			if err != nil {
 				return err
 			}
-			if cfg, err = applyGrants(ctx, sess, cfg, load); err != nil {
-				return err
-			}
 			if agent.provider != "" {
-				p := threadParams(cfg, "", agent, args)
-				p.Profile = profile
+				p := threadParams("", agent, args)
+				p.Profile, p.Environment = profile, ref
 				if err := rpc.Call(ctx, sess, api.CheckProvider, p, nil); err != nil {
 					return err
 				}
 			}
 			ensureGitIdentity(ctx, sess)
-			idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
 			start := time.Now()
 			var b api.Box
 			if branch != "" && from == "" {
@@ -170,19 +168,7 @@ checkout is unchanged.`,
 				image = api.DefaultImage
 			}
 			if image != "" {
-				// The default image's boxes fork its template at the template's
-				// size unless --cpus or --mem asks for another; others boot at size.*.
-				if image != api.DefaultImage {
-					if cpus == 0 {
-						cpus = int(cfg.Int("size.cpu"))
-					}
-					if memMiB == 0 {
-						memMiB = int(cfg.Size("size.memory") >> 20)
-					}
-				}
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Worker: on,
-					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
-					Profile:     profile, Agents: true, TTL: ttl}
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: on, Profile: profile, Agents: true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
@@ -193,26 +179,29 @@ checkout is unchanged.`,
 					return err
 				}
 			} else if from == "" {
-				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Idle: idle, Credentials: append([]string{}, cfg.List("credentials")...), Profile: profile,
-					Worker: on, TTL: ttl}
+				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Profile: profile, Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
-					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
+					p.Environment, p.Path = repo.ID, laptopPath(repo.Root)
 				}
 				if envRef != "" {
 					p.Environment = environment.ID
 				}
 				if dryRun {
-					return printPlan(ctx, sess, cfg, p, agent)
+					return printPlan(ctx, sess, p, agent, asked)
 				}
 				if err := callOperation(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Branch: branch, VCPUs: cpus, MemMiB: memMiB, Idle: idle, Credentials: append([]string{}, cfg.List("credentials")...), Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Branch: branch, VCPUs: cpus, MemMiB: memMiB, Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}
-			t, err := startThread(ctx, sess, cfg, b.ID, agent, args)
+			// Asked about before it was made, unless its environment wasn't known.
+			if !asked {
+				printWithheld(b.Environment, b.Withheld)
+			}
+			t, err := startThread(ctx, sess, b.ID, agent, args)
 			if err != nil {
 				return fmt.Errorf("box %s created, but its terminal failed: %w", b.ID, err)
 			}
@@ -599,23 +588,18 @@ func (a *agentFlags) register(c *cobra.Command) {
 	c.MarkFlagsMutuallyExclusive("provider", "cmd")
 }
 
-// threadParams is a thread as the flags and config ask for it. With no
-// --agent, an environment's default_agent; else hutchd uses the box's credential
-// profile's default agent, and its model for the agent when --model is unset.
-func threadParams(cfg *config.Config, box string, a agentFlags, args []string) api.ThreadParams {
-	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: agents.Autonomy(cfg.String("autonomy"))}
+// threadParams is a thread as the flags ask for it; hutchd fills in the rest.
+func threadParams(box string, a agentFlags, args []string) api.ThreadParams {
+	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider}
 	if len(args) > 0 {
 		p.Prompt = args[0]
-	}
-	if p.Agent == "" && p.Cmd == "" {
-		p.Agent = cfg.String("default_agent")
 	}
 	return p
 }
 
-func startThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, box string, a agentFlags, args []string) (api.Thread, error) {
+func startThread(ctx context.Context, sess *yamux.Session, box string, a agentFlags, args []string) (api.Thread, error) {
 	var t api.Thread
-	return t, rpc.Call(ctx, sess, api.ThreadNew, threadParams(cfg, box, a, args), &t)
+	return t, rpc.Call(ctx, sess, api.ThreadNew, threadParams(box, a, args), &t)
 }
 
 // parseTarget splits "box" or "box/3".
@@ -640,14 +624,10 @@ func threadCommands() []*cobra.Command {
 		GroupID: "boxes",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			cfg, err := loadConfig(ctx, sess)
-			if err != nil {
-				return err
-			}
 			if args[0] == "template" {
-				return templateThread(ctx, sess, cfg, agent, args[1:])
+				return templateThread(ctx, sess, agent, args[1:])
 			}
-			t, err := startThread(ctx, sess, cfg, args[0], agent, args[1:])
+			t, err := startThread(ctx, sess, args[0], agent, args[1:])
 			if err != nil {
 				return err
 			}
@@ -839,7 +819,7 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 
 // printPlan shows what hutch new would do: where the box goes and why, and what
 // it would get.
-func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p api.ForkParams, agent agentFlags) error {
+func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags, asked bool) error {
 	var plan api.Plan
 	if err := rpc.Call(ctx, sess, api.BoxPlan, p, &plan); err != nil {
 		return err
@@ -850,7 +830,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 	}
 	agentName := agent.agent
 	if agentName == "" && agent.cmd == "" {
-		agentName = cmp.Or(cfg.String("default_agent"), "the profile's default")
+		agentName = plan.DefaultAgent
 	}
 	if agent.cmd != "" {
 		agentName = "command: " + agent.cmd
@@ -874,7 +854,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Template", plan.Template},
 		{"Size", plan.Size},
 		{"Agent", agentName},
-		{"Autonomy", cfg.String("autonomy")},
+		{"Autonomy", string(plan.Autonomy)},
 		{"Logins", logins},
 		{"Profile", cmp.Or(plan.Profile, "none")},
 		{"GitHub", cmp.Or(plan.GitHub, "none")},
@@ -896,6 +876,9 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 			fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
 		}
 	})
+	if !asked {
+		printWithheld(p.Environment, plan.Withheld)
+	}
 	for _, w := range plan.Warnings {
 		fmt.Printf("warning: %s\n", w)
 	}

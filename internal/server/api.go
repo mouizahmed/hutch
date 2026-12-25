@@ -388,13 +388,9 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := s.checkBoxName(p.ID); err != nil {
 		return nil, err
 	}
-	creds := p.Credentials
-	if creds == nil {
-		creds = []string{"*"}
-	}
 	n := &newBox{
 		row:        fromImage,
-		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: creds, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
+		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
 		image:      cmp.Or(p.Image, api.DefaultImage), diskBytes: p.DiskBytes,
 	}
 	switch {

@@ -36,27 +36,6 @@ var knownBugs = []knownBug{
 		crash/create/not-recorded
 		crash/create/setting-up
 		crash/publish/renamed`},
-	{ticket: "HUTCH-328", cells: `
-		idle/fork/cli/idle_timeout
-		idle/fork/mcp/idle_timeout
-		idle/fork/v1/idle_timeout
-		idle/from/cli/idle_timeout
-		idle/from/v1/idle_timeout
-		idle/template/mcp/idle_timeout
-		idle/template/v1/idle_timeout
-		idle/work/cli/idle_timeout
-		idle/work/v1/idle_timeout
-		settings/template/cli/base
-		settings/template/mcp/autonomy
-		settings/template/mcp/base
-		settings/template/mcp/default_agent
-		settings/template/v1/autonomy
-		settings/template/v1/base
-		settings/template/v1/default_agent
-		user/image-default/mcp/credentials
-		user/image-default/v1/credentials
-		user/image/mcp/credentials
-		user/image/v1/credentials`},
 	{ticket: "HUTCH-329", cells: `
 		inputs/oncreate/fails-over-v1
 		inputs/size/cpus-beyond-any-machine

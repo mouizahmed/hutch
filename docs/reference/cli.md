@@ -298,8 +298,8 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the box's credential profile's default agent) |
-| `--autonomy <string>` | agent autonomy mode: full or ask (default `full`) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
+| `--autonomy <string>` | agent autonomy mode: full or ask (default: your autonomy setting and the environment's) |
 | `--cpus <int>` | with `--push` and `--image` or `--from`: vCPUs (default: size.cpu, or the source's) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
 | `--from <string>` | with `--push`: box to copy, running or asleep (default: the base image) |

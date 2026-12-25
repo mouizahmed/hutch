@@ -465,7 +465,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"autonomy": map[string]any{
 						"type":        "string",
-						"description": "Optional autonomy level.",
+						"description": "full or ask. Left out, the user's autonomy setting and the environment's decide.",
 					},
 					"session_id": map[string]any{
 						"type":        "string",

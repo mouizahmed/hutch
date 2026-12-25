@@ -96,13 +96,6 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	if err != nil {
 		return res, err
 	}
-	cfg, err := loadConfigIn(ctx, sess, "", dir)
-	if err != nil {
-		return res, err
-	}
-	if cfg, err = applyGrants(ctx, sess, cfg, func() (*config.Config, error) { return loadConfigIn(ctx, sess, "", dir) }); err != nil {
-		return res, err
-	}
 	ensureGitIdentity(ctx, sess)
 	name, noSession := o.name, o.noSession
 	if name == "" {
@@ -110,8 +103,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 			return res, err
 		}
 	}
-	p := api.ForkParams{ID: name, Idle: api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
-		Credentials: append([]string{}, cfg.List("credentials")...), Profile: o.profile}
+	p := api.ForkParams{ID: name, Profile: o.profile}
 	repo, err := config.FindRepo(dir)
 	if err != nil {
 		return res, err
@@ -139,6 +131,9 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		return res, fmt.Errorf("%s has no environment template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
 	}
 	p.Environment, p.Path = ref, laptopPath(repo.Root)
+	if _, err := offerGrants(ctx, sess, ref); err != nil {
+		return res, err
+	}
 	if err := gitDelta(repo.Root, &p, out); err != nil {
 		return res, err
 	}
@@ -168,10 +163,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 			found = s
 		}
 	}
-	tp := api.ThreadParams{Agent: o.agent, Autonomy: agents.Autonomy(cfg.String("autonomy")), Dir: boxDir(repo.Root, dir)}
-	if tp.Agent == "" {
-		tp.Agent = cfg.String("default_agent")
-	}
+	tp := api.ThreadParams{Agent: o.agent, Dir: boxDir(repo.Root, dir)}
 	var openCodeExport []byte // the found OpenCode session, imported once the box exists
 	if found != nil {
 		tp.Agent, tp.Resume = found.Agent, found.ID
