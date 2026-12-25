@@ -241,6 +241,14 @@ A secret file is only written inside the checkout. If a folder in its path is a 
 
 Removing or changing a secret doesn't take it out of template versions or a box's earlier backups, or out of what a build or a running service made of it. Revoke a key that leaked at its provider.
 
+An environment's secret files can be 1 MiB together, counting each file's path and 256 bytes of its own. One that would go over is refused when you add it.
+
+A secret file is only written inside the checkout. If a folder in its path is a symlink in the box, the file is refused and named, and nothing is written where the link leads.
+
+[Apply config](#after-a-change-to-an-environment) brings a running box's files up to date. It replaces and deletes files that still hold what Hutch wrote there. A file you've edited in the box, or one of your own at a secret's path, is left as it is: the result names it and the box stays outdated. Delete it in the box and apply again to get the environment's file, or nothing if it was removed. An edited file whose secret hasn't changed is left without a word. Renaming a secret removes the old path and writes the new one. A removed secret that had replaced a file in the repository leaves it deleted; `git checkout` brings the repository's back.
+
+Removing or changing a secret doesn't take it out of template versions or a box's earlier backups, or out of what a build or a running service made of it. Revoke a key that leaked at its provider.
+
 ## Check a recipe
 
 ```sh
