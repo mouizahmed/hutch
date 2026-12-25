@@ -54,6 +54,9 @@ type runOnceHTTPResponse struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	TimedOut bool   `json:"timed_out"`
+	// Withheld is, as a created box's, what its environment asks for and it
+	// didn't get.
+	Withheld []api.ConfigSetting `json:"withheld,omitempty"`
 }
 
 // runOnceGrace is how much longer than its command a run-once box may live:
@@ -154,7 +157,7 @@ func (s *Server) runOnce(ctx context.Context, tok *api.APIToken, req runOnceHTTP
 	if err != nil {
 		return runOnceHTTPResponse{}, status, err
 	}
-	res := runOnceHTTPResponse{Box: box.ID, Kept: req.Keep}
+	res := runOnceHTTPResponse{Box: box.ID, Kept: req.Keep, Withheld: box.Withheld}
 	if !req.Keep {
 		defer func() {
 			rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), runOnceRemoveTimeout)
@@ -218,5 +221,5 @@ func (b *tokenMCPBackend) RunOnce(ctx context.Context, req mcpserver.RunOnceRequ
 	if err != nil {
 		return mcpserver.RunOnceResult{}, err
 	}
-	return mcpserver.RunOnceResult{Box: res.Box, Kept: res.Kept, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, TimedOut: res.TimedOut}, nil
+	return mcpserver.RunOnceResult{Box: res.Box, Kept: res.Kept, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, TimedOut: res.TimedOut, Withheld: res.Withheld}, nil
 }

@@ -487,7 +487,15 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 	if prof, err = s.resolveProfile(prof); err != nil {
 		return err
 	}
-	agent := cmp.Or(p.Agent, s.profileDefaultAgent(prof))
+	agent := p.Agent
+	if e, err := s.lookupEnvironment(p.Environment); agent == "" && p.Environment != "" && err == nil {
+		cfg, err := s.environmentSettings(e)
+		if err != nil {
+			return err
+		}
+		agent = cfg.String("default_agent")
+	}
+	agent = cmp.Or(agent, s.profileDefaultAgent(prof))
 	a := set[agent]
 	if a == nil {
 		return rpc.Errorf(rpc.Invalid, "unknown agent %q", agent)
