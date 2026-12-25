@@ -15,7 +15,7 @@ test:
 	go test ./...
 
 race:
-	go test -race ./...
+	sh scripts/race.sh
 
 # A short run of every fuzz target; FUZZTIME sets how long each runs.
 fuzz:
