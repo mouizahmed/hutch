@@ -204,12 +204,8 @@ func connectTargetWith(ctx context.Context, target string, fresh bool) (*yamux.S
 	return sess, nil
 }
 
-// checkInTimeout is how long a machine has to answer what every command asks
-// before it does anything else.
 const checkInTimeout = 30 * time.Second
 
-// checkInError is err, saying which machine and what to try when it's that the
-// machine didn't answer in time.
 func checkInError(ctx context.Context, target string, err error) error {
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return err

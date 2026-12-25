@@ -266,6 +266,9 @@ func (s *Server) shareGranted(r *http.Request) (ok, had bool) {
 // ── Store ───────────────────────────────────────────────────────────────────
 
 func (s *store) createShare(sh api.PortShare, hash string) error {
+	if _, err := s.exec(`DELETE FROM port_shares WHERE box_id = ? AND expires <= ?`, sh.Box, sh.Created); err != nil {
+		return err
+	}
 	_, err := s.exec(`INSERT INTO port_shares (id, box_id, port, hash, created, expires) VALUES (?, ?, ?, ?, ?, ?)`,
 		sh.ID, sh.Box, sh.Port, hash, sh.Created, sh.Expires)
 	return err
@@ -287,20 +290,11 @@ func scanShare(row rowScanner) (api.PortShare, error) {
 	return sh, nil
 }
 
-// listShares returns a box's live shares, forgetting its expired ones.
+// listShares returns a box's live shares.
 func (s *store) listShares(box string, now time.Time) ([]api.PortShare, error) {
-	var expired bool
-	if err := s.readDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM port_shares WHERE box_id = ? AND expires <= ?)`, box, now).Scan(&expired); err != nil {
-		return nil, err
-	}
-	if expired {
-		if _, err := s.writeDB.Exec(`DELETE FROM port_shares WHERE box_id = ? AND expires <= ?`, box, now); err != nil {
-			return nil, err
-		}
-	}
-	return queryAll(s.readDB, shareSelect+` WHERE s.box_id = ? ORDER BY s.created, s.id`, func(rows *sql.Rows) (api.PortShare, error) {
+	return queryAll(s.readDB, shareSelect+` WHERE s.box_id = ? AND s.expires > ? ORDER BY s.created, s.id`, func(rows *sql.Rows) (api.PortShare, error) {
 		return scanShare(rows)
-	}, box)
+	}, box, now)
 }
 
 // deleteShare revokes a box's share, and with it every grant it made.
@@ -354,8 +348,6 @@ func (s *store) addShareGrant(share, hash string, now time.Time) error {
 	return tx.Commit()
 }
 
-// touchShare records that a share was used, at most once per shareTouchEvery.
-// A preview's request doesn't wait for it.
 func (s *store) touchShare(sh api.PortShare, now time.Time) {
 	if sh.LastUsed != nil && now.Sub(*sh.LastUsed) < shareTouchEvery {
 		return

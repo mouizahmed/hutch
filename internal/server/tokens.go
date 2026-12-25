@@ -232,7 +232,6 @@ func (s *Server) authenticateToken(secret string) (*api.APIToken, error) {
 	if tok.Expires != nil && now.After(*tok.Expires) {
 		return nil, errTokenExpired
 	}
-	// At most once a minute, and not waited for: every /v1 request comes here.
 	if tok.LastUsed == nil || now.Sub(*tok.LastUsed) >= shareTouchEvery {
 		go s.store.touchAPIToken(tok.ID, now)
 	}

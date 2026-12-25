@@ -357,14 +357,9 @@ const (
 )
 
 type store struct {
-	// writeDB is one connection: every change, every transaction, and whatever
-	// counts or returns what it changed. A checkpoint of the WAL, which a commit
-	// runs now and then, waits for the disk, and so does what wants writeDB then.
 	writeDB *sql.DB
-	// readDB refuses writes and, with the database in WAL mode, doesn't wait for
-	// one. It sees every change committed, but not one still being flushed: what
-	// decides a change by what it reads does so in the change's transaction, or
-	// calls waitForWrites first.
+	// A read in WAL mode doesn't wait for a commit, nor see it until it ends:
+	// what decides a write by what it reads must read from writeDB.
 	readDB readPool
 	path   string
 	// userKey seals the user layer, so a copy of the database alone doesn't expose credentials.
@@ -381,7 +376,6 @@ type store struct {
 	heartbeats atomic.Int64
 }
 
-// readPool is the store's read-only connections; it has no way to write.
 type readPool struct{ db *sql.DB }
 
 func (r readPool) Query(query string, args ...any) (*sql.Rows, error) {
@@ -392,19 +386,10 @@ func (r readPool) QueryRow(query string, args ...any) *sql.Row {
 	return r.db.QueryRow(query, args...)
 }
 
-// readConns is how many reads run at once.
 const readConns = 4
 
-// waitForWrites returns once the changes being made have been, so that a read
-// after it sees them.
-func (s *store) waitForWrites() {
-	if c, err := s.writeDB.Conn(context.Background()); err == nil {
-		c.Close()
-	}
-}
-
-// close closes the database, the writer last: the last connection to go
-// checkpoints the WAL, and a read-only one can't.
+// The writer is closed last: SQLite checkpoints the WAL as the last connection
+// closes, which a read-only one can't.
 func (s *store) close() error {
 	return errors.Join(s.readDB.db.Close(), s.writeDB.Close())
 }
@@ -417,7 +402,6 @@ func (s *store) exec(query string, args ...any) (sql.Result, error) {
 	return res, err
 }
 
-// inTx runs write in a transaction.
 func (s *store) inTx(write func(*sql.Tx) error) error {
 	tx, err := s.writeDB.Begin()
 	if err != nil {
@@ -430,15 +414,12 @@ func (s *store) inTx(write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// onDisk is inTx for a secret that can't be had again by asking (a login's
-// tokens, a key or secret someone entered), written, replaced or deleted: it is
-// on disk when this returns, and with it every change committed before, since
-// they're all in one WAL. Other commits don't wait for the disk, and nothing
-// else is to use this.
+// onDisk is for secrets that can't be had again by asking. Its commit syncs the
+// WAL, and with it every commit before.
 func (s *store) onDisk(write func(*sql.Tx) error) error {
 	ctx := context.Background()
-	// The pragma can't change inside a transaction, and is the connection's: held
-	// until it's NORMAL again, after a failure or a panic too.
+	// SQLite can't change the pragma inside a transaction, and it's the
+	// connection's.
 	c, err := s.writeDB.Conn(ctx)
 	if err != nil {
 		return err
@@ -459,7 +440,6 @@ func (s *store) onDisk(write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// secretExec is exec through onDisk.
 func (s *store) secretExec(query string, args ...any) (res sql.Result, err error) {
 	err = s.onDisk(func(tx *sql.Tx) error {
 		res, err = tx.Exec(query, args...)
@@ -471,8 +451,6 @@ func (s *store) secretExec(query string, args ...any) (res sql.Result, err error
 	return res, err
 }
 
-// secretPart reports whether a part of the user layer holds a secret. The rest
-// is settings, what's selected, and lists that are read again.
 func secretPart(part string) bool {
 	if p, ok := strings.CutPrefix(part, profilePrefix); ok {
 		_, rest, _ := strings.Cut(p, "/")
@@ -482,7 +460,6 @@ func secretPart(part string) bool {
 		strings.HasPrefix(part, keysPrefix) && !strings.HasSuffix(part, "/mcp-source")
 }
 
-// layerTx is the transaction a write of these parts goes in.
 func (s *store) layerTx(parts []string, write func(*sql.Tx) error) error {
 	if slices.ContainsFunc(parts, secretPart) {
 		return s.onDisk(write)
@@ -540,9 +517,8 @@ var migrations = []string{
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
-	// synchronous=NORMAL: a commit isn't flushed, so no request waits for a slow
-	// disk. Stopping or crashing hutchd loses nothing; a power cut can lose the
-	// last changes, not damage the database, which only WAL mode promises.
+	// synchronous=NORMAL can't damage a database in WAL mode; a power cut can
+	// lose its last commits.
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
@@ -558,7 +534,7 @@ func openStore(path string, userKey durable.Key) (*store, error) {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
-	// Opened after the writer, which made the file and recovered its WAL.
+	// A read-only connection can't recover a WAL: the writer is opened first.
 	read, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		db.Close()
@@ -604,7 +580,7 @@ func (s *store) changes() (int64, error) {
 }
 
 // copyTo writes a consistent copy of the database to path. It reads over a
-// connection of its own, not to keep one of readDB's for as long as it takes.
+// connection of its own.
 func (s *store) copyTo(ctx context.Context, path string) error {
 	db, err := sql.Open("sqlite", "file:"+s.path+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -629,12 +605,6 @@ func (s *store) ensureWorker(id, name string) error {
 }
 
 func (s *store) setWorkerSSHIfEmpty(id, ssh string) error {
-	// Every check-in over SSH comes here, so it must not wait for writeDB
-	// when there's nothing to set.
-	var empty bool
-	if err := s.readDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM workers WHERE id = ? AND ssh = '')`, id).Scan(&empty); err != nil || !empty {
-		return err
-	}
 	_, err := s.exec(`UPDATE workers SET ssh = ? WHERE id = ? AND ssh = ''`, ssh, id)
 	return err
 }
@@ -732,16 +702,12 @@ func (s *store) putBox(b api.Box) error {
 	return err
 }
 
-// reportedBox is what storing one box of a report found and did.
 type reportedBox struct {
 	prev    api.Box // as the lead had it
 	known   bool    // whether it had it
 	applied bool    // whether it holds what the report says
 }
 
-// putReport stores one report from a machine in one transaction: that it was
-// heard from, and each box as it has it, with its git state unless sameGit
-// says the lead has that.
 func (s *store) putReport(worker string, boxes []api.BoxReport, sameGit map[string]bool) ([]reportedBox, error) {
 	tx, err := s.writeDB.Begin()
 	if err != nil {
@@ -763,7 +729,7 @@ func (s *store) putReport(worker string, boxes []api.BoxReport, sameGit map[stri
 			return nil, err
 		}
 		if !r.applied {
-			continue // older than what the lead has, or a box moved off this machine or removed
+			continue
 		}
 		// A box first heard of here needs a policy to be run again.
 		if !r.known {
@@ -885,7 +851,7 @@ func (s *store) copyWarnings(from, to string) error {
 // removed reports whether a box's last event is its removal.
 func (s *store) removed(id string) bool {
 	var kind string
-	s.readDB.QueryRow(`SELECT kind FROM events WHERE box_id = ? ORDER BY id DESC LIMIT 1`, id).Scan(&kind)
+	s.writeDB.QueryRow(`SELECT kind FROM events WHERE box_id = ? ORDER BY id DESC LIMIT 1`, id).Scan(&kind)
 	return kind == api.BoxRm
 }
 
@@ -1138,8 +1104,12 @@ func (j threadsJSON) Scan(v any) error {
 }
 
 func (s *store) config(name string) (api.ConfigDoc, error) {
+	return configIn(s.readDB, name)
+}
+
+func configIn(q querier, name string) (api.ConfigDoc, error) {
 	d := api.ConfigDoc{Name: name}
-	err := s.readDB.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&d.Version, &d.Content)
+	err := q.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&d.Version, &d.Content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, nil
 	}
@@ -1324,7 +1294,7 @@ func (s *store) recordDeleted(uid, owner string, keep time.Duration) error {
 
 // deleted returns a removed box's last ownership number.
 func (s *store) deleted(uid string) (owner string, ok bool) {
-	err := s.readDB.QueryRow(`SELECT owner FROM deleted_boxes WHERE uid = ?`, uid).Scan(&owner)
+	err := s.writeDB.QueryRow(`SELECT owner FROM deleted_boxes WHERE uid = ?`, uid).Scan(&owner)
 	return owner, err == nil
 }
 
@@ -1478,7 +1448,6 @@ func (s *store) editEnvironment(environment string, edit func(*sql.Tx) ([]string
 	return s.editEnvironmentIn(s.inTx, environment, edit)
 }
 
-// editEnvironmentIn is editEnvironment in the transaction in runs: inTx or onDisk.
 func (s *store) editEnvironmentIn(in func(func(*sql.Tx) error) error, environment string, edit func(*sql.Tx) ([]string, error)) error {
 	err := in(func(tx *sql.Tx) error {
 		changed, err := edit(tx)
@@ -2126,7 +2095,6 @@ func (s *store) environments() ([]string, error) {
 
 // deleteEnvironment forgets an environment and its templates and secrets.
 func (s *store) deleteEnvironment(id string) error {
-	// Its secret files go with it.
 	err := s.onDisk(func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`DELETE FROM template_builds WHERE environment_id = ?`,

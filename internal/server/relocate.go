@@ -187,10 +187,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		// outside an environment that's a namespace of its own, which isn't one.
 		ns := b.Environment
 		b.Environment = userEnvironment(ns)
-		// What's read here decides what's written: not before a removal under
-		// way has ended.
-		s.store.waitForWrites()
-		known, err := s.store.box(b.ID)
+		known, err := boxIn(s.store.writeDB, b.ID)
 		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion {
 			copies = append(copies, b.ID)
 			continue

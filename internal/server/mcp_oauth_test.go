@@ -171,6 +171,28 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 		}
 	}
 
+	// Signed out while a token waits to be saved: it stays signed out.
+	if err := s.store.putLayerParts(map[string][]byte{mcpOAuthKeysPart("default", "gone"): []byte(`[{"key":"refreshtoken","real":"mcp-rt-old"}]`),
+		mcpOAuthRecordPart("default", "gone"): []byte(`{"name":"gone","profile":"default","token_url":"` + srv.URL + `/oauth/token"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.writeDB.Exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE ON user_layer BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.refreshMCPOAuth(ctx, "default:mcp/gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.logoutMCPOAuth(ctx, "default", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
+		t.Fatal(err)
+	}
+	s.mcpRefreshLocks.lock("default:mcp/gone")()
+	if secs, err := s.mcpOAuthSecrets("default", "gone"); err != nil || len(secs) != 0 {
+		t.Fatalf("signed out, then saved again: %v %v", secs, err)
+	}
+
 	// Revocation (invalid_grant) stops injection and reports revoked in doctor & list.
 	invalidGrant.Store(true)
 	if _, err := s.refreshMCPOAuth(ctx, "default:mcp/track"); err == nil {

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/yamux"
+
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Nothing that only reads waits for a change being made, however long its flush
@@ -36,6 +41,10 @@ func TestReadsDontWaitForAWrite(t *testing.T) {
 	get := adminAPI(t, s)
 	// A token used within the last minute isn't written again.
 	get("GET", "/v1/boxes", "", http.StatusOK)
+	hello, _ := json.Marshal(api.Handshake{Protocol: api.Protocol, SSH: "host"})
+	if _, err := s.hello(t.Context(), hello, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	tx, err := s.store.writeDB.Begin()
 	if err != nil {
@@ -53,7 +62,6 @@ func TestReadsDontWaitForAWrite(t *testing.T) {
 		get("GET", "/v1/operations", "", http.StatusOK)
 		get("GET", "/v1/boxes/x/shares", "", http.StatusOK)
 		// What every command does first: hello, then the config.
-		hello, _ := json.Marshal(api.Handshake{Protocol: api.Protocol, SSH: "host"})
 		if _, err := s.hello(t.Context(), hello, nil); err != nil {
 			t.Error(err)
 		}
@@ -68,6 +76,42 @@ func TestReadsDontWaitForAWrite(t *testing.T) {
 	}
 	tx.Rollback()
 	<-done
+}
+
+// A machine that connects while one of its boxes is being removed doesn't bring
+// the box back.
+func TestReconcileWaitsForARemoval(t *testing.T) {
+	l := newOrderLead(t)
+	box := said("x", api.BoxAsleep, 1, 1)
+	l.answer("a", box)
+	tx, err := l.s.store.writeDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DELETE FROM boxes WHERE id = 'x'`, `INSERT INTO events (ts, box_id, kind) VALUES (0, 'x', '` + api.BoxRm + `')`} {
+		if _, err := tx.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.AfterFunc(200*time.Millisecond, func() { tx.Commit() })
+	near, far := net.Pipe()
+	lead, err := yamux.Client(near, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := yamux.Server(far, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lead.Close()
+	defer machine.Close()
+	go rpc.Serve(context.Background(), machine, rpc.Mux{api.BoxRename: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+		return said("x-returned", api.BoxAsleep, 1, 2), nil
+	}}, nil)
+	keep, _ := l.s.reconcile(t.Context(), &workerConn{id: "a", sess: lead}, []api.Box{box})
+	if len(keep) != 1 || keep[0].ID != "x-returned" {
+		t.Errorf("kept %+v, want the old copy under a name of its own", keep)
+	}
 }
 
 // What was written is read back at once, by the writer and by whoever it tells.
@@ -210,6 +254,7 @@ func TestSecretWritesSync(t *testing.T) {
 			return err
 		})
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
+		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
 		write("plain-after", func() error { st.event("", "plain", ""); return nil })
 		mark("end")
 		return
@@ -240,7 +285,7 @@ func TestSecretWritesSync(t *testing.T) {
 			synced[at] = true
 		}
 	}
-	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "plain-after": false} {
+	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "environment-removed": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

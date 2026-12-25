@@ -581,10 +581,14 @@ func (s *Server) recordLocalSSH(ssh string) {
 		return
 	}
 	s.mu.Lock()
-	if s.localSSH == "" {
+	first := s.localSSH == ""
+	if first {
 		s.localSSH = ssh
 	}
 	s.mu.Unlock()
+	if !first {
+		return
+	}
 	if err := s.store.setWorkerSSHIfEmpty(local, ssh); err != nil {
 		log.Printf("worker %s: record ssh %q: %v", local, ssh, err)
 	}
@@ -684,7 +688,6 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			if err := rpc.Decode(params, &r); err != nil {
 				return nil, err
 			}
-			// Git states the lead already has aren't written again.
 			sameGit := map[string]bool{}
 			s.mu.Lock()
 			for _, br := range r.Boxes {

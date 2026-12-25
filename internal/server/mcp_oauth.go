@@ -481,7 +481,6 @@ func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, err
 	save := func() error {
 		s.keysMu.Lock()
 		defer s.keysMu.Unlock()
-		// Signed out or in again since: that's the newer word.
 		if held, err := s.mcpOAuthSecrets(prof, name); err != nil || !slices.ContainsFunc(held, func(sec keys.Secret) bool {
 			return sec.Key == keys.Norm("refresh_token") && sec.Real == rt
 		}) {
@@ -502,8 +501,7 @@ func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, err
 		s.pushKeys(context.WithoutCancel(ctx), nil)
 	}
 	if err := save(); err != nil {
-		// The provider has ended the old token: this one is used, and saved again
-		// until it is. The login stays locked so no refresh starts from the old one.
+		// The provider has ended the old refresh token: this one is all there is.
 		log.Printf("mcp oauth: store %s's refresh: %v", name, err)
 		held := unlock
 		unlock = func() {}

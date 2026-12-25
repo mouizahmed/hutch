@@ -440,7 +440,6 @@ func (s *Server) listOps(all bool, environment string) ([]api.Operation, error) 
 		}
 		environment = id
 	}
-	s.pruneOps()
 	ops, err := s.store.ops(all, environment)
 	if err != nil {
 		return nil, err
@@ -560,7 +559,8 @@ func scanOp(r interface{ Scan(...any) error }) (api.Operation, error) {
 }
 
 func (s *store) op(id string) (api.Operation, error) {
-	o, err := scanOp(s.readDB.QueryRow(`SELECT `+opColumns+` FROM operations WHERE id = ?`, id))
+	o, err := scanOp(s.readDB.QueryRow(`SELECT `+opColumns+` FROM operations WHERE id = ?
+		AND id NOT IN (SELECT id FROM operations WHERE `+forgottenOps+`)`, id, time.Now().Add(-opKeep).UTC(), opKeepEnvironment))
 	if errors.Is(err, sql.ErrNoRows) {
 		return o, rpc.Errorf(rpc.NotFound, "no operation %q", id)
 	}
@@ -570,9 +570,14 @@ func (s *store) op(id string) (api.Operation, error) {
 // ops lists operations, newest first: the running ones, or with all, every one
 // kept; of one environment, or "" for any.
 func (s *store) ops(all bool, environment string) ([]api.Operation, error) {
-	return queryAll(s.readDB, `SELECT `+opColumns+` FROM operations WHERE (? OR state = ?) AND (? = '' OR environment_id = ?) ORDER BY started DESC, id`,
-		func(r *sql.Rows) (api.Operation, error) { return scanOp(r) }, all, api.OperationRunning, environment, environment)
+	return queryAll(s.readDB, `SELECT `+opColumns+` FROM operations WHERE (? OR state = ?) AND (? = '' OR environment_id = ?)
+		AND id NOT IN (SELECT id FROM operations WHERE `+forgottenOps+`) ORDER BY started DESC, id`,
+		func(r *sql.Rows) (api.Operation, error) { return scanOp(r) }, all, api.OperationRunning, environment, environment,
+		time.Now().Add(-opKeep).UTC(), opKeepEnvironment)
 }
+
+const forgottenOps = `ended IS NOT NULL AND (environment_id = '' AND ended < ? OR id IN
+	(SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY environment_id ORDER BY started DESC) AS n FROM operations WHERE environment_id <> '') WHERE n > ?))`
 
 // putOpOutput saves an ended operation's output, sealed: a build may print secrets.
 func (s *store) putOpOutput(id string, chunks []opChunk) error {
@@ -603,15 +608,7 @@ func (s *store) opOutput(id string) (chunks []opChunk, err error) {
 }
 
 func (s *store) pruneOps(before time.Time) error {
-	const old = `ended IS NOT NULL AND (environment_id = '' AND ended < ? OR id IN
-		(SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY environment_id ORDER BY started DESC) AS n FROM operations WHERE environment_id <> '') WHERE n > ?))`
-	// A list of operations comes here, so it must not wait for writeDB when
-	// there's nothing to forget.
-	var any bool
-	if err := s.readDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM operations WHERE `+old+`)`, before.UTC(), opKeepEnvironment).Scan(&any); err != nil || !any {
-		return err
-	}
-	_, err := s.writeDB.Exec(`DELETE FROM operations WHERE `+old, before.UTC(), opKeepEnvironment)
+	_, err := s.writeDB.Exec(`DELETE FROM operations WHERE `+forgottenOps, before.UTC(), opKeepEnvironment)
 	return err
 }
 

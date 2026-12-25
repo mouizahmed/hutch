@@ -578,8 +578,7 @@ func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) e
 	}
 	// The rotated token must reach every worker even if the call that brought it
 	// is cancelled. Boxes' placeholders still stand for the login, so their files
-	// aren't rewritten. The call that brought it has its answer to give, and
-	// doesn't wait for every machine.
+	// aren't rewritten.
 	go s.pushKeys(context.WithoutCancel(ctx), nil)
 	return nil
 }

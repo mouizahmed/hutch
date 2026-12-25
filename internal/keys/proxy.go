@@ -1217,9 +1217,8 @@ func responseExpiry(m map[string]any) (time.Time, bool) {
 	return time.Now().UTC().Add(time.Duration(secs) * time.Second), true
 }
 
-// keep has the server save a refresh, and only then puts its tokens to use. One
-// that can't be saved is used all the same, being the only one that works, and
-// saved again until it is; so is one that follows it, after it.
+// keep saves a refresh before its tokens are used. The provider has ended the
+// old one, so a refresh that can't be saved is used all the same.
 func (p *Proxy) keep(ctx context.Context, st *refreshState, l Login, changes []Change, expiresAt time.Time) {
 	st.storeMu.Lock()
 	saved := len(st.queue) == 0
