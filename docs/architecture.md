@@ -1,6 +1,9 @@
-# Architecture
+---
+title: "Architecture"
+description: "How Hutch's parts talk to each other, and where each lives in the code."
+---
 
-This page is for contributors: how Hutch's parts talk to each other, and where each lives in the code. For building and testing, see [contributing](../CONTRIBUTING.md); for the user's view of the same pieces, see [how Hutch works](concepts.md).
+This page is for contributors: how Hutch's parts talk to each other, and where each lives in the code. For building and testing, see [contributing](https://github.com/mouizahmed/hutch/blob/main/CONTRIBUTING.md); for the user's view of the same pieces, see [how Hutch works](concepts.md).
 
 ## The pieces
 

@@ -1,4 +1,7 @@
-# Spike: a box as a T3 Code environment (HUTCH-12)
+---
+title: "Spike: a box as a T3 Code environment (HUTCH-12)"
+description: "Notes from a spike."
+---
 
 Question: can Hutch link a box to T3 Code as an environment without the user confirming each link, hand a thread to it and back, and survive the client disconnecting and the box sleeping?
 

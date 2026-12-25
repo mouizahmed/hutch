@@ -1,4 +1,7 @@
-# How Hutch works
+---
+title: "How Hutch works"
+description: "The pieces Hutch is made of, what runs where, and the words these guides use."
+---
 
 This page explains the pieces Hutch is made of, what runs where, and how a box gets from your repository to an agent at work. The guides use these words the same way throughout. For the code behind it, see [architecture](architecture.md).
 

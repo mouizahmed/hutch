@@ -1,4 +1,7 @@
-# Release preparation
+---
+title: "Release preparation"
+description: "For maintainers: build, check and publish a release."
+---
 
 Releases provide CLI archives, matching machine bundles and build attestations. A version-tag push builds and checks the artifacts and creates a draft release; publication is a separate maintainer action. The [release notes](changelog.md) list every release and the current limitations.
 

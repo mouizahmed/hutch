@@ -1,4 +1,7 @@
-# Troubleshooting
+---
+title: "Troubleshooting"
+description: "Find the symptom, check the cause, and fix it."
+---
 
 Start with doctor. It checks this computer, the machine, the bucket, logins, boxes, and config, and gives a fix for each problem it finds:
 
@@ -91,7 +94,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 ## Several machines
 
-**`can't reach the lead at …:7443`.** The worker can't open the link port on the lead. Allow TCP 7443 into the lead from each worker, in the cloud firewall or security group and in the lead's own firewall. See [when a worker can't reach the lead](machines.md#when-a-worker-cant-reach-the-lead).
+**`can't reach the lead at …:7443`.** The worker can't open the link port on the lead. Allow TCP 7443 into the lead from each worker, in the cloud firewall or security group and in the lead's own firewall. See [when a worker can't reach the lead](machines.md#when-a-worker-loses-the-lead).
 
 **A machine shows as offline.** Check it's running and `ssh` reaches it, then `sudo systemctl status hutchd` there. Just after the lead restarts, workers show offline for a few seconds while they reconnect.
 
@@ -115,4 +118,4 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 ## Still stuck
 
-Open an issue at [github.com/mouizahmed/hutch](https://github.com/mouizahmed/hutch/issues) with what you ran, what happened, and the output of `hutch doctor`. Report security problems privately, through the [security policy](../SECURITY.md).
+Open an issue at [github.com/mouizahmed/hutch](https://github.com/mouizahmed/hutch/issues) with what you ran, what happened, and the output of `hutch doctor`. Report security problems privately, through the [security policy](https://github.com/mouizahmed/hutch/blob/main/SECURITY.md).

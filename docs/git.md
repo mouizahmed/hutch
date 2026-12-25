@@ -1,4 +1,8 @@
-# Review and deliver work
+---
+title: "Review and deliver work"
+sidebarTitle: "Review and deliver"
+description: "Review an agent's changes, then push them, open a pull request or check them out."
+---
 
 An agent's work stays in its box until you decide where it goes: a pull request, a push, or your own checkout. This page covers the box's branch, reviewing changes, and getting them out.
 

@@ -1,4 +1,8 @@
-# Use Hutch from your tools
+---
+title: "Use Hutch from your tools"
+sidebarTitle: "Claude Code, Codex, T3, editors"
+description: "Set up Claude Code, Codex, T3 Code and editors to work with boxes."
+---
 
 Hutch isn't somewhere you write code. It runs the tools you already use on boxes. Agents drive boxes through Hutch's MCP server, and editors and T3 Code open a box over SSH. This page explains how to set up Claude Code, Codex, T3 Code and remote editors, what each one can do, and where each stops. Every setup needs the `hutch` CLI connected to your machine first ([install](install.md)). Keep the CLI on the same version as `hutchd`: `hutch doctor` warns when they differ, and an older CLI offers older tools.
 
@@ -13,7 +17,7 @@ Every Claude Code session now has Hutch's tools. A session can start boxes with 
 Two tools work on the checkout Claude Code is running in:
 
 - `hutch_move_to_box` does what [`hutch cloud`](handoff.md#send-your-work-to-a-box) does. It moves the checkout's branch, uncommitted work and newest agent conversation into a new box, and the conversation carries on there.
-- `hutch_bring_back` does what [`hutch local`](handoff.md#bring-a-boxs-work-back) does. It brings a box's branch and conversations back into the checkout.
+- `hutch_bring_back` does what [`hutch local`](handoff.md#bring-work-back-from-a-box) does. It brings a box's branch and conversations back into the checkout.
 
 Only `hutch mcp` over stdio has these two tools. `hutch mcp --url` and `hutchd`'s `/mcp` endpoint don't, because they can't see your checkout.
 

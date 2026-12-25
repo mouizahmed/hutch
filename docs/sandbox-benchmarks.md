@@ -1,4 +1,7 @@
-# Sandbox benchmarks and soak
+---
+title: "Sandbox benchmarks and soak"
+description: "Measure box start times, density and cleanup on a machine."
+---
 
 The benchmark times create through the first successful exec and measures how many idle boxes Hutch admits on one worker. The soak repeats create, exec and remove 100 times and checks that the host returns to its starting resource counts.
 
@@ -22,7 +25,7 @@ hutch env recipe set hello-world hutch.toml hutch.toml
 hutch template snapshot --env hello-world
 ```
 
-Run the script on the worker so the density guard reads that worker's available memory. For the soak, run as root on a standalone lead to inspect its process file descriptors and network namespaces. Set `HUTCH_API_URL` to the [API origin](api-and-mcp.md#1-http-api--scoped-tokens) and `HUTCH_API_TOKEN` to a short-lived token. Benchmarking requires `boxes:read,boxes:write,exec` with no box or environment restriction. The soak also requires `admin` for `GET /v1/doctor`. Revoke the token after use.
+Run the script on the worker so the density guard reads that worker's available memory. For the soak, run as root on a standalone lead to inspect its process file descriptors and network namespaces. Set `HUTCH_API_URL` to the [API origin](api-and-mcp.md#1-http-api-and-scoped-tokens) and `HUTCH_API_TOKEN` to a short-lived token. Benchmarking requires `boxes:read,boxes:write,exec` with no box or environment restriction. The soak also requires `admin` for `GET /v1/doctor`. Revoke the token after use.
 
 ```sh
 scripts/sandbox-bench.py benchmark --worker my-worker --environment hello-world

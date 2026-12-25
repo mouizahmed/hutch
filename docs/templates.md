@@ -1,6 +1,9 @@
-# Environments and templates
+---
+title: "Environments and templates"
+description: "Describe a box once, build it into a template, and start every box from it."
+---
 
-An environment is a reusable description of a box: the [repositories](#repositories) it checks out, its [recipe](#the-recipe), its [secret files](#files-that-arent-in-git), and its settings. Every box of an environment starts from its template: a snapshot of a VM where your environment is built, dependencies are installed, and services are running. This page covers setting up an environment, its recipe, and building, updating, and checking templates. For each recipe file's exact behavior, see the [recipe reference](reference/recipe.md).
+An environment is a reusable description of a box: the [repositories](#repositories) it checks out, its [recipe](#the-recipe), its [secret files](#files-outside-git), and its settings. Every box of an environment starts from its template: a snapshot of a VM where your environment is built, dependencies are installed, and services are running. This page covers setting up an environment, its recipe, and building, updating, and checking templates. For each recipe file's exact behavior, see the [recipe reference](reference/recipe.md).
 
 ## Set up an environment
 
@@ -47,7 +50,7 @@ Two environments can share a repository, such as `myapp-dev` and `myapp-staging`
 | `hutch env recipe ls`, `get`, `set`, `rm` | work with its recipe files |
 | `hutch env recipe import` | copy recipe files from a folder, a GitHub repository or the template box |
 | `hutch env recipe history`, `restore` | list its revisions, and use an older one again |
-| `hutch env secrets ls`, `set`, `rm` | work with its [secret files](#files-that-arent-in-git) |
+| `hutch env secrets ls`, `set`, `rm` | work with its [secret files](#files-outside-git) |
 | `hutch env profile`, `github` | its credential profile and GitHub account |
 | `hutch env isolated` | turn [isolation](#isolated-environments) on or off |
 | `hutch env apply` | [apply config](#after-a-change-to-an-environment) to running boxes |
@@ -63,7 +66,7 @@ An environment has one recipe, a small set of files that Hutch keeps. Builds rea
 | `Dockerfile` | The environment: system packages, runtimes, databases. Built on the machine with the recipe as its context, so it can copy other files you add to the recipe. Start from `ghcr.io/mouizahmed/hutch-default`. |
 | `services` | One command per line for services every box runs, started as `dev` and restarted if they exit. |
 | `on-create.sh` | Runs as `dev` in `/workspace` after checkout, in the template and again in each new box: install the project's dependencies here. |
-| `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. Boxes run it again after an agent's turns too: see [checking an agent's work](#checking-an-agents-work). |
+| `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. Boxes run it again after an agent's turns too: see [checking an agent's work](#checking-agent-work). |
 | `hutch.toml` | Environment settings: box size, disk, idle timeout, and requests like private network targets. |
 
 None of them is required: without a Dockerfile, the default image is used. `image = "node:22"` in `hutch.toml` uses a published image instead, and takes the place of the Dockerfile.
@@ -136,7 +139,7 @@ When the environment's `network.egress` is `deny` or `allowlist` (an [isolated e
 
 A template like this keeps the agents' CLIs it was built with until you rebuild it.
 
-## Checking an agent's work
+## Checking agent work
 
 When an agent finishes a turn (it rings the terminal bell, which Claude Code and Codex do as Hutch sets them up) and nobody is watching its terminal, the box runs the recipe's `verify.sh` in the agent's checkout (its worktree, if it has one). While it runs, the terminal shows as `verifying`. If it fails, the end of its output goes back to the agent as its next message, and the agent fixes it. That repeats up to `verify.attempts` times (3 by default). You're notified once: when `verify.sh` passes, or when the attempts run out. It doesn't run when nothing changed since it last passed, for an agent that asks before acting (whose stop may be a permission question), or while you're attached. A message you send starts a new count. `verify.attempts = 0` turns it off, and `verify.timeout` (10 minutes by default) bounds each run.
 
@@ -204,7 +207,7 @@ It works in the template box, tries commands there, and changes the recipe in `/
 
 `on-create.sh` runs again in every new box, whose branch may be newer than the template. Keep it incremental, like `npm install --prefer-offline` or pending migrations, so new boxes stay fast while the template does the slow first run. If it fails in a new box, the box is created anyway with a warning.
 
-## Files that aren't in Git
+## Files outside Git
 
 Files that boxes need but Git must never have, like `.env.local`, are the environment's secret files. Add them on the environment's page, or by their path under `/workspace`:
 

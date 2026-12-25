@@ -16,7 +16,7 @@ The guides stay Markdown in `docs/`, readable on GitHub; the site reads them at 
 
 - The sidebar is the list in `src/docs/nav.ts`. A new guide needs an entry there; release notes in `docs/releases/` are listed on their own, newest first.
 - `src/docs/links.mjs` turns links between docs into site routes (`releases/v0.2.4.md` becomes `/docs/releases/v0.2.4/`) and other repository files into their GitHub pages. It also gives headings their GitHub ids and a `#` link.
-- A page's title is its `# heading`, and its description its first paragraph.
+- A page's title and description are in its frontmatter; the page has no `# heading` of its own.
 
 `npm run dev` caches rendered docs in `.astro/`; after changing `links.mjs`, delete `.astro/` to see the change.
 

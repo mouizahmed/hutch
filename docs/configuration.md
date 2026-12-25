@@ -1,4 +1,7 @@
-# Configuration
+---
+title: "Configuration"
+description: "Where settings live, which one wins, and what an environment may ask for."
+---
 
 Hutch's settings live in TOML files at a few layers, and each setting resolves from the most specific layer that sets it. This page covers the layers, the `hutch config` commands, and what an environment may ask for. Every setting is listed in the [settings reference](reference/settings.md).
 
