@@ -28,6 +28,7 @@ type MachineInfo struct {
 type BoxInfo struct {
 	ID          string `json:"id"`
 	State       string `json:"state"`
+	Creating    string `json:"creating,omitempty"` // as api.Box.Creating
 	Machine     string `json:"machine,omitempty"`
 	Worker      string `json:"worker,omitempty"`
 	Image       string `json:"image,omitempty"`

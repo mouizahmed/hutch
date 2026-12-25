@@ -95,7 +95,13 @@ func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) 
 	if err != nil {
 		return true // let downstream handler emit 404
 	}
-	if b.State == api.BoxRunning {
+	// During a sleep the box gets what a sleeping one does, and during a resize
+	// or a move of an awake one it waits.
+	kind, _ := s.kindOf(id)
+	switch {
+	case kind == holdSleep:
+		b.State = api.BoxAsleep
+	case kind == holdRestart, b.State == api.BoxRunning:
 		return true
 	}
 	qWake := strings.TrimSpace(r.URL.Query().Get("wake"))
@@ -655,6 +661,20 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 // reached: live on a running box. One that can't be reached is sent it later
 // (syncNetwork).
 func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.EgressMode, domains []string, inbound api.InboundMode) (applied string, err error) {
+	// Refused while the box is being created: the change would cut off what
+	// Hutch is fetching for it.
+	if err := s.refuseCreating(ctx, b.ID); err != nil {
+		return "", err
+	}
+	ctx, release, err := s.hold(ctx, b.ID, holdOpen, "having its network changed", nil)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	// It may have gone while this waited.
+	if _, err := s.store.box(b.ID); err != nil {
+		return "", err
+	}
 	defer s.networks.lock(b.ID)()
 	applied = "on_wake"
 	if wk, err := s.workerFor(b.ID); err == nil {
@@ -707,15 +727,39 @@ func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Bo
 }
 
 // sleepUnsynced puts to sleep box b on w, whose policy couldn't be set because
-// of cause. b may have been removed since, and another made under its name
-// (HUTCH-349): that one has its policy, and nothing would wake it.
+// of cause: it can't run on without it, so it is put to sleep even if something
+// else has it. Unless that is removing it, which is waited for, apart from the
+// caller. A box made under the name since has its policy, and nothing would wake
+// it (HUTCH-349).
 func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, cause error) {
-	defer s.moving.lock(b.ID)() // a removal holds it
-	if cur, err := s.store.box(b.ID); err != nil || !cur.Created.Equal(b.Created) {
+	replaced := func() bool {
+		cur, err := s.store.box(b.ID)
+		return err != nil || !cur.Created.Equal(b.Created)
+	}
+	// Looked at first too: a box's name isn't held once it is gone, as a create
+	// under it takes it without waiting.
+	if replaced() {
+		return
+	}
+	held, release, busy := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
+	defer release()
+	if busy != "" {
+		if kind, changed := s.kindOf(b.ID); kind == holdRemove {
+			go func() {
+				select {
+				case <-changed:
+					s.sleepUnsynced(ctx, w, b, cause)
+				case <-ctx.Done():
+				}
+			}()
+			return
+		}
+	}
+	if replaced() {
 		return
 	}
 	s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", cause))
-	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
+	if _, err := s.callForBox(held, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
 		log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
 	}
 }
@@ -881,6 +925,16 @@ func boxSnapshotView(b api.Box) api.Snapshot {
 
 func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
+	if err := s.refuseCreating(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	ctx, release, err := s.hold(r.Context(), id, holdOpen, "being saved", nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer release()
 	b, err := s.store.box(id)
 	if err != nil {
 		writeErr(w, err)
@@ -896,7 +950,7 @@ func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.
 		return
 	}
 	var updated api.Box
-	if err := rpc.Call(r.Context(), wk.sess, api.BoxSnapshot, api.IDParams{ID: id}, &updated); err != nil {
+	if err := rpc.Call(ctx, wk.sess, api.BoxSnapshot, api.IDParams{ID: id}, &updated); err != nil {
 		writeErr(w, err)
 		return
 	}

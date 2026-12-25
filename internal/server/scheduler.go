@@ -434,9 +434,9 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 		var gen int
 		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
 			s.hostEnvironment(ctx, w, v.Environment)
-			copying, cancel := context.WithTimeout(ctx, fetchTimeout)
-			defer cancel()
-			err = rpc.Call(copying, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
+			// No limit on the whole: the machine's bucket client ends a request, one
+			// chunk, that takes five minutes, and a slow copy goes on.
+			err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
 			if rpc.KindOf(err) == rpc.Conflict {
 				err = nil // the worker has it; the server hadn't recorded it
 			}
@@ -484,7 +484,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 		return "", err
 	}
 	s.run(ctx, w, buildID, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
-	if err := bounded(ctx, saveLimit, out, out, func(ctx context.Context, _, _ io.Writer) error {
+	if err := bounded(ctx, saveLimit(v.MemMiB), out, out, func(ctx context.Context, _, _ io.Writer) error {
 		_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: buildID})
 		return err
 	}); err != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -96,7 +97,7 @@ show it, or with --log what it printed.`,
 			}
 			return writeTable("ID\tKIND\tBOX\tSTATE\tSTARTED", func(tw io.Writer) {
 				for _, op := range ops {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", op.ID, op.Kind, op.Box, op.State, ago(op.Started))
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", op.ID, op.Kind, op.Box, cmp.Or(op.Waiting, string(op.State)), ago(op.Started))
 				}
 			})
 		}),
@@ -140,6 +141,9 @@ func printOperation(op api.Operation) {
 		fmt.Printf(" for %s", time.Since(op.Started).Round(time.Second))
 	}
 	fmt.Println()
+	if op.Waiting != "" {
+		fmt.Println(op.Waiting)
+	}
 	if op.Error != "" {
 		fmt.Println(op.Error)
 	}

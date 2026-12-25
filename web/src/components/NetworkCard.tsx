@@ -291,7 +291,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={!dirty || saving}
+            disabled={!dirty || saving || !!box.creating}
             onClick={() => void handleApply()}
             className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
           >
@@ -308,7 +308,11 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             </button>
           )}
           <span className="font-mono text-ui-meta text-ink-3">
-            {box.state === "running" ? "Applies live without restarting the VM" : "Saved and applied on next wake"}
+            {box.creating
+              ? "Can't be changed while the box is being created"
+              : box.state === "running"
+                ? "Applies live without restarting the VM"
+                : "Saved and applied on next wake"}
           </span>
         </div>
       </div>

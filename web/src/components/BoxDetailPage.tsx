@@ -99,6 +99,10 @@ export function BoxDetailPage({
   const [busy, setBusy] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<number | null>(null);
   const isRunning = box.state === "running";
+  // What the server refuses while the box is created: everything but delete
+  // until it's set up, then what would change it until on-create.sh has ended.
+  const settingUp = box.creating === "setup";
+  const creating = !!box.creating;
   // A blank sandbox has no Git page, unless /workspace was made a repository.
   const blank = !!environment && !environment.repos.length;
   const [madeRepo, setMadeRepo] = useState(false);
@@ -243,7 +247,12 @@ export function BoxDetailPage({
               older config
             </span>
           )}
-          {!isRunning && (
+          {creating && (
+            <span className="rounded-[2px] border border-warn px-2.5 py-0.5 font-mono text-ui-meta text-warn">
+              creating
+            </span>
+          )}
+          {!isRunning && !creating && (
             <span className="rounded-[2px] border border-line-2 bg-sleep-bg px-2.5 py-0.5 font-mono text-ui-meta text-sleep">
               {box.state}
             </span>
@@ -267,13 +276,15 @@ export function BoxDetailPage({
         <ActionButton
           icon={<Terminal className="h-5 w-5" />}
           label="Console"
-          badge={!isRunning ? "wakes" : undefined}
+          badge={!isRunning && !creating ? "wakes" : undefined}
+          disabled={settingUp}
           onClick={() => onOpenConsole()}
         />
         <ActionButton
           icon={<Send className="h-5 w-5" />}
           label="Prompt"
-          badge={!isRunning ? "wakes" : undefined}
+          badge={!isRunning && !creating ? "wakes" : undefined}
+          disabled={settingUp}
           onClick={onOpenPrompt}
         />
         {hasGit && (
@@ -281,6 +292,7 @@ export function BoxDetailPage({
             icon={<FileDiff className="h-5 w-5" />}
             label="Git"
             badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
+            disabled={settingUp}
             onClick={onOpenGit}
           />
         )}
@@ -288,43 +300,46 @@ export function BoxDetailPage({
           icon={<Copy className="h-5 w-5" />}
           label="Copy hutch local"
           title="Bring this box's branch and agent sessions into a workstation checkout and put the box to sleep"
+          disabled={creating}
           onClick={() => void copyCommand(`hutch local ${box.id}`)}
         />
         {isRunning ? (
           <ActionButton
             icon={busy === "sleep" ? <LineSpinner /> : <Moon className="h-5 w-5" />}
             label={busy === "sleep" ? "Sleeping..." : "Sleep"}
-            disabled={busy !== null}
+            disabled={busy !== null || creating}
             onClick={() => void runAction("sleep", onSleep)}
           />
         ) : (
           <ActionButton
             icon={busy === "wake" ? <LineSpinner /> : <Play className="h-5 w-5" />}
             label={busy === "wake" ? "Waking..." : "Wake"}
-            disabled={busy !== null}
+            disabled={busy !== null || creating}
             onClick={() => void runAction("wake", onWake)}
           />
         )}
         <ActionButton
           icon={<Folder className="h-5 w-5" />}
           label="Files"
-          badge={!isRunning ? "asleep" : undefined}
+          badge={!isRunning && !creating ? "asleep" : undefined}
+          disabled={settingUp}
           onClick={onOpenFiles}
         />
         <ActionButton
           icon={<Terminal className="h-5 w-5" />}
           label="Run command"
-          badge={!isRunning ? "wakes" : undefined}
+          badge={!isRunning && !creating ? "wakes" : undefined}
+          disabled={settingUp}
           onClick={onOpenExec}
         />
-        <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" onClick={onOpenFork} />
-        <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" onClick={onOpenResize} />
-        <ActionButton icon={<Server className="h-5 w-5" />} label="Move" onClick={onOpenMove} />
+        <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" disabled={creating} onClick={onOpenFork} />
+        <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" disabled={creating} onClick={onOpenResize} />
+        <ActionButton icon={<Server className="h-5 w-5" />} label="Move" disabled={creating} onClick={onOpenMove} />
 
         <ActionButton
           icon={<Camera className="h-5 w-5" />}
           label={busy === "snap" ? "Snapshotting..." : "Snapshot"}
-          disabled={!isRunning || busy !== null}
+          disabled={!isRunning || creating || busy !== null}
           title={!isRunning ? "An asleep box is already its latest snapshot" : "Save checkpoint"}
           onClick={() => void runAction("snap", onSnapshot)}
         />
@@ -338,8 +353,19 @@ export function BoxDetailPage({
         </button>
       </div>
 
+      {creating && (
+        <div className="mb-5 rounded-[2px] border border-line-2 bg-surface px-4 py-3 text-ui-body text-ink">
+          <span className="font-medium">Box is still being created.</span>{" "}
+          <span className="text-ink-2">
+            {settingUp
+              ? "Hutch is setting it up. Only delete works until then."
+              : "on-create.sh is running. Terminals, commands, files and ports work; the rest waits until it ends."}
+          </span>
+        </div>
+      )}
+
       {/* Asleep state banner (non-waking) */}
-      {!isRunning && (
+      {!isRunning && !creating && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-sleep-bg px-4 py-3">
           <div className="text-ui-body text-ink">
             <span className="font-medium">Box is {box.state}.</span>{" "}
@@ -451,7 +477,7 @@ export function BoxDetailPage({
               </span>
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={busy !== null || settingUp}
                 onClick={() => void restartThread(th)}
                 className="inline-flex ui-button-secondary shrink-0 items-center px-4 disabled:opacity-45"
               >

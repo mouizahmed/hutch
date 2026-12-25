@@ -295,20 +295,25 @@ func testFailedSnapshot(t *testing.T, start Box) {
 	}
 }
 
-// Checkpointing a box that went to sleep since it was listed says so with
-// NotRunningError, which hutchd box checkpoint --running skips (MOU-147).
-func TestCheckpointAsleepIsNotRunning(t *testing.T) {
+// A box that went to sleep since it was listed is as saved as one can be, and a
+// sleep of it is done (HUTCH-346). What needs it running says it sleeps.
+func TestSavingAnAsleepBoxSucceeds(t *testing.T) {
 	w := &Worker{Root: t.TempDir()}
 	if err := os.MkdirAll(filepath.Join(w.Root, "boxes", "b"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.save(&Box{ID: "b", State: Asleep}); err != nil {
+	if err := w.save(&Box{ID: "b", State: Asleep, Generation: 3}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := w.Checkpoint(t.Context(), "b")
+	for _, save := range []func(context.Context, string) (*Box, error){w.Checkpoint, w.Sleep} {
+		if b, err := save(t.Context(), "b"); err != nil || b.State != Asleep || b.Generation != 3 {
+			t.Fatalf("saving an asleep box = %+v, %v", b, err)
+		}
+	}
+	_, err := w.DialPort(t.Context(), "b", 80)
 	var nr NotRunningError
-	if !errors.As(err, &nr) || nr.ID != "b" || err.Error() != `box "b" is asleep` {
-		t.Fatalf("Checkpoint of an asleep box = %v", err)
+	if !errors.As(err, &nr) || rpc.KindOf(err) != rpc.Conflict || err.Error() != `box "b" is asleep` {
+		t.Fatalf("dialling a port of an asleep box = %v", err)
 	}
 }
 

@@ -38,10 +38,13 @@ func (s *Server) defaultTemplateSize() need {
 
 // What the steps of making a box that print nothing may take; those that print
 // are limited by stepStall.
-var (
-	bootLimit = 5 * time.Minute
-	saveLimit = 10 * time.Minute
-)
+var bootLimit = 5 * time.Minute
+
+// saveLimit is how long saving a box of memMiB may take: its memory written at
+// 20 MiB/s, and five minutes more.
+func saveLimit(memMiB int) time.Duration {
+	return 5*time.Minute + time.Duration(memMiB)*time.Second/20
+}
 
 func defaultTemplateID(w *workerConn) string {
 	return "hutch-default-" + strings.TrimPrefix(w.id, "w-")
@@ -86,6 +89,21 @@ func (s *Server) agentSetKey(toml ...[]byte) (string, error) {
 	return hex.EncodeToString(sum[:8]), nil
 }
 
+// removeWithin is removeBox for a caller that waits no longer than limit: a
+// removal, once begun, ends whenever it ends.
+func (s *Server) removeWithin(ctx context.Context, id string, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.removeBox(ctx, id) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("remove %s: %w", id, ctx.Err())
+	}
+}
+
 // ensureDefaultTemplate returns w's default template, building it first when
 // there's none or it's out of date. Building takes a minute or two, as an
 // operation that everyone who needs the template follows: a caller that leaves
@@ -100,11 +118,15 @@ func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out i
 		if op == nil {
 			break
 		}
-		fmt.Fprintf(out, "Waiting for this machine's default template to be built (operation %s).\n", op.info.ID)
-		if err := op.follow(ctx, func(c opChunk) error {
+		msg := fmt.Sprintf("Waiting for this machine's default template to be built (operation %s).", op.info.ID)
+		fmt.Fprintln(out, msg)
+		s.setWaiting(ctx, msg)
+		err = op.follow(ctx, func(c opChunk) error {
 			_, err := out.Write(c.Data)
 			return err
-		}); err != nil {
+		})
+		s.setWaiting(ctx, "")
+		if err != nil {
 			return "", err
 		}
 		if _, err := op.outcome(); err != nil {
@@ -138,9 +160,7 @@ func (s *Server) startDefaultTemplate(w *workerConn) (*operation, error) {
 		stdout, _ := out.Writers()
 		if oldErr == nil {
 			step(stdout, "rebuild the default template")
-			if err := bounded(ctx, bootLimit, stdout, stdout, func(ctx context.Context, _, _ io.Writer) error {
-				return s.removeBox(ctx, id)
-			}); err != nil {
+			if err := s.removeWithin(ctx, id, bootLimit); err != nil {
 				return nil, fmt.Errorf("replace the default template: %w", err)
 			}
 		} else {
@@ -148,9 +168,7 @@ func (s *Server) startDefaultTemplate(w *workerConn) (*operation, error) {
 		}
 		err := s.buildDefaultTemplate(ctx, w, id, key, stdout)
 		if err != nil {
-			rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer cancel()
-			s.removeBox(rm, id)
+			s.removeWithin(context.WithoutCancel(ctx), id, time.Minute)
 		}
 		return nil, err
 	})
@@ -190,7 +208,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 					return s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", script}}, io.Discard, io.Discard)
 				})
 			}
-			if err := bounded(ctx, saveLimit, out, out, func(ctx context.Context, _, _ io.Writer) error {
+			if err := bounded(ctx, saveLimit(n.memMiB), out, out, func(ctx context.Context, _, _ io.Writer) error {
 				_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
 				return err
 			}); err != nil {

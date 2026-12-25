@@ -266,14 +266,144 @@ func TestSleepUnsyncedLeavesAReplacedBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	put()
-	for _, c := range []struct {
-		replaced bool
-		want     int32
-	}{{true, 0}, {false, 1}} {
-		replace.Store(c.replaced)
-		s.syncNetworks(t.Context(), w, []api.Box{b})
-		if n := slept.Load(); n != c.want {
-			t.Errorf("replaced=%v: slept %d times, want %d", c.replaced, n, c.want)
+	sync := func() { s.syncNetworks(t.Context(), w, []api.Box{b}) }
+	want := func(what string, n int32) {
+		t.Helper()
+		if got := slept.Load(); got != n {
+			t.Errorf("%s: slept %d times in all, want %d", what, got, n)
 		}
 	}
+	replace.Store(true)
+	sync()
+	want("replaced meanwhile", 0)
+	replace.Store(false)
+	sync()
+	want("free", 1)
+
+	// Whoever holds it, but for a removal, it runs on without its policy.
+	_, release, _ := s.tryHold(t.Context(), b.ID, holdOpen, "being created")
+	sync()
+	want("being created", 2)
+	release()
+
+	// A removal is waited for, apart from the caller, which goes on.
+	for _, removed := range []bool{false, true} {
+		before := slept.Load()
+		_, release, _ := s.tryHold(t.Context(), b.ID, holdRemove, "being deleted")
+		sync()
+		want("being removed", before)
+		if removed {
+			if err := s.store.deleteBox(b.ID, "removed"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		release()
+		holdsNothing(t, s)
+		if !removed {
+			eventually(t, "a removal that failed left it awake", func() bool { return slept.Load() == before+1 })
+		}
+		want("after the removal", before+map[bool]int32{false: 1}[removed])
+	}
+}
+
+// A setup that makes no progress is stopped, and ends like any failed create:
+// no box, no mark that it is being created, and nothing held. A delete still
+// answers for itself.
+func TestStalledSetup(t *testing.T) {
+	const environment = "github.com/me/app"
+	defer func(was time.Duration) { setupStall = was }(setupStall)
+	for _, c := range []struct {
+		name  string
+		limit time.Duration
+		want  string
+	}{
+		{"stalls", 300 * time.Millisecond, "no progress for 300ms"},
+		{"deleted", time.Hour, "was deleted while it was being created"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			setupStall = c.limit
+			s := newTestServer(t)
+			reached := make(chan struct{}, 1)
+			serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "worker", Class: "c1", CPUs: 4, MemMiB: 8192}, rpc.Mux{
+				api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+					return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now().UTC()}, nil
+				}),
+				api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
+				api.BoxExec: func(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+					select {
+					case reached <- struct{}{}:
+					default:
+					}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			}, nil)
+			if _, err := s.store.addTestEnvironment(environment, "app"); err != nil {
+				t.Fatal(err)
+			}
+			for _, err := range []error{
+				s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}),
+				s.store.addTemplate(api.Template{Environment: environment, Version: 1, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now()}),
+				s.store.addTemplateBuild(environment, 1, "c1", "app-v1"),
+			} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			create := background(func() error {
+				_, err := s.forkEnvironment(context.Background(), api.ForkParams{ID: "work", Environment: environment, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
+				return err
+			})
+			<-reached
+			if c.name == "deleted" {
+				if _, err := s.boxRm(t.Context(), mustJSON(api.RmParams{ID: "work"}), rpc.NewOutWriters(io.Discard, io.Discard)); err != nil {
+					t.Fatalf("delete: %v", err)
+				}
+			}
+			if err := ends(t, create); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("the create: %v, want %q", err, c.want)
+			}
+			if _, err := s.store.box("work"); rpc.KindOf(err) != rpc.NotFound {
+				t.Fatalf("the box is left: %v", err)
+			}
+			var marks int
+			if err := s.store.db.QueryRow(`SELECT count(*) FROM box_creating`).Scan(&marks); err != nil || marks != 0 {
+				t.Fatalf("%d creating marks left, %v", marks, err)
+			}
+			holdsNothing(t, s)
+		})
+	}
+}
+
+// A create that waits for the template says so on its operation, until it goes on.
+func TestOperationWaitsForTheDefaultTemplate(t *testing.T) {
+	release := make(chan struct{})
+	s, w := buildServer(t, func(ctx context.Context) error {
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, works)
+	ready, goOn := make(chan struct{}), make(chan struct{})
+	op, err := s.startOp(api.OpBoot, "b", func(ctx context.Context, _ *rpc.Out) (any, error) {
+		_, err := s.ensureDefaultTemplate(ctx, w, io.Discard)
+		close(ready)
+		<-goOn
+		return nil, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the operation never said it waits", func() bool {
+		return strings.HasPrefix(op.snapshot().Waiting, "Waiting for this machine's default template")
+	})
+	close(release)
+	<-ready
+	if w := op.snapshot().Waiting; w != "" {
+		t.Errorf("still waiting: %q", w)
+	}
+	close(goOn)
+	<-op.done
 }

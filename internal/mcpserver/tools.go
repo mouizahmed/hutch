@@ -1598,7 +1598,7 @@ func (r WaitRequest) met(box BoxInfo, threads []ThreadInfo) bool {
 	case UntilAsleep:
 		return box.State == "asleep" || box.State == "archived"
 	case UntilAwake:
-		return box.State == "running"
+		return box.State == "running" && box.Creating != "setup"
 	}
 	done := func(t ThreadInfo) bool {
 		switch r.Until {

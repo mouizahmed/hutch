@@ -573,8 +573,6 @@ const refreshTimeout = 2 * time.Minute
 // refreshCredentials points a box that just woke at its keys proxy and writes its
 // granted logins and its GitHub account, which may have changed while it slept.
 func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box string) {
-	// The wake holds the box meanwhile. A command waits for a box its machine put
-	// back to sleep, which nobody could wake then.
 	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
 	proxied := s.refreshLogins(ctx, w, box)
@@ -598,8 +596,9 @@ func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (
 
 // writeLogins points a box at its keys proxy and makes its login files those of
 // the profile it's in. Writes to one box are ordered, so the last one has its
-// latest profile.
+// latest profile. A box put to sleep meanwhile gets them when it wakes.
 func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) (err error) {
+	ctx = withoutWake(ctx, box)
 	var changed bool
 	unlock := s.loginWrites.lock(box)
 	defer func() {
