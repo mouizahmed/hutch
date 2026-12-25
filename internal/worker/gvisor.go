@@ -144,7 +144,10 @@ func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
-		// Both ends: a failed checkpoint dumps its objects ahead of the cause.
+		// A failed checkpoint says why between a long dump of its objects and a
+		// stack trace.
+		msg, _, _ = strings.Cut(msg, "\ngoroutine ")
+		msg = strings.TrimSpace(msg)
 		if len(msg) > 2000 {
 			msg = msg[:1000] + " … " + msg[len(msg)-1000:]
 		}
