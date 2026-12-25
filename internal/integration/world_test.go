@@ -115,7 +115,9 @@ func (s *suite) publishedEnvironment(name string) *world {
 	w := &world{suite: s, sources: map[string]string{}}
 	w.env = s.environment(name, map[string]string{
 		"hutch.toml":   "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n",
-		"services":     `n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/svc.fifo 2>/dev/null; while :; do echo "$n" > /tmp/svc.fifo; sleep 0.2; done` + "\n",
+		// A reader that closes the pipe late must not end the service: its next ID
+		// would look like lost memory.
+		"services":     `trap '' PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/svc.fifo 2>/dev/null; while :; do echo "$n" > /tmp/svc.fifo; sleep 0.2; done` + "\n",
 		"on-create.sh": "hostname >> \"$HOME/oncreate.log\"\n",
 		"verify.sh":    "echo template-" + s.nonce + " > \"$HOME/disk.marker\"\n",
 	})
@@ -183,7 +185,7 @@ echo uncommitted-$1 > wip.txt
 printf 'TOKEN=edited-in-the-source\n' > .env.local`, name)
 	}
 	inBox(w.t, id, `echo "source $1" > "$HOME/disk.marker"
-nohup bash -c 'n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/src.fifo 2>/dev/null; while :; do echo "$n" > /tmp/src.fifo; sleep 0.2; done' >/dev/null 2>&1 </dev/null &
+nohup bash -c 'trap "" PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/src.fifo 2>/dev/null; while :; do echo "$n" > /tmp/src.fifo; sleep 0.2; done' >/dev/null 2>&1 </dev/null &
 sleep 0.3`, name)
 	egress, lock := "deny", "locked"
 	if kind == "open" {

@@ -24,7 +24,7 @@ func TestContract(t *testing.T) {
 	size := batchSize(t)
 	// A process of root's that user-setup.sh leaves running in the default
 	// image's template, so a box can show it has that template's memory.
-	userSetup(t, `command -v sudo >/dev/null || exit 0; sudo -b sh -c 'n=$(cat /proc/sys/kernel/random/uuid); mkfifo -m 666 /tmp/default.fifo; while :; do echo $n > /tmp/default.fifo; sleep 0.2; done' >/dev/null 2>&1`)
+	userSetup(t, `command -v sudo >/dev/null || exit 0; sudo -b sh -c 'trap "" PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo -m 666 /tmp/default.fifo; while :; do echo $n > /tmp/default.fifo; sleep 0.2; done' >/dev/null 2>&1`)
 	w := s.publishedEnvironment("contract")
 	control := "control-" + w.nonce
 	cleanupBox(t, control)
