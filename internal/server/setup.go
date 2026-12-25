@@ -90,7 +90,7 @@ type boxRow struct {
 
 var (
 	fromTemplate = boxRow{name: "template", own: true,
-		disk: diskVersion, code: codeLatest, secrets: secretsInDisk, // the version's, not current: HUTCH-295
+		disk: diskVersion, code: codeLatest, secrets: secretsCurrent,
 		onCreate: true, network: netEnvironment, logins: loginsProfile}
 
 	// Fork, --from and snapshot restore.
@@ -100,7 +100,7 @@ var (
 
 	// --from-box.
 	fromWork = boxRow{name: "work", own: true,
-		disk: diskVersion, code: codeWork, secrets: secretsInDisk,
+		disk: diskVersion, code: codeWork, secrets: secretsCurrent,
 		onCreate: true, network: netStricter, logins: loginsSource}
 
 	fromImage = boxRow{name: "image", own: true,
@@ -677,7 +677,7 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 		}
 	}
 	if n.row.secrets == secretsCurrent {
-		if _, err := s.bringSecrets(ctx, w, b.ID, n.env.ID, false, stdout); err != nil {
+		if err := s.currentSecrets(ctx, w, n, b.ID, stdout); err != nil {
 			return err
 		}
 	}

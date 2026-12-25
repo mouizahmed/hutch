@@ -393,8 +393,11 @@ func limitNote(egress keys.EgressMode) string {
 	return fmt.Sprintf("\n  it ran with network.egress = %s, which refuses a download from any host that isn't allowed (curl and git report 403): add the host to network.domains in hutch.toml, or download it in the Dockerfile", egress)
 }
 
+// servicePIDs prints the process of each running service of the recipe.
+const servicePIDs = `sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | grep -vx 0`
+
 // stopLeftovers kills dev's processes outside the sessions of init's services.
-const stopLeftovers = `keep=" $(sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | tr '\n' ' ') "
+const stopLeftovers = `keep=" $(` + servicePIDs + ` | tr '\n' ' ') "
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
 
 // bootTemplateBuild cold boots the environment's template box from its image (built

@@ -27,7 +27,7 @@ Important exceptions:
 - Old guest protocols and templates may retain real credentials. Rebuild templates and replace affected boxes; upgrading the daemon alone does not scrub old snapshots.
 - MCP OAuth sign-ins (`hutch mcp login`) keep access and refresh tokens on `hutchd`. The keys proxy injects `Authorization: Bearer` unconditionally for granted `mcp/<name>` boxes against the server's RFC 9728 resource URL (exact host only, whole-segment path boundaries), scrubs real tokens from responses, and refreshes tokens on the lead only. Under `network.egress = "deny"`, a granted `mcp/<name>` host remains reachable like any other granted login host.
 - MCP key substitution depends on declared secret fields, recognized token values, known destination hosts, and HTTPS header use. Unsupported credentials (and MCP servers requiring DPoP or stdio logins) remain real in boxes.
-- Environment secret uploads, such as development `.env` files, remain real in boxes and their snapshots.
+- Environment secret uploads, such as development `.env` files, remain real in boxes and their snapshots. New boxes get the [current ones](templates.md#files-outside-git), but old values stay in earlier template versions, backups and whatever a build made from them: revoke a leaked key at its provider.
 
 ## Running untrusted code
 
