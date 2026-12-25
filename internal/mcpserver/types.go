@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"github.com/mouizahmed/hutch/internal/api"
 	"time"
 )
 
@@ -115,6 +116,8 @@ type CreateBoxResult struct {
 	BoxInfo
 	Thread      *ThreadInfo `json:"thread,omitempty"`
 	ThreadError string      `json:"thread_error,omitempty"`
+	// Withheld is what the environment's hutch.toml asks for and the box didn't get.
+	Withheld []api.ConfigSetting `json:"withheld,omitempty"`
 }
 
 // ExecRequest specifies a command to run inside a sandbox.
@@ -201,6 +204,8 @@ type RunOnceResult struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	TimedOut bool   `json:"timed_out"`
+	// Withheld is as CreateBoxResult's.
+	Withheld []api.ConfigSetting `json:"withheld,omitempty"`
 }
 
 // FileContent represents the contents of a file or directory listing in a sandbox.

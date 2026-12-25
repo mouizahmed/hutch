@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -175,6 +176,12 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	defer cancel()
 	if err := s.setTemplateNetwork(environment, &p); err != nil {
 		return api.Box{}, err
+	}
+	// No one is asked to grant here, so the build says what it goes without.
+	if cfg, err := s.settingsWith(environment, p.Recipe["hutch.toml"]); err == nil {
+		for _, w := range withheld(cfg, environment) {
+			fmt.Fprintf(stderr, "warning: hutch.toml asks for more than you've granted: %s %s\n", w.Key, config.Display(w.Withheld))
+		}
 	}
 	// A build the token may not make leaves the template box there was.
 	if _, err := s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {

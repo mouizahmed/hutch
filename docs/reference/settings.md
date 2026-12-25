@@ -10,7 +10,7 @@ Durations are like `30s`, `10m`, `8h`, or `30d`. Sizes are like `512M`, `8G`, or
 
 ## Boxes
 
-Each box's size, and when it sleeps.
+Each box's size, and when it sleeps. The server applies these however a box is made; a copy keeps its source's size and idle settings (see [where settings apply](../configuration.md#where-they-apply)).
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |

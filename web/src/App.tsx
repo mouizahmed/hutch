@@ -34,6 +34,7 @@ import {
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
 import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
+import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
@@ -228,10 +229,10 @@ export function App() {
   const eventsPausedRef = useRef(eventsPaused);
   eventsPausedRef.current = eventsPaused;
 
-  const notify = useCallback((msg: string) => {
+  const notify = useCallback((msg: string, ms = 2800) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), ms);
   }, []);
 
   const mcpCallbackDone = useRef(false);
@@ -1388,13 +1389,15 @@ export function App() {
           onCreated={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });
+            const without = withheldSummary(box.withheld);
+            const say = (msg: string) => (without ? notify(`${msg}. Not granted to its environment: ${without}`, 12000) : notify(msg));
             if (box.thread_error) {
-              notify(`Created ${box.id}, but its terminal failed: ${box.thread_error}`);
+              say(`Created ${box.id}, but its terminal failed: ${box.thread_error}`);
             } else if (box.thread) {
-              notify(`Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`);
+              say(`Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`);
               setConsoleState({ open: true, box, thread: box.thread.n });
             } else {
-              notify(`Created ${box.id}`);
+              say(`Created ${box.id}`);
             }
           }}
         />

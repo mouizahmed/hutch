@@ -29,6 +29,7 @@ import {
   errText,
 } from "../lib/api";
 import { useAction, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
+import { withheldSummary } from "../lib/configEffective";
 import { consoleAfterHandover } from "../lib/fleet";
 import { Spinner } from "./Loading";
 import { useEnvironmentName } from "../lib/environmentNames";
@@ -130,12 +131,13 @@ export function CreateBoxModal({
   const [name, setName] = useState("");
   const [ttl, setTtl] = useState("");
   const [branch, setBranch] = useState("");
-  const [vcpus, setVcpus] = useState("4");
-  const [memMib, setMemMib] = useState("4096");
+  // "" asks for nothing: your size settings decide.
+  const [vcpus, setVcpus] = useState("");
+  const [memMib, setMemMib] = useState("");
   // "" asks for nothing: the box gets its environment's, its source box's or
   // your setting's.
   const [egress, setEgress] = useState<"" | "open" | "deny" | "allowlist">("");
-  const [environmentEgress, setEnvironmentEgress] = useState({ of: "", egress: "" });
+  const [planDefaults, setPlanDefaults] = useState({ of: "", egress: "", agent: "" });
   const [domainsRaw, setDomainsRaw] = useState("");
   const [startChoice, setStart] = useState<"none" | "agent" | "cmd">("agent");
   const [agentChoice, setAgent] = useState("");
@@ -165,7 +167,7 @@ export function CreateBoxModal({
   const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
   const listProfile = profile || sourceProfile || environmentProfile || "";
   const agents = useProfileAgents(listProfile);
-  const agent = agents.includes(agentChoice) ? agentChoice : (agents[0] ?? "");
+  const chosenAgent = agents.includes(agentChoice) ? agentChoice : "";
   const start = startChoice === "agent" && agents.length === 0 ? "none" : startChoice;
   const offers = useProfileModels(listProfile);
 
@@ -193,15 +195,19 @@ export function CreateBoxModal({
     if (!planned) return;
     let live = true;
     api.planBox(sourceType === "environment" ? { environment: planned } : { from_box: planned }).then(
-      (p) => live && setEnvironmentEgress({ of: planned, egress: p.egress }),
+      (p) => live && setPlanDefaults({ of: planned, egress: p.egress, agent: p.default_agent ?? "" }),
       () => {},
     );
     return () => {
       live = false;
     };
   }, [sourceType, planned]);
+  const planKnown = !!planned && planDefaults.of === planned;
+  // The terminal's agent when none is chosen: hutchd's pick, the menus' best guess.
+  const defaultAgent = planKnown ? planDefaults.agent : "";
+  const agent = chosenAgent || defaultAgent || (agents[0] ?? "");
   const inherited =
-    sourceType === "box" ? boxes.find((b) => b.id === fromBox)?.egress : environmentEgress.of === planned && planned ? (environmentEgress.egress as keyof typeof EGRESS) : undefined;
+    sourceType === "box" ? boxes.find((b) => b.id === fromBox)?.egress : planKnown ? (planDefaults.egress as keyof typeof EGRESS) : undefined;
   const shownEgress = egress || inherited;
 
   const buildRequest = (): CreateBoxRequest => {
@@ -212,7 +218,7 @@ export function CreateBoxModal({
     let thread: CreateThreadOptions | undefined;
     if (start === "agent") {
       thread = {
-        agent: agent || undefined,
+        agent: chosenAgent || undefined,
         model: model.trim() || undefined,
         provider: provider.trim() || undefined,
         prompt: prompt.trim() || undefined,
@@ -294,6 +300,7 @@ export function CreateBoxModal({
                 ["GitHub", plan.github || "-"],
                 ["Egress", plan.egress + (plan.domains?.length ? ` (${plan.domains.join(", ")})` : "")],
                 ...(plan.inbound === "locked" ? [["Inbound", plan.inbound]] : []),
+                ...(plan.withheld?.length ? [["Not granted", withheldSummary(plan.withheld)]] : []),
               ].map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="text-ink-3">{k}</dt>
@@ -392,11 +399,11 @@ export function CreateBoxModal({
                 </div>
                 <div>
                   <label className={label}>vCPUs</label>
-                  <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} className={field} />
+                  <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} placeholder="default" className={field} />
                 </div>
                 <div>
                   <label className={label}>Memory (MiB)</label>
-                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} className={field} />
+                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} placeholder="default" className={field} />
                 </div>
               </div>
             )}
@@ -422,7 +429,7 @@ export function CreateBoxModal({
                     <label className={label}>Agent</label>
                     <PixelSelect
                       ariaLabel="Agent"
-                      value={agent}
+                      value={chosenAgent}
                       onChange={(v) => {
                         setAgent(v);
                         // They were the other agent's.
@@ -430,7 +437,7 @@ export function CreateBoxModal({
                         setProvider("");
                       }}
                       icon={<AgentIcon agent={agent} />}
-                      options={agents.map((a) => ({ value: a, label: a }))}
+                      options={[{ value: "", label: defaultAgent ? `Default (${defaultAgent})` : "Default" }, ...agents.map((a) => ({ value: a, label: a }))]}
                     />
                   </div>
                   <div>
@@ -601,8 +608,9 @@ export function ForkModal({
   const [name, setName] = useState(`${box.id}-fork`);
   // A fork of an environment box starts its own branch; other boxes have none.
   const [branch, setBranch] = useState(box.environment && box.branch ? `${box.branch}-fork` : "");
-  const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
-  const [memMib, setMemMib] = useState(String(box.mem_mib || 4096));
+  // "" asks for nothing: the copy keeps the box's size.
+  const [vcpus, setVcpus] = useState("");
+  const [memMib, setMemMib] = useState("");
   const [profile, setProfile] = useState("");
   const { busy: submitting, error, run } = useAction();
 
@@ -689,6 +697,7 @@ export function ForkModal({
               max={64}
               value={vcpus}
               onChange={(e) => setVcpus(e.target.value)}
+              placeholder={String(box.vcpus || "the source's")}
               className="ui-input w-full"
             />
           </div>
@@ -700,6 +709,7 @@ export function ForkModal({
               step={512}
               value={memMib}
               onChange={(e) => setMemMib(e.target.value)}
+              placeholder={String(box.mem_mib || "the source's")}
               className="ui-input w-full"
             />
           </div>

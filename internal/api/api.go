@@ -285,6 +285,11 @@ type Plan struct {
 	Allow   []string        `json:"allow,omitempty"`
 	// Inbound is set for a box made with another's Git work, which keeps its lock.
 	Inbound InboundMode `json:"inbound,omitempty"`
+	// Autonomy and DefaultAgent are what a terminal started in it would take.
+	Autonomy     agents.Autonomy `json:"autonomy,omitempty"`
+	DefaultAgent string          `json:"default_agent,omitempty"`
+	// Withheld is what the environment asks for and the box wouldn't get.
+	Withheld []ConfigSetting `json:"withheld,omitempty"`
 }
 
 // ResizeParams changes a box's size; zero values keep what it has.
@@ -631,6 +636,9 @@ type Box struct {
 	Created     time.Time `json:"created"`
 	Threads     []Thread  `json:"threads,omitempty"`
 	Environment string    `json:"environment,omitempty"`
+	// Withheld is, in the answer that made the box, what its environment's
+	// hutch.toml asks for and it didn't get.
+	Withheld []ConfigSetting `json:"withheld,omitempty"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`
@@ -1673,6 +1681,8 @@ type ThreadParams struct {
 	// Profile is the credential profile whose provider and defaults a check
 	// before the box exists uses; a box's own profile wins once it does.
 	Profile string `json:"profile,omitempty"`
+	// Environment is, likewise, the one the box will be in.
+	Environment string `json:"environment,omitempty"`
 	// Resume continues this agent session, from Files written first (hutch cloud).
 	Resume string            `json:"resume,omitempty"`
 	Files  []guestproto.File `json:"files,omitempty"`

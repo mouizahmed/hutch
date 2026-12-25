@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,13 +63,6 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 			return err
 		}
 	}
-	cfg, err := loadConfigIn(ctx, sess, o.on, root)
-	if err != nil {
-		return err
-	}
-	if err := cfg.Unsupported(); err != nil {
-		return err
-	}
 
 	// From here the box may exist, so it is removed however the run ends. The
 	// removal gets its own context: Ctrl-C has cancelled ctx.
@@ -93,33 +87,19 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 		}
 	}()
 
-	idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
 	start := time.Now()
 	var b api.Box
 	if o.from != "" {
-		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, VCPUs: o.cpus, MemMiB: o.memMiB, Idle: idle, Credentials: append([]string{}, cfg.List("credentials")...), Profile: o.profile,
-			Worker: o.on}, &b, stderr, stderr)
+		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, VCPUs: o.cpus, MemMiB: o.memMiB, Profile: o.profile, Worker: o.on}, &b, stderr, stderr)
 	} else {
-		image, cpus, mem := o.image, o.cpus, o.memMiB
-		if image == "" {
-			image = api.DefaultImage
-		}
-		if image != api.DefaultImage {
-			if cpus == 0 {
-				cpus = int(cfg.Int("size.cpu"))
-			}
-			if mem == 0 {
-				mem = int(cfg.Size("size.memory") >> 20)
-			}
-		}
-		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: mem, DiskBytes: cfg.Size("disk.size"),
-			Idle: idle, Worker: o.on,
-			Credentials: append([]string{}, cfg.List("credentials")...), Profile: o.profile, Agents: true}, &b, stderr, stderr)
+		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: cmp.Or(o.image, api.DefaultImage), VCPUs: o.cpus, MemMiB: o.memMiB,
+			Worker: o.on, Profile: o.profile, Agents: true}, &b, stderr, stderr)
 	}
 	if err != nil {
 		return err
 	}
 	created = true
+	printWithheld(b.Environment, b.Withheld)
 	fmt.Fprintf(stderr, "hutch: %s started in %s; copying %s\n", name, time.Since(start).Round(time.Millisecond), plural(fmt.Sprint(len(files)), "file"))
 
 	if err := pushFiles(ctx, sess, name, root, files); err != nil {

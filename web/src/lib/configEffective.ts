@@ -81,3 +81,8 @@ export function filterEffectiveSettings(
     return haystack.includes(q);
   });
 }
+
+/** What an environment asked for and didn't get, one setting to a part; "" when nothing was withheld. */
+export function withheldSummary(withheld?: { key: string; display: string; withheld?: unknown }[]): string {
+  return (withheld ?? []).map((s) => `${s.key} ${formatWithheldValue(s.withheld)} (got ${s.display})`).join("; ");
+}

@@ -55,7 +55,7 @@ The worker (`internal/worker`) runs each box with the machine's runtime. Both st
 
 ## What happens on `hutch new`
 
-1. **CLI** (`cmd/hutch/box.go`): resolves the config and grants, connects over SSH, and calls `BoxFork` with the environment, the box's settings, and its logins' grants.
+1. **CLI** (`cmd/hutch/box.go`): connects over SSH, asks about grants the environment requests, and calls `BoxFork` with the environment and what your flags chose. The server works out the box's settings (`internal/server/boxsettings.go`).
 2. **Server** (`internal/server/templates.go`, `forkEnvironment`): takes the environment's newest template version, checks the grants against the version's logins, and picks a machine for it (`scheduler.go`), fetching the version from the bucket if that machine doesn't have it.
 3. **Worker**: forks the version's snapshot, reflinking its disk and sharing its memory, and restores it warm. The services are already running.
 4. **Server**: links the box's checkout to your path, writes your user layer (agent config, placeholders for logins), checks out `hutch/<box>` from the base, and runs `on-create.sh`. A box that fails before it's on its branch is removed.

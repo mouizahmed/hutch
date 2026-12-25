@@ -1248,41 +1248,10 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 }
 
 func (s *Server) templateParamsWith(environment api.Environment, req environmentTemplateHTTPRequest, r recipe) (api.TemplateParams, error) {
-	s.mu.Lock()
-	local := s.local
-	s.mu.Unlock()
-
-	var docs []*config.Doc
-	for name, layer := range configLayers {
-		d, err := s.store.config(name)
-		if err != nil {
-			return api.TemplateParams{}, err
-		}
-		doc, err := config.Parse(layer, name+" config", []byte(d.Content))
-		if err != nil {
-			return api.TemplateParams{}, err
-		}
-		if name == "machine" && local != "" {
-			if d, err = s.store.config(machineDoc(local)); err != nil {
-				return api.TemplateParams{}, err
-			}
-			own, err := config.Parse(layer, "its own machine config", []byte(d.Content))
-			if err != nil {
-				return api.TemplateParams{}, err
-			}
-			doc = config.Overlay(doc, own)
-		}
-		docs = append(docs, doc)
+	cfg, err := s.settingsWith(environment, r.files["hutch.toml"])
+	if err != nil {
+		return api.TemplateParams{}, err
 	}
-	if text := r.files["hutch.toml"]; len(text) > 0 {
-		pdoc, err := config.Parse(config.Environment, "hutch.toml", text)
-		if err != nil {
-			return api.TemplateParams{}, err
-		}
-		docs = append(docs, pdoc)
-	}
-	cfg := config.New(docs...)
-	cfg.EnvironmentID = grantsID(environment)
 	if err := cfg.Unsupported(); err != nil {
 		return api.TemplateParams{}, err
 	}

@@ -24,7 +24,7 @@ import (
 // or why it isn't. A new setting fails TestSettingsCovered until it is here.
 var settingChecks = map[string]string{
 	"agents":                 "TestBuildSettings",
-	"autonomy":               "TestEnvironmentSettings",
+	"autonomy":               "TestEnvironmentSettings, TestUserSettings",
 	"base":                   "TestEnvironmentSettings",
 	"credentials":            "TestContract, TestUserSettings",
 	"default_agent":          "TestEnvironmentSettings",
@@ -136,14 +136,16 @@ func TestEnvironmentSettings(t *testing.T) {
 				}
 			case "default_agent", "autonomy":
 				var log string
-				if log, err = sh(id, `for i in $(seq 50); do [ -s "$HOME/agent.log" ] && break; sleep 0.2; done; cat "$HOME/agent.log"`); err != nil {
+				if log, err = s.agentStarts(id); err != nil {
 					break
 				}
-				if name == "default_agent" && !strings.HasPrefix(log, "codex") {
-					err = errorf("the terminal ran %q, want codex", log)
-				}
-				if name == "autonomy" && strings.Contains(log, "--dangerously") {
-					err = errorf("the agent runs without asking: %q", log)
+				for line := range strings.SplitSeq(log, "\n") {
+					if name == "default_agent" && !strings.HasPrefix(line, "codex") {
+						err = errorf("an agent started as %q, want codex", line)
+					}
+					if name == "autonomy" && strings.Contains(line, "--dangerously") {
+						err = errorf("an agent runs without asking: %q", line)
+					}
 				}
 			}
 			j.report(t, way+"/"+name, err)
@@ -212,7 +214,7 @@ func TestEnvironmentSettings(t *testing.T) {
 		for _, way := range slices.Sorted(maps.Keys(copies)) {
 			make := copies[way]
 			if box := create(way, make); box != "" {
-				check(way, box, "size", "network.allow")
+				check(way, box, "size", "network.allow", "default_agent", "autonomy")
 				removeBox(t, box)
 			}
 		}
@@ -228,7 +230,7 @@ func TestEnvironmentSettings(t *testing.T) {
 		for _, way := range slices.Sorted(maps.Keys(works)) {
 			make := works[way]
 			if box := create(way, make); box != "" {
-				check(way, box, "size", "network.allow")
+				check(way, box, "size", "network.allow", "default_agent", "autonomy")
 				removeBox(t, box)
 			}
 		}
@@ -240,6 +242,25 @@ func TestEnvironmentSettings(t *testing.T) {
 		t.Errorf("an unallowed box reaches the private target (%q, %v): network.allow can't be judged", code, err)
 	}
 	j.finish(t)
+}
+
+// agentStarts starts an agent in box every way there is (a terminal from the
+// API and from the CLI, a headless run from each) and returns how the stub
+// agents in it were started.
+func (s *suite) agentStarts(box string) (string, error) {
+	if err := s.v1("POST", "/v1/boxes/"+box+"/threads", map[string]any{}, nil); err != nil {
+		return "", err
+	}
+	if _, err := s.cli("terminal", box); err != nil {
+		return "", err
+	}
+	if err := s.v1("POST", "/v1/boxes/"+box+"/run", map[string]any{"prompt": "hi"}, nil); err != nil {
+		return "", err
+	}
+	if _, err := s.cli("run", box, "hi"); err != nil {
+		return "", err
+	}
+	return sh(box, `for i in $(seq 100); do [ "$(wc -l < "$HOME/agent.log")" -ge 4 ] && break; sleep 0.2; done; cat "$HOME/agent.log"`)
 }
 
 // remoteRef is a ref of suiteRepo as it is now.
@@ -298,7 +319,7 @@ func TestUserSettings(t *testing.T) {
 	source := "user-src-" + s.nonce
 	cleanupBox(t, source)
 	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
-	setConfig(t, "user", `network.egress = "deny"`)
+	setConfig(t, "user", "network.egress = \"deny\"\nautonomy = \"ask\"")
 	t.Cleanup(func() { removeBox(t, defaultTemplate(t)) })
 	ways := s.boxWays(e)
 	ways["work/v1"] = func(box string) error {
@@ -323,6 +344,16 @@ func TestUserSettings(t *testing.T) {
 			err = errorf("has a login though you give boxes none")
 		}
 		j.report(t, way+"/credentials", err)
+		// A box of an image has no agent of its own: the stub stands in.
+		_, err = sh(box, `command -v claude >/dev/null || { printf '#!/bin/sh\necho "claude $*" >> "$HOME/agent.log"\ncase "$*" in *json*) exit 0;; esac\nexec sleep infinity\n' | sudo tee /usr/local/bin/claude >/dev/null && sudo chmod 755 /usr/local/bin/claude; }`)
+		var log string
+		if err == nil {
+			log, err = s.agentStarts(box)
+		}
+		if err == nil && strings.Contains(log, "--dangerously") {
+			err = errorf("an agent runs without asking: %q", log)
+		}
+		j.report(t, way+"/autonomy", err)
 		removeBox(t, box)
 	}
 	j.finish(t)

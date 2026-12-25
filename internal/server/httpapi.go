@@ -633,14 +633,14 @@ func (req createBoxHTTPRequest) forkSource(s *Server) string {
 	return ""
 }
 
-// createLogins is requestLogins for a box of an environment. Unasked, one with
-// another's Git work takes that box's logins, not the template's.
+// createLogins is requestLogins for a box of an environment. Unasked, an
+// admin's is left to settle: the credentials setting, or the logins of the box
+// whose Git work it takes.
 func (s *Server) createLogins(tok *api.APIToken, req createBoxHTTPRequest) ([]string, int, error) {
-	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
-	if err == nil && req.FromBox != "" && req.Credentials == nil && tok.HasScope("admin") {
-		logins = nil
+	if req.Credentials == nil && tok.HasScope("admin") {
+		return nil, 0, nil
 	}
-	return logins, status, err
+	return s.requestLogins(tok, req.Credentials, req.forkSource(s))
 }
 
 // checkFrom refuses what a copy can't be asked for, and what only one can.
@@ -655,7 +655,8 @@ func (req createBoxHTTPRequest) checkFrom() error {
 }
 
 // requestLogins defaults non-admin tokens to no logins, and requires logins
-// scope for explicit grants. Admins keep all logins (the source's for a fork).
+// scope for explicit grants. Unasked, an admin's fork keeps its source's
+// logins, and without a source the server's settle chooses.
 // A fork cannot widen or narrow its source's grants.
 func (s *Server) requestLogins(tok *api.APIToken, requested []string, source string) ([]string, int, error) {
 	omitted := !tok.HasScope("admin") && requested == nil
@@ -666,9 +667,6 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 		return nil, http.StatusForbidden, errNoLoginsScope
 	}
 	if source == "" {
-		if requested == nil {
-			return []string{"*"}, 0, nil
-		}
 		return requested, 0, nil
 	}
 	// An isolated environment's boxes take none; grantsFor refuses any named.
@@ -796,16 +794,6 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if image == "" {
 		image = api.DefaultImage
 	}
-	vcpus, mem := req.VCPUs, req.MemMiB
-	if image != api.DefaultImage {
-		// The default template has a size; another image boots at this one.
-		if vcpus <= 0 {
-			vcpus = 2
-		}
-		if mem <= 0 {
-			mem = 2048
-		}
-	}
 	logins, status, err := s.requestLogins(tok, req.Credentials, "")
 	if err != nil {
 		return api.Box{}, status, err
@@ -813,8 +801,8 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	raw, err := json.Marshal(api.BootParams{
 		ID:          id,
 		Image:       image,
-		VCPUs:       vcpus,
-		MemMiB:      mem,
+		VCPUs:       req.VCPUs,
+		MemMiB:      req.MemMiB,
 		DiskBytes:   req.DiskBytes,
 		Worker:      req.Worker,
 		Egress:      egressMode,
@@ -890,7 +878,7 @@ func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key
 // createBoxWithThread creates the box and starts the requested terminal in it,
 // for POST /v1/boxes and hutch_create_box alike.
 func (s *Server) createBoxWithThread(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (createBoxHTTPResponse, int, error) {
-	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req)); err != nil {
+	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req), req.Environment); err != nil {
 		return createBoxHTTPResponse{}, status, err
 	}
 	box, status, err := s.createBoxFromReq(ctx, tok, req)
@@ -1951,7 +1939,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 	if err != nil {
 		return nil, err
 	}
-	out := mcpserver.CreateBoxResult{BoxInfo: boxToMCPInfo(resp.Box), ThreadError: resp.ThreadError}
+	out := mcpserver.CreateBoxResult{BoxInfo: boxToMCPInfo(resp.Box), ThreadError: resp.ThreadError, Withheld: resp.Withheld}
 	if th := resp.Thread; th != nil {
 		out.Thread = &mcpserver.ThreadInfo{N: th.N, Agent: th.Agent, Title: th.Title, State: string(th.State), Unread: th.Unread}
 	}

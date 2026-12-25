@@ -39,7 +39,7 @@ const noAgents = `agents = ["hutch-suite-none"]`
 // suiteDockerfile has stub agents, which Hutch leaves alone, so a template
 // build installs nothing. A stub records how it was started.
 const suiteDockerfile = `FROM buildpack-deps:noble-scm
-RUN printf '#!/bin/sh\necho "$(basename "$0") $*" >> "$HOME/agent.log"\nexec sleep infinity\n' > /usr/local/bin/claude \
+RUN printf '#!/bin/sh\necho "$(basename "$0") $*" >> "$HOME/agent.log"\ncase "$*" in *json*) exit 0;; esac\nexec sleep infinity\n' > /usr/local/bin/claude \
  && chmod 755 /usr/local/bin/claude \
  && for c in codex opencode pi agy google-chrome; do cp /usr/local/bin/claude /usr/local/bin/$c; done \
  && echo stub-image > /etc/hutch-suite-image

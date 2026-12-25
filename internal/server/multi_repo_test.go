@@ -153,6 +153,10 @@ type repoVM struct {
 	flood  func(api.ExecParams) bool // a command that writes without end
 
 	fingerprints int // taken so far; each finds another node
+
+	boots   map[string]api.BootParams
+	idles   map[string]api.Idle // each box's idle policy, as a worker holds it
+	started map[string][]string // the command of each box's terminals, in order
 }
 
 // saw reports whether a file ending in suffix was written into box.
@@ -171,7 +175,8 @@ func (v *repoVM) network(box string, mode keys.EgressMode) {
 func newRepoVM(t *testing.T, names ...string) *repoVM {
 	t.Helper()
 	tmp := t.TempDir()
-	v := &repoVM{t: t, tmp: tmp, wrote: map[string][]string{}, egress: map[string]keys.EgressMode{}, idents: map[string]string{}, marks: map[string]string{}}
+	v := &repoVM{t: t, tmp: tmp, wrote: map[string][]string{}, egress: map[string]keys.EgressMode{}, idents: map[string]string{}, marks: map[string]string{},
+		boots: map[string]api.BootParams{}, idles: map[string]api.Idle{}, started: map[string][]string{}}
 	cfg := filepath.Join(tmp, "gitconfig")
 	if err := os.WriteFile(cfg, []byte("[url \""+tmp+"/origins/\"]\n\tinsteadOf = https://github.com/\n[user]\n\tname = dev\n\temail = dev@box\n[init]\n\tdefaultBranch = main\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -201,6 +206,9 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return guestproto.Version, nil },
 		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
 			v.network(p.ID, p.Egress)
+			v.mu.Lock()
+			v.boots[p.ID], v.idles[p.ID] = p, p.Idle
+			v.mu.Unlock()
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, os.MkdirAll(v.ws(p.ID), 0o755)
 		}),
 		api.BoxExec:               rpc.Typed(v.exec),
@@ -240,6 +248,9 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 			if _, e := os.Stat(v.recipeDir(p.ID)); err == nil && e == nil {
 				err = os.Rename(v.recipeDir(p.ID), v.recipeDir(p.NewID))
 			}
+			v.mu.Lock()
+			v.idles[p.NewID] = v.idles[p.ID]
+			v.mu.Unlock()
 			b.ID, b.State = p.NewID, api.BoxAsleep
 			return b, err
 		}),
@@ -255,7 +266,21 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 				}
 			}
 			v.network(p.ID, p.Egress)
+			v.mu.Lock()
+			// As a worker's fork: given none, the copy keeps its source's.
+			if v.idles[p.ID] = p.Idle; p.Idle == (api.Idle{}) {
+				v.idles[p.ID] = v.idles[p.Source]
+			}
+			v.mu.Unlock()
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: 1, MemMiB: 1024, Created: time.Now().UTC()}, err
+		}),
+		api.BoxThreadOp: rpc.Typed(func(_ context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			if p.Op.Op == guestproto.ThreadNew {
+				v.started[p.ID] = append(v.started[p.ID], strings.Join(p.Op.Argv, " "))
+			}
+			return &guestproto.ThreadStatus{N: len(v.started[p.ID])}, nil
 		}),
 		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
 			v.network(p.ID, p.Egress)
