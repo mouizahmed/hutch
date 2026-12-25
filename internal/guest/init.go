@@ -361,7 +361,12 @@ func loginShell() string {
 // mountEssentials mounts what a kernel boot leaves out; a sandbox has most of it
 // already, and anything mounted is left alone.
 func mountEssentials(backend string) {
-	unix.Mount("", "/", "", unix.MS_REMOUNT, "")
+	// A box's disk is grown before it boots. Linux would then write out the new,
+	// blank inode tables in the background, for each save to copy (HUTCH-370);
+	// the disk is a sparse file, so they read as blank already.
+	if unix.Mount("", "/", "", unix.MS_REMOUNT, "noinit_itable") != nil {
+		unix.Mount("", "/", "", unix.MS_REMOUNT, "")
+	}
 	mounts := []struct {
 		target, fstype, data string
 		flags                uintptr
