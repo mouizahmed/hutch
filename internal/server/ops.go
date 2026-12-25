@@ -108,8 +108,11 @@ func newOpID() string {
 // at once. It is refused while hutchd is stopping.
 func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 	r := s.ops
+	// A stop waits for the creates that need a default template, not for its
+	// build by itself: one that nobody waits for is started again later.
+	waitedFor := kind != api.OpDefaultTemplate
 	r.mu.Lock()
-	if r.draining {
+	if r.draining && waitedFor {
 		r.mu.Unlock()
 		return nil, rpc.Errorf(rpc.Unavailable, "hutchd is restarting; try again in a moment")
 	}
@@ -132,14 +135,18 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 		return nil, err
 	}
 	r.ops[o.info.ID] = o
-	r.running.Add(1)
+	if waitedFor {
+		r.running.Add(1)
+	}
 	r.mu.Unlock()
 	s.publishOp(o.info)
 	s.pruneOps()
 
 	out := rpc.NewOutWriters(opWriter{o, false}, opWriter{o, true})
 	go func() {
-		defer r.running.Done()
+		if waitedFor {
+			defer r.running.Done()
+		}
 		defer s.gate.leave()
 		defer cancel()
 		res, err := fn(context.WithValue(ctx, opKey{}, o), out)

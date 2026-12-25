@@ -73,6 +73,20 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		warn("machine", "http api", n.detail, fmt.Sprintf("hutch config set --on %s %s <an address it has>, then restart hutchd", name, n.key))
 	}
 	r.Checks = append(r.Checks, s.doctorTailnet(ctx))
+	// The last build of each machine's, for a day after it ended.
+	if ops, err := s.store.ops(true, ""); err == nil {
+		seen := map[string]bool{}
+		for _, o := range ops {
+			if o.Kind != api.OpDefaultTemplate || seen[o.Box] {
+				continue
+			}
+			seen[o.Box] = true
+			if o.State == api.OperationFailed {
+				warn("machine", "default template", fmt.Sprintf("the last build of %s failed: %s", o.Box, o.Error),
+					fmt.Sprintf("hutch operations %s --log; the next box that needs it builds it again", o.ID))
+			}
+		}
+	}
 	if v := s.vault.Load(); v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {

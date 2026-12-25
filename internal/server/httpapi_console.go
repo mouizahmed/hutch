@@ -715,21 +715,53 @@ func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) erro
 // waking it sets the policy first.
 func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Box) {
 	for _, b := range boxes {
-		if cur, err := s.store.box(b.ID); err != nil || cur.Worker != w.id {
+		cur, err := s.store.box(b.ID)
+		if err != nil || cur.Worker != w.id {
 			continue
 		}
-		err := s.syncNetwork(ctx, w, b.ID)
+		err = s.syncNetwork(ctx, w, b.ID)
 		if err == nil || b.State != api.BoxRunning {
 			continue
 		}
-		// It can't run on without its policy, so it is put to sleep even if
-		// something else has it.
-		ctx, release, _ := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
-		s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", err))
-		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
-			log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
+		s.sleepUnsynced(ctx, w, cur, err)
+	}
+}
+
+// sleepUnsynced puts to sleep box b on w, whose policy couldn't be set because
+// of cause: it can't run on without it, so it is put to sleep even if something
+// else has it. Unless that is removing it, which is waited for, apart from the
+// caller. A box made under the name since has its policy, and nothing would wake
+// it (HUTCH-349).
+func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, cause error) {
+	replaced := func() bool {
+		cur, err := s.store.box(b.ID)
+		return err != nil || !cur.Created.Equal(b.Created)
+	}
+	// Looked at first too: a box's name isn't held once it is gone, as a create
+	// under it takes it without waiting.
+	if replaced() {
+		return
+	}
+	held, release, busy := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
+	defer release()
+	if busy != "" {
+		if kind, changed := s.kindOf(b.ID); kind == holdRemove {
+			go func() {
+				select {
+				case <-changed:
+					s.sleepUnsynced(ctx, w, b, cause)
+				case <-ctx.Done():
+				}
+			}()
+			return
 		}
-		release()
+	}
+	if replaced() {
+		return
+	}
+	s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", cause))
+	if _, err := s.callForBox(held, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
+		log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
 	}
 }
 
