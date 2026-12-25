@@ -319,6 +319,23 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		}
 		return fail(err)
 	}
+	// They were cloned before the root repository's commit was known.
+	if root := p.RootCommit(); unresolved && root != "" {
+		for _, r := range environment.Repos {
+			if r.Path == api.RootPath {
+				continue
+			}
+			tracked, msg, code, err := s.execCaptureInBox(ctx, w, id, workspace, []string{"git", "ls-tree", "--name-only", root, "--", r.Path})
+			if err == nil && code != 0 {
+				err = fmt.Errorf("git ls-tree: %s", strings.TrimSpace(msg))
+			} else if err == nil && tracked != "" {
+				err = rpc.Errorf(rpc.Invalid, "clone %s into %s: the repository at . tracks %s: another one there would overwrite its files", r.Repo, repoDir(r.Path), r.Path)
+			}
+			if err != nil {
+				return discard(err)
+			}
+		}
+	}
 	for _, r := range cloneOrder(environment.Repos) {
 		commit := p.Commits[r.Path]
 		step(stdout, "checkout %.12s (%s)", commit, r.Path)

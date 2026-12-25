@@ -888,6 +888,25 @@ func TestFirstPublishStoppedEarly(t *testing.T) {
 	}
 	v.nothingLeft(console)
 
+	// A ref whose code tracks the path another repository is cloned to.
+	work := t.TempDir()
+	gitIn(t, work, "clone", "-q", v.origin("app"), "w")
+	work = filepath.Join(work, "w")
+	gitIn(t, work, "checkout", "-q", "-b", "tracks-lib")
+	if err := os.MkdirAll(filepath.Join(work, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "lib", "mine"), []byte("root's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, work, "add", "lib")
+	gitIn(t, work, "commit", "-qm", "track lib")
+	gitIn(t, work, "push", "-q", "origin", "tracks-lib")
+	if code, got := v.publish(snapshot, map[string]any{"ref": "tracks-lib"}); code == http.StatusOK || !strings.Contains(got, "the repository at . tracks lib") {
+		t.Fatalf("a ref that tracks lib: %d %s", code, got)
+	}
+	v.nothingLeft(e)
+
 	// A repository that can't be cloned.
 	away := v.origin("lib") + ".away"
 	if err := os.Rename(v.origin("lib"), away); err != nil {
