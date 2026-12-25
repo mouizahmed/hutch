@@ -23,13 +23,14 @@ import (
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Boot creates a box from an image and cold boots it. The image's disk is grown to
 // diskBytes when that is larger.
 func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, diskBytes int64, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
-	if !validID.MatchString(id) {
+	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	if image == "" || image == "." || strings.Contains(image, "/") || strings.Contains(image, "..") {
@@ -119,10 +120,10 @@ func growDisk(path string, size int64) error {
 // Rename gives a sleeping box a new id and bucket place; template versions are
 // frozen this way.
 func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
-	if !validID.MatchString(id) {
+	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
-	if !validID.MatchString(newID) {
+	if !names.Valid(newID) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", newID)
 	}
 	if id == newID {
@@ -201,10 +202,10 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 // older than this machine's is not restored: the fork cold boots its disk with
 // the machine's guest, which loses nothing in a box that has never run.
 func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, freshGuest bool, egress ...keys.EgressPolicy) (*Box, error) {
-	if !validID.MatchString(srcID) {
+	if !names.Valid(srcID) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
 	}
-	if !validID.MatchString(id) {
+	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	if srcID == id {

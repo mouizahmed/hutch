@@ -13,6 +13,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -250,7 +251,7 @@ func uploadFile(ctx context.Context, s *durable.Store, k durable.Key, f *os.File
 // warm, or archived (to cold boot) when the manifest has no memory or was taken on
 // another snapshot class.
 func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, s *durable.Store, k durable.Key) (*Box, error) {
-	if !validID.MatchString(id) {
+	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	unlock, err := w.lock(id)

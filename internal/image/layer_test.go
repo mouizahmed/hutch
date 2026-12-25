@@ -5,6 +5,7 @@ package image
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -93,5 +94,11 @@ func TestRootedImagePaths(t *testing.T) {
 	}
 	if _, err := readImageFile(root, "fifo"); err == nil {
 		t.Fatal("accepted a special image file")
+	}
+}
+
+func TestLayerRefusesImageWithoutShell(t *testing.T) {
+	if err := applyLayer(t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "no /bin/sh") {
+		t.Fatalf("applyLayer on an image with no shell = %v", err)
 	}
 }

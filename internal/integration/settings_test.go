@@ -482,6 +482,14 @@ func TestBuildSettings(t *testing.T) {
 			return err
 		})
 	}
+	sub("image-without-shell", func(t *testing.T) error {
+		e := s.environment("shell", map[string]string{"hutch.toml": "image = \"gcr.io/distroless/static-debian12\"\n" + size})
+		out, err := e.publish("")
+		if err == nil || !strings.Contains(out, "has no /bin/sh") {
+			return errorf("want a refusal naming /bin/sh: %v\n%s", err, tail(out))
+		}
+		return nil
+	})
 	sub("build_timeout", func(t *testing.T) error {
 		e := s.environment("timeout", map[string]string{
 			"hutch.toml": size + "[template]\nbuild_timeout = \"1m\"\n",

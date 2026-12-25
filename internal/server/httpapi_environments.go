@@ -776,6 +776,9 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 		if _, err := s.store.environmentBySlug(next.Slug); err == nil {
 			return e, rpc.Errorf(rpc.Conflict, "the slug %q is taken", next.Slug)
 		}
+		if err := s.checkSlugFree(next.Slug); err != nil {
+			return e, err
+		}
 	}
 	if req.Name != nil {
 		next.Name = cmp.Or(strings.TrimSpace(*req.Name), next.Slug)

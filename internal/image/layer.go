@@ -32,6 +32,9 @@ func applyLayer(tree, layer string) error {
 		return err
 	}
 	in := imagePath
+	if !exists(root, in("bin/sh")) {
+		return errors.New("the image has no /bin/sh, which Hutch needs to set up a box: use an image with a shell")
+	}
 	if err := copyFile(root, filepath.Join(layer, "hutch-guest"), in("usr/local/bin/hutch-guest"), 0o755); err != nil {
 		return err
 	}
@@ -255,10 +258,11 @@ func devUser(root *os.Root) error {
 	if err := chownTree(root, in(home), devUID); err != nil {
 		return err
 	}
-	if exists(root, in("etc/sudoers.d")) {
-		return writeFile(root, in("etc/sudoers.d/dev"), []byte("dev ALL=(ALL) NOPASSWD:ALL\n"), 0o440)
+	// Written whether or not the image has sudo: a build installs it where missing.
+	if err := root.MkdirAll(in("etc/sudoers.d"), 0o750); err != nil {
+		return err
 	}
-	return nil
+	return writeFile(root, in("etc/sudoers.d/dev"), []byte("dev ALL=(ALL) NOPASSWD:ALL\n"), 0o440)
 }
 
 // imagePath addresses absolute guest paths relative to the opened image root.

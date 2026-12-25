@@ -25,6 +25,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -107,6 +108,50 @@ func slugFor(name string) string {
 }
 
 func templateBoxID(p api.Environment) string { return p.Slug + "-template" }
+
+// environmentBoxName matches the names of the boxes Hutch makes for an
+// environment, the slug first: its template box, the box that resolves its
+// commits, its versions and what builds them.
+var environmentBoxName = regexp.MustCompile(`^(.+)-(?:template|resolve|v[0-9]+(?:-refresh|-[0-9a-f]{6}(?:-build)?)?)$`)
+
+// slugTaking is the slug of the environment that would name a box name, or "".
+func slugTaking(name string) string {
+	if m := environmentBoxName.FindStringSubmatch(name); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// checkBoxName is whether someone may give a new box this name.
+func (s *Server) checkBoxName(name string) error {
+	if !names.Valid(name) {
+		return rpc.Errorf(rpc.Invalid, "invalid box name %q: use up to %d lowercase letters, digits and hyphens, starting with a letter or digit", name, names.Max)
+	}
+	slug := slugTaking(name)
+	if slug == "" {
+		return nil
+	}
+	if _, err := s.store.environmentBySlug(slug); rpc.KindOf(err) == rpc.NotFound {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return rpc.Errorf(rpc.Conflict, "the box name %q is reserved for the templates of environment %s: choose another name", name, slug)
+}
+
+// checkSlugFree refuses a slug whose environment would name a box there is.
+func (s *Server) checkSlugFree(slug string) error {
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return err
+	}
+	for _, b := range boxes {
+		if slugTaking(b.ID) == slug {
+			return rpc.Errorf(rpc.Conflict, "the slug %q would take the name of box %s for its templates: remove that box (hutch rm %s) or choose another slug", slug, b.ID, b.ID)
+		}
+	}
+	return nil
+}
 
 // step prints a heading for one build step.
 func step(out io.Writer, format string, args ...any) {

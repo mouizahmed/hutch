@@ -120,7 +120,7 @@ hutch exec <box> -- <command> [args...] [flags]
 
 ### hutch fork
 
-Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is forked from its snapshot. The copy is named `--name` (default: the box's name, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
+Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is forked from its snapshot. The copy is named `--name` (default: the box's name, cut to fit 63 characters, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
 
 ```text
 hutch fork <box> [flags]

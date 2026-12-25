@@ -16,6 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -384,6 +385,9 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}
+	if err := s.checkBoxName(p.ID); err != nil {
+		return nil, err
+	}
 	n := &newBox{
 		row:        fromImage,
 		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
@@ -418,6 +422,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
+	}
+	if err := s.checkBoxName(p.ID); err != nil {
+		return nil, err
 	}
 	if p.FromWorktree != "" && p.FromBox == "" {
 		return nil, errFromWorktree
@@ -538,7 +545,7 @@ func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, out *rp
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	p.ID = cmp.Or(strings.TrimSpace(p.ID), p.Source+"-fork-"+randomHex(2))
+	p.ID = cmp.Or(strings.TrimSpace(p.ID), names.Fit(p.Source, "-fork-"+randomHex(2), names.Max))
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
