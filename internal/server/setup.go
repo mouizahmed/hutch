@@ -176,7 +176,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 			step(stdout, "read Git work from %s", n.source.ID)
 			// Spooled before the box is placed: a failed read leaves no box,
 			// and a queued create holds no source open.
-			if work, err = s.captureBoxWork(ctx, n.source, n.FromWorktree, n.version.RootCommit()); err != nil {
+			if work, err = s.captureBoxWork(ctx, n.source, n.FromWorktree, n.version.RootCommit(), stderr); err != nil {
 				return api.Box{}, nil, err
 			}
 			defer os.Remove(work.Name())
@@ -611,6 +611,17 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 			return err
 		}
 	}
+	// A template box's, once its network is locked; other boxes' come with
+	// their checkout.
+	if n.row.code == codeCloneBranch || n.row.code == codeTemplate {
+		submodules := n.env.Repos
+		if n.row.code == codeTemplate {
+			submodules, _ = checkoutRepos(n.env, n.version.Commits)
+		}
+		if err := s.initSubmodules(ctx, w, b.ID, submodules, stderr); err != nil {
+			return err
+		}
+	}
 	if n.row.secrets == secretsCurrent {
 		if _, err := s.bringSecrets(ctx, w, b.ID, n.env.ID, false, stdout); err != nil {
 			return err
@@ -697,9 +708,9 @@ func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b
 		var err error
 		switch {
 		case r.Path != api.RootPath:
-			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, stderr)
+			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, true, stderr)
 		case work != nil:
-			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, n.source.Base, work)
+			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, n.source.Base, work, stderr)
 		case n.Branch != "":
 			step(stdout, "your changes")
 			err = s.takeOver(ctx, w, n, b, stderr)

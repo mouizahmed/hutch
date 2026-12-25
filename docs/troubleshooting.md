@@ -44,6 +44,8 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **No `/dev/kvm`.** Not an error: boxes run as gVisor sandboxes instead of Firecracker VMs. For Firecracker, use bare metal or an instance type with nested virtualization.
 
+**Amazon EC2 with nested virtualization.** There a VM is lost when the kernel moves one of its vCPUs to another CPU: Firecracker logs `KVM_EXIT_FAIL_ENTRY signal: 7` ([report](https://github.com/actions/runner-images/issues/15441)). `hutchd` recognises such an instance and keeps each vCPU on one CPU, so a busy box can't spread to CPUs that are free. Bare-metal instances don't need it.
+
 ## Environments and templates
 
 **A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the environment's [GitHub account](agents.md#github-accounts) to see it: `hutch env github` shows the account, `hutch env github <account>` changes it, and `hutch login gh` signs in to one. For other hosts, the repository must be reachable from the machine.

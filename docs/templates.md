@@ -129,7 +129,13 @@ hutch template snapshot    # freeze the build as the next template version
 
 Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build.
 
-A build runs, in order: the image, the checkout, the agents' CLIs, the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
+A build runs, in order: the image, the checkout, the agents' CLIs, [submodules](#new-boxes-start-on-the-latest-code), the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
+
+### New boxes start on the latest code
+
+A new box fetches its repositories and checks out each one's base branch as it is on origin now, or its default branch, also after that was renamed. The checkout is forced: changes the build left to files Git tracks are dropped, so put what every box needs in `on-create.sh`, which runs after it. Repository hooks don't run. A base branch that's gone from origin fails the create.
+
+Submodules are initialised in builds and new boxes, with the box's own GitHub login (their SSH addresses on GitHub are fetched over HTTPS) and under the box's network limit: in a `deny` or `allowlist` environment, list any other host they're on in `network.domains`. They're fetched over HTTPS or SSH only, and one that can't be fetched fails the build or the create.
 
 ### The network during a build
 

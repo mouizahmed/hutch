@@ -202,7 +202,7 @@ func (m *vm) coldBoot(ctx context.Context, vendor string) error {
 			return err
 		}
 	}
-	return nil
+	return m.pin()
 }
 
 // errSnapshotRefused is a memory snapshot Firecracker would not load on this
@@ -214,8 +214,10 @@ func (m *vm) restore(ctx context.Context) error {
 	err := m.api.LoadSnapshot(ctx, jailState, jailMem)
 	if apiErr := (*firecracker.APIError)(nil); errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
 		return fmt.Errorf("%w: %w", errSnapshotRefused, err)
+	} else if err != nil {
+		return err
 	}
-	return err
+	return m.pin()
 }
 
 // snapshot pauses the VM and writes a snapshot into the jail, returning host paths.
