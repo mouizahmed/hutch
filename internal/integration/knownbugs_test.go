@@ -21,13 +21,6 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-296", cells: `
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},
-	{ticket: "HUTCH-310", cells: `
-		git/changed-file
-		git/deleted-base
-		git/failing-hook
-		git/merge-in-progress
-		git/renamed-default
-		git/replaced-branch`},
 	{ticket: "HUTCH-326", cells: `
 		crash/copy/dir-made
 		crash/copy/not-recorded
@@ -41,10 +34,6 @@ var knownBugs = []knownBug{
 		inputs/size/cpus-beyond-any-machine
 		inputs/size/disk-smaller-than-template
 		inputs/size/memory-beyond-any-machine`},
-	{ticket: "HUTCH-310: --from-box silently drops a repository inside the checkout", cells: `
-		inputs/git/nested`},
-	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `
-		inputs/git/submodules`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

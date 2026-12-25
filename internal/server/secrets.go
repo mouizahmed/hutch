@@ -203,9 +203,9 @@ mv "$f.restart" "$f" && kill -HUP 1`
 const excludeSecretsScript = `for p; do
   d=. rest=$p
   while [ ! -h "$d" ]; do
-    if [ -d "$d/.git" ]; then
-      mkdir -p "$d/.git/info"
-      grep -qxF "/$rest" "$d/.git/info/exclude" 2>/dev/null || echo "/$rest" >> "$d/.git/info/exclude" || exit
+    if [ -e "$d/.git" ]; then
+      (cd "$d" && x=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$x")" &&
+        { grep -qxF "/$rest" "$x" 2>/dev/null || echo "/$rest" >> "$x"; }) || exit
     fi
     case $rest in */*) d=$d/${rest%%/*} rest=${rest#*/} ;; *) break ;; esac
   done

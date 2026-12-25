@@ -52,10 +52,21 @@ if ! git merge-base --is-ancestor "$commit" "$1" 2>/dev/null; then
   if git cat-file -e "$1^{commit}" 2>/dev/null; then set -- "^$1"; else set --; fi
   git bundle create -q "$d/bundle" HEAD "$@"
 fi
-git diff --cached --binary --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$commit" > "$d/staged"
-git diff --binary --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ > "$d/unstaged"
+git diff --cached --binary --submodule=short --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$commit" > "$d/staged"
+git diff --binary --submodule=short --ignore-submodules=all --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ > "$d/unstaged"
 git ls-files --others --exclude-standard -z > "$d/untracked"
-tar --null --no-recursion -cf "$d/files" -T "$d/untracked"
+# A repository of its own, listed as "dir/", is copied whole. A linked worktree
+# or the like, whose Git data is elsewhere, can't be.
+grep -zv '/$' "$d/untracked" > "$d/plain" || :
+grep -z '/$' "$d/untracked" > "$d/dirs" || :
+xargs -0 -r sh -c 'for r; do
+  if [ -d "$r.git" ]; then printf "%s\0" "$r"; else echo "warning: ${r%/} is a linked worktree or the like: it is not copied" >&2; fi
+done' sh < "$d/dirs" > "$d/repos"
+tar --null -cf "$d/files" --no-recursion -T "$d/plain" --recursion -T "$d/repos"
+if [ -f .gitmodules ]; then
+  git submodule foreach -q --recursive '[ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$sha1" ] && [ -n "$(git branch -r --contains HEAD)" ] ||
+    echo "warning: the submodule $displaypath has changes or unpushed commits, which are not copied" >&2' >&2
+fi
 if [ "$(git symbolic-ref -q HEAD)" != "$ref" ] || [ "$(git rev-parse --verify HEAD)" != "$commit" ]; then
   echo "the source branch moved while it was being read; retry the create" >&2
   exit 2
@@ -65,7 +76,7 @@ tar -cf - -C "$d" branch commit bundle staged unstaged files
 
 // captureBoxWork spools the stream before scheduling the destination, so a
 // failed capture leaves no new box and a queued create holds no source open.
-func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, templateCommit string) (*os.File, error) {
+func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, templateCommit string, warnings io.Writer) (*os.File, error) {
 	w, err := s.worker(source.Worker)
 	if err != nil {
 		return nil, err
@@ -90,6 +101,12 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	case code != 0:
 		err = fmt.Errorf("read Git work from %s: exit %d: %s", source.ID, code, msg)
 	default:
+		// What was left behind, among whatever else Git said.
+		for line := range strings.Lines(msg) {
+			if strings.HasPrefix(line, "warning: ") {
+				fmt.Fprintln(warnings, strings.TrimSpace(line))
+			}
+		}
 		_, err = work.Seek(0, io.SeekStart)
 	}
 	if err != nil {
@@ -100,33 +117,32 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	return work, nil
 }
 
-const applyBoxWorkScript = `d=$(mktemp -d)
+func applyBoxWorkScript() string {
+	return gitShell + endOperationsShell + submodulesShell() + `d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 cat > "$d/work.tar"
 tar -xf "$d/work.tar" -C "$d" branch commit bundle staged unstaged files
 branch=$(cat "$d/branch")
 commit=$(cat "$d/commit")
 git check-ref-format "refs/heads/$branch"
-if [ -s "$d/bundle" ]; then git fetch -q --no-tags "$d/bundle" HEAD; fi
+if [ -s "$d/bundle" ]; then git fetch -q --no-tags --no-recurse-submodules "$d/bundle" HEAD; fi
 test "$(git rev-parse --verify --end-of-options "$commit^{commit}")" = "$commit"
 git checkout -q --force --no-track -B "$branch" "$commit"
+end_operations
 if [ -s "$d/staged" ]; then git apply --index "$d/staged"; fi
 if [ -s "$d/unstaged" ]; then git apply "$d/unstaged"; fi
 tar -xf "$d/files"
+submodules
 base=${1:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}
 printf '%s\n' "$branch" "$base"
 `
+}
 
-func (s *Server) applyBoxWork(ctx context.Context, w *workerConn, id, base string, work io.Reader) (string, string, error) {
-	var stdout, stderr bytes.Buffer
-	p := api.ExecParams{ID: id, Dir: workspace, Argv: []string{"sh", "-ec", applyBoxWorkScript, "sh", base}}
-	code, err := s.exec(ctx, w, p, work, &stdout, &stderr)
+func (s *Server) applyBoxWork(ctx context.Context, w *workerConn, id, base string, work io.Reader, stderr io.Writer) (string, string, error) {
+	out, err := s.gitSetup(ctx, w, id, workspace, applyBoxWorkScript(), work, stderr, base)
 	if err != nil {
 		return "", "", fmt.Errorf("apply source box's Git work: %w", err)
 	}
-	if code != 0 {
-		return "", "", fmt.Errorf("apply source box's Git work: exit %d: %s", code, strings.TrimSpace(stderr.String()))
-	}
-	branch, base, _ := strings.Cut(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	branch, base, _ := strings.Cut(out, "\n")
 	return branch, base, s.store.setBoxGit(id, branch, base)
 }
