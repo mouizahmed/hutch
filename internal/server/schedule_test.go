@@ -325,7 +325,7 @@ type boxEvent struct{ Kind, Message string }
 // eventsOf reads a box's entries in the events log.
 func eventsOf(t *testing.T, s *Server, box string) []boxEvent {
 	t.Helper()
-	rows, err := s.store.db.Query(`SELECT kind, message FROM events WHERE box_id = ? ORDER BY id`, box)
+	rows, err := s.store.readDB.Query(`SELECT kind, message FROM events WHERE box_id = ? ORDER BY id`, box)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -129,7 +129,7 @@ func TestWorkerHeartbeatSurvivesLeadRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().UTC().Add(-6 * time.Hour)
-	if _, err := s.store.db.Exec(`UPDATE workers SET last_seen = ?, version = 'v0.2.4' WHERE id = 'worker'`, old); err != nil {
+	if _, err := s.store.writeDB.Exec(`UPDATE workers SET last_seen = ?, version = 'v0.2.4' WHERE id = 'worker'`, old); err != nil {
 		t.Fatal(err)
 	}
 	before := time.Now().UTC()

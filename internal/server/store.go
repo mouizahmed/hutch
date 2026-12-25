@@ -357,8 +357,16 @@ const (
 )
 
 type store struct {
-	db   *sql.DB
-	path string
+	// writeDB is one connection: every change, every transaction, and whatever
+	// counts or returns what it changed. A checkpoint of the WAL, which a commit
+	// runs now and then, waits for the disk, and so does what wants writeDB then.
+	writeDB *sql.DB
+	// readDB refuses writes and, with the database in WAL mode, doesn't wait for
+	// one. It sees every change committed, but not one still being flushed: what
+	// decides a change by what it reads does so in the change's transaction, or
+	// calls waitForWrites first.
+	readDB readPool
+	path   string
 	// userKey seals the user layer, so a copy of the database alone doesn't expose credentials.
 	userKey durable.Key
 	// onChange is called after every write, for events; onLogin after a login's
@@ -373,8 +381,36 @@ type store struct {
 	heartbeats atomic.Int64
 }
 
+// readPool is the store's read-only connections; it has no way to write.
+type readPool struct{ db *sql.DB }
+
+func (r readPool) Query(query string, args ...any) (*sql.Rows, error) {
+	return r.db.Query(query, args...)
+}
+
+func (r readPool) QueryRow(query string, args ...any) *sql.Row {
+	return r.db.QueryRow(query, args...)
+}
+
+// readConns is how many reads run at once.
+const readConns = 4
+
+// waitForWrites returns once the changes being made have been, so that a read
+// after it sees them.
+func (s *store) waitForWrites() {
+	if c, err := s.writeDB.Conn(context.Background()); err == nil {
+		c.Close()
+	}
+}
+
+// close closes the database, the writer last: the last connection to go
+// checkpoints the WAL, and a read-only one can't.
+func (s *store) close() error {
+	return errors.Join(s.readDB.db.Close(), s.writeDB.Close())
+}
+
 func (s *store) exec(query string, args ...any) (sql.Result, error) {
-	res, err := s.db.Exec(query, args...)
+	res, err := s.writeDB.Exec(query, args...)
 	if err == nil {
 		s.changed()
 	}
@@ -431,7 +467,10 @@ var migrations = []string{
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	// synchronous=NORMAL: a commit isn't flushed, so no request waits for a slow
+	// disk. Stopping or crashing hutchd loses nothing; a power cut can lose the
+	// last changes, not damage the database, which only WAL mode promises.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +485,15 @@ func openStore(path string, userKey durable.Key) (*store, error) {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
-	st := &store{db: db, path: path, userKey: userKey}
+	// Opened after the writer, which made the file and recovered its WAL.
+	read, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	read.SetMaxOpenConns(readConns)
+	read.SetMaxIdleConns(readConns)
+	st := &store{writeDB: db, readDB: readPool{read}, path: path, userKey: userKey}
 	// The count of inserts starts over with each start, which may never reach it.
 	st.pruneEvents(maxEvents)
 	return st, nil
@@ -460,7 +507,7 @@ type gcRecord struct {
 func (s *store) lastGC() (gcRecord, error) {
 	var r gcRecord
 	var finished sql.NullTime
-	err := s.db.QueryRow(`SELECT since, finished, error FROM gc`).Scan(&r.since, &finished, &r.error)
+	err := s.readDB.QueryRow(`SELECT since, finished, error FROM gc`).Scan(&r.since, &finished, &r.error)
 	r.finished = finished.Time
 	return r, err
 }
@@ -479,12 +526,12 @@ func (s *store) gcEnded(failed error) {
 // machines being seen, which alone is no reason for a backup.
 func (s *store) changes() (int64, error) {
 	var n int64
-	err := s.db.QueryRow(`SELECT total_changes()`).Scan(&n)
+	err := s.writeDB.QueryRow(`SELECT total_changes()`).Scan(&n)
 	return n - s.heartbeats.Load(), err
 }
 
 // copyTo writes a consistent copy of the database to path. It reads over a
-// connection of its own: on the store's only one, every request would wait for it.
+// connection of its own, not to keep one of readDB's for as long as it takes.
 func (s *store) copyTo(ctx context.Context, path string) error {
 	db, err := sql.Open("sqlite", "file:"+s.path+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -509,6 +556,12 @@ func (s *store) ensureWorker(id, name string) error {
 }
 
 func (s *store) setWorkerSSHIfEmpty(id, ssh string) error {
+	// Every check-in over SSH comes here, so it must not wait for writeDB
+	// when there's nothing to set.
+	var empty bool
+	if err := s.readDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM workers WHERE id = ? AND ssh = '')`, id).Scan(&empty); err != nil || !empty {
+		return err
+	}
 	_, err := s.exec(`UPDATE workers SET ssh = ? WHERE id = ? AND ssh = ''`, ssh, id)
 	return err
 }
@@ -538,11 +591,11 @@ func (s *store) workerSeen(id string, w api.Worker) error {
 
 // workerReported records that a machine was heard from, so that one gone while
 // the lead was down shows as offline since then.
-func (s *store) workerReported(id string) error {
+func (s *store) workerReported(tx *sql.Tx, id string) error {
 	// Counted first: were changes ever read too high, a backup would take the
 	// next change for one it has. Too low only costs a backup.
 	s.heartbeats.Add(1)
-	res, err := s.exec(`UPDATE workers SET last_seen = ? WHERE id = ?`, time.Now().UTC(), id)
+	res, err := tx.Exec(`UPDATE workers SET last_seen = ? WHERE id = ?`, time.Now().UTC(), id)
 	var n int64
 	if err == nil {
 		n, err = res.RowsAffected()
@@ -551,7 +604,13 @@ func (s *store) workerReported(id string) error {
 	return err
 }
 
-func queryAll[T any](db *sql.DB, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
+// querier is what reads rows: readDB, or a transaction.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func queryAll[T any](db querier, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -569,7 +628,7 @@ func queryAll[T any](db *sql.DB, query string, scan func(*sql.Rows) (T, error), 
 }
 
 func (s *store) workers() ([]api.Worker, error) {
-	return queryAll(s.db, `SELECT id, name, class, version, last_seen, cpus, mem_mib, arch, disk_bytes, gone, draining, ssh FROM workers ORDER BY created`,
+	return queryAll(s.readDB, `SELECT id, name, class, version, last_seen, cpus, mem_mib, arch, disk_bytes, gone, draining, ssh FROM workers ORDER BY created`,
 		func(rows *sql.Rows) (api.Worker, error) {
 			var w api.Worker
 			err := rows.Scan(&w.ID, &w.Name, &w.Class, &w.Version, &w.LastSeen, &w.CPUs, &w.MemMiB, &w.Arch, &w.Disk.Total, &w.Gone, &w.Draining, &w.SSH)
@@ -600,17 +659,82 @@ func (s *store) putBox(b api.Box) error {
 	return err
 }
 
-// putReport records a box as its machine's report has it, unless the lead has
-// something newer, which it says by returning false. One that says what the lead
-// has already, as most do, writes nothing.
-func (s *store) putReport(b api.Box) (bool, error) {
+// reportedBox is what storing one box of a report found and did.
+type reportedBox struct {
+	prev    api.Box // as the lead had it
+	known   bool    // whether it had it
+	applied bool    // whether it holds what the report says
+}
+
+// putReport stores one report from a machine in one transaction: that it was
+// heard from, and each box as it has it, with its git state unless sameGit
+// says the lead has that.
+func (s *store) putReport(worker string, boxes []api.BoxReport, sameGit map[string]bool) ([]reportedBox, error) {
+	tx, err := s.writeDB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := s.workerReported(tx, worker); err != nil {
+		return nil, err
+	}
+	out := make([]reportedBox, len(boxes))
+	events := 0
+	for i, br := range boxes {
+		b := br.Box
+		b.Worker = worker
+		r := &out[i]
+		r.prev, err = boxIn(tx, b.ID)
+		r.known = err == nil
+		if r.applied, err = putReportedBox(tx, b); err != nil {
+			return nil, err
+		}
+		if !r.applied {
+			continue // older than what the lead has, or a box moved off this machine or removed
+		}
+		// A box first heard of here needs a policy to be run again.
+		if !r.known {
+			if err := adoptBoxNetworkIn(tx, b); err != nil {
+				return nil, err
+			}
+		}
+		if r.known && r.prev.State != b.State {
+			if err := addEvent(tx, b.ID, "state", string(b.State)); err == nil {
+				events++
+			}
+		}
+		if g := br.Git; g != nil {
+			if !sameGit[b.ID] {
+				if err := setGitStatus(tx, b.ID, *g); err != nil {
+					log.Printf("git status of %s: %v", b.ID, err)
+				}
+			}
+			if g.Branch != "" && r.prev.Branch != "" && g.Branch != r.prev.Branch {
+				setBoxGit(tx, b.ID, g.Branch, r.prev.Base)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	for range events {
+		s.maybePruneEvents()
+	}
+	s.changed()
+	return out, nil
+}
+
+// putReportedBox records a box as its machine's report has it, unless the lead
+// has something newer, which it says by returning false. One that says what the
+// lead has already, as most do, writes nothing.
+func putReportedBox(tx *sql.Tx, b api.Box) (bool, error) {
 	var same bool
-	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM boxes WHERE id = ? AND worker_id = ? AND state = ? AND vcpus = ? AND mem_mib = ?
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM boxes WHERE id = ? AND worker_id = ? AND state = ? AND vcpus = ? AND mem_mib = ?
 		AND generation = ? AND uploaded = ? AND class = ? AND reach_ip = ? AND rev = ?)`,
 		b.ID, b.Worker, b.State, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Rev).Scan(&same); err != nil || same {
 		return same, err
 	}
-	res, err := s.exec(putBoxSQL, putBoxArgs(true, b, b.Worker, time.Now().UTC())...)
+	res, err := tx.Exec(putBoxSQL, putBoxArgs(true, b, b.Worker, time.Now().UTC())...)
 	if err != nil {
 		return false, err
 	}
@@ -629,7 +753,7 @@ func (s *store) setBoxAsleep(id string) error {
 // putBoxExpiring is putBox and setBoxExpiry in one write, so the box is never
 // seen without the expiry it was made with.
 func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -688,13 +812,13 @@ func (s *store) copyWarnings(from, to string) error {
 // removed reports whether a box's last event is its removal.
 func (s *store) removed(id string) bool {
 	var kind string
-	s.db.QueryRow(`SELECT kind FROM events WHERE box_id = ? ORDER BY id DESC LIMIT 1`, id).Scan(&kind)
+	s.readDB.QueryRow(`SELECT kind FROM events WHERE box_id = ? ORDER BY id DESC LIMIT 1`, id).Scan(&kind)
 	return kind == api.BoxRm
 }
 
 // versionWorkers lists the workers holding a template version.
 func (s *store) versionWorkers(box string) ([]string, error) {
-	return queryAll(s.db, `SELECT worker_id FROM boxes WHERE id = ? UNION SELECT worker_id FROM version_copies WHERE box_id = ?`,
+	return queryAll(s.readDB, `SELECT worker_id FROM boxes WHERE id = ? UNION SELECT worker_id FROM version_copies WHERE box_id = ?`,
 		func(rows *sql.Rows) (string, error) {
 			var w string
 			err := rows.Scan(&w)
@@ -714,7 +838,7 @@ func (s *store) deleteVersionCopy(box, worker string) error {
 
 // statesSince returns when each box entered its current state.
 func (s *store) statesSince() (map[string]time.Time, error) {
-	rows, err := s.db.Query(`SELECT id, state_since, updated FROM boxes`)
+	rows, err := s.readDB.Query(`SELECT id, state_since, updated FROM boxes`)
 	if err != nil {
 		return nil, err
 	}
@@ -739,7 +863,7 @@ func (s *store) statesSince() (map[string]time.Time, error) {
 // deleteBox forgets a box, saying why in its events; a worker's report about it
 // sent before then is ignored (removed), so it can't come back without its meta.
 func (s *store) deleteBox(id, why string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -794,7 +918,11 @@ func scanBox(s rowScanner) (api.Box, error) {
 }
 
 func (s *store) box(id string) (api.Box, error) {
-	b, err := scanBox(s.db.QueryRow(boxSelect+` WHERE id = ?`, id))
+	return boxIn(s.readDB, id)
+}
+
+func boxIn(q querier, id string) (api.Box, error) {
+	b, err := scanBox(q.QueryRow(boxSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, rpc.Errorf(rpc.NotFound, "no box %q", id)
 	}
@@ -802,7 +930,7 @@ func (s *store) box(id string) (api.Box, error) {
 }
 
 func (s *store) boxes() ([]api.Box, error) {
-	return queryAll(s.db, boxSelect+` ORDER BY created`, func(rows *sql.Rows) (api.Box, error) {
+	return queryAll(s.readDB, boxSelect+` ORDER BY created`, func(rows *sql.Rows) (api.Box, error) {
 		return scanBox(rows)
 	})
 }
@@ -810,7 +938,7 @@ func (s *store) boxes() ([]api.Box, error) {
 // syncWorkerBoxes replaces what the server knows about a worker's boxes and
 // template version copies with its report.
 func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -866,9 +994,20 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 }
 
 func (s *store) event(boxID, kind, msg string) {
-	if _, err := s.exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, time.Now().UTC(), boxID, kind, msg); err == nil {
+	if err := addEvent(s.writeDB, boxID, kind, msg); err == nil {
+		s.changed()
 		s.maybePruneEvents()
 	}
+}
+
+// execer is what changes rows: writeDB, or a transaction.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func addEvent(x execer, boxID, kind, msg string) error {
+	_, err := x.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, time.Now().UTC(), boxID, kind, msg)
+	return err
 }
 
 func (s *store) maybePruneEvents() {
@@ -883,11 +1022,11 @@ func (s *store) maybePruneEvents() {
 // remains accurate).
 func (s *store) pruneEvents(keep int) {
 	var cutoff int64
-	err := s.db.QueryRow(`SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?`, keep).Scan(&cutoff)
+	err := s.readDB.QueryRow(`SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?`, keep).Scan(&cutoff)
 	if err != nil {
 		return
 	}
-	_, _ = s.db.Exec(`
+	_, _ = s.writeDB.Exec(`
 		DELETE FROM events
 		WHERE id <= ?
 		  AND NOT (
@@ -927,7 +1066,7 @@ func (j threadsJSON) Scan(v any) error {
 
 func (s *store) config(name string) (api.ConfigDoc, error) {
 	d := api.ConfigDoc{Name: name}
-	err := s.db.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&d.Version, &d.Content)
+	err := s.readDB.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&d.Version, &d.Content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, nil
 	}
@@ -937,7 +1076,7 @@ func (s *store) config(name string) (api.ConfigDoc, error) {
 // putConfig writes a document if it is still at base; otherwise it returns the
 // current one and conflict.
 func (s *store) putConfig(name string, base int64, content string) (api.ConfigDoc, bool, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return api.ConfigDoc{}, false, err
 	}
@@ -1009,7 +1148,7 @@ func (s *store) setBoxSecrets(box string, r secretRecord) error {
 // nextOwner hands out a new ownership number at term.
 func (s *store) nextOwner(term int64) (string, error) {
 	var n int64
-	err := s.db.QueryRow(`INSERT INTO owners (term, n) VALUES (?, 1)
+	err := s.writeDB.QueryRow(`INSERT INTO owners (term, n) VALUES (?, 1)
 		ON CONFLICT(term) DO UPDATE SET n = owners.n + 1 RETURNING n`, term).Scan(&n)
 	if err != nil {
 		return "", err
@@ -1021,7 +1160,7 @@ func (s *store) nextOwner(term int64) (string, error) {
 // setOwner records a box's ownership number. A claim of that number for the box
 // ends with it, in the same transaction: the restore it was for happened.
 func (s *store) setOwner(box, owner string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -1063,7 +1202,7 @@ func (s *store) putMovedCopy(box, worker, owner string, gen int) error {
 // move left there: on that machine, or on one lost and added again under a new ID.
 func (s *store) movedCopy(box, worker, owner string, gen int) bool {
 	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM moved_copies WHERE box = ? AND (worker = ? OR worker IN (SELECT id FROM workers WHERE gone = 1)) AND owner = ? AND generation = ?`, box, worker, owner, gen).Scan(&n)
+	err := s.readDB.QueryRow(`SELECT count(*) FROM moved_copies WHERE box = ? AND (worker = ? OR worker IN (SELECT id FROM workers WHERE gone = 1)) AND owner = ? AND generation = ?`, box, worker, owner, gen).Scan(&n)
 	return err == nil && n > 0
 }
 
@@ -1092,7 +1231,7 @@ func (s *store) claims(prefix string) ([]claimRow, error) {
 	if prefix != "" {
 		q, args = q+` WHERE prefix = ?`, append(args, prefix)
 	}
-	return queryAll(s.db, q+` ORDER BY created`, func(rows *sql.Rows) (c claimRow, err error) {
+	return queryAll(s.readDB, q+` ORDER BY created`, func(rows *sql.Rows) (c claimRow, err error) {
 		err = rows.Scan(&c.prefix, &c.owner, &c.box, &c.gen, &c.worker)
 		return c, err
 	}, args...)
@@ -1112,14 +1251,14 @@ func (s *store) recordDeleted(uid, owner string, keep time.Duration) error {
 
 // deleted returns a removed box's last ownership number.
 func (s *store) deleted(uid string) (owner string, ok bool) {
-	err := s.db.QueryRow(`SELECT owner FROM deleted_boxes WHERE uid = ?`, uid).Scan(&owner)
+	err := s.readDB.QueryRow(`SELECT owner FROM deleted_boxes WHERE uid = ?`, uid).Scan(&owner)
 	return owner, err == nil
 }
 
 // term is the current lead term: the link's, or 0 before there is one.
 func (s *store) term() int64 {
 	var t int64
-	s.db.QueryRow(`SELECT term FROM link WHERE id = 1`).Scan(&t)
+	s.readDB.QueryRow(`SELECT term FROM link WHERE id = 1`).Scan(&t)
 	return t
 }
 
@@ -1138,7 +1277,7 @@ func (s *store) setAgents(box, key string) error {
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
 	var commits, secrets string
-	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared FROM box_meta WHERE box_id = ?`, box).
+	err := s.readDB.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared FROM box_meta WHERE box_id = ?`, box).
 		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated, &m.shared)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
@@ -1180,7 +1319,7 @@ func (s *store) environmentBySlug(slug string) (api.Environment, error) {
 func (s *store) environmentWhere(where, value string) (api.Environment, error) {
 	var e api.Environment
 	var peaks string
-	err := s.db.QueryRow(`SELECT id, slug, name, config_version, isolated, peaks, profile, github FROM environments WHERE `+where, value).
+	err := s.readDB.QueryRow(`SELECT id, slug, name, config_version, isolated, peaks, profile, github FROM environments WHERE `+where, value).
 		Scan(&e.ID, &e.Slug, &e.Name, &e.ConfigVersion, &e.Isolated, &peaks, &e.Profile, &e.GitHub)
 	if err != nil {
 		return api.Environment{}, err
@@ -1191,7 +1330,7 @@ func (s *store) environmentWhere(where, value string) (api.Environment, error) {
 			return e, err
 		}
 	}
-	e.Repos, err = queryAll(s.db, `SELECT repo, path, ref FROM environment_repos WHERE environment_id = ? ORDER BY seq`,
+	e.Repos, err = queryAll(s.readDB, `SELECT repo, path, ref FROM environment_repos WHERE environment_id = ? ORDER BY seq`,
 		func(rows *sql.Rows) (api.EnvironmentRepo, error) {
 			var r api.EnvironmentRepo
 			return r, rows.Scan(&r.Repo, &r.Path, &r.Ref)
@@ -1204,7 +1343,7 @@ func (s *store) environmentWhere(where, value string) (api.Environment, error) {
 
 // environmentsWithRoot lists the environments whose /workspace is repo.
 func (s *store) environmentsWithRoot(repo string) ([]string, error) {
-	return queryAll(s.db, `SELECT environment_id FROM environment_repos WHERE path = ? AND repo = ? COLLATE NOCASE ORDER BY environment_id`,
+	return queryAll(s.readDB, `SELECT environment_id FROM environment_repos WHERE path = ? AND repo = ? COLLATE NOCASE ORDER BY environment_id`,
 		func(rows *sql.Rows) (string, error) {
 			var id string
 			return id, rows.Scan(&id)
@@ -1240,7 +1379,7 @@ func bumpConfig(tx *sql.Tx, environment string, categories ...string) error {
 // configChanged is the config_version at which each category last changed.
 func (s *store) configChanged(environment string) (map[string]int, error) {
 	var data string
-	if err := s.db.QueryRow(`SELECT config_changed FROM environments WHERE id = ?`, environment).Scan(&data); err != nil {
+	if err := s.readDB.QueryRow(`SELECT config_changed FROM environments WHERE id = ?`, environment).Scan(&data); err != nil {
 		return nil, err
 	}
 	out := map[string]int{}
@@ -1263,7 +1402,7 @@ func (s *store) configChangedFor(environment string, t api.Template) (map[string
 // editEnvironment runs edit in a transaction and counts the categories of
 // change it reports, or does neither.
 func (s *store) editEnvironment(environment string, edit func(*sql.Tx) ([]string, error)) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -1306,7 +1445,7 @@ func insertEnvironmentRepos(tx *sql.Tx, id string, repos []api.EnvironmentRepo) 
 // repoUsers is the slugs of the environments that have each repository, by its
 // lowercased ID, and the repositories that are one's root.
 func (s *store) repoUsers() (users map[string][]string, roots map[string]bool, err error) {
-	rows, err := s.db.Query(`SELECT lower(r.repo), e.slug, max(r.path = ?) FROM environment_repos r JOIN environments e ON e.id = r.environment_id
+	rows, err := s.readDB.Query(`SELECT lower(r.repo), e.slug, max(r.path = ?) FROM environment_repos r JOIN environments e ON e.id = r.environment_id
 		GROUP BY lower(r.repo), e.slug ORDER BY e.slug`, api.RootPath)
 	if err != nil {
 		return nil, nil, err
@@ -1359,7 +1498,7 @@ func (s *store) setEnvironment(id, column, value string) error {
 
 // environmentAccounts is every environment's GitHub account, "" for none.
 func (s *store) environmentAccounts() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT id, github FROM environments`)
+	rows, err := s.readDB.Query(`SELECT id, github FROM environments`)
 	if err != nil {
 		return nil, err
 	}
@@ -1409,7 +1548,7 @@ func (s *store) removeProfile(name string, catalog []byte, del []string) error {
 
 // environmentsWithProfile lists the environments that take profile.
 func (s *store) environmentsWithProfile(profile string) ([]string, error) {
-	return queryAll(s.db, `SELECT id FROM environments WHERE profile = ?`, func(rows *sql.Rows) (string, error) {
+	return queryAll(s.readDB, `SELECT id FROM environments WHERE profile = ?`, func(rows *sql.Rows) (string, error) {
 		var id string
 		return id, rows.Scan(&id)
 	}, profile)
@@ -1438,7 +1577,7 @@ func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
 	for _, b := range boxes {
 		used[slugTaking(b.ID)] = true
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return api.Environment{}, err
 	}
@@ -1526,7 +1665,7 @@ func (s *store) latestTemplate(environment string) (api.Template, error) {
 
 // templates lists an environment's versions, newest first.
 func (s *store) templates(environment string) ([]api.Template, error) {
-	return queryAll(s.db, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents,
+	return queryAll(s.readDB, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents,
 		(SELECT COALESCE(MAX(revision), 0) FROM recipe_revisions r WHERE r.environment_id = t.environment_id AND r.digest = t.recipe_digest AND r.created <= t.created)
 		FROM templates t WHERE environment_id = ? ORDER BY version DESC`,
 		func(rows *sql.Rows) (api.Template, error) {
@@ -1548,7 +1687,7 @@ type layerPart struct {
 
 func (s *store) layerPart(part string) (layerPart, error) {
 	var p layerPart
-	err := s.db.QueryRow(`SELECT version, content, updated FROM user_layer WHERE part = ?`, part).Scan(&p.version, &p.content, &p.updated)
+	err := s.readDB.QueryRow(`SELECT version, content, updated FROM user_layer WHERE part = ?`, part).Scan(&p.version, &p.content, &p.updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -1577,9 +1716,9 @@ func (s *store) layerParts(prefix string) (map[string]layerPart, error) {
 		err  error
 	)
 	if upper, ok := prefixUpperBound(prefix); ok {
-		rows, err = s.db.Query(`SELECT part, version, content, updated FROM user_layer WHERE part >= ? AND part < ?`, prefix, upper)
+		rows, err = s.readDB.Query(`SELECT part, version, content, updated FROM user_layer WHERE part >= ? AND part < ?`, prefix, upper)
 	} else {
-		rows, err = s.db.Query(`SELECT part, version, content, updated FROM user_layer WHERE part >= ?`, prefix)
+		rows, err = s.readDB.Query(`SELECT part, version, content, updated FROM user_layer WHERE part >= ?`, prefix)
 	}
 	if err != nil {
 		return nil, err
@@ -1608,7 +1747,7 @@ func (s *store) putLayerPart(part string, base int64, content []byte) (int64, bo
 // putLayerPartWith is putLayerPart that also writes also's parts, unversioned,
 // in the same transaction: a part stored in pieces stays whole.
 func (s *store) putLayerPartWith(part string, base int64, content []byte, also map[string][]byte) (int64, bool, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return 0, false, err
 	}
@@ -1660,7 +1799,7 @@ func (s *store) deleteLayerParts(parts []string) error {
 // moveLayerParts writes and deletes parts, and makes any more changes, in one
 // transaction.
 func (s *store) moveLayerParts(put map[string][]byte, del []string, more func(*sql.Tx) error) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -1699,7 +1838,7 @@ func (s *store) deleteLayerPart(part string) error {
 // putLayerParts commits related encrypted parts together. In particular, a
 // refresh's credential files and proxy aliases must survive or roll back as one.
 func (s *store) putLayerParts(parts map[string][]byte) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -1728,7 +1867,7 @@ func (s *store) setBoxCredentials(box string, creds []string) error {
 
 func (s *store) boxCredentials(box string) ([]string, error) {
 	var data string
-	err := s.db.QueryRow(`SELECT credentials FROM box_credentials WHERE box_id = ?`, box).Scan(&data)
+	err := s.readDB.QueryRow(`SELECT credentials FROM box_credentials WHERE box_id = ?`, box).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1741,7 +1880,7 @@ func (s *store) boxCredentials(box string) ([]string, error) {
 
 // allBoxCredentials returns every box's credential grants.
 func (s *store) allBoxCredentials() (map[string][]string, error) {
-	rows, err := s.db.Query(`SELECT box_id, credentials FROM box_credentials`)
+	rows, err := s.readDB.Query(`SELECT box_id, credentials FROM box_credentials`)
 	if err != nil {
 		return nil, err
 	}
@@ -1769,25 +1908,33 @@ func (s *store) setBoxPath(box, path string) error {
 // setBoxGit records a box's branch, as checked out now, and the default branch it
 // is compared with.
 func (s *store) setBoxGit(box, branch, base string) error {
-	_, err := s.exec(`INSERT INTO box_git (box_id, branch, base) VALUES (?, ?, ?)
+	err := setBoxGit(s.writeDB, box, branch, base)
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func setBoxGit(x execer, box, branch, base string) error {
+	_, err := x.Exec(`INSERT INTO box_git (box_id, branch, base) VALUES (?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET branch = excluded.branch, base = excluded.base`, box, branch, base)
 	return err
 }
 
 // setGitStatus keeps a box's last git report, leaving its branch and base.
-func (s *store) setGitStatus(box string, g guestproto.GitStatus) error {
+func setGitStatus(x execer, box string, g guestproto.GitStatus) error {
 	b, err := json.Marshal(g)
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(`INSERT INTO box_git (box_id, branch, base, status) VALUES (?, '', '', ?)
+	_, err = x.Exec(`INSERT INTO box_git (box_id, branch, base, status) VALUES (?, '', '', ?)
 		ON CONFLICT(box_id) DO UPDATE SET status = excluded.status`, box, string(b))
 	return err
 }
 
 // gitStatuses are every box's last git report.
 func (s *store) gitStatuses() (map[string]guestproto.GitStatus, error) {
-	rows, err := s.db.Query(`SELECT box_id, status FROM box_git WHERE status != ''`)
+	rows, err := s.readDB.Query(`SELECT box_id, status FROM box_git WHERE status != ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -1807,7 +1954,7 @@ func (s *store) gitStatuses() (map[string]guestproto.GitStatus, error) {
 }
 
 func (s *store) environmentSecrets(environment string) (digest string, content []byte, err error) {
-	err = s.db.QueryRow(`SELECT digest, content FROM environment_secrets WHERE environment_id = ?`, environment).Scan(&digest, &content)
+	err = s.readDB.QueryRow(`SELECT digest, content FROM environment_secrets WHERE environment_id = ?`, environment).Scan(&digest, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, nil
 	}
@@ -1835,7 +1982,7 @@ func (s *store) putEnvironmentSecrets(environment, digest string, content []byte
 // versionsInUse returns the boxes forked from each of an environment's
 // template versions.
 func (s *store) versionsInUse(environment string) (map[int][]string, error) {
-	rows, err := s.db.Query(`SELECT box_id, version FROM box_meta WHERE environment_id = ? AND kind != ? AND version > 0 ORDER BY box_id`, environment, api.BoxVersion)
+	rows, err := s.readDB.Query(`SELECT box_id, version FROM box_meta WHERE environment_id = ? AND kind != ? AND version > 0 ORDER BY box_id`, environment, api.BoxVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -1868,7 +2015,7 @@ func (s *store) setTemplateParams(environment string, version int, params string
 
 func (s *store) templateParams(environment string, version int) (string, error) {
 	var p string
-	err := s.db.QueryRow(`SELECT params FROM templates WHERE environment_id = ? AND version = ?`, environment, version).Scan(&p)
+	err := s.readDB.QueryRow(`SELECT params FROM templates WHERE environment_id = ? AND version = ?`, environment, version).Scan(&p)
 	return p, err
 }
 
@@ -1876,7 +2023,7 @@ type templateBuild struct{ class, box string }
 
 // templateBuilds lists a version's builds: the original and any for other classes.
 func (s *store) templateBuilds(environment string, version int) ([]templateBuild, error) {
-	return queryAll(s.db, `SELECT b.class, t.box_id FROM templates t JOIN boxes b ON b.id = t.box_id WHERE t.environment_id = ? AND t.version = ?
+	return queryAll(s.readDB, `SELECT b.class, t.box_id FROM templates t JOIN boxes b ON b.id = t.box_id WHERE t.environment_id = ? AND t.version = ?
 		UNION ALL SELECT class, box_id FROM template_builds WHERE environment_id = ? AND version = ?`,
 		func(rows *sql.Rows) (templateBuild, error) {
 			var b templateBuild
@@ -1892,12 +2039,12 @@ func (s *store) addTemplateBuild(environment string, version int, class, box str
 
 // buildVersion finds which version and class a per-class build box is.
 func (s *store) buildVersion(box string) (environment string, version int, class string, err error) {
-	err = s.db.QueryRow(`SELECT environment_id, version, class FROM template_builds WHERE box_id = ?`, box).Scan(&environment, &version, &class)
+	err = s.readDB.QueryRow(`SELECT environment_id, version, class FROM template_builds WHERE box_id = ?`, box).Scan(&environment, &version, &class)
 	return
 }
 
 func (s *store) environments() ([]string, error) {
-	return queryAll(s.db, `SELECT id FROM environments`, func(rows *sql.Rows) (string, error) {
+	return queryAll(s.readDB, `SELECT id FROM environments`, func(rows *sql.Rows) (string, error) {
 		var id string
 		err := rows.Scan(&id)
 		return id, err
@@ -1906,7 +2053,7 @@ func (s *store) environments() ([]string, error) {
 
 // deleteEnvironment forgets an environment and its templates and secrets.
 func (s *store) deleteEnvironment(id string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -1932,7 +2079,7 @@ func (s *store) deleteEnvironment(id string) error {
 // keeps the default.
 func (s *store) boxNetwork(id string) (egress keys.EgressMode, domains []string, inbound api.InboundMode) {
 	var domRaw string
-	err := s.db.QueryRow(`SELECT egress, domains, inbound FROM box_network WHERE box_id = ?`, id).Scan(&egress, &domRaw, &inbound)
+	err := s.readDB.QueryRow(`SELECT egress, domains, inbound FROM box_network WHERE box_id = ?`, id).Scan(&egress, &domRaw, &inbound)
 	if err != nil {
 		return "", nil, api.InboundProxy
 	}
@@ -1967,7 +2114,7 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 // boxAllow is a box's network.allow.
 func (s *store) boxAllow(id string) (allow []string) {
 	var raw string
-	if s.db.QueryRow(`SELECT allow FROM box_network WHERE box_id = ?`, id).Scan(&raw) == nil {
+	if s.readDB.QueryRow(`SELECT allow FROM box_network WHERE box_id = ?`, id).Scan(&raw) == nil {
 		_ = json.Unmarshal([]byte(raw), &allow)
 	}
 	return allow
@@ -1976,16 +2123,28 @@ func (s *store) boxAllow(id string) (allow []string) {
 // recordBoxNetwork records a box's whole policy: every box has one from when
 // it's made, and the lead's is the one the box runs with.
 func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
-	return s.writeBoxNetwork("INSERT OR REPLACE", id, egress, domains, allow, inbound)
+	err := writeBoxNetwork(s.writeDB, "INSERT OR REPLACE", id, egress, domains, allow, inbound)
+	if err == nil {
+		s.changed()
+	}
+	return err
 }
 
 // adoptBoxNetwork records the policy a worker reports for a box the lead didn't
 // make, leaving one already recorded.
 func (s *store) adoptBoxNetwork(b api.Box) error {
-	return s.writeBoxNetwork("INSERT OR IGNORE", b.ID, cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow, api.InboundProxy)
+	err := adoptBoxNetworkIn(s.writeDB, b)
+	if err == nil {
+		s.changed()
+	}
+	return err
 }
 
-func (s *store) writeBoxNetwork(insert, id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
+func adoptBoxNetworkIn(x execer, b api.Box) error {
+	return writeBoxNetwork(x, "INSERT OR IGNORE", b.ID, cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow, api.InboundProxy)
+}
+
+func writeBoxNetwork(x execer, insert, id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
 	domRaw, err := json.Marshal(append([]string{}, domains...))
 	if err != nil {
 		return err
@@ -1994,7 +2153,7 @@ func (s *store) writeBoxNetwork(insert, id string, egress keys.EgressMode, domai
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(insert+` INTO box_network (box_id, egress, domains, inbound, allow) VALUES (?, ?, ?, ?, ?)`,
+	_, err = x.Exec(insert+` INTO box_network (box_id, egress, domains, inbound, allow) VALUES (?, ?, ?, ?, ?)`,
 		id, egress, string(domRaw), cmp.Or(inbound, api.InboundProxy), string(allowRaw))
 	return err
 }
@@ -2010,18 +2169,33 @@ func (s *store) raiseAnchor(prefix, owner string, gen int) (bool, error) {
 	if gen <= 0 {
 		return false, nil
 	}
-	have, hgen, ok, err := s.anchor(prefix)
+	tx, err := s.writeDB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	have, hgen, ok, err := anchorIn(tx, prefix)
 	if err != nil || ok && !durable.Newer(owner, gen, have, hgen) {
 		return false, err
 	}
-	_, err = s.exec(`INSERT INTO box_anchor (prefix, owner, gen) VALUES (?, ?, ?)
-		ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, gen = excluded.gen`, prefix, owner, gen)
-	return err == nil, err
+	if _, err := tx.Exec(`INSERT INTO box_anchor (prefix, owner, gen) VALUES (?, ?, ?)
+		ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, gen = excluded.gen`, prefix, owner, gen); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	s.changed()
+	return true, nil
 }
 
 // anchor is the newest snapshot recorded for the box store at prefix.
 func (s *store) anchor(prefix string) (owner string, gen int, ok bool, err error) {
-	err = s.db.QueryRow(`SELECT owner, gen FROM box_anchor WHERE prefix = ?`, prefix).Scan(&owner, &gen)
+	return anchorIn(s.readDB, prefix)
+}
+
+func anchorIn(q querier, prefix string) (owner string, gen int, ok bool, err error) {
+	err = q.QueryRow(`SELECT owner, gen FROM box_anchor WHERE prefix = ?`, prefix).Scan(&owner, &gen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, false, nil
 	}
@@ -2037,7 +2211,7 @@ func (s *store) dropAnchors(prefix string) error {
 
 // threadFinishes restores the last finish of each thread for late waits.
 func (s *store) threadFinishes() (map[string]map[int]api.Finished, error) {
-	rows, err := s.db.Query(`SELECT box_id, n, verdict, attempts FROM thread_finishes`)
+	rows, err := s.readDB.Query(`SELECT box_id, n, verdict, attempts FROM thread_finishes`)
 	if err != nil {
 		return nil, err
 	}

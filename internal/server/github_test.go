@@ -689,7 +689,7 @@ func TestBoxProfileOrder(t *testing.T) {
 		}
 	}
 	// A plan needs a machine with room, and a template with a size.
-	if _, err := s.store.db.Exec(`UPDATE templates SET vcpus = 1, mem_mib = 1024`); err != nil {
+	if _, err := s.store.writeDB.Exec(`UPDATE templates SET vcpus = 1, mem_mib = 1024`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.workerSeen("w1", api.Worker{CPUs: 8, MemMiB: 16384}); err != nil {
@@ -902,12 +902,12 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.keyProxy.Shutdown()
-	s.store.db.Close()
+	s.store.close()
 
 	if s, err = New(Config{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.keyProxy.Shutdown(); s.store.db.Close() })
+	t.Cleanup(func() { s.keyProxy.Shutdown(); s.store.close() })
 	if env := boxEnv(t, s, "work:*"); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
 		t.Fatalf("work's environment = %v, want its claude key and no GH_TOKEN", env)
 	}

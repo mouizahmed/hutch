@@ -294,7 +294,7 @@ func TestStartInterruptsLeftoverOperations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.store.db.Close()
+	s.store.close()
 
 	s2, err := New(Config{Dir: dir})
 	if err != nil {

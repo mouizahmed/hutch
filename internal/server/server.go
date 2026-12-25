@@ -680,7 +680,17 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			if err := rpc.Decode(params, &r); err != nil {
 				return nil, err
 			}
-			if err := s.store.workerReported(workerID); err != nil {
+			// Git states the lead already has aren't written again.
+			sameGit := map[string]bool{}
+			s.mu.Lock()
+			for _, br := range r.Boxes {
+				if g := br.Git; g != nil && s.gitStates[br.Box.ID] == *g {
+					sameGit[br.Box.ID] = true
+				}
+			}
+			s.mu.Unlock()
+			stored, err := s.store.putReport(workerID, r.Boxes, sameGit)
+			if err != nil {
 				return nil, err
 			}
 			s.mu.Lock()
@@ -714,36 +724,23 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			}
 			s.diskEvents(w, workerID, r)
 			s.coldWakeEvents(w, workerID, r)
-			for _, br := range r.Boxes {
-				prev, err := s.store.box(br.Box.ID)
+			for i, br := range r.Boxes {
+				prev, known := stored[i].prev, stored[i].known
 				br.Box.Worker = workerID
-				applied, perr := s.store.putReport(br.Box)
-				if perr != nil {
-					return nil, perr
-				}
-				if !applied {
-					continue // older than what the lead has, or a box moved off this machine or removed
-				}
-				// A box first heard of here needs a policy to be run again.
-				if err != nil {
-					if err := s.store.adoptBoxNetwork(br.Box); err != nil {
-						return nil, err
-					}
-				}
-				if err == nil && prev.State != br.Box.State {
-					s.store.event(br.Box.ID, "state", string(br.Box.State))
+				if !stored[i].applied {
+					continue
 				}
 				// What the worker uploaded, the bucket has: restores never go below it.
-				if err == nil && br.Box.Uploaded > 0 {
+				if known && br.Box.Uploaded > 0 {
 					if st, serr := s.storeOf(prev); serr == nil && prev.Kind == api.BoxWork {
 						go s.recordSnapshot(context.WithoutCancel(ctx), st, prev.Owner, br.Box.Uploaded)
 					}
 				}
 				// Its create ended while the machine couldn't be told.
-				if w != nil && err == nil && br.Box.Creating != "" && prev.Creating == "" {
+				if w != nil && known && br.Box.Creating != "" && prev.Creating == "" {
 					go s.tellCreated(context.WithoutCancel(ctx), br.Box.ID)
 				}
-				if w != nil && err == nil && needsStore(prev, br.Box) {
+				if w != nil && known && needsStore(prev, br.Box) {
 					if _, tried := w.unstored.LoadOrStore(prev.ID, true); !tried {
 						go s.backUnstored(context.WithoutCancel(ctx), w, prev)
 					}
@@ -753,15 +750,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				s.mu.Lock()
 				alerts, verify, finished := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {
-					if s.gitStates[br.Box.ID] != *g {
-						if serr := s.store.setGitStatus(br.Box.ID, *g); serr != nil {
-							log.Printf("git status of %s: %v", br.Box.ID, serr)
-						}
-					}
 					s.gitStates[br.Box.ID] = *g
-					if g.Branch != "" && prev.Branch != "" && g.Branch != prev.Branch {
-						s.store.setBoxGit(br.Box.ID, g.Branch, prev.Base)
-					}
 				}
 				s.mu.Unlock()
 				s.afterThreads(alerts, verify, finished)

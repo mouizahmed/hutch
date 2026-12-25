@@ -79,7 +79,7 @@ func TestHalfMadeTemplateBoxIsRemoved(t *testing.T) {
 // checkpoints counts the checkpoints taken of box id.
 func checkpoints(t *testing.T, s *Server, id string) (n int) {
 	t.Helper()
-	if err := s.store.db.QueryRow(`SELECT count(*) FROM events WHERE box_id = ? AND kind = ?`, id, api.BoxSnapshot).Scan(&n); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT count(*) FROM events WHERE box_id = ? AND kind = ?`, id, api.BoxSnapshot).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

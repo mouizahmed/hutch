@@ -30,7 +30,7 @@ func TestClaudePluginsChangeTemplateKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	before, err := s.agentSetKey()
 	if err != nil {

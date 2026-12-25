@@ -73,7 +73,7 @@ type tailnetConfig struct {
 
 func (s *store) tailnet() (*tailnetConfig, error) {
 	var c tailnetConfig
-	err := s.db.QueryRow(`SELECT hostname, control_url, auth_key FROM tailnet WHERE id = 1`).Scan(&c.hostname, &c.controlURL, &c.authKey)
+	err := s.readDB.QueryRow(`SELECT hostname, control_url, auth_key FROM tailnet WHERE id = 1`).Scan(&c.hostname, &c.controlURL, &c.authKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -89,7 +89,7 @@ func (s *store) putTailnet(c tailnetConfig) error {
 
 // deleteTailnet forgets the node: its row and its state.
 func (s *store) deleteTailnet() error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ type tailnetStore struct{ st *store }
 
 func (t tailnetStore) ReadState(id ipn.StateKey) ([]byte, error) {
 	var sealed []byte
-	err := t.st.db.QueryRow(`SELECT value FROM tailnet_state WHERE key = ?`, string(id)).Scan(&sealed)
+	err := t.st.readDB.QueryRow(`SELECT value FROM tailnet_state WHERE key = ?`, string(id)).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ipn.ErrStateNotExist
 	}
@@ -125,10 +125,10 @@ func (t tailnetStore) ReadState(id ipn.StateKey) ([]byte, error) {
 
 func (t tailnetStore) WriteState(id ipn.StateKey, bs []byte) error {
 	if bs == nil {
-		_, err := t.st.db.Exec(`DELETE FROM tailnet_state WHERE key = ?`, string(id))
+		_, err := t.st.writeDB.Exec(`DELETE FROM tailnet_state WHERE key = ?`, string(id))
 		return err
 	}
-	_, err := t.st.db.Exec(`INSERT INTO tailnet_state (key, value) VALUES (?, ?)
+	_, err := t.st.writeDB.Exec(`INSERT INTO tailnet_state (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(id), t.st.userKey.Seal("tailnet/"+string(id), bs))
 	return err
 }

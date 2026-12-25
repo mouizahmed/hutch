@@ -53,7 +53,7 @@ func newTestServer(t *testing.T) *Server {
 	}
 	t.Cleanup(func() {
 		s.keyProxy.Shutdown()
-		s.store.db.Close()
+		s.store.close()
 	})
 	return s
 }

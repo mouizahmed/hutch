@@ -75,7 +75,7 @@ func TestFailedOnCreateStaysOnTheBox(t *testing.T) {
 	}
 	says("the box later", got.Warnings)
 	var events int
-	if err := e.s.store.db.QueryRow(`SELECT count(*) FROM events WHERE box_id = 'work' AND kind = 'warning'`).Scan(&events); err != nil || events != 1 {
+	if err := e.s.store.readDB.QueryRow(`SELECT count(*) FROM events WHERE box_id = 'work' AND kind = 'warning'`).Scan(&events); err != nil || events != 1 {
 		t.Errorf("%d warning events, %v", events, err)
 	}
 	copied, _, err := e.s.createBoxFromReq(t.Context(), tok, createBoxHTTPRequest{ID: "copy", From: "work"})

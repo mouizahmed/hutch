@@ -96,7 +96,7 @@ func pushDeviceID(endpoint string) string {
 func (s *store) vapidKey() (*ecdsa.PrivateKey, error) {
 	read := func() (*ecdsa.PrivateKey, error) {
 		var sealed []byte
-		err := s.db.QueryRow(`SELECT key FROM push_vapid WHERE id = 1`).Scan(&sealed)
+		err := s.readDB.QueryRow(`SELECT key FROM push_vapid WHERE id = 1`).Scan(&sealed)
 		if err != nil {
 			return nil, err
 		}
@@ -126,7 +126,7 @@ func (s *store) vapidKey() (*ecdsa.PrivateKey, error) {
 }
 
 func (s *store) pushDevices() ([]pushDevice, error) {
-	rows, err := s.db.Query(`SELECT id, name, service, sub, created, last_at, last_error FROM push_devices ORDER BY created, id`)
+	rows, err := s.readDB.Query(`SELECT id, name, service, sub, created, last_at, last_error FROM push_devices ORDER BY created, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func (s *store) pushDevices() ([]pushDevice, error) {
 }
 
 func (s *store) pushTried(id string, at time.Time, errText string) {
-	if _, err := s.db.Exec(`UPDATE push_devices SET last_at = ?, last_error = ? WHERE id = ?`, at, errText, id); err != nil {
+	if _, err := s.writeDB.Exec(`UPDATE push_devices SET last_at = ?, last_error = ? WHERE id = ?`, at, errText, id); err != nil {
 		log.Printf("push: record delivery to %s: %v", id, err)
 	}
 }
@@ -223,7 +223,7 @@ func (s *Server) pushSubscribe(p api.PushSubscribeParams) (api.PushDevice, error
 	d := api.PushDevice{ID: pushDeviceID(endpoint), Name: name, Service: u.Hostname(), Created: time.Now().UTC().Truncate(time.Second)}
 	raw, _ := json.Marshal(pushSub{Endpoint: endpoint, P256DH: ua, Auth: auth})
 	var n int
-	if err := s.store.db.QueryRow(`SELECT COUNT(*) FROM push_devices WHERE id != ?`, d.ID).Scan(&n); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT COUNT(*) FROM push_devices WHERE id != ?`, d.ID).Scan(&n); err != nil {
 		return api.PushDevice{}, err
 	}
 	if n >= pushMaxDevices {

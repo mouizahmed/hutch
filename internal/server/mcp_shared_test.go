@@ -27,7 +27,7 @@ func newTestSharedMCPServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.db.Close() })
+	t.Cleanup(func() { _ = st.close() })
 	return &Server{store: st, keyProxy: keys.NewProxy()}
 }
 

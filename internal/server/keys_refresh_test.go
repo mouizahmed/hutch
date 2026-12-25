@@ -23,7 +23,7 @@ func newRefreshStore(t *testing.T) (*Server, *store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.db.Close() })
+	t.Cleanup(func() { st.close() })
 	s := &Server{store: st}
 	files, _ := json.Marshal([]guestproto.File{{Path: "~/.codex/auth.json", Data: []byte(`{"tokens":{"access_token":"access-a","refresh_token":"refresh-a"}}`)}})
 	if _, _, err := st.putLayerPart(loginFilesPart(defaultProfile, "codex"), 0, files); err != nil {
@@ -60,7 +60,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 		{Key: "accesstoken", Old: "access-a", New: "access-b", Placeholder: "access-ph"},
 		{Key: "refreshtoken", Old: "refresh-a", New: "refresh-b", Placeholder: "refresh-ph"},
 	}, ExpiresAt: expiresAt}
-	if _, err := st.db.Exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE ON user_layer WHEN NEW.part = '` + loginKeysPart(defaultProfile, "codex") + `' BEGIN SELECT RAISE(ABORT, 'synthetic interrupted write'); END`); err != nil {
+	if _, err := st.writeDB.Exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE ON user_layer WHEN NEW.part = '` + loginKeysPart(defaultProfile, "codex") + `' BEGIN SELECT RAISE(ABORT, 'synthetic interrupted write'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.storeRefresh(&p); err == nil {
@@ -78,7 +78,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 	if err != nil || unchangedMeta.version != 1 || !bytes.Equal(unchangedMeta.content, oldMeta) {
 		t.Fatalf("failed refresh partially changed stored expiry: version=%d err=%v", unchangedMeta.version, err)
 	}
-	if _, err := st.db.Exec(`DROP TRIGGER fail_refresh`); err != nil {
+	if _, err := st.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

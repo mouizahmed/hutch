@@ -302,7 +302,7 @@ func webhookSignature(secret, t string, body []byte) string {
 }
 
 func (s *store) webhooks() ([]webhook, error) {
-	return queryAll(s.db, `SELECT id, url, events, secret, created, last_at, last_status, last_error FROM webhooks ORDER BY created, id`,
+	return queryAll(s.readDB, `SELECT id, url, events, secret, created, last_at, last_status, last_error FROM webhooks ORDER BY created, id`,
 		func(rows *sql.Rows) (webhook, error) {
 			var h webhook
 			var events string
@@ -332,7 +332,7 @@ func (s *store) webhookTriedID(id string, status int, err error) bool {
 	if err != nil {
 		msg = err.Error()
 	}
-	res, dbErr := s.db.Exec(`UPDATE webhooks SET last_at = ?, last_status = ?, last_error = ? WHERE id = ?`,
+	res, dbErr := s.writeDB.Exec(`UPDATE webhooks SET last_at = ?, last_status = ?, last_error = ? WHERE id = ?`,
 		time.Now().UTC(), status, msg, id)
 	if dbErr != nil {
 		return true

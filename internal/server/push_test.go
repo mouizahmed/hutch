@@ -289,7 +289,7 @@ func TestHTTPPushDevices(t *testing.T) {
 		t.Fatalf("info = %+v (%v); want a P-256 public key and no devices", info, err)
 	}
 	var sealed []byte
-	if err := s.store.db.QueryRow(`SELECT key FROM push_vapid`).Scan(&sealed); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT key FROM push_vapid`).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	k, _ := s.store.vapidKey()
@@ -323,7 +323,7 @@ func TestHTTPPushDevices(t *testing.T) {
 		}
 	}
 	var stored []byte
-	if err := s.store.db.QueryRow(`SELECT sub FROM push_devices`).Scan(&stored); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT sub FROM push_devices`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(stored, []byte("abc123")) || bytes.Contains(stored, b.auth) {
