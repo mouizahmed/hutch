@@ -164,6 +164,39 @@ func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environme
 	return true, s.store.setBoxSecrets(box, want)
 }
 
+// currentSecrets gives a box being set up its environment's secret files as
+// they are now, whatever its disk has. Services that were running from the disk
+// hold the old values, so those are restarted when the files differ.
+func (s *Server) currentSecrets(ctx context.Context, w *workerConn, n *newBox, box string, stdout io.Writer) error {
+	changed, err := s.bringSecrets(ctx, w, box, n.env.ID, false, stdout)
+	if err != nil {
+		return err
+	}
+	if changed {
+		if err := s.run(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-c", restartServicesScript}}, io.Discard, io.Discard); err != nil {
+			return fmt.Errorf("restart services: %w", err)
+		}
+	}
+	// With them it has all that applying the environment's config would give it.
+	n.meta.configVersion = n.env.ConfigVersion
+	return s.store.putMeta(box, n.meta)
+}
+
+// restartServicesScript stops the recipe's services, which init runs as dev,
+// waits for them to end, and has init start them again.
+const restartServicesScript = `f=` + guestproto.ServicesPath + `
+[ -f "$f" ] || exit 0
+pids=$(` + servicePIDs + `)
+mv "$f" "$f.restart" && kill -HUP 1 || exit
+for i in $(seq 100); do
+  left=$(` + servicePIDs + `)
+  for p in $pids; do kill -0 -- -$p 2>/dev/null && left="$left -$p"; done
+  [ -z "$left" ] && break
+  sleep 0.1
+done
+for p in $pids; do kill -KILL -- -$p 2>/dev/null; done
+mv "$f.restart" "$f" && kill -HUP 1`
+
 // excludeSecretsScript excludes each path, relative to /workspace, in every
 // repository that holds it: the root one and any nested around it, but none
 // behind a symlink.

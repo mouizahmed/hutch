@@ -692,7 +692,7 @@ hutch env secrets rm <environment> <path>
 
 ### hutch env secrets set
 
-Save the secret file at a path under /workspace from a local file, or from stdin with -. New template builds have it; hutch env apply gives it to running boxes.
+Save the secret file at a path under /workspace from a local file, or from stdin with -. New boxes have it; hutch env apply gives it to running ones.
 
 ```text
 hutch env secrets set <environment> <path> <local-file>

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -446,5 +447,61 @@ func TestSecretFilesAreLimited(t *testing.T) {
 	got := v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": "b", "text": half}, http.StatusBadRequest)
 	if !strings.Contains(string(got), "1 MiB") {
 		t.Fatalf("refused with %s", got)
+	}
+}
+
+// A new box has the secret files its environment has now, whatever the template
+// it starts from was built with, before on-create.sh runs; its services are
+// restarted only when they differ.
+func TestNewBoxGetsCurrentSecrets(t *testing.T) {
+	for _, isolated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("isolated=%v", isolated), func(t *testing.T) {
+			v := newRepoVM(t, "app")
+			v.environment("app", map[string]string{".": "app"})
+			v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"isolated": isolated}, http.StatusOK)
+			v.call(http.MethodPut, "/v1/environments/app/recipe/file", map[string]any{"path": "on-create.sh", "text": "cat .env old.env > \"$PWD.saw\" 2>&1 || true\n"}, http.StatusOK)
+			set := func(path, text string) {
+				v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": path, "text": text}, http.StatusOK)
+			}
+			set(".env", "v1\n")
+			set("old.env", "old\n")
+			v.snapshot("app", map[string]any{})
+			// made creates a box and reports what was done to it beyond its code:
+			// whether files were sent and services restarted.
+			made := func(id string) (sent, restarted bool) {
+				t.Helper()
+				v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": id, "environment": "app"}, http.StatusCreated)
+				v.mu.Lock()
+				defer v.mu.Unlock()
+				for _, c := range v.ran {
+					restarted = restarted || c.box == id && strings.Contains(c.argv, `kill -HUP 1`)
+				}
+				return slices.Contains(v.wrote[id], ".env"), restarted
+			}
+			if sent, restarted := made("same"); sent || restarted {
+				t.Errorf("secrets unchanged: files sent %v, services restarted %v", sent, restarted)
+			}
+			set(".env", "v2\n")
+			v.call(http.MethodDelete, "/v1/environments/app/secrets/file?path=old.env", nil, http.StatusOK)
+			if sent, restarted := made("new"); !sent || !restarted {
+				t.Errorf("secrets changed: files sent %v, services restarted %v", sent, restarted)
+			}
+			if got := readFile(t, v.ws("new")+"/.env"); got != "v2\n" {
+				t.Errorf(".env = %q", got)
+			}
+			if _, err := os.Stat(v.ws("new") + "/old.env"); err == nil {
+				t.Error("the removed secret is still there")
+			}
+			if got := readFile(t, v.ws("new")+".saw"); !strings.HasPrefix(got, "v2\n") || strings.Contains(got, "\nold") {
+				t.Errorf("on-create.sh saw %q", got)
+			}
+			if m, err := v.s.store.meta("new"); err != nil || !m.secrets.equal(recordOf([]guestproto.File{{Path: ".env", Data: []byte("v2\n")}})) {
+				t.Errorf("recorded %v, %v", m.secrets, err)
+			}
+			// The template is stale, and only the box from before is behind.
+			if d := v.detail("app"); !d.TemplateStale || !slices.Equal(d.OutdatedBoxes, []string{"same"}) {
+				t.Errorf("stale %v, outdated %v", d.TemplateStale, d.OutdatedBoxes)
+			}
+		})
 	}
 }
