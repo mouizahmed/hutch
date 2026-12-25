@@ -24,9 +24,9 @@ func (v *repoVM) fetched(box string) string {
 		how := ""
 		switch {
 		case c.box != box:
-		case c.argv == "git fetch -q origin":
+		case strings.Contains(c.argv, "git fetch -q --prune"):
 			how = "itself"
-		case strings.HasPrefix(c.argv, "git update-ref"):
+		case strings.Contains(c.argv, " update-ref "):
 			how = "lead"
 		}
 		if how != "" && !slices.Contains(by, how) {

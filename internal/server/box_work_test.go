@@ -82,7 +82,7 @@ func TestCopyBoxGitWork(t *testing.T) {
 	if !bytes.Equal(read(src, ".git/index"), sourceIndex) {
 		t.Fatal("capture changed the source index")
 	}
-	if got := string(run(dst, work, "sh", "-ec", applyBoxWorkScript, "sh", "")); got != "review/current\nmain\n" {
+	if got := string(run(dst, work, "sh", "-ec", applyBoxWorkScript(), "sh", "")); got != "review/current\nmain\n" {
 		t.Fatalf("applied branch and base = %q", got)
 	}
 	if got := git(dst, "rev-parse", "HEAD"); got != git(src, "rev-parse", "HEAD") {
@@ -117,11 +117,48 @@ func TestCopyBoxGitWork(t *testing.T) {
 	other := t.TempDir()
 	git(other, "clone", "-q", "--no-hardlinks", template, ".")
 	work = run(src, nil, "sh", "-ec", captureBoxWorkScript, "sh", templateCommit, "side")
-	if got := string(run(other, work, "sh", "-ec", applyBoxWorkScript, "sh", "main")); got != "side\nmain\n" {
+	if got := string(run(other, work, "sh", "-ec", applyBoxWorkScript(), "sh", "main")); got != "side\nmain\n" {
 		t.Fatalf("worktree branch and base = %q", got)
 	}
 	if got := git(other, "status", "--porcelain=v1", "-z"); got != "?? side-file\x00" {
 		t.Fatalf("worktree status = %q", got)
+	}
+
+	// A repository inside the checkout goes too, whole. A linked worktree there
+	// can't, and is named.
+	git(src, "init", "-q", "a dir/inner")
+	inner := filepath.Join(src, "a dir", "inner")
+	write(inner, "a", []byte("a\n"), 0o644)
+	git(inner, "add", "a")
+	git(inner, "commit", "-qm", "Inner")
+	write(inner, "dirty", []byte("dirty\n"), 0o644)
+	git(src, "worktree", "add", "-q", "-b", "within", "within", templateCommit)
+	nested := t.TempDir()
+	git(nested, "clone", "-q", "--no-hardlinks", template, ".")
+	capture := exec.CommandContext(t.Context(), "sh", "-ec", captureBoxWorkScript, "sh", templateCommit)
+	var warned bytes.Buffer
+	capture.Dir, capture.Stderr = src, &warned
+	work, err := capture.Output()
+	if err != nil {
+		t.Fatalf("capture: %v: %s", err, warned.String())
+	}
+	if !strings.Contains(warned.String(), "warning: within is a linked worktree") {
+		t.Errorf("warned %q", warned.String())
+	}
+	run(nested, work, "sh", "-ec", applyBoxWorkScript(), "sh", "main")
+	copied := filepath.Join(nested, "a dir", "inner")
+	if got := git(copied, "log", "--format=%s"); got != "Inner\n" {
+		t.Errorf("nested log = %q", got)
+	}
+	if got := string(read(copied, "dirty")); got != "dirty\n" {
+		t.Errorf("nested file = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(nested, "within")); !os.IsNotExist(err) {
+		t.Errorf("the linked worktree appeared: %v", err)
+	}
+	git(src, "worktree", "remove", "--force", "within")
+	if err := os.RemoveAll(filepath.Join(src, "a dir")); err != nil {
+		t.Fatal(err)
 	}
 
 	// The repo's default branch name is preserved even when its commit is
@@ -131,7 +168,7 @@ func TestCopyBoxGitWork(t *testing.T) {
 	work = run(src, nil, "sh", "-ec", captureBoxWorkScript, "sh", templateCommit)
 	clean := t.TempDir()
 	git(clean, "clone", "-q", "--no-hardlinks", template, ".")
-	if got := string(run(clean, work, "sh", "-ec", applyBoxWorkScript, "sh", "main")); got != "main\nmain\n" {
+	if got := string(run(clean, work, "sh", "-ec", applyBoxWorkScript(), "sh", "main")); got != "main\nmain\n" {
 		t.Fatalf("default branch and base = %q", got)
 	}
 }
