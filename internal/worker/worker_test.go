@@ -599,7 +599,7 @@ func TestJailPathsFitASocket(t *testing.T) {
 			}
 		}
 	}
-	if jailID(long+"a") == jailID(long+"b") || jailID("short") != "short" || names.Valid(jailID(long+"a")) {
-		t.Errorf("jail ids: %s %s", jailID(long+"a"), jailID(long+"b"))
+	if JailID(long+"a") == JailID(long+"b") || JailID("short") != "short" || names.Valid(JailID(long+"a")) {
+		t.Errorf("jail ids: %s %s", JailID(long+"a"), JailID(long+"b"))
 	}
 }

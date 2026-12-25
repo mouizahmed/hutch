@@ -232,13 +232,14 @@ func (w *Worker) imageDir(name string) string { return filepath.Join(w.Root, "im
 func (w *Worker) kernelPath() string          { return filepath.Join(w.Root, "kernel", "vmlinux") }
 func (w *Worker) boxDir(id string) string     { return filepath.Join(w.Root, "boxes", id) }
 func (w *Worker) jailRoot(id string) string {
-	return filepath.Join(w.Root, "jail", "firecracker", jailID(id), "root")
+	return filepath.Join(w.Root, "jail", "firecracker", JailID(id), "root")
 }
 
-// jailID names a box's jail and its cgroup. A jail's sockets are dialed by their
-// whole path, which a Unix socket limits to 107 bytes, so a long box name is
-// shortened there; the capital keeps the result apart from every box name.
-func jailID(id string) string {
+// JailID names a box's jail, its cgroup and its Firecracker process. A jail's
+// sockets are dialed by their whole path, which a Unix socket limits to 107
+// bytes, so a long box name is shortened there; the capital keeps the result
+// apart from every box name.
+func JailID(id string) string {
 	if len(id) <= 32 {
 		return id
 	}

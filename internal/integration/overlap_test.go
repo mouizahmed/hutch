@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/worker"
 )
 
 // boxModel is what the table says a box is: what it is reported as, and what it
@@ -266,15 +267,15 @@ func (s *suite) across(script string) ([]string, error) {
 // traces is what a box of that name has on the machines: folders, cgroup and
 // processes.
 func (s *suite) traces(name string) (string, error) {
-	found, err := s.across(`ls -d /var/lib/hutch/boxes/` + name + ` /var/lib/hutch/jail/*/` + name + ` /sys/fs/cgroup/hutch/` + name + ` 2>/dev/null
-ps -eo pid,args | grep -E 'firecracker|runsc' | grep -v grep | grep -w -- ` + name + ` | cut -c1-200
+	found, err := s.across(`ls -d /var/lib/hutch/boxes/` + name + ` /var/lib/hutch/jail/*/` + worker.JailID(name) + ` /sys/fs/cgroup/hutch/` + name + ` 2>/dev/null
+ps -eo pid,args | grep -E 'firecracker|runsc' | grep -v grep | grep -wE -- '` + name + `|` + worker.JailID(name) + `' | cut -c1-200
 true`)
 	return strings.Join(found, "\n"), err
 }
 
 // vmsOf is the processes running the box, an entry per machine that has one.
 func (s *suite) vmsOf(name string) ([]string, error) {
-	return s.across(`ps -eo pid,args | grep -E '[f]irecracker --id|[r]unsc-sandbox' | grep -w -- ` + name + ` | cut -c1-200; true`)
+	return s.across(`ps -eo pid,args | grep -E '[f]irecracker --id|[r]unsc-sandbox' | grep -wE -- '` + name + `|` + worker.JailID(name) + `' | cut -c1-200; true`)
 }
 
 // idle waits until no operation runs on any of the names.
