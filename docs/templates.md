@@ -71,7 +71,7 @@ An environment has one recipe, a small set of files that Hutch keeps. Builds rea
 
 None of them is required: without a Dockerfile, the default image is used. `image = "node:22"` in `hutch.toml` uses a published image instead, and takes the place of the Dockerfile. It needs `/bin/sh`; Hutch [installs](reference/recipe.md#build-order) the tools it lacks, sudo included.
 
-The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24, uv, build-essential, an SSH server, and the tools in [seeing what agents build](#seeing-what-agents-build). Every box adds a `dev` user (uid 1000) with passwordless sudo and the agents' CLIs. There's no systemd: long-running services go in `services`.
+The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24, uv, build-essential, an SSH server, and the tools in [seeing what agents build](#seeing-what-agents-build). Every template adds a `dev` user (uid 1000) with passwordless sudo, and the agents' CLIs. There's no systemd: long-running services go in `services`.
 
 A typical `hutch.toml`:
 
