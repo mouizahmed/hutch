@@ -138,7 +138,7 @@ func (u *uploader) run(ctx context.Context) {
 				u.onUpload()
 			}
 			var parts []string
-			for _, name := range []string{"rootfs.ext4", "mem", "vmstate"} {
+			for _, name := range []string{"rootfs.ext4", "mem", "vmstate", "checkpoint.img", "pages.img", "pages_meta.img"} {
 				if f, ok := st[name]; ok {
 					parts = append(parts, fmt.Sprintf("%s read %d of %d chunks, wrote %d (%d MB)", name, f.Read, f.Chunks, f.Uploaded, f.Bytes>>20))
 				}
