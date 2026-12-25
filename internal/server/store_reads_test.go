@@ -230,7 +230,7 @@ func TestSecretWritesSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mark := func(s string) { os.Stat(filepath.Join(dir, "mark-"+s)) }
+		mark := func(s string) { os.Open(filepath.Join(dir, "mark-"+s)) }
 		// The WAL's first sync is its own.
 		st.event("", "first", "")
 		write := func(name string, f func() error) {
@@ -264,7 +264,7 @@ func TestSecretWritesSync(t *testing.T) {
 	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "strace")
-	cmd := exec.Command("strace", "-f", "-qq", "-e", "trace=fsync,fdatasync,%stat", "-o", log, os.Args[0], "-test.run=^TestSecretWritesSync$")
+	cmd := exec.Command("strace", "-f", "-qq", "-e", "trace=fsync,fdatasync,openat", "-o", log, os.Args[0], "-test.run=^TestSecretWritesSync$")
 	cmd.Env = append(os.Environ(), "HUTCH_SYNC_DIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "ptrace") || strings.Contains(string(out), "PTRACE") {
