@@ -410,9 +410,12 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 	// The lead's own worker runs here too, so it keeps running until the drain ends.
 	drain := func() { s.Drain(drainGrace) }
 	drainOnStop.Store(&drain)
+	// Recovered before the lead says hello: the pipe between them is never
+	// reopened, so a hello that times out leaves this machine offline.
+	local := agent.Start(ctx, w, *name, "")
 	a, b := net.Pipe()
 	go func() {
-		if err := agent.Start(ctx, w, *name, "").Serve(ctx, a); err != nil && ctx.Err() == nil {
+		if err := local.Serve(ctx, a); err != nil && ctx.Err() == nil {
 			log.Printf("worker: %v", err)
 		}
 	}()
