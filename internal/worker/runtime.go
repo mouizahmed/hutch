@@ -121,11 +121,18 @@ func (w *Worker) rewrite(id, path string) {
 	}
 }
 
+// disconnect ends every connection to a box's guest. A start does it too, though
+// there are none: a connection that found no file to watch can't tell a deleted
+// box, whose files are gone, from its own.
+func (w *Worker) disconnect(id string) {
+	w.saved(id)
+	w.rewrite(id, w.stoppedPath(id))
+}
+
 // stop ends a box's VM or sandbox.
 func (w *Worker) stop(b *Box) {
 	w.diskPaused.Delete(b.ID)
-	w.saved(b.ID)
-	w.rewrite(b.ID, w.stoppedPath(b.ID))
+	w.disconnect(b.ID)
 	w.runtime(b).stop(b)
 }
 

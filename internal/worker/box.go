@@ -409,6 +409,7 @@ func (w *Worker) start(ctx context.Context, b *Box, links map[string]string, boo
 func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	w.disconnect(b.ID)
 	c := w.guest(b)
 	// The record isn't saved yet, and this start has the address to itself.
 	c.Check = nil
@@ -719,8 +720,7 @@ func (w *Worker) Remove(id string) error {
 	} else if err != nil {
 		return err
 	}
-	w.saved(id)
-	w.rewrite(id, w.stoppedPath(id))
+	w.disconnect(id)
 	trash := filepath.Join(w.Root, "boxes", fmt.Sprintf("%s%d-%s", trashPrefix, time.Now().UnixNano(), id))
 	if err := os.Rename(w.boxDir(id), trash); err != nil {
 		return err
