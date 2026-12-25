@@ -81,6 +81,18 @@ TimeoutStopSec=6min
 WantedBy=multi-user.target
 `
 
+// restartHutchd restarts hutchd and ends the script: once it answers, or with its
+// log when it exits (systemd then starts it again, which it counts) or isn't up
+// in two minutes, as on a busy disk.
+const restartHutchd = `sudo systemctl restart hutchd
+restarts() { systemctl show -p NRestarts --value hutchd; }
+n=$(restarts); end=$((SECONDS+120))
+while [ $SECONDS -lt $end ] && [ "$(restarts)" = "$n" ]; do
+  [ -S /run/hutch/api.sock ] && exit 0
+  sleep 0.2
+done
+echo 'hutchd did not start:'; sudo journalctl -u hutchd -n 20 --no-pager; exit 1`
+
 // remote runs commands on a machine over SSH, as its SSH user, with sudo where needed.
 type remote struct{ host string }
 
@@ -649,7 +661,7 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 				return err
 			}
 		}
-		unit += " && sudo systemctl restart hutchd && for i in $(seq 50); do [ -S /run/hutch/api.sock ] && exit 0; sleep 0.2; done; echo 'hutchd did not start:'; sudo journalctl -u hutchd -n 20 --no-pager; exit 1"
+		unit += "\n" + restartHutchd
 	}
 	return step("hutchd service", "installing the hutchd service", r.run(unit))
 }
@@ -742,7 +754,8 @@ hutch doctor. Run it again to update hutchd; boxes and state are kept.`,
 				if err := r.run(fmt.Sprintf(`f=/var/lib/hutch/state/name
 sudo test -e /var/lib/hutch/state/worker-link/name && exit 0
 [ "$(sudo cat $f 2>/dev/null)" = %[1]s ] && exit 0
-printf %%s %[1]s | sudo tee $f >/dev/null && sudo systemctl restart hutchd && for i in $(seq 50); do [ -S /run/hutch/api.sock ] && exit 0; sleep 0.2; done; exit 1`, shellQuote(name))); err != nil {
+printf %%s %[1]s | sudo tee $f >/dev/null
+%[2]s`, shellQuote(name), restartHutchd)); err != nil {
 					return fmt.Errorf("naming the machine %s: %w", name, err)
 				}
 			}
@@ -1008,7 +1021,7 @@ first time you use them. Then the new machine is your machine.`,
 				return fmt.Errorf("restore: %w: %s", err, strings.TrimSpace(out.String()))
 			}
 			fmt.Print("  ✓ " + out.String())
-			if err := r.run("sudo systemctl restart hutchd && for i in $(seq 50); do [ -S /run/hutch/api.sock ] && exit 0; sleep 0.2; done; exit 1"); err != nil {
+			if err := r.run(restartHutchd); err != nil {
 				return fmt.Errorf("start hutchd: %w", err)
 			}
 			// The restored copy of your config is the newest one, but it names the
