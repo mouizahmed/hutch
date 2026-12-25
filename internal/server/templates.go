@@ -283,11 +283,23 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 			return api.Box{}, err
 		}
 	}
+	// With no commit known there was no template box, so a build that stops before
+	// its checkout leaves none: there is nothing in it to look at.
+	unresolved := len(p.Commits) == 0 && len(environment.Repos) > 0
+	discard := func(err error) (api.Box, error) {
+		if _, gone := s.store.box(id); gone == nil {
+			err = errors.Join(err, s.removeBox(context.WithoutCancel(ctx), id))
+		}
+		return api.Box{}, err
+	}
 	b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, diagnostic)
 	// However far the build gets, its box is left locked down.
 	lock := func() error { return s.lockDown(context.WithoutCancel(ctx), b, p) }
 	limited := false // the recipe's own scripts run under the limit
 	if err != nil {
+		if unresolved {
+			return discard(err)
+		}
 		return b, errors.Join(err, lock())
 	}
 	fail := func(err error) (api.Box, error) {
@@ -302,7 +314,27 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	}
 
 	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout); err != nil {
+		if unresolved {
+			return discard(err)
+		}
 		return fail(err)
+	}
+	// They were cloned before the root repository's commit was known.
+	if root := p.RootCommit(); unresolved && root != "" {
+		for _, r := range environment.Repos {
+			if r.Path == api.RootPath {
+				continue
+			}
+			tracked, msg, code, err := s.execCaptureInBox(ctx, w, id, workspace, []string{"git", "ls-tree", "--name-only", root, "--", r.Path})
+			if err == nil && code != 0 {
+				err = fmt.Errorf("git ls-tree: %s", strings.TrimSpace(msg))
+			} else if err == nil && tracked != "" {
+				err = rpc.Errorf(rpc.Invalid, "clone %s into %s: the repository at . tracks %s: another one there would overwrite its files", r.Repo, repoDir(r.Path), r.Path)
+			}
+			if err != nil {
+				return discard(err)
+			}
+		}
 	}
 	for _, r := range cloneOrder(environment.Repos) {
 		commit := p.Commits[r.Path]
