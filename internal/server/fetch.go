@@ -60,15 +60,22 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 
 // fetchScript is a box's own fetch. It drops branches origin no longer has,
 // which also makes way for one now under such a name, and points origin/HEAD at
-// origin's default branch, which a fetch leaves as the clone found it. The two
-// are asked for at once, so it takes as long as the fetch alone.
-const fetchScript = gitShell + `d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-git ls-remote --symref origin HEAD >"$d/head" 2>"$d/said" &
-git fetch -q --prune --no-recurse-submodules origin
-wait $! || { cat "$d/said" >&2; exit 1; }
-head=$(sed -n 's,^ref: refs/heads/\(.*\)[[:space:]]HEAD$,\1,p' "$d/head")
-if [ -n "$head" ] && git rev-parse -q --verify "refs/remotes/origin/$head" >/dev/null; then
+// origin's default branch, which a fetch leaves as the clone found it.
+//
+// Git asks for that branch's name only when a refspec covers HEAD, and before
+// 2.48 says it nowhere but in its packet trace. A server that doesn't send it
+// that way is asked again. A box just forked pages in each program it starts,
+// so with nothing changed this runs git and no other.
+const fetchScript = gitShell + `trace=$(export GIT_TRACE_PACKET=3
+  git -c 'remote.origin.fetch=+HEAD*:refs/hutch/HEAD*' fetch -q --prune --no-recurse-submodules origin 3>&1 >/dev/null)
+git update-ref -d refs/hutch/HEAD
+case $trace in
+*'HEAD symref-target:refs/heads/'*) head=${trace#*HEAD symref-target:refs/heads/}; head=${head%%[[:space:]]*} ;;
+*) head=$(git ls-remote --symref origin HEAD | sed -n 's,^ref: refs/heads/\(.*\)[[:space:]]HEAD$,\1,p') ;;
+esac
+now=
+[ ! -f .git/refs/remotes/origin/HEAD ] || read -r now <.git/refs/remotes/origin/HEAD
+if [ -n "$head" ] && [ "$now" != "ref: refs/remotes/origin/$head" ] && git rev-parse -q --verify "refs/remotes/origin/$head" >/dev/null; then
   git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$head"
 fi`
 

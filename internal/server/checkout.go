@@ -23,7 +23,7 @@ const gitShell = `git() { command git -c core.hooksPath=/dev/null -c submodule.r
 // endOperationsShell ends a rebase or patch series a build left the checkout in
 // the middle of, which a forced checkout leaves standing.
 const endOperationsShell = `end_operations() {
-  if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then
+  if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
     git rebase --quit 2>/dev/null || git am --quit
   fi
 }
@@ -32,15 +32,16 @@ const endOperationsShell = `end_operations() {
 // freshShell is "fresh <branch> <start>", the checkout of a new box. It holds
 // nobody's work yet, so what a build left in the way goes. Files Git was told
 // to leave out though it tracks them, such as a secret file written over one,
-// are kept. Only a box that was just made may run it.
+// are kept. Only a box that was just made may run it, at the top of a clone.
 const freshShell = endOperationsShell + `fresh() {
-  kept=$(mktemp)
-  x=$(git rev-parse --git-path info/exclude)
-  if [ -f "$x" ]; then git ls-files -ciz --exclude-from="$x" >"$kept"; fi
-  if [ -s "$kept" ]; then tar --ignore-failed-read --null -cf "$kept.tar" -T "$kept"; fi
+  kept=
+  if [ -f .git/info/exclude ] && [ -n "$(git ls-files -ci --exclude-from=.git/info/exclude)" ]; then
+    kept=$(mktemp -d)
+    git ls-files -ciz --exclude-from=.git/info/exclude >"$kept/names"
+    tar --ignore-failed-read --null -cf "$kept/files" -T "$kept/names"
+  fi
   git checkout -q --force --no-track -B "$1" "$2"
-  if [ -s "$kept" ]; then tar -xf "$kept.tar"; fi
-  rm -f "$kept" "$kept.tar"
+  if [ -n "$kept" ]; then tar -xf "$kept/files" && rm -rf "$kept"; fi
   end_operations
 }
 `

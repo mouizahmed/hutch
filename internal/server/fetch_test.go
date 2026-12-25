@@ -24,7 +24,7 @@ func (v *repoVM) fetched(box string) string {
 		how := ""
 		switch {
 		case c.box != box:
-		case strings.Contains(c.argv, "git fetch -q --prune"):
+		case strings.Contains(c.argv, "fetch -q --prune --no-recurse-submodules origin"):
 			how = "itself"
 		case strings.Contains(c.argv, " update-ref "):
 			how = "lead"
