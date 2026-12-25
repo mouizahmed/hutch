@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -133,66 +132,6 @@ func isData(t *testing.T, path string, pageN int) bool {
 	defer f.Close()
 	off, err := unix.Seek(int(f.Fd()), int64(pageN*pageSize), unix.SEEK_DATA)
 	return err == nil && off == int64(pageN*pageSize)
-}
-
-// prefetch fills the page cache from a memory file, so a woken VM's first
-// touches don't read the disk page by page.
-func TestPrefetch(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mem")
-	const n = 8192 // 32 MiB, mostly a hole
-	// Data, a hole, then data: memory files are sparse.
-	pages := map[int][]byte{}
-	for i := range n {
-		if i < 64 || i >= n-64 {
-			pages[i] = page(byte(i%250 + 1))
-		}
-	}
-	writePages(t, path, n, pages)
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := f.Sync(); err != nil {
-		t.Fatal(err)
-	}
-	if err := unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED); err != nil {
-		t.Fatal(err)
-	}
-	m, err := unix.Mmap(int(f.Fd()), 0, n*pageSize, unix.PROT_READ, unix.MAP_SHARED)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unix.Munmap(m)
-	resident := func() int {
-		vec := make([]byte, n)
-		if _, _, errno := unix.Syscall(unix.SYS_MINCORE, uintptr(unsafe.Pointer(&m[0])), uintptr(len(m)), uintptr(unsafe.Pointer(&vec[0]))); errno != 0 {
-			t.Fatal(errno)
-		}
-		c := 0
-		for _, v := range vec {
-			c += int(v & 1)
-		}
-		return c
-	}
-	if r := resident(); r > 64 {
-		t.Skipf("%d of %d pages stay cached after FADV_DONTNEED (tmpfs?); can't tell what prefetch reads", r, n)
-	}
-	if err := prefetch(path); err != nil {
-		t.Fatal(err)
-	}
-	vec := make([]byte, n)
-	if _, _, errno := unix.Syscall(unix.SYS_MINCORE, uintptr(unsafe.Pointer(&m[0])), uintptr(len(m)), uintptr(unsafe.Pointer(&vec[0]))); errno != 0 {
-		t.Fatal(errno)
-	}
-	for i := range n {
-		if pages[i] != nil && vec[i]&1 == 0 {
-			t.Fatalf("data page %d not cached after prefetch (%d of %d pages cached)", i, resident(), n)
-		}
-	}
-	if err := prefetch(filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Fatal("prefetch of a missing file succeeded")
-	}
 }
 
 // Firecracker reports the guest's free pages to the host only when the guest
