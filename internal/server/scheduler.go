@@ -371,7 +371,7 @@ func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, request
 			bn := n
 			bn.class, bn.strict, bn.version = b.class, true, b.box
 			if w, release, err := s.place(bn, requested); err == nil {
-				if err := s.copyVersion(ctx, w, v, b.box); err != nil {
+				if err := s.copyVersion(ctx, w, v, b.box, out); err != nil {
 					release()
 					return nil, nil, "", err
 				}
@@ -407,9 +407,13 @@ func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, request
 }
 
 // copyVersion makes sure a worker has a template build, copying it from the bucket.
-func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template, buildBox string) error {
+func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template, buildBox string, out io.Writer) error {
 	// Boxes forked at once onto a new worker copy the build there once.
-	defer s.copying.lock(buildBox + "@" + w.id)()
+	unlock, err := s.copying.lockContext(ctx, buildBox+"@"+w.id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	have, err := s.store.versionWorkers(buildBox)
 	if err != nil {
 		return err
@@ -426,7 +430,10 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 		var gen int
 		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
 			s.hostEnvironment(ctx, w, v.Environment)
-			err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
+			fmt.Fprintf(out, "Copying template v%d to %s from the bucket.\n", v.Version, w.info.Name)
+			copying, cancel := context.WithTimeout(ctx, fetchTimeout)
+			defer cancel()
+			err = rpc.Call(copying, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
 			if rpc.KindOf(err) == rpc.Conflict {
 				err = nil // the worker has it; the server hadn't recorded it
 			}
@@ -474,8 +481,11 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 		return "", err
 	}
 	s.run(ctx, w, buildID, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
-	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: buildID}); err != nil {
-		return "", err
+	if err := bounded(ctx, saveLimit, out, out, func(ctx context.Context, _, _ io.Writer) error {
+		_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: buildID})
+		return err
+	}); err != nil {
+		return "", fmt.Errorf("save %s: %w", buildID, err)
 	}
 	s.hostEnvironment(ctx, w, environment.ID)
 	if _, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: buildID, NewID: id, Store: s.versionStore(environment.ID, class, v.Version)}); err != nil {

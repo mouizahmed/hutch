@@ -24,7 +24,7 @@ func (v *repoVM) fetched(box string) string {
 		how := ""
 		switch {
 		case c.box != box:
-		case c.argv == "git fetch -q origin":
+		case strings.HasSuffix(c.argv, " fetch -q origin"):
 			how = "itself"
 		case strings.HasPrefix(c.argv, "git update-ref"):
 			how = "lead"

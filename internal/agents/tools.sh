@@ -27,7 +27,7 @@ if [ "$(uname -m)" = x86_64 ] && ! command -v google-chrome >/dev/null && ! comm
     done
     $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
     $sudo rm -rf /var/lib/apt/lists/*
-    curl -fsSL --retry 5 --retry-all-errors -o /tmp/chrome.zip \
+    curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o /tmp/chrome.zip \
       https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64/chrome-linux64.zip
     echo "ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  /tmp/chrome.zip" | sha256sum -c --quiet
     $sudo unzip -q /tmp/chrome.zip -d /opt
@@ -48,6 +48,6 @@ for s in "agent-browser vercel-labs/agent-browser/f0a98351ec920bd826b22c98dacf84
   for d in ~/.claude/skills ~/.codex/skills; do
     [ -e "$d/$1/SKILL.md" ] && continue
     mkdir -p "$d/$1"
-    curl -fsSL --retry 5 --retry-all-errors -o "$d/$1/SKILL.md" "https://raw.githubusercontent.com/$2/skills/$1/SKILL.md"
+    curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o "$d/$1/SKILL.md" "https://raw.githubusercontent.com/$2/skills/$1/SKILL.md"
   done
 done

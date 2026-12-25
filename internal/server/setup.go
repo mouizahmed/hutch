@@ -184,7 +184,19 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err != nil {
 		return api.Box{}, nil, err
 	}
-	b, err := s.startBox(ctx, w, n)
+	var b api.Box
+	boot := func(ctx context.Context, _, _ io.Writer) (err error) {
+		b, err = s.startBox(ctx, w, n)
+		return err
+	}
+	// A user's boot is waited out: its image and disk may be any size.
+	if n.row.name == defaultTemplateBuild.name {
+		if err = bounded(ctx, bootLimit, io.Discard, io.Discard, boot); err != nil {
+			err = fmt.Errorf("boot it: %w", err)
+		}
+	} else {
+		err = boot(ctx, nil, nil)
+	}
 	// From here the box counts for itself.
 	release()
 	if err != nil {
@@ -198,6 +210,14 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	}
 
 	setup := func() error { return s.setUpBox(ctx, w, n, &b, repos, work, stdout, stderr) }
+	if !n.row.keep && n.recipe == nil {
+		// A build has its own limit, and the default template's steps theirs.
+		setup = func() error {
+			return bounded(ctx, setupStall, stdout, stderr, func(ctx context.Context, stdout, stderr io.Writer) error {
+				return s.setUpBox(ctx, w, n, &b, repos, work, stdout, stderr)
+			})
+		}
+	}
 	if n.row.keep {
 		err := setup()
 		return b, w, err
@@ -351,8 +371,12 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 		// A copy is of the box as it is now, unless its last snapshot is asked
 		// for.
 		if n.source.State == api.BoxRunning && !n.LastSnapshot {
-			if _, err := s.callForBox(ctx, w, api.BoxSnapshot, api.IDParams{ID: n.source.ID}); err != nil {
-				return nil, nil, err
+			step(stdout, "save %s, to copy it as it is now", n.source.ID)
+			if err := bounded(ctx, saveLimit, stdout, stderr, func(ctx context.Context, _, _ io.Writer) error {
+				_, err := s.callForBox(ctx, w, api.BoxSnapshot, api.IDParams{ID: n.source.ID})
+				return err
+			}); err != nil {
+				return nil, nil, fmt.Errorf("save %s: %w", n.source.ID, err)
 			}
 		}
 		return w, func() {}, nil

@@ -694,17 +694,29 @@ func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) erro
 // waking it sets the policy first.
 func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Box) {
 	for _, b := range boxes {
-		if cur, err := s.store.box(b.ID); err != nil || cur.Worker != w.id {
+		cur, err := s.store.box(b.ID)
+		if err != nil || cur.Worker != w.id {
 			continue
 		}
-		err := s.syncNetwork(ctx, w, b.ID)
+		err = s.syncNetwork(ctx, w, b.ID)
 		if err == nil || b.State != api.BoxRunning {
 			continue
 		}
-		s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", err))
-		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
-			log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
-		}
+		s.sleepUnsynced(ctx, w, cur, err)
+	}
+}
+
+// sleepUnsynced puts to sleep box b on w, whose policy couldn't be set because
+// of cause. b may have been removed since, and another made under its name
+// (HUTCH-349): that one has its policy, and nothing would wake it.
+func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, cause error) {
+	defer s.moving.lock(b.ID)() // a removal holds it
+	if cur, err := s.store.box(b.ID); err != nil || !cur.Created.Equal(b.Created) {
+		return
+	}
+	s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", cause))
+	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
+		log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
 	}
 }
 

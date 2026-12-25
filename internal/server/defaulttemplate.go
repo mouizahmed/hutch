@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 )
 
@@ -35,9 +36,12 @@ func (s *Server) defaultTemplateSize() need {
 	return sizes[0]
 }
 
-// defaultTemplateLocks keeps two callers from building one machine's default
-// template at once.
-var defaultTemplateLocks keyedMutex // worker id
+// What the steps of making a box that print nothing may take; those that print
+// are limited by stepStall.
+var (
+	bootLimit = 5 * time.Minute
+	saveLimit = 10 * time.Minute
+)
 
 func defaultTemplateID(w *workerConn) string {
 	return "hutch-default-" + strings.TrimPrefix(w.id, "w-")
@@ -83,33 +87,78 @@ func (s *Server) agentSetKey(toml ...[]byte) (string, error) {
 }
 
 // ensureDefaultTemplate returns w's default template, building it first when
-// there's none or it's out of date. Building takes a minute or two.
+// there's none or it's out of date. Building takes a minute or two, as an
+// operation that everyone who needs the template follows: a caller that leaves
+// doesn't end it for the others.
 func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out io.Writer) (string, error) {
-	defer defaultTemplateLocks.lock(w.id)()
+	// Twice: what was built meanwhile may be out of date already.
+	for range 2 {
+		op, err := s.startDefaultTemplate(w)
+		if err != nil {
+			return "", fmt.Errorf("default template: %w", err)
+		}
+		if op == nil {
+			break
+		}
+		fmt.Fprintf(out, "Waiting for this machine's default template to be built (operation %s).\n", op.info.ID)
+		if err := op.follow(ctx, func(c opChunk) error {
+			_, err := out.Write(c.Data)
+			return err
+		}); err != nil {
+			return "", err
+		}
+		if _, err := op.outcome(); err != nil {
+			return "", fmt.Errorf("default template: %w (hutch operations %s --log)", err, op.info.ID)
+		}
+	}
+	return defaultTemplateID(w), nil
+}
 
+// startDefaultTemplate returns the build of w's default template under way,
+// starting one when the template is missing or out of date, and nil when it's
+// ready.
+func (s *Server) startDefaultTemplate(w *workerConn) (*operation, error) {
+	s.defaultMu.Lock()
+	defer s.defaultMu.Unlock()
+	if op := s.defaultBuilds[w.id]; op != nil && op.snapshot().State == api.OperationRunning {
+		return op, nil
+	}
 	id := defaultTemplateID(w)
 	key, err := s.defaultTemplateKey()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if b, err := s.store.box(id); err == nil {
-		if m, err := s.store.meta(id); err == nil && m.commits[api.RootPath] == key && b.State == api.BoxAsleep {
-			return id, nil
+	old, oldErr := s.store.box(id)
+	if oldErr == nil {
+		if m, err := s.store.meta(id); err == nil && m.commits[api.RootPath] == key && old.State == api.BoxAsleep {
+			return nil, nil
 		}
-		step(out, "rebuild the default template")
-		if err := s.removeBox(ctx, id); err != nil {
-			return "", fmt.Errorf("replace the default template: %w", err)
+	}
+	op, err := s.startOp(api.OpDefaultTemplate, id, func(ctx context.Context, out *rpc.Out) (any, error) {
+		stdout, _ := out.Writers()
+		if oldErr == nil {
+			step(stdout, "rebuild the default template")
+			if err := bounded(ctx, bootLimit, stdout, stdout, func(ctx context.Context, _, _ io.Writer) error {
+				return s.removeBox(ctx, id)
+			}); err != nil {
+				return nil, fmt.Errorf("replace the default template: %w", err)
+			}
+		} else {
+			step(stdout, "build the default template (once; later boxes start from it)")
 		}
-	} else {
-		step(out, "build the default template (once; later boxes start from it)")
+		err := s.buildDefaultTemplate(ctx, w, id, key, stdout)
+		if err != nil {
+			rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			s.removeBox(rm, id)
+		}
+		return nil, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := s.buildDefaultTemplate(ctx, w, id, key, out); err != nil {
-		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		s.removeBox(rm, id)
-		return "", fmt.Errorf("default template: %w", err)
-	}
-	return id, nil
+	s.defaultBuilds[w.id] = op
+	return op, nil
 }
 
 func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, key string, out io.Writer) error {
@@ -124,7 +173,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 		row:        defaultTemplateBuild,
 		ForkParams: api.ForkParams{ID: id, Idle: api.Idle{Timeout: time.Hour}, Worker: w.id, VCPUs: n.vcpus, MemMiB: n.memMiB},
 		image:      api.DefaultImage, diskBytes: disk,
-		meta: boxMeta{kind: api.BoxDefault, commits: map[string]string{api.RootPath: key}},
+		meta: boxMeta{kind: api.BoxDefault},
 		then: func(ctx context.Context, w *workerConn, _ api.Box) error {
 			// It's never been given a login: forks may be granted any.
 			if err := s.store.setBoxCredentials(id, []string{}); err != nil {
@@ -134,10 +183,21 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 				return err
 			}
 			s.recordAgentModels(ctx, w, id, out)
-			s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", stopLeftovers}}, io.Discard, io.Discard)
-			s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
-			_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
-			return err
+			step(out, "save the default template")
+			for _, script := range []string{stopLeftovers, "sync; echo 3 > /proc/sys/vm/drop_caches"} {
+				// Best done, not needed: a failure only makes the template bigger.
+				bounded(ctx, time.Minute, out, out, func(ctx context.Context, _, _ io.Writer) error {
+					return s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", script}}, io.Discard, io.Discard)
+				})
+			}
+			if err := bounded(ctx, saveLimit, out, out, func(ctx context.Context, _, _ io.Writer) error {
+				_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
+				return err
+			}); err != nil {
+				return fmt.Errorf("save it: %w", err)
+			}
+			// Last, so a half-built one is never taken for ready.
+			return s.store.putMeta(id, boxMeta{kind: api.BoxDefault, commits: map[string]string{api.RootPath: key}})
 		},
 	}, out, out)
 	return err
@@ -147,11 +207,12 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 // background when it connects, if it has one that an upgrade made out of date,
 // so the next box doesn't wait. A machine that never made one (one only used
 // for environments, or CI's) doesn't start now: the first box asking builds it.
-func (s *Server) warmDefaultTemplate(ctx context.Context, w *workerConn) {
+func (s *Server) warmDefaultTemplate(w *workerConn) {
 	if b, err := s.store.box(defaultTemplateID(w)); err != nil || b.Kind != api.BoxDefault {
 		return
 	}
-	if _, err := s.ensureDefaultTemplate(ctx, w, io.Discard); err != nil && ctx.Err() == nil {
-		log.Printf("worker %s: %v", w.id, err)
+	// The operation logs how it ends.
+	if _, err := s.startDefaultTemplate(w); err != nil {
+		log.Printf("worker %s: default template: %v", w.id, err)
 	}
 }
