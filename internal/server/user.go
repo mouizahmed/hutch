@@ -678,6 +678,8 @@ else
   # Without a package manager, the dev user just has no sudo.
   need=; for p in $0; do [ $p = sudo ] || need="$need $p"; done
   [ -z "$need" ] || { echo "the image lacks$need and has no apt-get, apk or dnf to install with: add them to the image" >&2; exit 1; }
-fi`
+fi || exit
+# Red Hat's sudo is execute-only, which gVisor can't run for someone who can't read it.
+! command -v sudo >/dev/null || chmod a+r "$(command -v sudo)"`
 	return s.run(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-c", script, pkgs}}, stdout, stderr)
 }
