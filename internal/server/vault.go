@@ -272,7 +272,7 @@ func (s *Server) backup(ctx context.Context) error {
 	tmp := filepath.Join(s.cfg.Dir, "backup.db")
 	os.Remove(tmp)
 	defer os.Remove(tmp)
-	if _, err := s.store.db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
+	if err := s.store.copyTo(ctx, tmp); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
