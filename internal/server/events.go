@@ -286,6 +286,7 @@ func boxEqual(a, b api.Box) bool {
 		a.Worker == b.Worker &&
 		a.Machine == b.Machine &&
 		a.State == b.State &&
+		a.Creating == b.Creating &&
 		a.Image == b.Image &&
 		a.VCPUs == b.VCPUs &&
 		a.MemMiB == b.MemMiB &&

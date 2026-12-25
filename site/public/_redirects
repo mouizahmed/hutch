@@ -1,0 +1,3 @@
+# The guides moved to Mintlify.
+/docs https://docs.usehutch.dev/ 301
+/docs/* https://docs.usehutch.dev/:splat 301

@@ -110,7 +110,7 @@ func (m *monitor) relieve(ctx context.Context, boxes []*worker.Box, report *api.
 	for _, b := range running {
 		a := m.seen[b.ID]
 		// Recent CPU use counts too: a silent build is working.
-		if a.working || a.attached || time.Since(a.lastActive) < s.WorkingWindow {
+		if b.Creating || a.working || a.attached || time.Since(a.lastActive) < s.WorkingWindow {
 			working = append(working, b)
 			continue
 		}

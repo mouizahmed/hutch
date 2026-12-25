@@ -37,7 +37,7 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           runtime=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only "origin/$BASE...HEAD" | grep -qvE '^(docs|web|site)/|\.md$'; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only "origin/$BASE...HEAD" | grep -qvE '^(docs|web|site)/|\.md$|/reference_test\.go$|^\.github/workflows/(ci|site)\.yml$'; then
             runtime=false
           fi
           echo "runtime=$runtime" >> "$GITHUB_OUTPUT"

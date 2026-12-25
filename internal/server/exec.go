@@ -51,21 +51,45 @@ func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (n
 	return func(ctx context.Context) (net.Conn, error) {
 		if first {
 			first = false
-			return open(ctx, w)
+			if kind, _ := s.kindOf(box); kind == holdOpen || s.held(ctx, box) != nil {
+				conn, err := open(ctx, w)
+				// A sleep or a removal that began meanwhile is why it failed.
+				if kind, _ := s.kindOf(box); err == nil || kind == holdOpen || s.held(ctx, box) != nil {
+					return conn, err
+				}
+			}
 		}
 		since := time.Now()
 		for {
+			kind, _ := s.kindOf(box)
+			if s.held(ctx, box) != nil {
+				kind = holdOpen
+			}
 			b, err := s.store.box(box)
+			if kind == holdRemove || rpc.KindOf(err) == rpc.NotFound {
+				return nil, rpc.Errorf(rpc.NotFound, "the command is gone: box %s was deleted", box)
+			}
 			if err != nil {
 				return nil, err
 			}
 			if !b.Created.Equal(meant.Created) {
 				return nil, rpc.Errorf(rpc.NotFound, "the command is gone: box %s was removed", box)
 			}
-			switch b.State {
-			case api.BoxArchived, api.BoxFailed:
+			switch {
+			case b.State == api.BoxArchived || b.State == api.BoxFailed:
 				return nil, rpc.Errorf(rpc.Conflict, "the command is gone: box %s is %s", box, b.State)
-			case api.BoxAsleep:
+			case b.State == api.BoxAsleep && ctx.Value(unwaking(box)) != nil:
+				return nil, rpc.Errorf(rpc.Conflict, "%s was put to sleep meanwhile: try again", box)
+			// Its machine put it to sleep for want of memory, and everyone else waits
+			// for whoever has the box.
+			case b.State == api.BoxAsleep && s.held(ctx, box) != nil:
+				if _, err := s.awake(ctx, box); err != nil {
+					return nil, err
+				}
+				since = time.Now()
+				continue
+			// Waited for as a sleeping box is: there is nothing to connect to.
+			case b.State == api.BoxAsleep || kind != holdOpen:
 				since = time.Now()
 			default:
 				if wk, err := s.worker(b.Worker); err == nil {

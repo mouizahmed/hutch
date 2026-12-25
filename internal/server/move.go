@@ -9,7 +9,6 @@ import (
 	"log"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -55,7 +54,10 @@ const (
 // come back exited). A box that was awake is awake again afterwards.
 func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr io.Writer) (api.MoveResult, error) {
 	var r api.MoveResult
-	mctx, m, done, err := s.startMove(ctx, id)
+	if err := s.refuseCreating(ctx, id); err != nil {
+		return r, err
+	}
+	ctx, mctx, m, done, err := s.startMove(ctx, id, stderr)
 	if err != nil {
 		return r, err
 	}
@@ -85,7 +87,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	// Until the restore begins, whatever asks for the box cancels the move.
 	cancelled := func(err error) error {
 		if cause := context.Cause(mctx); cause != nil {
-			return fmt.Errorf("move of %s cancelled: %w; it is still on %s", id, cause, src.info.Name)
+			return rpc.Errorf(rpc.Conflict, "move of %s cancelled: %w; it is still on %s", id, cause, src.info.Name)
 		}
 		return err
 	}
@@ -105,6 +107,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		return r, cancelled(nil)
 	}
 	if awake {
+		defer s.setKind(ctx, id, holdRestart)()
 		fmt.Fprintf(stdout, "Snapshotting %s...\n", id)
 		if b, err = s.callForBox(context.WithoutCancel(ctx), src, api.BoxSleep, api.IDParams{ID: id}); err != nil {
 			return r, err
@@ -156,9 +159,14 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if (awake || o.mode == moveQueuedWake) && !errors.Is(stopped, errSlept) && !errors.Is(stopped, errRemoved) {
 		release()
 		release = func() {}
-		done()
+		// A sleep or a removal calls off the wait for room to wake it.
+		wctx, woken := s.callable(ctx, id, false)
+		defer woken()
 		// The wake sends the box's network policy first.
-		if _, err := s.awake(ctx, id); err != nil {
+		if _, err := s.awake(wctx, id); err != nil {
+			if cause := context.Cause(wctx); errors.Is(cause, errSlept) || errors.Is(cause, errRemoved) {
+				return r, nil
+			}
 			return r, fmt.Errorf("moved, but waking failed: %w", err)
 		}
 		return r, nil
@@ -273,7 +281,11 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 		}
 		if b.Kind == api.BoxWork {
 			// A move under way may take it off this worker.
-			s.waitMove(b.ID, stdout)()
+			_, release, err := s.hold(ctx, b.ID, holdOpen, "being moved", stdout)
+			if err != nil {
+				return err
+			}
+			release()
 			now, err := s.store.box(b.ID)
 			if rpc.KindOf(err) == rpc.NotFound || err == nil && now.Worker != w.ID {
 				continue
@@ -328,9 +340,15 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 }
 
 func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr io.Writer) (any, error) {
-	// Held until the size is changed; the move or wake that follows takes it.
-	unlock := sync.OnceFunc(s.waitMove(p.ID, stderr))
-	defer unlock()
+	if err := s.refuseCreating(ctx, p.ID); err != nil {
+		return nil, err
+	}
+	// Held until it's awake again.
+	ctx, release, err := s.hold(ctx, p.ID, holdOpen, "being resized", stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return nil, err
@@ -354,6 +372,7 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 	}
 	awake := b.State == api.BoxRunning
 	if awake {
+		defer s.setKind(ctx, p.ID, holdRestart)()
 		fmt.Fprintf(stdout, "Snapshotting %s...\n", p.ID)
 		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: p.ID}); err != nil {
 			return nil, err
@@ -363,13 +382,30 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 	if err != nil {
 		return nil, err
 	}
-	unlock()
 	s.store.event(p.ID, "resized", fmt.Sprintf("%d vCPU, %s", nb.VCPUs, mib(nb.MemMiB)))
 	fmt.Fprintf(stdout, "%s is now %d vCPU, %s.\n", p.ID, nb.VCPUs, mib(nb.MemMiB))
 	if !awake {
 		return nb, nil
 	}
-	// It wakes where it fits: its own worker if there's room, else another.
+	// A sleep or a removal doesn't wait for room with it: the box then stays
+	// asleep, with its new size.
+	wctx, done := s.callable(ctx, p.ID, false)
+	defer done()
+	if err := s.restartResized(wctx, w, p.ID, n, stdout, stderr); err != nil {
+		switch cause := context.Cause(wctx); {
+		case errors.Is(cause, errRemoved):
+			return nil, rpc.Errorf(rpc.Conflict, "%s was deleted", p.ID)
+		case !errors.Is(cause, errSlept):
+			return nil, err
+		}
+		fmt.Fprintf(stdout, "%s was put to sleep meanwhile, so it stays asleep.\n", p.ID)
+	}
+	return s.store.box(p.ID)
+}
+
+// restartResized wakes box id, which has the size n now, where that fits: on w,
+// which it is on, or else another machine.
+func (s *Server) restartResized(ctx context.Context, w *workerConn, id string, n need, stdout, stderr io.Writer) error {
 	if _, release, err := s.place(n, w.id); err == nil {
 		release()
 	} else if other := (need{memMiB: n.memMiB, vcpus: n.vcpus, avoid: w.id}); func() bool {
@@ -380,24 +416,20 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 		return err == nil
 	}() {
 		fmt.Fprintf(stdout, "It no longer fits %s; moving it.\n", w.info.Name)
-		if _, err := s.move(ctx, p.ID, moveOpts{mode: moveQueuedWake}, stdout, stderr); err != nil {
-			return nil, err
-		}
-		return s.store.box(p.ID)
+		_, err := s.move(ctx, id, moveOpts{mode: moveQueuedWake}, stdout, stderr)
+		return err
 	} else {
 		// No other machine has room either: wait here, visibly, for room on
 		// its own machine (a move would avoid it and never find any).
-		_, release, err := s.placeWait(ctx, n, w.id, p.ID, stderr)
+		_, release, err := s.placeWait(ctx, n, w.id, id, stderr)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		release()
 	}
-	fmt.Fprintf(stdout, "Booting %s with its new size...\n", p.ID)
-	if _, err := s.awake(ctx, p.ID); err != nil {
-		return nil, err
-	}
-	return s.store.box(p.ID)
+	fmt.Fprintf(stdout, "Booting %s with its new size...\n", id)
+	_, err := s.awake(ctx, id)
+	return err
 }
 
 // relieve moves the working box using the most memory off a worker under memory
@@ -422,7 +454,7 @@ func (s *Server) relieve(w *workerConn) {
 	}
 	var pick api.Box
 	for _, b := range boxes {
-		if b.Worker != w.id || b.State != api.BoxRunning || b.Kind != api.BoxWork {
+		if b.Worker != w.id || b.State != api.BoxRunning || b.Kind != api.BoxWork || b.Creating != "" {
 			continue
 		}
 		if _, err := s.storeOf(b); err != nil {

@@ -68,6 +68,22 @@ type operation struct {
 	changed chan struct{} // closed and replaced when output arrives or the operation ends
 }
 
+type opKey struct{}
+
+// setWaiting records what the operation ctx is of waits for, "" once it goes
+// on. It's kept in memory: a restart ends the wait with the operation.
+func (s *Server) setWaiting(ctx context.Context, what string) {
+	o, _ := ctx.Value(opKey{}).(*operation)
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.info.Waiting = what
+	info := o.info
+	o.mu.Unlock()
+	s.publishOp(info)
+}
+
 type opRegistry struct {
 	mu       sync.Mutex
 	ctx      context.Context // the operations' parent, canceled only when a stop gives up waiting
@@ -126,7 +142,7 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 		defer r.running.Done()
 		defer s.gate.leave()
 		defer cancel()
-		res, err := fn(ctx, out)
+		res, err := fn(context.WithValue(ctx, opKey{}, o), out)
 		s.finishOp(o, ctx, res, err)
 	}()
 	return o, nil
@@ -211,7 +227,7 @@ func (o *operation) wakeLocked() {
 func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error) {
 	now := time.Now().UTC()
 	o.mu.Lock()
-	o.info.Ended = &now
+	o.info.Ended, o.info.Waiting = &now, ""
 	o.err, o.result = err, res
 	switch {
 	case err == nil:
@@ -425,6 +441,13 @@ func (s *Server) listOps(all bool, environment string) ([]api.Operation, error) 
 	}
 	if ops == nil {
 		ops = []api.Operation{}
+	}
+	s.ops.mu.Lock()
+	defer s.ops.mu.Unlock()
+	for i := range ops {
+		if o := s.ops.ops[ops[i].ID]; o != nil {
+			ops[i] = o.snapshot()
+		}
 	}
 	return ops, nil
 }

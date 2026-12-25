@@ -73,6 +73,12 @@ CREATE TABLE IF NOT EXISTS boxes (
 	updated    TIMESTAMP NOT NULL,
 	rev        INTEGER NOT NULL DEFAULT 0 -- api.Box.Rev
 );
+-- A box whose create hasn't ended, and how far it is (api.Box.Creating). It's
+-- written before the box's machine is asked for it, so a restart can tell.
+CREATE TABLE IF NOT EXISTS box_creating (
+	box_id TEXT PRIMARY KEY,
+	stage  TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS environments (
 	id             TEXT PRIMARY KEY, -- immutable, env_<12 hex>
 	slug           TEXT NOT NULL UNIQUE,
@@ -561,6 +567,16 @@ func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
 	return nil
 }
 
+// setCreating records how far box id's create is, "" when it has ended.
+func (s *store) setCreating(id, stage string) error {
+	if stage == "" {
+		_, err := s.exec(`DELETE FROM box_creating WHERE box_id = ?`, id)
+		return err
+	}
+	_, err := s.exec(`INSERT OR REPLACE INTO box_creating (box_id, stage) VALUES (?, ?)`, id, stage)
+	return err
+}
+
 // removed reports whether a box's last event is its removal.
 func (s *store) removed(id string) bool {
 	var kind string
@@ -626,6 +642,9 @@ func (s *store) deleteBox(id, why string) error {
 	if _, err := tx.Exec(`DELETE FROM boxes WHERE id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM box_creating WHERE box_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
 		return err
 	}
@@ -643,9 +662,9 @@ func (s *store) deleteBox(id, why string) error {
 
 const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created,
 	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
-	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0)
+	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0), COALESCE(c.stage, '')
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
-	LEFT JOIN box_expiry x ON x.box_id = boxes.id`
+	LEFT JOIN box_expiry x ON x.box_id = boxes.id LEFT JOIN box_creating c ON c.box_id = boxes.id`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -654,7 +673,7 @@ type rowScanner interface {
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
 	var expires sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion)
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating)
 	if expires.Valid {
 		t := expires.Time.UTC()
 		b.Expires = &t

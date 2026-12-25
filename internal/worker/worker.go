@@ -136,6 +136,9 @@ type Box struct {
 	// Checkpointed is when the box's state was last captured: a snapshot, or the start
 	// from one.
 	Checkpointed time.Time `json:"checkpointed,omitzero"`
+	// Creating, until the lead says the box's create has ended: it isn't put to
+	// sleep for being idle, or saved now and then.
+	Creating bool `json:"creating,omitempty"`
 	// Rev orders what this machine says about the box (stamp).
 	Rev int64 `json:"rev,omitempty"`
 }

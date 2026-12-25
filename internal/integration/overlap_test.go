@@ -9,7 +9,6 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -135,34 +134,12 @@ var moveOp = overlapOp{"move", func(c overlapCase) (string, string, any) {
 	return "POST", "/v1/boxes/" + c.x + "/move", map[string]any{"to": c.worker}
 }, onBox(func(*boxModel) {})}
 
-// Until HUTCH-346 is fixed, how a pair ends depends on its timing: a known one
-// may pass, and one that passed may answer 500. So its pairs, and any whose only
-// fault is such an answer, are run and logged, not judged. A hang, a box that
-// isn't what it's reported as and anything left behind still fail. The fix
-// removes this, errAnswered and overlapSometimes: the pairs that fail now and
-// then for more than their answer, with how often and why.
-var overlapSometimes = map[string]map[string]string{
-	"firecracker": {
-		"create+delete":  "passes on CI when the create ends first, 1 run in 2; else the create answers 404 with a Git fetch error",
-		"create+network": "1 run in 2 on CI: the change cuts off setup's Git fetch, and the create answers 500",
-		"move+wake":      "1 run in 3: the move is called off and answers 500",
-	},
-	"gvisor": {
-		"create+network": "seen on Firecracker, whose proxy it shares: the change cuts off setup's Git fetch, and the create answers 500",
-		"create+resize":  "fails 3 runs in 6: the create is refused, or answers 500, and so is the resize",
-		"sleep+exec":     "fails 2 runs in 3: the command answers 500, or is told the box restarted from its disk",
-	},
-}
-
 // strayCommand is a command that ran in a box it wasn't sent to (HUTCH-344). It
-// fails whichever pair it shows in, also one that isn't judged.
+// fails whichever pair it shows in.
 const strayCommand = "ran a command sent to another box"
 
 // overlapLimit is how long an operation may take before it counts as hung.
 const overlapLimit = 2 * time.Minute
-
-// errAnswered is a pair that ended well but answered with a server error.
-type errAnswered struct{ error }
 
 type answer struct {
 	status int
@@ -520,7 +497,6 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 	}
 	var answers []answer
 	var wrong []string
-	answered := 0 // how many of wrong are server errors
 	var told []string
 	// A command on a box put to sleep waits with it (docs/boxes.md), so its
 	// caller's box is woken as they would wake it.
@@ -548,9 +524,6 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 		}
 		if err := a.acceptable(); err != nil {
 			wrong = append(wrong, ops[i].name+": "+err.Error())
-			if a.err == nil && a.status >= 500 {
-				answered++
-			}
 		}
 	}
 	log := strings.Join(told, "; ")
@@ -599,7 +572,8 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 	default:
 		var did []int
 		for i, a := range answers {
-			if a.ok() {
+			// A create a delete called off has run, and been undone by it.
+			if a.ok() || ops[i].name == "create" && a.status == 409 && strings.Contains(string(a.body), "was deleted while it was being created") {
 				did = append(did, i)
 			}
 		}
@@ -632,11 +606,7 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 	if len(wrong) == 0 {
 		return log + " → " + got.String(), nil
 	}
-	err = errorf("%s", strings.Join(wrong, " | "))
-	if len(wrong) == answered {
-		err = errAnswered{err}
-	}
-	return log, err
+	return log, errorf("%s", strings.Join(wrong, " | "))
 }
 
 type pairing struct {
@@ -664,15 +634,6 @@ func (o *overlap) judgePairs(j *judge, all []pairing, atOnce int) {
 		started := time.Now()
 		log, err := o.ends(strings.NewReplacer("+", "-", "/", "-").Replace(p.name), p.ops, p.cut)
 		t.Logf("PAIR %s %s (%.0fs): %s %v", j.backend, p.name, time.Since(started).Seconds(), log, err)
-		stray := err != nil && strings.Contains(err.Error(), strayCommand)
-		known := strings.HasPrefix(ticketFor(j.suite+"/"+p.name+"/ends", j.backend), "HUTCH-346")
-		if !stray && (known || errors.As(err, &errAnswered{}) || overlapSometimes[j.backend][p.name] != "") {
-			// Not judged, so finish mustn't ask for it.
-			j.mu.Lock()
-			defer j.mu.Unlock()
-			j.skipped[p.name] = true
-			return
-		}
 		j.report(t, p.name+"/ends", err)
 	}
 	var wg sync.WaitGroup

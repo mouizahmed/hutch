@@ -684,6 +684,7 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 // and the proxy in every process's environment (guestproto.EnvPath).
 func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 	defer s.envWrites.lock(box)()
+	ctx = withoutWake(ctx, box)
 	cert, _, err := s.keyCA()
 	if err != nil {
 		return err
