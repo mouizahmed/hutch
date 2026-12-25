@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,41 +96,70 @@ func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, e *api.E
 	return c, nil
 }
 
-// applyGrants asks about environment requests beyond the user's grants. Declined or
-// unattended, the box gets the granted subset and the user is told what was withheld.
-// reload resolves the config again once the user granted more.
-func applyGrants(ctx context.Context, sess *yamux.Session, c *config.Config, reload func() (*config.Config, error)) (*config.Config, error) {
-	if err := c.Unsupported(); err != nil {
-		return nil, err
+// offerGrants asks about what environment ref's hutch.toml asks for beyond your
+// grants; declined or unattended, hutchd gives its boxes the granted part. It
+// reports whether ref names an environment, whose requests were so shown.
+func offerGrants(ctx context.Context, sess *yamux.Session, ref string) (bool, error) {
+	if ref == "" || strings.HasPrefix(ref, "local:") {
+		return false, nil
 	}
-	withheld := c.Withheld()
-	if len(withheld) == 0 {
-		return c, nil
+	var r api.ConfigExplainResult
+	// A repository without one environment of its own asks for nothing.
+	if err := v1Do(ctx, sess, http.MethodGet, "/v1/config/explain?environment="+url.QueryEscape(ref), nil, &r); err != nil {
+		if rpc.KindOf(err) == "" {
+			return false, err
+		}
+		return false, nil
 	}
-	fmt.Fprintf(os.Stderr, "%s requests more than you have granted it:\n", c.EnvironmentID)
-	for _, s := range withheld {
-		fmt.Fprintf(os.Stderr, "  %s: %s (granted: %s)\n", s.Path, config.Display(s.Withheld), s)
+	var asked []config.Setting
+	var shown []api.ConfigSetting
+	grantable := true
+	for _, s := range r.Settings {
+		if s.Withheld == nil {
+			continue
+		}
+		path, err := config.SplitPath(s.Key)
+		if err != nil {
+			return false, err
+		}
+		shown = append(shown, s)
+		asked = append(asked, config.Setting{Path: s.Key, Key: config.Lookup(path), Requested: s.Withheld})
+		// A login named with its profile is refused, granted or not.
+		grantable = grantable && !(s.Key == "credentials" && strings.Contains(config.Display(s.Withheld), ":"))
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) || !confirm("Grant this?") {
-		fmt.Fprintln(os.Stderr, "Continuing with what is granted.")
-		return c, nil
+	printWithheld(r.Environment, shown)
+	if len(asked) == 0 || !grantable || !term.IsTerminal(int(os.Stdin.Fd())) || !confirm("Grant this?") {
+		return true, nil
 	}
 	path := config.UserPath()
 	text, err := readOptional(path)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	text, err = c.Grant(text, withheld)
+	usr, err := config.Parse(config.User, path, text)
 	if err != nil {
-		return nil, err
+		return false, err
+	}
+	c := config.New(usr)
+	c.EnvironmentID = r.Environment
+	if text, err = c.Grant(text, asked); err != nil {
+		return false, err
 	}
 	if err := writeUserConfig(text); err != nil {
-		return nil, err
+		return false, err
 	}
-	if err := syncUserConfig(ctx, sess, machineTarget(), ""); err != nil {
-		return nil, err
+	return true, syncUserConfig(ctx, sess, machineTarget(), "")
+}
+
+// printWithheld says what an environment asked for and its box didn't get.
+func printWithheld(environment string, withheld []api.ConfigSetting) {
+	if len(withheld) == 0 {
+		return
 	}
-	return reload()
+	fmt.Fprintf(os.Stderr, "%s asks for more than you have granted it, and goes without:\n", environment)
+	for _, s := range withheld {
+		fmt.Fprintf(os.Stderr, "  %s: %s (granted: %s)\n", s.Key, config.Display(s.Withheld), s.Display)
+	}
 }
 
 func confirm(q string) bool {

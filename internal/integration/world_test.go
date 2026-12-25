@@ -114,8 +114,10 @@ func (s *suite) publishedEnvironment(name string) *world {
 	s.t.Helper()
 	w := &world{suite: s, sources: map[string]string{}}
 	w.env = s.environment(name, map[string]string{
-		"hutch.toml":   "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n",
-		"services":     `n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/svc.fifo 2>/dev/null; while :; do echo "$n" > /tmp/svc.fifo; sleep 0.2; done` + "\n",
+		"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n",
+		// A reader that closes the pipe late must not end the service: its next ID
+		// would look like lost memory.
+		"services":     `trap '' PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/svc.fifo 2>/dev/null; while :; do echo "$n" > /tmp/svc.fifo; sleep 0.2; done` + "\n",
 		"on-create.sh": "hostname >> \"$HOME/oncreate.log\"\n",
 		"verify.sh":    "echo template-" + s.nonce + " > \"$HOME/disk.marker\"\n",
 	})
@@ -183,7 +185,7 @@ echo uncommitted-$1 > wip.txt
 printf 'TOKEN=edited-in-the-source\n' > .env.local`, name)
 	}
 	inBox(w.t, id, `echo "source $1" > "$HOME/disk.marker"
-nohup bash -c 'n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/src.fifo 2>/dev/null; while :; do echo "$n" > /tmp/src.fifo; sleep 0.2; done' >/dev/null 2>&1 </dev/null &
+nohup bash -c 'trap "" PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/src.fifo 2>/dev/null; while :; do echo "$n" > /tmp/src.fifo; sleep 0.2; done' >/dev/null 2>&1 </dev/null &
 sleep 0.3`, name)
 	egress, lock := "deny", "locked"
 	if kind == "open" {
@@ -347,8 +349,8 @@ func (w *world) check(m made, phase string) map[string]error {
 		if os.Getenv("HUTCH_TEST_BACKEND") == "gvisor" {
 			visible = max(visible, 2) // gVisor shows no fewer, and holds it to its quota
 		}
-		// The kernel keeps some memory to itself.
-		if cpus != visible || mem > wn.mem || mem < wn.mem-200 || box.VCPUs != wn.vcpus || box.MemMiB != wn.mem {
+		// The box's kernel keeps some memory to itself: a 64th tracks the rest.
+		if cpus != visible || mem > wn.mem || mem < wn.mem-wn.mem/64-200 || box.VCPUs != wn.vcpus || box.MemMiB != wn.mem {
 			got["size"] = fmt.Errorf("has %d vCPUs and %d MiB (reported %d and %d), want %d and %d", cpus, mem, box.VCPUs, box.MemMiB, wn.vcpus, wn.mem)
 		}
 	}
@@ -655,7 +657,7 @@ func (w *world) makeBox(y way, n int) (made, error) {
 	}
 	m.want = w.expect(y, m.id, source)
 	if y.name == "image-run/mcp" {
-		m.want.vcpus, m.want.mem = 2, 2048 // it takes no size
+		m.want.vcpus, m.want.mem = 4, 8192 // it takes no size, so size.* decide
 	}
 	w.ran = ""
 	cleanupBox(w.t, m.id)

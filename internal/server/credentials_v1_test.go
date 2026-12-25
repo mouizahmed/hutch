@@ -41,7 +41,7 @@ func TestRequestLogins(t *testing.T) {
 		want      []string
 		ok        bool
 	}{
-		{"new box unset", nil, "", []string{"*"}, true},
+		{"new box unset is left to the setting", nil, "", nil, true},
 		{"new box none", []string{}, "", []string{}, true},
 		{"new box some", []string{"gh"}, "", []string{"gh"}, true},
 		{"fork unset keeps all", nil, "all", []string{"*"}, true},

@@ -434,7 +434,7 @@ const templatePrompt = `You are in this environment's template box. Hutch builds
 `
 
 // templateThread starts a thread on this repository's template box.
-func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, agent agentFlags, args []string) error {
+func templateThread(ctx context.Context, sess *yamux.Session, agent agentFlags, args []string) error {
 	b, err := templateBox(ctx, sess, "")
 	if err != nil {
 		return err
@@ -442,7 +442,7 @@ func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config
 	if len(args) > 0 && agent.cmd == "" {
 		args = []string{templatePrompt + args[0]}
 	}
-	t, err := startThread(ctx, sess, cfg, b.ID, agent, args)
+	t, err := startThread(ctx, sess, b.ID, agent, args)
 	if err != nil {
 		return err
 	}

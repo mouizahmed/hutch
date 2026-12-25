@@ -249,7 +249,11 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	})
 	unlockSrc()
 	if err == nil {
-		b.Idle, b.Allow, b.Store = idle, allow, store
+		// A copy of a box is given no idle policy: it keeps its source's.
+		if idle != (Idle{}) {
+			b.Idle = idle
+		}
+		b.Allow, b.Store = allow, store
 		if len(egress) > 0 {
 			b.Egress, b.Domains = egress[0].Mode, egress[0].Domains
 		}
@@ -291,7 +295,7 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 		return nil, err
 	}
 	b := &Box{ID: id, Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, FCVersion: src.FCVersion, GVisor: src.GVisor, GVisorFeatures: append([]string(nil), src.GVisorFeatures...), Class: src.Class,
-		Token: src.Token, GuestProto: src.GuestProto, Created: time.Now().UTC()}
+		Token: src.Token, GuestProto: src.GuestProto, Idle: src.Idle, Created: time.Now().UTC()}
 	// The source's stored chunks are the fork's until it changes them, so its first
 	// upload compares against them. Only under the same key, which is what opens
 	// and names them: a box outside an environment has its own.

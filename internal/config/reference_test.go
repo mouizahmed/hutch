@@ -37,7 +37,7 @@ var referenceGroups = []struct {
 	title, intro string
 	prefixes     []string
 }{
-	{"Boxes", "Each box's size, and when it sleeps.", []string{"default_agent", "agents", "models", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
+	{"Boxes", "Each box's size, and when it sleeps. The server applies these however a box is made; a copy keeps its source's size and idle settings (see [where settings apply](../configuration.md#where-they-apply)).", []string{"default_agent", "agents", "models", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
 	{"Access", "What boxes may use. An environment can only request these: see [grants](../configuration.md#grants).", []string{"autonomy", "credentials", "network", "mcp_hosts", "mcp_headers", "keys"}},
 	{"Verification", "What happens when an agent finishes a turn: the recipe's `verify.sh`, then the checks of its branch's pull request.", []string{"verify"}},
 	{"Scheduled tasks", "Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#scheduled-tasks).", []string{"schedules"}},

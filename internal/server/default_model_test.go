@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -45,10 +46,10 @@ func TestDefaultModel(t *testing.T) {
 			t.Errorf("%s: defaultModel(%q, %q, %q, %q) = %q, want %q", tc.name, tc.box, tc.agent, tc.provider, tc.model, got, tc.want)
 		}
 	}
-	if a := s.defaultAgent(""); a != "claude" {
+	if a := s.defaultAgent("", config.New()); a != "claude" {
 		t.Errorf("default profile's default agent = %q, want claude", a)
 	}
-	if a := s.defaultAgent("wb"); a != "codex" {
+	if a := s.defaultAgent("wb", config.New()); a != "codex" {
 		t.Errorf("work box's default agent = %q, want codex", a)
 	}
 }

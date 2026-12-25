@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -33,8 +35,12 @@ func (s *Server) defaultModel(box, agent, provider, model string) string {
 	return s.profileModel(prof, agent)
 }
 
-// defaultAgent is the agent a box's credential profile runs when none is named.
-func (s *Server) defaultAgent(box string) string {
+// defaultAgent is the agent a box runs when none is named: its environment's
+// default_agent in cfg, else its credential profile's.
+func (s *Server) defaultAgent(box string, cfg *config.Config) string {
+	if a := cfg.String("default_agent"); a != "" {
+		return a
+	}
 	prof, err := s.resolveProfile(s.boxProfile(box))
 	if err != nil {
 		return "claude"
@@ -50,13 +56,17 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	if strings.TrimSpace(p.Prompt) == "" {
 		return rpc.Errorf(rpc.Invalid, "prompt is required")
 	}
-	if p.Agent == "" {
-		p.Agent = s.defaultAgent(p.ID)
+	cfg, err := s.boxSettings(p.ID)
+	if err != nil {
+		return err
 	}
+	if p.Agent == "" {
+		p.Agent = s.defaultAgent(p.ID, cfg)
+	}
+	p.Autonomy = cmp.Or(p.Autonomy, agents.Autonomy(cfg.String("autonomy")))
 	if p.SessionID == "" {
 		p.Model = s.defaultModel(p.ID, p.Agent, p.Provider, p.Model)
 	}
-	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
 		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}

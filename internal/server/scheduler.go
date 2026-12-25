@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -547,7 +549,9 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
 	plan := api.Plan{Profile: keys.GrantProfile(b.Credentials), Logins: append([]string{}, unqualifiedGrants(b.Credentials)...),
 		Template: fmt.Sprintf("v%d (recipe @ %s)", v.Version, commitsLabel(v.Commits)), Size: n.String(), Class: src.Class,
-		Isolated: e.Isolated, Egress: b.Egress, Domains: b.Domains, Allow: b.Allow, Inbound: b.Inbound}
+		Isolated: e.Isolated, Egress: b.Egress, Domains: b.Domains, Allow: b.Allow, Inbound: b.Inbound,
+		Autonomy: agents.Autonomy(b.settings.String("autonomy")), Withheld: withheld(b.settings, e)}
+	plan.DefaultAgent = cmp.Or(b.settings.String("default_agent"), s.profileDefaultAgent(plan.Profile))
 	if plan.GitHub, err = s.environmentLogin(e.ID, b.Credentials); err != nil {
 		return nil, err
 	}

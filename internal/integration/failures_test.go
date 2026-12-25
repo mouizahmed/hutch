@@ -379,12 +379,12 @@ require("http").createServer((q, r) => {
 		return 0
 	}
 	// The first save after a boot writes what the box has used of its memory, not
-	// all of it (HUTCH-351).
+	// all of it (HUTCH-351), nor blank tables for its bigger disk (HUTCH-370).
 	before := written()
 	mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
 	n := written() - before
 	t.Logf("first save: hutchd wrote %d MB", n>>20)
-	if n > 1536<<20 {
+	if n > 1024<<20 {
 		t.Fatalf("the first save wrote %d MB of a 3072 MB box that holds 512", n>>20)
 	}
 	for save := 1; save <= 4; save++ {
