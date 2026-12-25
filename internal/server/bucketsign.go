@@ -236,6 +236,12 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	if err != nil {
 		return fmt.Errorf("refused manifest %s: %w", p.Key, err)
 	}
+	// Which template a box shares is the lead's record, not the worker's word.
+	if m.Shared != "" {
+		if meta, err := s.store.meta(p.Box); err != nil || meta.shared != m.Shared {
+			return fmt.Errorf("refused manifest %s: box %s doesn't share that template", p.Key, p.Box)
+		}
+	}
 	ids := m.Chunks()
 	if err := s.chunks.use(ids); err != nil {
 		return err

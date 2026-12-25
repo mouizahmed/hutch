@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -52,6 +53,10 @@ type Store struct {
 	// least twice this) can't delete it while a manifest that uses it is in flight.
 	// Each refresh seals with a fresh nonce, changing the ETag checked by GC.
 	Refresh time.Duration
+	// Shared is the key of the default template a box's files share chunks with
+	// (File.Shared), and KeyOf gives it by its namespace.
+	Shared *Key
+	KeyOf  func(namespace string) (Key, bool)
 }
 
 // ErrNewerFormat is data a newer Hutch wrote, which this one can't read.
@@ -78,6 +83,9 @@ type Manifest struct {
 	Created time.Time        `json:"created"`
 	Box     *BoxInfo         `json:"box,omitempty"`
 	Files   map[string]*File `json:"files"`
+	// Shared names the default template whose key opens the chunks File.Shared
+	// lists; every other chunk is under the manifest's own.
+	Shared string `json:"shared,omitempty"`
 }
 
 // BoxInfo describes the VM a box manifest restores.
@@ -107,6 +115,34 @@ type BoxInfo struct {
 type File struct {
 	Size   int64    `json:"size"`
 	Chunks []string `json:"chunks"`
+	// Shared lists, in order, the indices of the chunks that are a default
+	// template's.
+	Shared []int `json:"shared,omitempty"`
+}
+
+// unusable is a chunk of a reference that a copy can't use: one of its source's
+// own, under a key that isn't the copy's.
+const unusable = "-"
+
+// Reference turns m, the manifest of a box's source, into what the box compares
+// its first upload with: only the template's chunks are the box's to use. A
+// template's own manifest (all) has only those.
+func (m *Manifest) Reference(all bool) {
+	for _, f := range m.Files {
+		if all {
+			f.Shared = f.Shared[:0]
+		}
+		for i, id := range f.Chunks {
+			_, shared := slices.BinarySearch(f.Shared, i)
+			switch {
+			case id == "":
+			case all:
+				f.Shared = append(f.Shared, i)
+			case !shared:
+				f.Chunks[i] = unusable
+			}
+		}
+	}
 }
 
 // Chunks returns every chunk id the manifest uses.
@@ -238,7 +274,7 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 		if c == Same {
 			canReuse := ref != nil && i < len(ref.Chunks) &&
 				(ref.Size == size || (int64(i+1)*ChunkSize <= ref.Size && int64(i+1)*ChunkSize <= size))
-			if !canReuse {
+			if !canReuse || ref.Chunks[i] == unusable {
 				c = Changed
 			}
 		}
@@ -247,6 +283,11 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 			continue
 		case Same:
 			out.Chunks[i] = ref.Chunks[i]
+			if _, shared := slices.BinarySearch(ref.Shared, i); shared {
+				mu.Lock()
+				out.Shared = append(out.Shared, i)
+				mu.Unlock()
+			}
 			continue
 		case Changed:
 			// Nothing to do for these.
@@ -267,6 +308,17 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 				st.Read++
 				mu.Unlock()
 				return nil
+			}
+			// Written again, but still what the template has there.
+			if s.Shared != nil && ref != nil {
+				if _, shared := slices.BinarySearch(ref.Shared, i); shared && s.Shared.ChunkID(buf) == ref.Chunks[i] {
+					mu.Lock()
+					out.Chunks[i] = ref.Chunks[i]
+					out.Shared = append(out.Shared, i)
+					st.Read++
+					mu.Unlock()
+					return nil
+				}
 			}
 			id := k.ChunkID(buf)
 			_, err, _ = sf.Do(id, func() (any, error) {
@@ -295,6 +347,7 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 	if err := g.Wait(); err != nil {
 		return nil, st, err
 	}
+	slices.Sort(out.Shared)
 	return out, st, nil
 }
 
@@ -370,12 +423,19 @@ func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error
 	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(parallel)
+	if len(f.Shared) > 0 && s.Shared == nil {
+		return errors.New("no key for the default template this box shares")
+	}
 	for i, id := range f.Chunks {
 		if id == "" {
 			continue
 		}
+		key := k
+		if _, shared := slices.BinarySearch(f.Shared, i); shared {
+			key = *s.Shared
+		}
 		g.Go(func() error {
-			plain, err := s.GetChunk(gctx, k, id)
+			plain, err := s.GetChunk(gctx, key, id)
 			if err != nil {
 				return err
 			}

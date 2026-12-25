@@ -15,6 +15,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -390,7 +391,10 @@ func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerS
 		for environment := range environments {
 			k := s.master.EnvironmentKey(environment)
 			p.Keys[environment] = k[:]
-			s.environmentRecord(ctx, environment)
+			// A removed template's record isn't written again.
+			if !strings.HasPrefix(environment, durable.SharedPrefix) || s.templateRecorded(environment) {
+				s.environmentRecord(ctx, environment)
+			}
 		}
 	}
 	return p, nil

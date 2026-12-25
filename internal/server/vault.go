@@ -117,10 +117,58 @@ func storageNS(environment, uid string) string {
 	return ""
 }
 
+// templateStore is where a default template with this bucket ID is stored: a
+// namespace of its own, which the boxes made from it share chunks with. Every
+// build is a new one.
+func (s *Server) templateStore(uid string) *api.Store {
+	ns := durable.SharedPrefix + uid
+	return &api.Store{Environment: ns, Prefix: s.environmentPrefix(ns) + "/boxes/" + uid}
+}
+
+// boxNamespace is the storage namespace of the box with this kind, environment
+// and bucket ID.
+func boxNamespace(kind api.BoxKind, environment, uid string) string {
+	if kind == api.BoxDefault && uid != "" {
+		return durable.SharedPrefix + uid
+	}
+	return storageNS(environment, uid)
+}
+
+// sharedBy is the default template that a box made from box id shares chunks
+// with: the template itself, or what id shares.
+func (s *Server) sharedBy(id string) (string, error) {
+	m, err := s.store.meta(id)
+	if err == nil && m.kind == api.BoxDefault && m.uid != "" {
+		return durable.SharedPrefix + m.uid, nil
+	}
+	return m.shared, err
+}
+
+// templateRecorded reports whether the lead still has the default template that
+// namespace ns is, whose record in the bucket garbage collection then needs.
+func (s *Server) templateRecorded(ns string) bool {
+	boxes, err := s.store.boxes()
+	return err != nil || slices.ContainsFunc(boxes, func(b api.Box) bool {
+		return boxNamespace(b.Kind, b.Environment, b.UID) == ns
+	})
+}
+
+// dropTemplate deletes what the bucket holds of a default template whose
+// machine is lost: it's never used again, and the chunks boxes made from it
+// share are listed by their own manifests.
+func (s *Server) dropTemplate(ctx context.Context, b api.Box) {
+	if b.UID == "" {
+		return
+	}
+	store := s.templateStore(b.UID)
+	s.deletePrefix(ctx, store.Prefix)
+	s.forgetNamespace(ctx, store)
+}
+
 // userEnvironment maps a worker-reported Environment, which is the box's storage
 // namespace, back to its environment: empty for a box outside an environment.
 func userEnvironment(ns string) string {
-	if strings.HasPrefix(ns, boxNSPrefix) {
+	if strings.HasPrefix(ns, boxNSPrefix) || strings.HasPrefix(ns, durable.SharedPrefix) {
 		return ""
 	}
 	return ns
@@ -683,6 +731,13 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		return r, err
 	}
 	if !dryRun {
+		if boxes, err := s.store.boxes(); err == nil {
+			for _, b := range boxes {
+				if lost, err := s.workerLost(b.Worker); err == nil && lost && b.Kind == api.BoxDefault {
+					s.dropTemplate(ctx, b)
+				}
+			}
+		}
 		s.pruneHeads(ctx)
 	}
 	keys := map[string]durable.Key{}
@@ -772,7 +827,7 @@ func (s *Server) namespaces() ([]string, error) {
 		return nil, err
 	}
 	for _, b := range boxes {
-		if ns := storageNS(b.Environment, b.UID); ns != "" {
+		if ns := boxNamespace(b.Kind, b.Environment, b.UID); ns != "" {
 			nss = append(nss, ns)
 		}
 	}
@@ -850,11 +905,15 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	s.mu.Lock()
-	for _, w := range s.workers {
-		delete(w.environments, store.Environment)
+	// A removed template's key stays with the machines: boxes made from it still
+	// share its chunks.
+	if !strings.HasPrefix(store.Environment, durable.SharedPrefix) {
+		s.mu.Lock()
+		for _, w := range s.workers {
+			delete(w.environments, store.Environment)
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	s.recorded.Delete(store.Environment)
 	v := s.vault.Load()
 	if v == nil {
@@ -982,6 +1041,13 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 	m, err := st.GetManifest(ctx, k, durable.ManifestName(store.Prefix, owner, gen))
 	if err != nil {
 		return nil, err
+	}
+	if m.Shared != "" {
+		w, err := s.worker(dest)
+		if err != nil {
+			return nil, err
+		}
+		s.hostEnvironment(ctx, w, m.Shared)
 	}
 	c := claimRow{prefix: store.Prefix, owner: next, box: box, gen: gen, worker: dest}
 	s.claiming.Store(c.key(), true)

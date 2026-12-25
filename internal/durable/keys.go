@@ -3,8 +3,9 @@
 //
 // The server's master key derives every other key: one per environment (chunks and
 // manifests of its templates and boxes), one for the server's own backups, and one
-// for naming. Chunk ids are HMACs of the plaintext under the owning key, so chunks
-// dedupe within an environment and reveal nothing about their contents.
+// for naming, and one for each box outside an environment and each default
+// template. Chunk ids are HMACs of the plaintext under the owning key, so chunks
+// dedupe under one key and reveal nothing about their contents.
 package durable
 
 import (
@@ -57,6 +58,11 @@ func (k Key) EnvironmentKey(environment string) Key { return k.Derive("project:"
 
 // ServerKey encrypts the server's backups.
 func (k Key) ServerKey() Key { return k.Derive("server") }
+
+// SharedPrefix starts the namespace of a default template's data, the only data
+// that boxes with keys of their own have in common. An environment ID never has
+// it, nor does a box's own namespace.
+const SharedPrefix = "shared:"
 
 // EnvironmentsPrefix is where a bucket holds every environment.
 const EnvironmentsPrefix = "projects/"

@@ -187,11 +187,12 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 		disk = cfg.Size("disk.size")
 	}
 	n := s.defaultTemplateSize()
+	uid := "b-" + randomHex(8)
 	_, _, err := s.makeBox(ctx, &newBox{
 		row:        defaultTemplateBuild,
 		ForkParams: api.ForkParams{ID: id, Idle: api.Idle{Timeout: time.Hour}, Worker: w.id, VCPUs: n.vcpus, MemMiB: n.memMiB},
 		image:      api.DefaultImage, diskBytes: disk,
-		meta: boxMeta{kind: api.BoxDefault},
+		meta: boxMeta{kind: api.BoxDefault, uid: uid},
 		then: func(ctx context.Context, w *workerConn, _ api.Box) error {
 			// It's never been given a login: forks may be granted any.
 			if err := s.store.setBoxCredentials(id, []string{}); err != nil {
@@ -213,6 +214,15 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 				return err
 			}); err != nil {
 				return fmt.Errorf("save it: %w", err)
+			}
+			// Only now, asleep for good: what's in it now is what boxes made from
+			// it may share. It has had no login and none of your files but what
+			// every box gets from it, and nothing wakes it again.
+			store := s.templateStore(uid)
+			s.hostEnvironment(ctx, w, store.Environment)
+			s.environmentRecord(ctx, store.Environment)
+			if _, err := s.callForBox(ctx, w, api.BoxSetStore, api.SetStoreParams{ID: id, Store: *store}); err != nil {
+				return fmt.Errorf("store it: %w", err)
 			}
 			// Last, so a half-built one is never taken for ready.
 			return s.store.putMeta(id, boxMeta{kind: api.BoxDefault, commits: map[string]string{api.RootPath: key}})

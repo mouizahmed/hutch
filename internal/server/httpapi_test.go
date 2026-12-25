@@ -74,6 +74,14 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 			return b, nil
 		}
 	}
+	if mux[api.BoxSetStore] == nil {
+		mux[api.BoxSetStore] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.SetStoreParams
+			_ = json.Unmarshal(raw, &p)
+			b, _ := s.store.box(p.ID)
+			return b, nil
+		}
+	}
 	if mux[api.BoxResize] == nil {
 		mux[api.BoxResize] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.ResizeParams

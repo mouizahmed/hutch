@@ -518,6 +518,16 @@ func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Bo
 		p.Store = s.boxStore(n.env.ID, uid, "")
 		n.meta.uid = uid
 		s.hostEnvironment(ctx, w, p.Store.Environment)
+		// A box outside an environment made from the default template, or from
+		// one that was, shares its chunks.
+		if n.env.ID == "" && (n.row.disk == diskDefault || n.row.disk == diskSource) {
+			shared, err := s.sharedBy(n.Source)
+			if err != nil {
+				return api.Box{}, err
+			}
+			p.Store.Shared, n.meta.shared = shared, shared
+			s.hostEnvironment(ctx, w, shared)
+		}
 	}
 	var method string
 	var params any

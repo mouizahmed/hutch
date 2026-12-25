@@ -524,8 +524,14 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		log.Printf("worker %s: sync boxes: %v", id, err)
 	}
 	for _, b := range info.Boxes {
-		if m, err := s.store.meta(b.ID); err == nil && storageNS(m.environment, m.uid) != "" {
-			w.environments[storageNS(m.environment, m.uid)] = true
+		m, err := s.store.meta(b.ID)
+		if err != nil {
+			continue
+		}
+		for _, ns := range []string{boxNamespace(m.kind, m.environment, m.uid), m.shared} {
+			if ns != "" {
+				w.environments[ns] = true
+			}
 		}
 	}
 	s.sendWorkerSettings(ctx, w)

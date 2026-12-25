@@ -499,6 +499,7 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 			continue // other machines copy it from the bucket
 		}
 		if b.Kind == api.BoxDefault {
+			s.dropTemplate(ctx, b)
 			s.store.deleteBox(b.ID, "lost with "+w.Name) // rebuilt where it's needed
 			continue
 		}

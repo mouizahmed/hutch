@@ -1160,7 +1160,8 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 			}
 		}
 		s.deletePrefix(ctx, store.Prefix)
-		if strings.HasPrefix(store.Environment, boxNSPrefix) {
+		// A box's or default template's namespace goes with it.
+		if userEnvironment(store.Environment) == "" {
 			s.forgetNamespace(ctx, store)
 		}
 	}

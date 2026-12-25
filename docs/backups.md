@@ -34,7 +34,7 @@ Hutch also saves the bucket's details on this computer, sealed with the passphra
 | The lead's state: environments, boxes, logins, settings | Every `backup.interval` (1 minute), when it changed | `retention.backups` (30 days), thinning to one per hour, then one per day |
 | Template versions | When they're made | As long as the version |
 
-A box's snapshots are sealed with its environment's key; a box outside an environment has a key of its own. Snapshots are split into chunks, so unchanged data is uploaded once. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
+A box's snapshots are sealed with its environment's key; a box outside an environment has a key of its own. Snapshots are split into chunks, so unchanged data is uploaded once. Boxes outside an environment start from their machine's default template, the base image with the agents installed: the bucket holds that once per build, under a key of its own, and each box stores only what it changed since, under the box's key. The template's data stays for as long as any box or its backups use it, also after the template is rebuilt. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
 
 ### Garbage collection
 

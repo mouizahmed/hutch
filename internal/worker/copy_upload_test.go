@@ -35,6 +35,8 @@ type copies struct {
 	st     *durable.Store
 	master durable.Key
 	disks  map[string][]byte
+	// shared is the default template that boxes under keys of their own share.
+	shared string
 }
 
 type countingBucket struct {
@@ -85,10 +87,11 @@ func newCopies(t *testing.T, environment string) *copies {
 
 // place is box id's: under environment's key, or one of its own.
 func (c *copies) place(id, environment string) *Store {
+	shared := ""
 	if environment == "" {
-		environment = "box:" + id
+		environment, shared = "box:"+id, c.shared
 	}
-	return &Store{Environment: environment, Prefix: "projects/" + environment + "/boxes/" + id}
+	return &Store{Environment: environment, Prefix: "projects/" + environment + "/boxes/" + id, Shared: shared}
 }
 
 func (c *copies) key(id string) durable.Key {

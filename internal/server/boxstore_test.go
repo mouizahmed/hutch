@@ -106,8 +106,17 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 		if err != nil || st.Environment != ns || st.Prefix != s.environmentPrefix(ns)+"/boxes/"+got.UID {
 			t.Fatalf("%s: storeOf = %+v, %v; want namespace %s", b.ID, st, err, ns)
 		}
-		if told := stores[b.ID]; told == nil || *told != *st {
-			t.Errorf("%s: the worker was told %+v, want %+v", b.ID, told, st)
+		// Only the box made from the default template is told to share it.
+		want := *st
+		if b.ID == "dflt" {
+			tmpl, err := s.store.box(defaultTemplateID(w))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want.Shared = durable.SharedPrefix + tmpl.UID
+		}
+		if told := stores[b.ID]; told == nil || *told != want {
+			t.Errorf("%s: the worker was told %+v, want %+v", b.ID, told, want)
 		}
 		s.mu.Lock()
 		hosted := w.environments[ns]

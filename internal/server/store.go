@@ -407,6 +407,7 @@ var migrations = []string{
 	// The environment whose template an operation worked on, and its output then, sealed.
 	`ALTER TABLE operations ADD COLUMN environment_id TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE operations ADD COLUMN output BLOB`,
+	`ALTER TABLE box_meta ADD COLUMN shared TEXT NOT NULL DEFAULT ''`,
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
@@ -865,16 +866,18 @@ type boxMeta struct {
 	image         string       // a template box's image: what it was built from, pinned
 	isolated      bool         // its disk never held the operator's logins or user layer
 	agents        string       // a template box's agent set key: what it was installed with
+	shared        string       // the default template a box outside an environment shares chunks with
 }
 
 func (s *store) putMeta(box string, m boxMeta) error {
-	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
 			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
 			verified = excluded.verified, version = excluded.version,
 			isolated = excluded.isolated,
+			shared = CASE WHEN excluded.shared = '' THEN box_meta.shared ELSE excluded.shared END,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets.encode(), m.version, m.uid, m.isolated)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets.encode(), m.version, m.uid, m.isolated, m.shared)
 	return err
 }
 
@@ -1023,8 +1026,8 @@ func (s *store) setAgents(box, key string) error {
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
 	var commits, secrets string
-	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated)
+	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated, &m.shared)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}

@@ -3,10 +3,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -98,7 +100,11 @@ func (u *uploader) store(box string, st *worker.Store) (*durable.Store, durable.
 	if b == nil {
 		b = newLeadBucket(u.lead, box, &api.Store{Environment: st.Environment, Prefix: st.Prefix, Owner: st.Owner})
 	}
-	return &durable.Store{Bucket: b, Refresh: v.refresh, Cache: v.cache}, k, true
+	keyOf := func(namespace string) (durable.Key, bool) {
+		k, ok := v.keys[namespace]
+		return k, ok
+	}
+	return &durable.Store{Bucket: b, Refresh: v.refresh, Cache: v.cache, KeyOf: keyOf}, k, true
 }
 
 func (u *uploader) run(ctx context.Context) {
@@ -114,6 +120,9 @@ func (u *uploader) run(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		// Default templates first: a box made from one compares its upload with
+		// the template's.
+		slices.SortStableFunc(boxes, func(a, b *worker.Box) int { return cmp.Compare(rank(a), rank(b)) })
 		for _, b := range boxes {
 			if !b.Pending() || time.Since(failed[b.ID]) < time.Minute {
 				continue
@@ -142,4 +151,12 @@ func (u *uploader) run(ctx context.Context) {
 			log.Printf("uploaded %s gen %d in %s: %s", b.ID, b.Generation, time.Since(start).Round(time.Millisecond), strings.Join(parts, "; "))
 		}
 	}
+}
+
+// rank orders uploads: default templates, then everything else.
+func rank(b *worker.Box) int {
+	if b.Store != nil && strings.HasPrefix(b.Store.Environment, durable.SharedPrefix) {
+		return 0
+	}
+	return 1
 }
