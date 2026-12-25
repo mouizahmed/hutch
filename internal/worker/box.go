@@ -144,7 +144,7 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 		return nil, err
 	}
 	if b.State != Asleep {
-		return nil, fmt.Errorf("box %q must be asleep to rename it", id)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep to rename it", id)
 	}
 	if _, err := os.Stat(w.boxDir(newID)); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", newID)
@@ -157,6 +157,7 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 		return nil, err
 	}
 	b.ID, b.Store, b.Uploaded, b.RefFrom = newID, store, 0, ""
+	b.Creating = false
 	b.RunscID = "" // A renamed template needs its own OCI ID when restored.
 	if err := w.save(b); err != nil {
 		return nil, err
@@ -182,7 +183,7 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 		return nil, err
 	}
 	if b.State != Asleep && b.State != Archived {
-		return nil, fmt.Errorf("box %q must be asleep to give it a store", id)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep to give it a store", id)
 	}
 	if b.Store != nil {
 		return nil, fmt.Errorf("box %q is already stored at %s", id, b.Store.Prefix)
@@ -274,7 +275,7 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 	// A running box forks from its newest checkpoint, which the held lock keeps
 	// from being replaced; the source runs on.
 	if src.State != Asleep && (src.State != Running || src.Generation == 0) {
-		return nil, fmt.Errorf("box %q must be asleep or checkpointed to fork it", srcID)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep or checkpointed to fork it", srcID)
 	}
 	if !w.warm(src.Class) {
 		return nil, fmt.Errorf("box %q has snapshot class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
@@ -319,8 +320,12 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 	if b.State == Archived {
 		return w.coldWake(ctx, b)
 	}
+	// Awake already: whoever asked has what they wanted.
+	if w.Alive(b) {
+		return b, nil
+	}
 	if b.State != Asleep {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q is %s", id, b.State)
 	}
 	if !w.warm(b.Class) {
 		return nil, fmt.Errorf("box %q has snapshot class %s, this worker runs %s; it needs a cold boot", id, b.Class, strings.Join(w.Classes(), ", "))
@@ -427,7 +432,23 @@ func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration
 	return c.Restore(ctx, guestproto.Restore{UnixNano: time.Now().UnixNano(), BoxID: b.ID, Hostname: b.ID, Seed: seed, PortToken: b.Token})
 }
 
-// Sleep snapshots a running box and stops its VM.
+// SetCreating records whether a box is being created (Box.Creating).
+func (w *Worker) SetCreating(id string, creating bool) (*Box, error) {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	b, err := w.load(id)
+	if err != nil {
+		return nil, err
+	}
+	b.Creating = creating
+	return b, w.save(b)
+}
+
+// Sleep snapshots a running box and stops its VM. A box asleep already, as one
+// this machine just put to sleep for being idle, is as asked.
 func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
@@ -435,7 +456,9 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	}
 	defer unlock()
 	b, err := w.loadRunning(id)
-	if err != nil {
+	if asleep(err) {
+		return w.load(id)
+	} else if err != nil {
 		return nil, err
 	}
 	cleanup, err := w.runtime(b).snapshot(ctx, b, false)
@@ -498,7 +521,10 @@ func (w *Worker) TryCheckpoint(ctx context.Context, id string) (*Box, error) {
 
 func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) {
 	b, err := w.loadRunning(id)
-	if err != nil {
+	// A sleeping box's snapshot is as new as one can be.
+	if asleep(err) {
+		return w.load(id)
+	} else if err != nil {
 		return nil, err
 	}
 	cleanup, err := w.runtime(b).snapshot(ctx, b, true)
@@ -712,10 +738,10 @@ func (w *Worker) loadRunning(id string) (*Box, error) {
 		return nil, err
 	}
 	if b.State != Running {
-		return nil, NotRunningError{ID: id, State: b.State}
+		return nil, rpc.Errorf(rpc.Conflict, "%w", NotRunningError{ID: id, State: b.State})
 	}
 	if w.DiskPaused(id) {
-		return nil, DiskPausedError{ID: id}
+		return nil, rpc.Errorf(rpc.Conflict, "%w", DiskPausedError{ID: id})
 	}
 	return b, nil
 }
@@ -773,6 +799,12 @@ func (w *Worker) ResumeFromDisk(ctx context.Context, id string) (bool, error) {
 	}
 	w.diskPaused.Delete(id)
 	return true, nil
+}
+
+// asleep reports whether err is loadRunning's for a box that sleeps.
+func asleep(err error) bool {
+	var not NotRunningError
+	return errors.As(err, &not) && not.State.Sleeping()
 }
 
 // NotRunningError: a box that had to be running wasn't.
@@ -843,7 +875,7 @@ func (w *Worker) DialGuest(id string) func(context.Context) (net.Conn, error) {
 }
 
 func (w *Worker) GuestStatus(ctx context.Context, id string) (guestproto.Status, error) {
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return guestproto.Status{}, err
 	}

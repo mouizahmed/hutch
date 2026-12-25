@@ -224,6 +224,7 @@ func (s *Server) githubMark(ctx context.Context, w *workerConn, box string) (str
 // once. Writes to one box are ordered, so the last one has the latest account.
 func (s *Server) writeGitHub(ctx context.Context, w *workerConn, box string, fresh, proxied bool) error {
 	defer s.githubWrites.lock(box)()
+	ctx = withoutWake(ctx, box)
 	l, _, err := s.userLayerMeta()
 	if err != nil {
 		return err

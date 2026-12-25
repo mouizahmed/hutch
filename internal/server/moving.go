@@ -2,33 +2,25 @@ package server
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log"
 	"slices"
+	"sync"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A box that is moving is in s.moves, and s.moving holds it. What else would
-// take it somewhere or away comes through here (HUTCH-324): a wake, a sleep or
-// a removal cancels a move that hasn't begun restoring it and waits for one
-// that has; a resize, a copy or a drain waits; a second move is refused.
-
-// Why a move is cancelled, or the box it moved is left asleep.
-var (
-	errWoken   = errors.New("it was woken")
-	errSlept   = errors.New("it was put to sleep")
-	errRemoved = errors.New("it is being removed")
-)
+// A box that is moving is in s.moves, and its mover holds it (hold.go). A wake,
+// a sleep or a removal cancels a move that hasn't begun restoring the box
+// (HUTCH-324); a second move is refused.
 
 type movingBox struct {
 	to        string // the destination's name, once chosen
 	cancel    context.CancelCauseFunc
 	restoring bool  // past cancelling: the destination is being given the box
 	stopped   error // what asked for the box meanwhile
+	ended     bool
 }
 
 // unlist ends id's being listed as moving, and returns what asked for it
@@ -36,84 +28,57 @@ type movingBox struct {
 func (s *Server) unlist(id string, m *movingBox) error {
 	s.movesMu.Lock()
 	defer s.movesMu.Unlock()
+	m.ended = true
 	if s.moves[id] == m {
 		delete(s.moves, id)
 	}
 	return m.stopped
 }
 
-// startMove records id as moving and holds it, until done. The returned context
-// ends when the move is cancelled.
-func (s *Server) startMove(ctx context.Context, id string) (context.Context, *movingBox, func(), error) {
+// startMove records id as moving and holds it, until done. ctx carries the
+// hold; mctx also ends when the move is cancelled, which it may be while it
+// still waits for the box.
+func (s *Server) startMove(ctx context.Context, id string, out io.Writer) (hctx, mctx context.Context, m *movingBox, done func(), err error) {
 	mctx, cancel := context.WithCancelCause(ctx)
-	m := &movingBox{cancel: cancel}
+	m = &movingBox{cancel: cancel}
+	mine := s.held(ctx, id) != nil
 	s.movesMu.Lock()
-	if other := s.moves[id]; other != nil {
+	other := s.moves[id]
+	// A move listed while the caller holds the box is only waiting for it.
+	if other != nil && !mine {
 		to := other.to
 		s.movesMu.Unlock()
 		cancel(nil)
 		if to != "" {
 			to = " to " + to
 		}
-		return nil, nil, nil, rpc.Errorf(rpc.Conflict, "%s is already moving%s: wait for that move", id, to)
+		return nil, nil, nil, nil, rpc.Errorf(rpc.Conflict, "%s is already moving%s: wait for that move", id, to)
 	}
 	s.moves[id] = m
 	s.movesMu.Unlock()
-	unlock := s.moving.lock(id)
-	held := true
-	return mctx, m, func() {
-		if !held {
-			return
-		}
-		held = false
+	mctx, release, err := s.hold(mctx, id, holdOpen, "being moved", out)
+	if err != nil {
 		s.unlist(id, m)
-		unlock()
-		cancel(nil)
-	}, nil
-}
-
-// holdBox takes id from a move, if one has it, and holds it until unlock. It
-// reports whether there was one.
-func (s *Server) holdBox(id string, why error) (unlock func(), moved bool) {
-	s.movesMu.Lock()
-	m := s.moves[id]
-	if m != nil {
-		m.stopped = why
-		if !m.restoring {
-			m.cancel(why)
+		if cause := context.Cause(mctx); cause != nil {
+			err = rpc.Errorf(rpc.Conflict, "move of %s cancelled: %w", id, cause)
 		}
+		cancel(nil)
+		return nil, nil, nil, nil, err
 	}
-	s.movesMu.Unlock()
-	return s.moving.lock(id), m != nil
-}
-
-// tellMoving says why a command on id is about to wait, when it is.
-func (s *Server) tellMoving(id string, out io.Writer) {
-	s.movesMu.Lock()
-	m := s.moves[id]
-	var msg string
-	if m != nil && m.restoring {
-		msg = fmt.Sprintf("%s is moving to %s: waiting until it's there\n", id, m.to)
+	hctx = ctx
+	if h := s.held(mctx, id); h != nil {
+		hctx = context.WithValue(ctx, heldKey(id), h)
 	}
-	s.movesMu.Unlock()
-	if msg != "" {
-		io.WriteString(out, msg)
-	}
-}
-
-// waitMove waits for a move of id to end, and holds it until unlock.
-func (s *Server) waitMove(id string, out io.Writer) (unlock func()) {
-	s.movesMu.Lock()
-	m := s.moves[id]
-	var to string
-	if m != nil {
-		to = m.to
-	}
-	s.movesMu.Unlock()
-	if m != nil {
-		fmt.Fprintf(out, "%s is moving to %s: waiting until it's there\n", id, to)
-	}
-	return s.moving.lock(id)
+	return hctx, mctx, m, sync.OnceFunc(func() {
+		s.unlist(id, m)
+		s.movesMu.Lock()
+		if other != nil && !other.ended {
+			s.moves[id] = other
+		}
+		s.movesMu.Unlock()
+		release()
+		cancel(nil)
+	}), nil
 }
 
 // abandonClaim gives up a claim whose restore on worker dest failed. The

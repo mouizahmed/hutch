@@ -72,33 +72,6 @@ var knownBugs = []knownBug{
 		user/image/v1/credentials`},
 	{ticket: "HUTCH-337: a template from a published image without sudo can't be built", cells: `
 		build/image-without-sudo`},
-	{ticket: "HUTCH-346: copying a box while it is resized answers 500", cells: `
-		overlap/copy+resize/ends
-		overlap/resize+copy/ends`},
-	{ticket: "HUTCH-346: a copy or sleep of a box being put to sleep, woken or resized answers 500", cells: `
-		overlap/resize+sleep/ends
-		overlap/sleep+copy/ends
-		overlap/sleep+sleep/ends
-		overlap/sleep+wake/ends`},
-	{ticket: "HUTCH-346: a command whose box is slept or resized under it answers 500 with a transport error", backend: "firecracker", cells: `
-		overlap/resize+exec/ends
-		overlap/sleep+exec/ends`},
-	{ticket: "HUTCH-346: a create whose box is deleted while it is set up answers 404 with a Git fetch error", backend: "gvisor", cells: `
-		overlap/create+delete/ends`},
-	{ticket: "HUTCH-346: a create whose box is resized while it is set up fails, and so does the resize", backend: "firecracker", cells: `
-		overlap/create+resize/ends`},
-	{ticket: "HUTCH-346: a create whose box is put to sleep while it is set up never answers: its setup command waits for a wake", cells: `
-		overlap/create+sleep/ends`},
-	{ticket: "HUTCH-346: a move that a sleep, resize or delete of its box calls off answers 500", backend: "firecracker", cells: `
-		overlap-moves/move+delete/ends
-		overlap-moves/move+sleep/ends
-		overlap-moves/resize+move/ends`},
-	{ticket: "HUTCH-346: a create whose box is moved while it is set up fails, and the move succeeds", backend: "firecracker", cells: `
-		overlap-moves/create+move/ends`},
-	{ticket: "HUTCH-346: copying a box while it moves answers 500 \"box is asleep\"", backend: "firecracker", cells: `
-		overlap-moves/move+copy/ends`},
-	{ticket: "HUTCH-346: a command sent once its box's move has begun answers 500", backend: "firecracker", cells: `
-		overlap-moves/move+exec/ends`},
 	{ticket: "HUTCH-329", cells: `
 		inputs/oncreate/fails-over-v1
 		inputs/size/cpus-beyond-any-machine

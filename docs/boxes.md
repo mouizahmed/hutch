@@ -104,6 +104,30 @@ hutch wake <box>
 
 A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
 
+## Two things at once
+
+Operations on one box end as if they ran one after the other, or one is refused with the reason. `/v1`, the CLI, MCP and the console answer alike.
+
+A box is **being created** until it's set up and its `on-create.sh` has ended. `hutch ls`, its record (`creating`: `setup`, then `on_create`) and the console say so.
+
+| While | Asked for | What happens |
+| --- | --- | --- |
+| Hutch sets the box up | Delete, or its `--ttl` passes | The create is cancelled and says its box was deleted |
+| | Anything else: sleep, resize, move, copy, publish, network change, snapshot, command, terminal, files, ports | Refused: `<box> is still being created` |
+| `on-create.sh` runs | Command, terminal, files, ports | Works |
+| | Delete | As above; a box with unsaved work needs `--force` |
+| | Sleep, resize, move, copy, publish, network change, snapshot | Refused |
+| Sleep | Command or wake that wakes | Runs after the sleep, waking the box |
+| | Command that doesn't wake | Told the box is asleep |
+| | Sleep | Both succeed |
+| Resize or move | Command | Waits, then runs |
+| | Sleep or delete, while it waits for room | Stops waiting: the box stays asleep, or goes. A move not yet restoring is cancelled, and says why |
+| Wake, resize, move, copy, publish, network change, delete | Sleep, wake, resize, copy, network change, delete | Waits its turn, then runs if it still can. Output and `hutch operations` say what it waits for |
+| | A second move | Refused |
+| Delete | A command already running | Ends: its box was deleted |
+
+A box that goes while something waits for it answers as any missing box. A caller that disconnects stops waiting. Idle sleep, periodic saves, `limits.box_max_awake` and memory moves leave a box being created alone. A machine that runs out of memory can still put one to sleep: it's woken again and its create goes on.
+
 ## Fork a box
 
 ```sh

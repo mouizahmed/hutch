@@ -563,8 +563,9 @@ func (s *Server) httpBoxStatus(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeErr(w, err)
 		return
 	}
-	// Never wake a sleeping box when reading status from the dashboard.
-	if b.State != api.BoxRunning {
+	// Never wake a sleeping box when reading status from the dashboard, and
+	// there's no asking one that is on its way to sleep or back.
+	if kind, _ := s.kindOf(id); b.State != api.BoxRunning || kind != holdOpen {
 		writeJSON(w, http.StatusOK, asleepBoxStatus{ID: id, State: b.State, Ports: []guestproto.ListenPort{}, Threads: b.Threads})
 		return
 	}

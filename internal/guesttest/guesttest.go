@@ -13,11 +13,14 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// Streams adds box.guest to a fake machine's streams. It runs each command with
+// Streams adds box.guest to a fake machine's streams, unless they have one. It runs each command with
 // mux's box.exec handler, or with streams' box.exec_in when it has input.
 func Streams(mux rpc.Mux, streams rpc.Streams) rpc.Streams {
 	out := rpc.Streams{}
 	maps.Copy(out, streams)
+	if out[api.BoxGuest] != nil {
+		return out
+	}
 	out[api.BoxGuest] = func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 		var id api.IDParams
 		if err := json.Unmarshal(params, &id); err != nil {

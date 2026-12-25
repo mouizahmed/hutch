@@ -1691,6 +1691,7 @@ func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 	return mcpserver.BoxInfo{
 		ID:          b.ID,
 		State:       string(b.State),
+		Creating:    b.Creating,
 		Machine:     b.Machine,
 		Worker:      b.Worker,
 		Image:       b.Image,

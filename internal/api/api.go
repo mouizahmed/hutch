@@ -35,6 +35,7 @@ const (
 	BoxForkNow  = "box.fork_now" // BoxFork of a box as it is now: a running source is checkpointed first (hutch fork)
 	BoxSleep    = "box.sleep"
 	BoxWake     = "box.wake"
+	BoxCreated  = "box.created" // hutchd only: a box's create has ended
 	BoxRm       = "box.rm"
 	BoxExec     = "box.exec"
 	BoxExecIn   = "box.exec_in" // a stream: exec with the caller's input
@@ -232,6 +233,7 @@ type Operation struct {
 	Started     time.Time      `json:"started"`
 	Ended       *time.Time     `json:"ended,omitempty"`
 	Error       string         `json:"error,omitempty" doc:"Why it failed, was canceled or was interrupted"`
+	Waiting     string         `json:"waiting,omitempty" doc:"What it is waiting for before it can go on, as another operation on its box"`
 	// Result is what the operation returned, as JSON, once it is done. It is what
 	// the endpoint that started it answers with: for a move, resize or environment
 	// operation, that endpoint's done event.
@@ -665,6 +667,9 @@ type Box struct {
 	Expires *time.Time `json:"expires,omitempty"`
 	// ConfigVersion is the environment's config_version the box is set up with.
 	ConfigVersion int `json:"config_version,omitempty"`
+	// Creating is set until the box's setup, and then its on-create.sh, have
+	// ended.
+	Creating string `json:"creating,omitempty" doc:"Set while the box is being created: setup, where only a delete is accepted, then on_create, where commands, terminals, files and ports work too"`
 	// StaleGuest, from a worker, says a fork cold booted because its template
 	// version's snapshot holds an older guest. The lead refreshes the version on
 	// it and clears it: it's never stored or shown.
@@ -705,6 +710,12 @@ func ParseInboundMode(s string) (InboundMode, error) {
 
 // BoxState is where a box's VM is, as its worker reports it.
 type BoxState string
+
+// Box.Creating's values.
+const (
+	CreatingSetup    = "setup"
+	CreatingOnCreate = "on_create"
+)
 
 const (
 	BoxRunning BoxState = "running"
@@ -1807,6 +1818,7 @@ type BootParams struct {
 	Egress    keys.EgressMode `json:"egress,omitempty"`
 	Domains   []string        `json:"domains,omitempty"` // allowed DNS domains when Egress is allowlist
 	Store     *Store          `json:"store,omitempty"`
+	Creating  bool            `json:"creating,omitempty"` // set by the server: it's being created until box.created
 	// Credentials are the logins the box is granted, as for a fork. Unset (null)
 	// grants all of them; an empty list grants none.
 	Credentials []string `json:"credentials"`
@@ -1849,6 +1861,8 @@ type ForkParams struct {
 	// worker cold boot the fork with its own hutch-guest when the version's
 	// snapshot holds an older guest protocol.
 	FreshGuest bool `json:"fresh_guest,omitempty"`
+	// Creating, set by the server, is as BootParams'.
+	Creating bool `json:"creating,omitempty"`
 	// With Environment, Branch makes the box take over an existing branch at Commit
 	// instead of starting hutch/<id> (hutch cloud), with Delta applied. With a
 	// Source in an environment, it names the fork's new branch (default hutch/<id>).

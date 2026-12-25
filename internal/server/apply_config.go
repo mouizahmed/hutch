@@ -122,6 +122,9 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 // applyConfig brings a running box up to e's secrets, logins and network, and
 // records that it has e's config. What is on its disk from the template stays.
 func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map[string]int, b api.Box) (changes []string, err error) {
+	if b.Creating != "" {
+		return nil, stillCreating(b.ID)
+	}
 	if b.State != api.BoxRunning {
 		return nil, errors.New("box is asleep; wake it to apply config")
 	}
