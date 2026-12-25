@@ -129,6 +129,7 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 		if err == nil {
 			err = errors.New("exit status 0")
 		}
+		w.exits.Store(cmd.Process.Pid, err.Error())
 		exited(fmt.Errorf("jailer exited: %w", err))
 	}()
 
@@ -280,6 +281,7 @@ func (w *Worker) killFirecracker(b *Box) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+	w.exits.Delete(b.PID)
 	b.PID = 0
 	w.saveFCLog(b.ID)
 	os.RemoveAll(filepath.Dir(w.jailRoot(b.ID)))

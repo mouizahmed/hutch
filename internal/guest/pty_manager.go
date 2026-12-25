@@ -148,51 +148,81 @@ func (r *ringBuffer) bytes() []byte {
 // termScanner incrementally extracts OSC 0/2 window titles and distinguishes
 // real BEL (\x07) alerts from OSC string terminators.
 type termScanner struct {
-	state  uint8 // 0=normal, 1=ESC, 2=OSC, 3=OSC_ESC
-	oscBuf []byte
+	state scanState
+	buf   []byte // an OSC's text
 }
 
-func (s *termScanner) feed(p []byte) (sawBell bool, newTitle string, hasTitle bool) {
+type scanState uint8
+
+const (
+	inText    scanState = iota
+	inEscape            // after ESC
+	inCSI               // after ESC [
+	inString            // in an OSC, or another string that ends the same way
+	stringEnd           // after ESC in a string
+)
+
+// shown is what a terminal's output did that someone would notice. Moving the
+// cursor, colours and modes aren't: an idle Codex sends those each minute
+// (HUTCH-369).
+type shown struct {
+	text, bell, hasTitle bool
+	title                string
+}
+
+func (s *termScanner) feed(p []byte) (seen shown) {
 	for _, b := range p {
 		switch s.state {
-		case 0:
-			switch b {
-			case 0x1b:
-				s.state = 1
-			case 0x07:
-				sawBell = true
+		case inText:
+			switch {
+			case b == 0x1b:
+				s.state = inEscape
+			case b == 0x07:
+				seen.bell = true
+			case b > ' ' && b != 0x7f:
+				seen.text = true
 			}
-		case 1:
-			if b == ']' {
-				s.state = 2
-				s.oscBuf = s.oscBuf[:0]
-			} else {
-				s.state = 0
+		case inEscape:
+			switch {
+			case b == '[':
+				s.state = inCSI
+			case b == ']':
+				s.state, s.buf = inString, s.buf[:0]
+			case b == 'P' || b == 'X' || b == '^' || b == '_':
+				s.state, s.buf = inString, append(s.buf[:0], b) // no title: its first byte isn't a digit
+			case b < 0x20 || b > 0x2f: // else more of the same sequence follows
+				s.state = inText
 			}
-		case 2:
+		case inCSI:
+			if b >= 0x40 && b <= 0x7e {
+				s.state = inText
+			}
+		case inString:
 			switch b {
 			case 0x07:
-				if t, ok := parseOSCTitle(s.oscBuf); ok {
-					newTitle, hasTitle = t, true
-				}
-				s.state = 0
+				s.end(&seen)
 			case 0x1b:
-				s.state = 3
+				s.state = stringEnd
 			default:
-				if len(s.oscBuf) < 512 {
-					s.oscBuf = append(s.oscBuf, b)
+				if len(s.buf) < 512 {
+					s.buf = append(s.buf, b)
 				}
 			}
-		case 3:
+		case stringEnd:
 			if b == '\\' {
-				if t, ok := parseOSCTitle(s.oscBuf); ok {
-					newTitle, hasTitle = t, true
-				}
+				s.end(&seen)
 			}
-			s.state = 0
+			s.state = inText
 		}
 	}
-	return sawBell, newTitle, hasTitle
+	return seen
+}
+
+func (s *termScanner) end(seen *shown) {
+	if t, ok := parseOSCTitle(s.buf); ok {
+		seen.title, seen.hasTitle = t, true
+	}
+	s.state = inText
 }
 
 func parseOSCTitle(buf []byte) (string, bool) {
@@ -322,16 +352,19 @@ func (m *ptyManager) readLoop(t *managedThread, tty *os.File, gen uint64, readDo
 			t.mu.Lock()
 			if t.gen == gen {
 				t.scroll.write(chunk)
-				t.lastOutput = now
-				sawBell, newTitle, hasTitle := t.scanner.feed(chunk)
-				if sawBell {
+				seen := t.scanner.feed(chunk)
+				retitled := seen.hasTitle && seen.title != t.title
+				if seen.text || seen.bell || retitled {
+					t.lastOutput = now
+				}
+				if seen.bell {
 					t.bell = true
 					t.bellAt = now
-				} else if t.bell && now > t.bellAt {
+				} else if t.bell && t.lastOutput > t.bellAt {
 					t.bell = false
 				}
-				if hasTitle {
-					t.title = newTitle
+				if retitled {
+					t.title = seen.title
 				}
 				for c := range t.clients {
 					select {

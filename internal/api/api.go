@@ -220,13 +220,14 @@ const (
 	OpTemplateDoctor    = "template_doctor"
 	OpEnvironmentCreate = "environment_create"
 	OpUpgrade           = "upgrade"
+	OpDefaultTemplate   = "default_template"
 )
 
 // An Operation is a long box operation hutchd runs on its own, whoever started
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID          string         `json:"id"`
-	Kind        string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, environment_create or upgrade"`
+	Kind        string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, environment_create, upgrade or default_template"`
 	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
 	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
@@ -1516,6 +1517,7 @@ type Crash struct {
 	Box   string    `json:"box"`
 	State BoxState  `json:"state"`
 	Since time.Time `json:"since"`
+	How   string    `json:"how"` // how its VM ended, in a few words
 }
 
 type BoxReport struct {

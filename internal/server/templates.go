@@ -158,6 +158,45 @@ func step(out io.Writer, format string, args ...any) {
 	fmt.Fprintf(out, "\n==> "+format+"\n", args...)
 }
 
+// stepStall is how long a step that prints as it goes may say nothing before
+// it counts as stuck.
+var stepStall = 5 * time.Minute
+
+// setupStall is stepStall for the setup of a box as a whole, much of which
+// prints nothing. It leaves a silent fetch its whole fetchTimeout.
+var setupStall = fetchTimeout + 5*time.Minute
+
+// errStalled is what ends a step that made no progress.
+var errStalled = errors.New("so it was stopped")
+
+// bounded runs one step of making a box, and stops it once it has written
+// nothing to stdout or stderr for limit.
+func bounded(ctx context.Context, limit time.Duration, stdout, stderr io.Writer, do func(ctx context.Context, stdout, stderr io.Writer) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := fmt.Errorf("no progress for %s, %w", limit, errStalled)
+	t := time.AfterFunc(limit, func() { cancel(stalled) })
+	defer t.Stop()
+	heard := func(w io.Writer) io.Writer {
+		return writerFunc(func(b []byte) (int, error) {
+			t.Reset(limit)
+			return w.Write(b)
+		})
+	}
+	err := do(ctx, heard(stdout), heard(stderr))
+	if err != nil && errors.Is(context.Cause(ctx), stalled) {
+		return stalled
+	}
+	return err
+}
+
+// runStep is run, limited by stepStall.
+func (s *Server) runStep(ctx context.Context, w *workerConn, box string, e api.ExecParams, stdout, stderr io.Writer) error {
+	return bounded(ctx, stepStall, stdout, stderr, func(ctx context.Context, stdout, stderr io.Writer) error {
+		return s.run(ctx, w, box, e, stdout, stderr)
+	})
+}
+
 // run runs argv in a box, streaming its output, and fails on a non-zero exit.
 func (s *Server) run(ctx context.Context, w *workerConn, box string, e api.ExecParams, stdout, stderr io.Writer) error {
 	e.ID = box

@@ -47,6 +47,10 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 	// An interrupted disk copy or resize can leave a directory before the
 	// first box record is saved. No boot can still own it under this lock.
 	if _, err := w.load(id); rpc.KindOf(err) == rpc.NotFound {
+		// One killed mid-start left its sandbox, with the disk mounted.
+		if mounted(w.mountDir(id)) {
+			w.killSandbox(&Box{ID: id, GVisor: w.GVisor, RunscID: sandboxID(id)})
+		}
 		if err := os.RemoveAll(w.boxDir(id)); err != nil {
 			return nil, err
 		}
