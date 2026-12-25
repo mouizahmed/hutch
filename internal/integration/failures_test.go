@@ -51,15 +51,15 @@ func TestCheckpointRecovery(t *testing.T) {
 	if port(t, id) != "2" {
 		t.Fatal("counter did not advance after its checkpoint")
 	}
-	remotePython(t, `import http.client,json,pathlib,socket,subprocess,sys
+	remotePython(t, `import hashlib,http.client,json,pathlib,socket,subprocess,sys
 name=sys.argv[1]
 root=pathlib.Path('/var/lib/hutch')
 box=json.loads((root/'boxes'/name/'box.json').read_text())
-partial=root/'boxes'/name/'snapshots'/str(box['generation']+1)
+partial=root/'boxes'/name/'snapshots'/('.%d.tmp'%(box['generation']+1))
 partial.mkdir(exist_ok=True)
 (partial/('pages.img' if box.get('gvisor') else 'mem')).write_bytes(b'incomplete checkpoint')
 if box.get('gvisor'):
- cmd=[str(root/'gvisor'/box['gvisor']/'runsc'),'--root','/run/hutch/runsc','--overlay2=none','--net-raw','--allow-suid','--allow-connected-on-save','--host-settings=ignore','pause',box.get('runsc_id') or name]
+ cmd=[str(root/'gvisor'/box['gvisor']/'runsc'),'--root','/run/hutch/runsc','--overlay2=none','--net-raw','--allow-suid','--allow-connected-on-save','--host-settings=ignore','pause','H'+hashlib.sha256(name.encode()).hexdigest()]
  subprocess.run(cmd,check=True)
 else:
  c=http.client.HTTPConnection('localhost')
@@ -291,6 +291,8 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 		{name: "before the disk is copied", file: "/rootfs.ext4", calls: "openat", action: "signal=KILL"},
 		{name: "full disk", file: "/mem", calls: "openat", action: "error=ENOSPC"},
 		{name: "sleeping", file: "/vmstate", calls: "renameat,renameat2", action: "signal=KILL", sleeping: true},
+		// The snapshot is complete and the VM stopped: the box sleeps with it (HUTCH-375).
+		{name: "slept, not recorded", file: "../console.in", calls: "unlinkat", action: "signal=KILL", sleeping: true},
 	}
 	for i, step := range steps {
 		stamp := 10 * (i + 1)
@@ -303,7 +305,10 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 		if err := json.Unmarshal([]byte(remote(t, "cat", boxDir+"/box.json")), &record); err != nil {
 			t.Fatal(err)
 		}
-		path := fmt.Sprintf("%s/snapshots/%d%s", boxDir, record.Generation+1, step.file)
+		path := fmt.Sprintf("%s/snapshots/.%d.tmp%s", boxDir, record.Generation+1, step.file)
+		if rest, ok := strings.CutPrefix(step.file, "../"); ok {
+			path = boxDir + "/" + rest
+		}
 		strace := []string{"strace", "-f", "-qq", "-o", "/dev/null", "-P", path, "-e", "trace=" + step.calls, "-e", "inject=" + step.calls + ":" + step.action}
 		if step.sleeping {
 			pid := remote(t, "systemctl", "show", "-p", "MainPID", "--value", "hutchd")

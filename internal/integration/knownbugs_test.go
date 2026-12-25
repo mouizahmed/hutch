@@ -35,11 +35,6 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-314", cells: `
 		refusals/removed-secret`},
 	{ticket: "HUTCH-326", cells: `
-		crash/copy/dir-made
-		crash/copy/not-recorded
-		crash/create/dir-made
-		crash/delete/folder-going
-		crash/create/not-recorded
 		crash/create/setting-up
 		crash/publish/renamed`},
 	{ticket: "HUTCH-329", cells: `

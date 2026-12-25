@@ -8,7 +8,9 @@ package integration
 // SIGKILL into, so no product code is needed.
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -136,9 +138,75 @@ func TestCrashPoints(t *testing.T) {
 		}
 	}
 
-	// Publishing version 2: before its box is renamed, and after, before the
-	// lead records it.
-	for n, p := range []struct{ step, file string }{{"before-rename", ""}, {"renamed", "/box.json.tmp"}} {
+	// Sleeping: with the snapshot half written; written and the VM still there;
+	// and the VM stopped, not yet recorded. Memory must be as it was last left,
+	// and the box usable (HUTCH-375).
+	sleeper := "crash-sleep-" + s.nonce
+	cleanupBox(t, sleeper)
+	s.must("POST", "/v1/boxes", map[string]any{"id": sleeper, "environment": e.ID}, nil)
+	// The last thing a sleep removes of a VM, and what a sandbox's saves next.
+	stopped := "/console.in"
+	if os.Getenv("HUTCH_TEST_BACKEND") == "gvisor" {
+		stopped = "/box.json.tmp"
+	}
+	for i, p := range []struct{ step, file string }{{"saving", "/snapshots/.%d.tmp"}, {"committed", "/stopped"}, {"not-recorded", stopped}} {
+		mark := fmt.Sprint(i + 1)
+		// /dev/shm is memory: only a snapshot of it brings it through a sleep.
+		if _, err := sh(sleeper, "echo "+mark+" > /dev/shm/mark"); err != nil {
+			t.Fatal(err)
+		}
+		file := p.file
+		if strings.Contains(file, "%d") {
+			var record struct{ Generation int }
+			if err := json.Unmarshal([]byte(remote(t, "cat", boxesDir+sleeper+"/box.json")), &record); err != nil {
+				t.Fatal(err)
+			}
+			file = fmt.Sprintf(file, record.Generation+1)
+		}
+		sleep := func() error { return s.v1("POST", "/v1/boxes/"+sleeper+"/sleep", nil, nil) }
+		if err := killAt(t, boxesDir+sleeper+file, sleep); err != nil {
+			t.Error(err)
+			continue
+		}
+		j.report(t, "sleep/"+p.step, func() error {
+			for range 2 {
+				if err := s.v1("POST", "/v1/boxes/"+sleeper+"/wake", nil, nil); err != nil {
+					return errorf("it doesn't wake: %v", err)
+				}
+				out, err := sh(sleeper, "cat /dev/shm/mark")
+				if err != nil || out != mark {
+					return errorf("its memory holds %q, not %q: %v", out, mark, err)
+				}
+				if err := sleep(); err != nil {
+					return errorf("it doesn't sleep again: %v", err)
+				}
+			}
+			return s.v1("POST", "/v1/boxes/"+sleeper+"/wake", nil, nil)
+		}())
+	}
+
+	// Resizing a sleeping box: killed as its new size is about to be recorded,
+	// then done again.
+	s.must("POST", "/v1/boxes/"+sleeper+"/sleep", nil, nil)
+	resize := func() error { _, err := s.cli("resize", sleeper, "--cpus", "2"); return err }
+	if err := killAt(t, boxesDir+sleeper+"/box.json.tmp", resize); err != nil {
+		t.Error(err)
+	} else {
+		j.report(t, "resize/not-recorded", func() error {
+			if err := resize(); err != nil {
+				return errorf("it can't be resized again: %v", err)
+			}
+			if err := s.v1("POST", "/v1/boxes/"+sleeper+"/wake", nil, nil); err != nil {
+				return errorf("it doesn't wake: %v", err)
+			}
+			return whole(sleeper, false)
+		}())
+	}
+	removeBox(t, sleeper)
+
+	// Publishing version 2: as its box is about to be renamed, and renamed,
+	// before the lead records it.
+	for n, p := range []struct{ step, file string }{{"before-rename", ""}, {"renamed", "/box.json"}} {
 		t.Run("publish-"+p.step, func(t *testing.T) {
 			defer s.under(t)()
 			env := s.environment(fmt.Sprintf("publish%d", n), map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
