@@ -40,11 +40,16 @@ func refused(err error, said string) error {
 // fetches them itself. For any other the lead does and hands them in, so the
 // box, and whatever was already running in it, never goes online.
 func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r api.EnvironmentRepo) error {
+	// The lead's fetch has these limits too (fetchMirror).
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
 	var err error
 	if s.boxReaches(box, r.Repo) {
 		out, msg := &capped{max: maxMessage}, &capped{max: maxMessage}
 		var code int
-		code, err = s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"git", "fetch", "-q", "origin"}}, nil, out, msg)
+		code, err = s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"git",
+			"-c", "http.lowSpeedLimit=1000", "-c", fmt.Sprintf("http.lowSpeedTime=%d", leadStall),
+			"fetch", "-q", "origin"}}, nil, out, msg)
 		if err == nil && code != 0 {
 			err = refused(withOutput(fmt.Errorf("exit %d", code), msg.String()), msg.String())
 		}
