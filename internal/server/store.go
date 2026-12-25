@@ -502,12 +502,15 @@ func (s *store) workerSeen(id string, w api.Worker) error {
 // workerReported records that a machine was heard from, so that one gone while
 // the lead was down shows as offline since then.
 func (s *store) workerReported(id string) error {
+	// Counted first: were changes ever read too high, a backup would take the
+	// next change for one it has. Too low only costs a backup.
+	s.heartbeats.Add(1)
 	res, err := s.exec(`UPDATE workers SET last_seen = ? WHERE id = ?`, time.Now().UTC(), id)
-	if err != nil {
-		return err
+	var n int64
+	if err == nil {
+		n, err = res.RowsAffected()
 	}
-	n, err := res.RowsAffected()
-	s.heartbeats.Add(n)
+	s.heartbeats.Add(n - 1)
 	return err
 }
 
