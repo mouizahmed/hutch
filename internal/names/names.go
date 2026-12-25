@@ -1,8 +1,9 @@
-// Package names generates box names like quiet-fox.
+// Package names says which box names are allowed and makes them, like quiet-fox.
 package names
 
 import (
 	"math/rand/v2"
+	"regexp"
 	"strconv"
 )
 
@@ -31,4 +32,18 @@ func New(taken map[string]bool) string {
 			return n
 		}
 	}
+}
+
+// Max is the longest name a box may have: a hostname label's length.
+const Max = 63
+
+var valid = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// Valid says name may name a box.
+func Valid(name string) bool { return valid.MatchString(name) }
+
+// Fit is base followed by suffix, base cut so that the whole has at most max
+// bytes: how Hutch names one thing after another.
+func Fit(base, suffix string, max int) string {
+	return base[:min(len(base), max-len(suffix))] + suffix
 }

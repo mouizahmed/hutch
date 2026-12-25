@@ -524,6 +524,11 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
 		return nil, err
 	}
+	if p.ID != "" {
+		if err := s.checkBoxName(p.ID); err != nil {
+			return nil, err
+		}
+	}
 	b.ForkParams = p
 	unpin, err := s.newFromTemplate(b)
 	if err != nil {

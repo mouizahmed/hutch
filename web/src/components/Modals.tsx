@@ -598,7 +598,7 @@ export function ForkModal({
   onForked: (forked: Box) => void;
 }) {
   const [from, setFrom] = useState<"now" | "snapshot">(box.state === "running" ? "now" : "snapshot");
-  const [name, setName] = useState(`${box.id}-fork`);
+  const [name, setName] = useState(`${box.id.slice(0, 58)}-fork`);
   // A fork of an environment box starts its own branch; other boxes have none.
   const [branch, setBranch] = useState(box.environment && box.branch ? `${box.branch}-fork` : "");
   const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
@@ -747,7 +747,7 @@ export function RestoreSnapshotModal({
   onRestored: (box: Box) => void;
 }) {
   const [mode, setMode] = useState<"new_box" | "in_place">("new_box");
-  const [name, setName] = useState(`${snapshot.box || "box"}-restored`);
+  const [name, setName] = useState(`${(snapshot.box || "box").slice(0, 54)}-restored`);
   const [profile, setProfile] = useState("");
   const { busy: submitting, error, run } = useAction();
 

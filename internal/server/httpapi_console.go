@@ -22,6 +22,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -844,7 +845,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	}
 	newID := strings.TrimSpace(req.Name)
 	if newID == "" {
-		newID = srcID + "-fork-" + randomHex(2)
+		newID = names.Fit(srcID, "-fork-"+randomHex(2), names.Max)
 	}
 	if !tok.AllowsBox(newID) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
@@ -1047,7 +1048,7 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if mode == "" || mode == "new_box" {
-		id := cmp.Or(strings.TrimSpace(req.Name), boxID+"-restored-"+randomHex(2))
+		id := cmp.Or(strings.TrimSpace(req.Name), names.Fit(boxID, "-restored-"+randomHex(2), names.Max))
 		if !tok.AllowsBox(id) {
 			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return

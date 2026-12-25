@@ -10,6 +10,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -273,12 +274,12 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 			return b, err
 		}
 	}
-	name := b.ID + "-returned"
+	name := names.Fit(b.ID, "-returned", names.Max)
 	for i := 2; ; i++ {
 		if _, err := s.store.box(name); err != nil && !slices.ContainsFunc(w.info.Boxes, func(o api.Box) bool { return o.ID == name }) {
 			break
 		}
-		name = fmt.Sprintf("%s-returned-%d", b.ID, i)
+		name = names.Fit(b.ID, fmt.Sprintf("-returned-%d", i), names.Max)
 	}
 	uid := "b-" + randomHex(8)
 	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, "")}
