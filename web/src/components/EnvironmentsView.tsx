@@ -396,7 +396,7 @@ export function EnvironmentDetailPage({
                 <IconButton
                   icon={box.state === "running" ? <Moon /> : <Play />}
                   label={box.state === "running" ? "Sleep the template box" : "Wake the template box"}
-                  disabled={!!running || boxBusy !== null}
+                  disabled={!!running || boxBusy !== null || !!box.creating}
                   onClick={() => void toggleTemplateBox(box)}
                 />
                 <RemoveButton label="Delete the template box" disabled={!!running || boxBusy !== null} onClick={() => setDeletingBox(box)} />

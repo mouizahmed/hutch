@@ -338,7 +338,18 @@ func (s *Server) archiveLoop(ctx context.Context) {
 			if err != nil {
 				continue
 			}
-			if _, err := s.callForBox(ctx, w, api.BoxArchive, api.IDParams{ID: b.ID}); err != nil {
+			// A box something has is left for the next round.
+			hctx, release, busy := s.tryHold(ctx, b.ID, holdOpen, "being archived")
+			if busy != "" {
+				continue
+			}
+			if cur, cerr := s.store.box(b.ID); cerr != nil || cur.State != api.BoxAsleep {
+				release()
+				continue
+			}
+			_, err = s.callForBox(hctx, w, api.BoxArchive, api.IDParams{ID: b.ID})
+			release()
+			if err != nil {
 				log.Printf("archive %s: %v", b.ID, err)
 				continue
 			}
@@ -373,14 +384,20 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 		for _, b := range boxes {
 			// Only plain boxes: a template or the default template mid-build
 			// must not be put to sleep (as the archive sweep also skips them).
-			if b.State != api.BoxRunning || b.Kind != api.BoxWork || time.Since(since[b.ID]) < max {
+			if b.State != api.BoxRunning || b.Kind != api.BoxWork || b.Creating != "" || time.Since(since[b.ID]) < max {
 				continue
 			}
 			w, err := s.worker(b.Worker)
 			if err != nil {
 				continue
 			}
-			if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
+			hctx, release, busy := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
+			if busy != "" {
+				continue
+			}
+			_, err = s.callForBox(hctx, w, api.BoxSleep, api.IDParams{ID: b.ID})
+			release()
+			if err != nil {
 				log.Printf("max awake %s: %v", b.ID, err)
 				continue
 			}

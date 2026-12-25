@@ -112,7 +112,7 @@ export function CreateBoxModal({
   onClose: () => void;
   onCreated: (box: CreatedBox) => void;
 }) {
-  const forkable = boxes.filter((b) => !b.kind);
+  const forkable = boxes.filter((b) => !b.kind && !b.creating);
   const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
   // Boxes are made from an environment's template, so one without any can't be chosen.
   const templated = environments.filter((e) => e.latest_version);

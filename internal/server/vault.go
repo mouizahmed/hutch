@@ -1050,7 +1050,11 @@ func (s *Server) resolveClaim(ctx context.Context, c claimRow, reconnected strin
 		return
 	}
 	// Held, so that a new move doesn't put the box where its old copy goes.
-	defer s.moving.lock(c.box)()
+	_, release, err := s.hold(ctx, c.box, holdOpen, "being restored", nil)
+	if err != nil {
+		return
+	}
+	defer release()
 	b, err := s.store.box(c.box)
 	switch {
 	case err == nil && b.Owner == c.owner:
