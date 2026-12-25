@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -38,9 +39,16 @@ const (
 	renamedRecord = "box.json.renamed"
 )
 
+// recoverWait is how long hutchd's start waits for its boxes to be recovered, and
+// recoverResume how long a paused one has to run again: a VM still writing its
+// memory out does so only after that.
+var recoverWait, recoverResume = 10 * time.Second, 10 * time.Minute
+
 // Recover settles what a stopped hutchd left, before anything else is asked of
 // the boxes: it resumes those paused mid-snapshot, finishes what was committed
-// and clears what wasn't. What it can't tell about, it keeps and logs.
+// and clears what wasn't. What it can't tell about, it keeps and logs. A box that
+// takes longer than recoverWait is left to finish by itself, still locked, so
+// that one stuck VM doesn't hold up the machine.
 func (w *Worker) Recover(ctx context.Context) {
 	entries, err := os.ReadDir(filepath.Join(w.Root, "boxes"))
 	if err != nil {
@@ -49,6 +57,7 @@ func (w *Worker) Recover(ctx context.Context) {
 		}
 		return
 	}
+	folders := map[string][]string{} // by box
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() {
@@ -62,34 +71,69 @@ func (w *Worker) Recover(ctx context.Context) {
 		case !restore:
 			id = name
 		}
+		folders[id] = append(folders[id], name)
+	}
+	var boxes sync.WaitGroup
+	for id, names := range folders {
 		// Held only by a `hutchd box` command running now, which has it in hand.
 		unlock, err := w.lockBox(id, unix.LOCK_EX|unix.LOCK_NB)
 		if err != nil {
-			log.Printf("recover %s: left as it is: %v", name, err)
+			log.Printf("recover %s: left as it is: %v", id, err)
 			continue
 		}
-		dir := filepath.Join(w.Root, "boxes", name)
-		switch {
-		case restore:
-			err = os.RemoveAll(dir)
-		case trash:
-			// A newer box of the same name has whatever runs by that name.
-			if _, serr := os.Stat(w.boxDir(id)); errors.Is(serr, os.ErrNotExist) {
-				w.discard(dir, id)
+		ctx, cancel := context.WithCancel(ctx)
+		w.recovering.Store(id, cancel)
+		boxes.Go(func() {
+			defer unlock()
+			defer cancel()
+			defer w.recovering.Delete(id)
+			for _, name := range names {
+				if err := w.recoverFolder(ctx, id, name); err != nil {
+					log.Printf("recover %s: %v", name, err)
+				}
 			}
-			err = removeDir(dir)
-		default:
-			err = w.recoverBox(ctx, id)
-		}
-		if err != nil {
-			log.Printf("recover %s: %v", name, err)
-		}
-		if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
-			os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
-		}
-		unlock()
+			if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
+				os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
+			}
+		})
 	}
-	w.sweepSlots("")
+	done := make(chan struct{})
+	go func() {
+		boxes.Wait()
+		w.sweepSlots("")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(recoverWait):
+		w.recovering.Range(func(id, _ any) bool {
+			log.Printf("recover %s: not done after %v: starting without it", id, recoverWait)
+			return true
+		})
+	}
+}
+
+// stopRecovering gives up on resuming box id, for a caller about to stop its VM.
+func (w *Worker) stopRecovering(id string) {
+	if cancel, ok := w.recovering.Load(id); ok {
+		cancel.(context.CancelFunc)()
+	}
+}
+
+// recoverFolder is Recover for one of box id's folders, under its lock.
+func (w *Worker) recoverFolder(ctx context.Context, id, name string) error {
+	dir := filepath.Join(w.Root, "boxes", name)
+	switch {
+	case strings.HasPrefix(name, restorePrefix):
+		return os.RemoveAll(dir)
+	case strings.HasPrefix(name, trashPrefix):
+		// A newer box of the same name has whatever runs by that name.
+		if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
+			w.discard(dir, id)
+		}
+		return removeDir(dir)
+	}
+	return w.recoverBox(ctx, id)
 }
 
 // recoverBox is Recover for the folder boxes/<id>, under its lock.
@@ -115,7 +159,12 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 		// A wake that was cut may have left a VM the record knows nothing of.
 		w.discard(w.boxDir(id), id)
 	case w.Alive(b):
+		ctx, cancel := context.WithTimeout(ctx, recoverResume)
 		w.runtime(b).resume(ctx, b)
+		if ctx.Err() != nil {
+			log.Printf("%s: its VM doesn't answer; it may still be paused", id)
+		}
+		cancel()
 		if w.adopt(b) {
 			log.Printf("%s: keeping snapshot %d, written before hutchd stopped", id, b.Generation)
 			if err := w.save(b); err != nil {
@@ -264,6 +313,9 @@ func (w *Worker) discard(dir, id string) {
 		}
 	}
 	// A sandbox exists only while its disk is mounted.
+	if f, err := lockMount(dir); err == nil {
+		f.Close()
+	}
 	if mounted(filepath.Join(dir, "root")) {
 		if v := w.gvisorVersions(); b.GVisor == "" && len(v) > 0 {
 			b.GVisor = v[len(v)-1]
@@ -275,14 +327,11 @@ func (w *Worker) discard(dir, id string) {
 
 // removeDir deletes a box's folder, never descending into its mounted disk.
 func removeDir(dir string) error {
-	root := filepath.Join(dir, "root")
-	for tries := 0; mounted(root); tries++ {
-		if err := run("umount", root); err != nil {
-			if tries == 20 {
-				return err
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+	if f, err := lockMount(dir); err == nil {
+		defer f.Close()
+	}
+	if err := unmount(filepath.Join(dir, "root")); err != nil {
+		return err
 	}
 	return os.RemoveAll(dir)
 }

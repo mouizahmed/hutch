@@ -34,6 +34,9 @@ var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.
 
 type slot int
 
+// netnsDir is where ip names network namespaces.
+const netnsDir = "/var/run/netns"
+
 func (s slot) netns() string    { return fmt.Sprintf("hutch%d", s) }
 func (s slot) vethHost() string { return fmt.Sprintf("hv%d", s) }
 func (s slot) vethPeer() string { return fmt.Sprintf("hp%d", s) }
@@ -54,13 +57,13 @@ func (s slot) inputDrop() []string {
 	return []string{"INPUT", "-i", s.vethHost(), "-m", "conntrack", "--ctstate", "NEW", "-j", "DROP"}
 }
 
-func (s slot) netnsPath() string { return "/var/run/netns/" + s.netns() }
+func (s slot) netnsPath() string { return netnsDir + "/" + s.netns() }
 
 // A gVisor box's sandbox sits in its own netns behind the slot's: gVisor's network
 // stack takes over every interface in its netns, so the slot's veth, NAT, and
 // rules can't share one with it. The box netns holds only eth0, at the guest address.
 func (s slot) boxNetns() string     { return s.netns() + "b" }
-func (s slot) boxNetnsPath() string { return "/var/run/netns/" + s.boxNetns() }
+func (s slot) boxNetnsPath() string { return netnsDir + "/" + s.boxNetns() }
 
 func run(name string, args ...string) error {
 	return runInput("", name, args...)

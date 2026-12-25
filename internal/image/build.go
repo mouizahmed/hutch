@@ -134,6 +134,12 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 	staged := layout + ".tmp"
 	files := map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}
 	build := func(out io.Writer) (Info, error) {
+		// Held until the layout is replaced: Clean takes one staged for a cut build's.
+		lock, err := b.lock()
+		if err != nil {
+			return Info{}, err
+		}
+		defer lock.Close()
 		if err := os.RemoveAll(staged); err != nil {
 			return Info{}, err
 		}
@@ -202,6 +208,11 @@ func (b *Builder) Build(ctx context.Context, name string, files map[string][]byt
 	if opts.NoCache {
 		args = append(args, "--no-cache", "--opt", "image-resolve-mode=pull")
 	}
+	lock, err := b.lock()
+	if err != nil {
+		return Info{}, err
+	}
+	defer lock.Close()
 	var log bytes.Buffer
 	info, err := b.build(ctx, name, files, sourcePolicy(opts.Pins), io.MultiWriter(out, &log), args...)
 	if err != nil && strings.Contains(log.String(), "source denied by policy") {
@@ -269,12 +280,17 @@ func layoutDigest(layout string) (string, error) {
 	return index.Manifests[0].Digest, nil
 }
 
-func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, policy []byte, out io.Writer, extra ...string) (Info, error) {
+// lock keeps BuildKit's settings, and what the build stages, as they are until closed.
+func (b *Builder) lock() (*os.File, error) {
 	lock, err := lockBuildkit(b.Root, b.buildkitReady, b.ensure)
 	if err != nil {
-		return Info{}, fmt.Errorf("start buildkit: %w", err)
+		return nil, fmt.Errorf("start buildkit: %w", err)
 	}
-	defer lock.Close()
+	return lock, nil
+}
+
+// build runs a build, under the caller's lock.
+func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, policy []byte, out io.Writer, extra ...string) (Info, error) {
 	if err := firewall(); err != nil {
 		return Info{}, err
 	}

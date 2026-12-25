@@ -54,6 +54,8 @@ type Worker struct {
 
 	// diskPaused is the boxes PauseForDisk froze, by id.
 	diskPaused sync.Map
+	// recovering is the cancel of each recovery under way, by box id.
+	recovering sync.Map
 	// exits is how the VMs this hutchd started ended, by process ID (deathOf).
 	exits sync.Map
 
@@ -158,12 +160,16 @@ type Idle struct {
 	CPUThreshold float64       `json:"cpu_threshold,omitempty"`
 }
 
+// ForReset is a worker to clear root with: it needs no box runtime but those of the
+// boxes there, and changes nothing else on the host.
+func ForReset(root string) *Worker { return &Worker{Root: root, netns: netnsDir} }
+
 func New(root, fcVersion string) (*Worker, error) {
 	vendor, err := firecracker.CPUVendor()
 	if err != nil {
 		return nil, err
 	}
-	w := &Worker{Root: root, FCVersion: fcVersion, vendor: vendor, netns: "/var/run/netns"}
+	w := &Worker{Root: root, FCVersion: fcVersion, vendor: vendor, netns: netnsDir}
 	if NoBoxes(root) {
 		// A machine that only coordinates has no box runtime to find.
 		w.FCVersion = ""

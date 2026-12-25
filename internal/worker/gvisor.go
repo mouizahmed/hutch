@@ -137,8 +137,12 @@ func sandboxID(id string) string { return fmt.Sprintf("H%x", sha256.Sum256([]byt
 // runsc runs a runsc command for a box of gVisor version v, with the flags every
 // call must agree on.
 func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
+	return w.runscContext(context.Background(), v, args...)
+}
+
+func (w *Worker) runscContext(ctx context.Context, v string, args ...string) ([]byte, error) {
 	full := append(append([]string{}, runscFlags...), args...)
-	cmd := exec.Command(filepath.Join(w.Root, "gvisor", v, "runsc"), full...)
+	cmd := exec.CommandContext(ctx, filepath.Join(w.Root, "gvisor", v, "runsc"), full...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -156,24 +160,70 @@ func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// mountDisk loop-mounts a box's disk as its sandbox's root.
+// lockMount waits for a mount in the box folder dir that a killed hutchd had begun:
+// the mount command holds the folder until it ends.
+func lockMount(dir string) (*os.File, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if err = unix.Flock(int(f.Fd()), unix.LOCK_EX); err == nil {
+			return f, nil
+		} else if !errors.Is(err, unix.EINTR) {
+			f.Close()
+			return nil, err
+		}
+	}
+}
+
+// mountDisk loop-mounts a box's disk as its sandbox's root. One mounted already is
+// a cut start's, and maybe of a disk replaced since: a box on it would lose what
+// it writes.
 func (w *Worker) mountDisk(id string) error {
 	dir := w.mountDir(id)
-	if mounted(dir) {
-		return nil
-	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return run("mount", "-o", "loop,noatime", filepath.Join(w.boxDir(id), "rootfs.ext4"), dir)
+	f, err := lockMount(w.boxDir(id))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := unmount(dir); err != nil {
+		return err
+	}
+	cmd := exec.Command("mount", "-o", "loop,noatime", filepath.Join(w.boxDir(id), "rootfs.ext4"), dir)
+	cmd.ExtraFiles = []*os.File{f}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("mount %s: %w: %s", dir, err, bytes.TrimSpace(out))
+	}
+	return nil
 }
 
 func (w *Worker) unmountDisk(id string) error {
-	dir := w.mountDir(id)
-	if !mounted(dir) {
+	f, err := lockMount(w.boxDir(id))
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	return run("umount", dir)
+	defer f.Close()
+	return unmount(w.mountDir(id))
+}
+
+// unmount takes everything mounted at dir off it, waiting for a sandbox that has
+// just ended to let go.
+func unmount(dir string) error {
+	for tries := 0; mounted(dir); tries++ {
+		if err := run("umount", dir); err != nil {
+			if tries == 20 {
+				return err
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return nil
 }
 
 func mounted(dir string) bool {
@@ -281,6 +331,7 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 	if err := ensureCgroup(); err != nil {
 		return fail(err)
 	}
+	w.runsc(b.GVisor, "delete", "--force", sandboxID(b.ID)) // left by a hutchd that stopped mid-start
 	if err := w.mountDisk(b.ID); err != nil {
 		return fail(err)
 	}
@@ -292,7 +343,6 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 		return fail(err)
 	}
 	fmt.Fprintf(console, "\n--- hutchd: starting %s at %s ---\n", b.ID, time.Now().UTC().Format(time.RFC3339))
-	w.runsc(b.GVisor, "delete", "--force", sandboxID(b.ID)) // left by a hutchd that stopped mid-start
 	args := []string{"create", "--bundle", w.bundleDir(b.ID), sandboxID(b.ID)}
 	if from != "" {
 		// Pages load in the background: the box answers before all its memory is in.
@@ -351,8 +401,7 @@ func (w *Worker) killSandbox(b *Box) {
 	w.runsc(b.GVisor, "delete", "--force", id)
 	b.PID = 0
 	if err := w.unmountDisk(b.ID); err != nil {
-		time.Sleep(200 * time.Millisecond)
-		w.unmountDisk(b.ID)
+		log.Printf("%s: its disk stays mounted until its next start: %v", b.ID, err)
 	}
 }
 

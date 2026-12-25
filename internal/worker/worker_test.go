@@ -470,16 +470,23 @@ func TestForkFreshGuest(t *testing.T) {
 		proto     int
 		cold      bool
 		wantProto int
+		diskOnly  bool
 	}{
-		{"stale version", true, guestproto.Version - 1, true, guestproto.Version},
-		{"unrecorded version", true, 0, true, guestproto.Version},
-		{"current version", true, guestproto.Version, false, guestproto.Version},
-		{"user box", false, 0, false, 0},
+		{"stale version", true, guestproto.Version - 1, true, guestproto.Version, false},
+		{"unrecorded version", true, 0, true, guestproto.Version, false},
+		{"current version", true, guestproto.Version, false, guestproto.Version, false},
+		{"user box", false, 0, false, 0, false},
+		// Woken from an archive, and not saved since.
+		{"disk-only snapshot", false, guestproto.Version, true, guestproto.Version, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &Worker{Root: t.TempDir(), FCVersion: "v1.17.0", vendor: "amd"}
 			gen, bin := w.genDir("src", 1), w.fcBin("", "firecracker")
-			for f, data := range map[string]string{filepath.Join(gen, "rootfs.ext4"): "disk", bin: ""} {
+			files := map[string]string{filepath.Join(gen, "rootfs.ext4"): "disk", bin: ""}
+			if !tc.diskOnly {
+				files[filepath.Join(gen, "mem")] = "memory"
+			}
+			for f, data := range files {
 				if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -509,8 +516,8 @@ func TestForkFreshGuest(t *testing.T) {
 				t.Fatalf("fork's guest protocol = %d, want %d", b.GuestProto, tc.wantProto)
 			}
 			// The server refreshes the version on it (HUTCH-202).
-			if b.StaleGuest != tc.cold {
-				t.Fatalf("fork's StaleGuest = %v, want %v", b.StaleGuest, tc.cold)
+			if stale := tc.cold && !tc.diskOnly; b.StaleGuest != stale {
+				t.Fatalf("fork's StaleGuest = %v, want %v", b.StaleGuest, stale)
 			}
 		})
 	}

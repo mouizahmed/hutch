@@ -234,9 +234,11 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		unlockSrc()
 		return nil, err
 	}
-	cold := false
+	cold, stale := false, false
 	b, err := w.copyFromSnapshot(srcID, id, store, func(src *Box) bool {
-		cold = freshGuest && src.GuestProto < guestproto.Version
+		stale = freshGuest && src.GuestProto < guestproto.Version
+		// One woken from an archive and not saved since has only its disk saved.
+		cold = stale || !hasMemory(w.genDir(srcID, src.Generation))
 		return !cold
 	})
 	unlockSrc()
@@ -250,8 +252,10 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 			b.Egress, b.Domains = egress[0].Mode, egress[0].Domains
 		}
 		if cold {
-			log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
-			b.StaleGuest = true
+			if stale {
+				log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
+			}
+			b.StaleGuest = stale
 			err = w.coldStart(ctx, b)
 		} else {
 			err = w.runtime(b).startFork(ctx, b)
@@ -676,6 +680,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 // slot, and rolls it back to its last snapshot (asleep/archived) or marks it failed
 // if none exists.
 func (w *Worker) ForceStop(id string) error {
+	w.stopRecovering(id)
 	unlock, err := w.lock(id)
 	if err != nil {
 		return err
@@ -696,6 +701,7 @@ func (w *Worker) ForceStop(id string) error {
 // is gone, and its name free, once its folder is renamed out of the way.
 func (w *Worker) Remove(id string) error {
 	defer w.stopUploads(id)()
+	w.stopRecovering(id)
 	unlock, err := w.lock(id)
 	if err != nil {
 		return err

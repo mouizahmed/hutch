@@ -191,6 +191,85 @@ func TestRecoverCutSteps(t *testing.T) {
 	}
 }
 
+// stuckRuntime is of VMs one of which doesn't answer.
+type stuckRuntime struct {
+	cutRuntime
+	stuck string
+}
+
+func (r *stuckRuntime) resume(ctx context.Context, b *Box) {
+	if b.ID == r.stuck {
+		<-ctx.Done()
+	}
+}
+
+// A VM that doesn't answer holds up neither the start, nor the other boxes, nor
+// its own removal; until then its box stays locked.
+func TestRecoverStuckVM(t *testing.T) {
+	wait := recoverWait
+	recoverWait = 100 * time.Millisecond
+	t.Cleanup(func() { recoverWait = wait })
+	w := &Worker{Root: t.TempDir(), fake: &stuckRuntime{cutRuntime{alive: true}, "a-stuck"}}
+	for _, id := range []string{"a-stuck", "b"} {
+		if err := os.MkdirAll(filepath.Join(w.boxDir(id), "upload"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.save(&Box{ID: id, State: Running, PID: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Recover(t.Context())
+	if _, err := os.Stat(filepath.Join(w.boxDir("b"), "upload")); err == nil {
+		t.Fatal("the other box wasn't recovered")
+	}
+	if _, err := w.lockBox("a-stuck", unix.LOCK_EX|unix.LOCK_NB); err == nil {
+		t.Fatal("the stuck box isn't locked")
+	}
+	removed := make(chan error, 1)
+	go func() { removed <- w.Remove("a-stuck") }()
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("removing the stuck box waits for its VM")
+	}
+}
+
+// The mount command holds the box's folder, so one that outlives its hutchd is
+// waited for before the disk is mounted again.
+func TestMountWaitsForACutOne(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	if err := os.MkdirAll(w.boxDir("b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nreadlink /proc/$$/fd/3 >" + bin + "/held\n"
+	if err := os.WriteFile(filepath.Join(bin, "mount"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	cut, err := lockMount(w.boxDir("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.mountDisk("b") }()
+	select {
+	case err := <-done:
+		t.Fatalf("mounted under a mount still going: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	cut.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := os.ReadFile(filepath.Join(bin, "held")); strings.TrimSpace(string(held)) != w.boxDir("b") {
+		t.Fatalf("mount holds %q, not the box's folder", held)
+	}
+}
+
 // Only a network no box's record holds is torn down, and none while a box that
 // has no record yet may be setting one up.
 func TestRecoverNetworks(t *testing.T) {

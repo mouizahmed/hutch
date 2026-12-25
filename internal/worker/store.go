@@ -527,10 +527,18 @@ func (w *Worker) rollBackStopped(b *Box) error {
 		return err
 	}
 	b.State = Archived
-	for _, mem := range []string{"mem", "pages.img"} {
-		if _, err := os.Stat(filepath.Join(gen, mem)); err == nil {
-			b.State = Asleep
-		}
+	if hasMemory(gen) {
+		b.State = Asleep
 	}
 	return w.save(b)
+}
+
+// hasMemory reports whether the snapshot in gen holds more than the disk.
+func hasMemory(gen string) bool {
+	for _, mem := range []string{"mem", "pages.img"} {
+		if _, err := os.Stat(filepath.Join(gen, mem)); err == nil {
+			return true
+		}
+	}
+	return false
 }

@@ -143,6 +143,30 @@ print(json.dumps({'counter':counter}))`, id, box.ReachIP)
 		t.Fatal("checkpoint retry did not preserve process memory")
 	}
 	t.Log("full-disk checkpoint failure resumed the box, retained the prior snapshot, and recovered after space was freed")
+
+	// A wake killed while mounting the box's disk leaves it mounted, and the next
+	// wake replaces the file under it: the box must not run on the old one.
+	if os.Getenv("HUTCH_TEST_BACKEND") == "gvisor" {
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		dir := "/var/lib/hutch/boxes/" + id
+		remote(t, "mount", "-o", "loop,noatime", dir+"/rootfs.ext4", dir+"/root")
+		inBox(t, id, "printf kept > /workspace/after-cut-wake")
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		if got := inBox(t, id, "cat /workspace/after-cut-wake"); got != "kept" {
+			t.Fatalf("a write after a cut wake came back as %q", got)
+		}
+	}
+
+	// One VM that no longer answers holds up neither hutchd's start nor its own removal.
+	remotePython(t, `import json,os,pathlib,signal,sys
+os.kill(json.loads(pathlib.Path('/var/lib/hutch/boxes',sys.argv[1],'box.json').read_text())['pid'],signal.SIGSTOP)`, id)
+	remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+	daemonReady(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	if err := call(ctx, api.BoxRm, api.RmParams{ID: id, Force: true}, nil); err != nil {
+		t.Fatalf("remove a box whose VM is stuck: %v", err)
+	}
 }
 
 func TestUpgrade(t *testing.T) {

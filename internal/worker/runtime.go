@@ -312,9 +312,9 @@ func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 	return r.w.snapshotSandbox(ctx, b, leaveRunning)
 }
 
-func (r sandbox) resume(_ context.Context, b *Box) {
+func (r sandbox) resume(ctx context.Context, b *Box) {
 	r.w.leaveSaveCgroup(b) // where a stopped hutchd left it
-	r.w.runsc(b.GVisor, "resume", sandboxID(b.ID))
+	r.w.runscContext(ctx, b.GVisor, "resume", sandboxID(b.ID))
 }
 func (r sandbox) pause(_ context.Context, b *Box) error {
 	_, err := r.w.runsc(b.GVisor, "pause", sandboxID(b.ID))

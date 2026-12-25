@@ -23,8 +23,11 @@ import (
 type forkOnly struct{ guestRuntime }
 
 func (r *forkOnly) startFork(_ context.Context, b *Box) error { b.State = Asleep; return r.w.save(b) }
-func (r *forkOnly) stop(*Box)                                 {}
-func (r *forkOnly) owns(*Box) bool                            { return false }
+func (r *forkOnly) coldStart(ctx context.Context, b *Box) error {
+	return r.startFork(ctx, b) // these snapshots hold no memory
+}
+func (r *forkOnly) stop(*Box)      {}
+func (r *forkOnly) owns(*Box) bool { return false }
 
 // copies is a worker with a sleeping box "a", uploaded, and a bucket that counts
 // the chunks written to it.
