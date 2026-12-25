@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS box_creating (
 	box_id TEXT PRIMARY KEY,
 	stage  TEXT NOT NULL
 );
+-- What failed or was skipped when a box was set up (api.Box.Warnings).
+CREATE TABLE IF NOT EXISTS box_warnings (
+	box_id  TEXT NOT NULL,
+	warning TEXT NOT NULL,
+	PRIMARY KEY (box_id, warning)
+);
 CREATE TABLE IF NOT EXISTS environments (
 	id             TEXT PRIMARY KEY, -- immutable, env_<12 hex>
 	slug           TEXT NOT NULL UNIQUE,
@@ -576,6 +582,33 @@ func (s *store) setCreating(id, stage string) error {
 	return err
 }
 
+// warningsJSON scans a box's warnings, leaving none as nil.
+type warningsJSON struct{ to *[]string }
+
+func (w warningsJSON) Scan(v any) error {
+	s, _ := v.(string)
+	if s == "[]" {
+		return nil
+	}
+	return json.Unmarshal([]byte(s), w.to)
+}
+
+// addWarning records one of box id's warnings (api.Box.Warnings).
+func (s *store) addWarning(id, warning string) error {
+	_, err := s.exec(`INSERT OR IGNORE INTO box_warnings (box_id, warning) VALUES (?, ?)`, id, warning)
+	return err
+}
+
+// copyWarnings gives box to what box from's disk was set up without, in place
+// of any it had under that name before.
+func (s *store) copyWarnings(from, to string) error {
+	if _, err := s.exec(`DELETE FROM box_warnings WHERE box_id = ?`, to); err != nil {
+		return err
+	}
+	_, err := s.exec(`INSERT INTO box_warnings (box_id, warning) SELECT ?, warning FROM box_warnings WHERE box_id = ? ORDER BY rowid`, to, from)
+	return err
+}
+
 // removed reports whether a box's last event is its removal.
 func (s *store) removed(id string) bool {
 	var kind string
@@ -644,6 +677,9 @@ func (s *store) deleteBox(id, why string) error {
 	if _, err := tx.Exec(`DELETE FROM box_creating WHERE box_id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM box_warnings WHERE box_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
 		return err
 	}
@@ -661,7 +697,8 @@ func (s *store) deleteBox(id, why string) error {
 
 const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created,
 	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
-	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0), COALESCE(c.stage, '')
+	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0), COALESCE(c.stage, ''),
+	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid))
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
 	LEFT JOIN box_expiry x ON x.box_id = boxes.id LEFT JOIN box_creating c ON c.box_id = boxes.id`
 
@@ -672,7 +709,7 @@ type rowScanner interface {
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
 	var expires sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating)
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings})
 	if expires.Valid {
 		t := expires.Time.UTC()
 		b.Expires = &t

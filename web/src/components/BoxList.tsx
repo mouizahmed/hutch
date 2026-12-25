@@ -132,6 +132,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
           <span className="font-mono text-ui-body font-medium text-ink">{b.id}</span>
           {b.environment && <span className="font-mono text-ui-meta text-ink-3">{environment?.slug ?? b.environment}</span>}
           {olderConfig(b, environment) && <span className="font-mono text-ui-meta text-warn">older config</span>}
+          {!!b.warnings?.length && <span className="font-mono text-ui-meta text-warn">setup problem</span>}
           {b.creating ? (
             <span className="font-mono text-ui-meta text-warn">creating</span>
           ) : (

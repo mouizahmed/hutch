@@ -497,6 +497,9 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 		return "", err
 	}
 	built, _ := s.store.meta(buildID)
+	if err := s.store.copyWarnings(buildID, id); err != nil {
+		return "", err
+	}
 	s.store.deleteBox(buildID, "built as "+id)
 	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets, isolated: built.isolated}); err != nil {
 		return "", err
@@ -511,7 +514,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 // boxPlan says what forking the environment's newest template would do: which worker
 // and why, without starting anything.
 func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ForkParams
+	var p api.PlanParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
@@ -531,7 +534,7 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 			return nil, err
 		}
 	}
-	b.ForkParams = p
+	b.ForkParams = p.ForkParams
 	unpin, err := s.newFromTemplate(b)
 	if err != nil {
 		return nil, err
@@ -558,7 +561,13 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if err := s.checkFits(n, p.Worker); err != nil {
 		return nil, err
 	}
-	plan.Warnings = s.fitWarnings(n)
+	// What the box would be made without, and the terminal that wouldn't start.
+	plan.Warnings = append(s.fitWarnings(n), src.Warnings...)
+	if p.Terminal {
+		if warning := s.lacksAgent(v, cmp.Or(p.Agent, plan.DefaultAgent)); warning != "" {
+			plan.Warnings = append(plan.Warnings, warning)
+		}
+	}
 	w, release, err := s.place(n, p.Worker)
 	if err == nil {
 		release()
@@ -583,6 +592,31 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		return nil, err
 	}
 	return plan, nil
+}
+
+// lacksAgent says that template version v wasn't built with agent, which a
+// terminal of a box made from it would want. Empty when it was, when agent isn't
+// one Hutch installs, or when v doesn't say.
+func (s *Server) lacksAgent(v api.Template, agent string) string {
+	var p api.TemplateParams
+	raw, err := s.store.templateParams(v.Environment, v.Version)
+	if err != nil || json.Unmarshal([]byte(raw), &p) != nil || p.Agents == nil || slices.Contains(p.Agents, agent) {
+		return ""
+	}
+	if a, ok := agents.Builtin()[agent]; !ok || a.Install == "" || !a.Agent() {
+		return ""
+	}
+	return fmt.Sprintf("template v%d wasn't built with %s (the agents setting left it %s): its terminal fails unless the image has it. Add it to agents and rebuild the template", v.Version, agent, cmp.Or(strings.Join(p.Agents, ", "), "with none"))
+}
+
+// agentNames are the agents a build of a recipe with this hutch.toml installs.
+func (s *Server) agentNames(toml []byte) []string {
+	install, _ := s.agentsToInstall(agents.Builtin(), toml)
+	names := []string{}
+	for _, a := range install {
+		names = append(names, a.Name)
+	}
+	return names
 }
 
 // fitWarnings warns when a box size fits only one box per worker.

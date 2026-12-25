@@ -181,7 +181,7 @@ func environmentCreateCommand() *cobra.Command {
 			req := map[string]any{"name": args[0], "slug": slug, "repos": repos,
 				"isolated": isolated, "profile": profile, "github": github}
 			if image != "" {
-				req["recipe"] = map[string]string{"hutch.toml": "version = 1\nimage = " + strconv.Quote(image) + "\n"}
+				req["image"] = image
 			}
 			var done struct {
 				Environment json.RawMessage `json:"environment"`
@@ -648,7 +648,7 @@ func environmentSecretsCommands() *cobra.Command {
 		Use:   "set <environment> <path> <local-file>",
 		Short: "Save a secret file from a local file, or - for stdin",
 		Long: "Save the secret file at a path under /workspace from a local file, or from stdin with\n" +
-			"-. New template builds have it; hutch env apply gives it to running boxes.",
+			"-. New boxes have it; hutch env apply gives it to running ones.",
 		Args: cobra.ExactArgs(3),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
 			data, err := readInput(args[1])

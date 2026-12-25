@@ -18,28 +18,12 @@ type knownBug struct {
 }
 
 var knownBugs = []knownBug{
-	{ticket: "HUTCH-295", cells: `
-		machines/template/v1/secret@move,restore
-		contract/cloud/cli/secret@made,wake,restart,cold,resize
-		contract/cloud/mcp/secret@made,wake,restart,cold,resize
-		contract/template/cli/secret@made,wake,restart,cold,resize
-		contract/template/mcp/secret@made,wake,restart,cold,resize
-		contract/template/schedule/secret@made,wake,restart,cold,resize
-		contract/template/v1/secret@made,wake,restart,cold,resize
-		contract/work/cli/secret@made,wake,restart,cold,resize
-		contract/work/mcp/secret@made,wake,restart,cold,resize
-		contract/work/v1/secret@made,wake,restart,cold,resize`},
 	{ticket: "HUTCH-296", cells: `
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},
 	{ticket: "HUTCH-326", cells: `
 		crash/create/setting-up
 		crash/publish/renamed`},
-	{ticket: "HUTCH-329", cells: `
-		inputs/oncreate/fails-over-v1
-		inputs/size/cpus-beyond-any-machine
-		inputs/size/disk-smaller-than-template
-		inputs/size/memory-beyond-any-machine`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

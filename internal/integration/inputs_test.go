@@ -316,8 +316,7 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 
 	// ── secret files ──
 	// secret uploads one file to an environment of its own, publishes and makes
-	// a box, which must have it, or be refused by one of the words. A version's
-	// secrets are those of its build (HUTCH-295), so the upload comes first.
+	// a box, which must have it, or be refused by one of the words.
 	secret := func(name, path string, data []byte, words ...string) {
 		cell("secret/"+name, func(t *testing.T) error {
 			env := s.environment("sec-"+name, map[string]string{"hutch.toml": oneRepoSize})

@@ -56,7 +56,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **`verify.sh` fails.** It runs as `dev` in `/workspace`, after `on-create.sh`, with nothing else started for it but the recipe's services. Run it in the template shell to see why.
 
-**`on-create.sh failed; the box is created anyway`.** The box works, but its setup step didn't finish. Run `/var/lib/hutch/recipe/on-create.sh` in it with `hutch exec`, and fix the script for the next box.
+**`on-create.sh failed ..., and the box is created anyway`.** The box works, but its setup step didn't finish; [it keeps saying so](boxes.md#setup-problems). Run `bash -eo pipefail /var/lib/hutch/recipe/on-create.sh` in it with `hutch exec` to see why, and fix the script for the next box.
 
 **Doctor's template check says fresh builds differ.** Two builds from scratch produced different package versions or files. Pin the versions in your Dockerfile and lockfiles. See [check a recipe](templates.md#check-a-recipe).
 

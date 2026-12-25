@@ -265,6 +265,17 @@ export function BoxDetailPage({
         </div>
       </div>
 
+      {!!box.warnings?.length && (
+        <div role="status" className="mb-6 rounded-[2px] border border-warn px-4 py-3">
+          <div className="text-ui-body text-ink">This box was set up with problems</div>
+          <ul className="mt-1 space-y-1 font-mono text-ui-meta break-words text-ink-2">
+            {box.warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Monochrome icon action bar (boat.dev rhythm) */}
       <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-2">
         <ActionButton

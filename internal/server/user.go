@@ -495,7 +495,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 			continue
 		}
 		if check := imageNeeds[a.Needs]; check != "" && !s.boxSays(ctx, w, box, check) {
-			fmt.Fprintf(stdout, "%s: skipped, installing it needs %s, which the image lacks\n", a.Name, a.Needs)
+			s.warnBox(box, stdout, "%s wasn't installed: it needs %s, which the image lacks", a.Name, a.Needs)
 			continue
 		}
 		step(stdout, "install %s", a.Name)

@@ -127,7 +127,7 @@ hutch template build       # run the recipe in a fresh VM and verify it
 hutch template snapshot    # freeze the build as the next template version
 ```
 
-Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build.
+Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build. `hutch template snapshot` publishes a finished build in the template box as it is, so it refuses them then.
 
 A build runs, in order: the image, the checkout, the agents' CLIs, [submodules](#new-boxes-start-on-the-latest-code), the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
 
@@ -211,7 +211,7 @@ hutch terminal template "Add Redis 7 and start it as a service"
 
 It works in the template box, tries commands there, and changes the recipe in `/var/lib/hutch/recipe/`. Review it and save it with `hutch env recipe import <slug> --template-box`, then build. Anything else changed in the template box is thrown away at the build.
 
-`on-create.sh` runs again in every new box, whose branch may be newer than the template. Keep it incremental, like `npm install --prefer-offline` or pending migrations, so new boxes stay fast while the template does the slow first run. If it fails in a new box, the box is created anyway with a warning.
+`on-create.sh` runs again in every new box, whose branch may be newer than the template. Keep it incremental, like `npm install --prefer-offline` or pending migrations, so new boxes stay fast while the template does the slow first run. If it fails in a new box, the box is created anyway and [says so from then on](boxes.md#setup-problems).
 
 ## Files outside Git
 
@@ -222,7 +222,16 @@ hutch env secrets set <slug> .env.local .env.local     # path in the box, local 
 hutch env secrets ls <slug>
 ```
 
-They're stored encrypted on the machine and written into each template build. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box made from that template, and in its snapshots: treat them as visible to every agent in the environment.
+They're stored encrypted on the machine, and written into each template build and each new box. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box of the environment, and in its snapshots: treat them as visible to every agent in the environment.
+
+A new box gets the secret files the environment has when it's made, whatever its template was built with:
+
+| New box | Secret files |
+| --- | --- |
+| From the template, `hutch cloud` or `--work-from` | the current ones, written before `on-create.sh` runs |
+| Fork or `--from` a box | its source's. It counts as outdated when they are, and Apply config updates it |
+
+When the current files differ from the template's, Hutch also deletes the ones removed since and restarts the recipe's `services`, so none runs on old values. Containers or processes that `on-create.sh` or you started aren't restarted. If the files can't be written, the box isn't created. A template with other secrets still counts as out of date, since what its build made may hold old values: rebuild it to be rid of them.
 
 An environment's secret files can be 1 MiB together, counting each file's path and 256 bytes of its own. One that would go over is refused when you add it.
 

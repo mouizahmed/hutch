@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
 )
 
 type toolDefinition struct {
@@ -213,7 +215,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"image": map[string]any{
 						"type":        "string",
-						"description": "Optional base image name.",
+						"description": "Optional base image name, for a box outside an environment.",
 					},
 					"branch": map[string]any{
 						"type":        "string",
@@ -226,17 +228,17 @@ func toolDefinitions() []toolDefinition {
 					"vcpus": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
-						"description": "Optional vCPU count.",
+						"description": "Optional vCPU count. With image or from only: a box of an environment has its template's size, and is refused one.",
 					},
 					"mem_mib": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
-						"description": "Optional memory allocation in MiB.",
+						"description": "Optional memory allocation in MiB. With image or from only: a box of an environment has its template's size, and is refused one.",
 					},
 					"disk_bytes": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
-						"description": "Optional disk size in bytes.",
+						"description": "Optional disk size in bytes, with image only.",
 					},
 					"idempotency_key": map[string]any{
 						"type":        "string",
@@ -847,9 +849,7 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 }
 
 func decodeToolArgs(raw json.RawMessage, dst any) *rpcError {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	if err := api.DecodeStrict(raw, dst); err != nil {
 		return &rpcError{Code: errCodeInvalidParams, Message: "invalid tool arguments: " + err.Error()}
 	}
 	return nil
