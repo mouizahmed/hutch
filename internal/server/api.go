@@ -526,6 +526,9 @@ func (s *Server) newCopy(n *newBox) error {
 		}
 		return nil
 	}
+	if n.Branch != "" && len(n.netEnv.Repos) == 0 {
+		return rpc.Errorf(rpc.Invalid, "branch doesn't apply: the environment of %s has no repository, so its copy has no branch to name", src.ID)
+	}
 	if strings.HasPrefix(n.Branch, "-") {
 		return rpc.Errorf(rpc.Invalid, "invalid branch name %q", n.Branch)
 	}

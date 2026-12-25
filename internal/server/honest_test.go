@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -111,17 +112,21 @@ func TestDryRunWarnsOfAnAgentTheTemplateLacks(t *testing.T) {
 func TestFieldsThatDontApplyAreRefused(t *testing.T) {
 	e, env := failingEnv(t)
 	tok := &api.APIToken{Name: "admin", Scopes: []string{"admin"}}
+	// A box of an environment that has no repository.
+	e.source(t, "plain", env, keys.EgressOpen)
 	for field, req := range map[string]createBoxHTTPRequest{
 		"vcpus":      {Environment: env, VCPUs: 2},
 		"mem_mib":    {Environment: env, MemMiB: 2048},
 		"disk_bytes": {Environment: env, DiskBytes: 1 << 30},
 		"image":      {Environment: env, Image: "base"},
 		"branch":     {Image: "base", Branch: "main"},
+		"branch ":    {From: "plain", Branch: "main"},
 		"thread.cmd": {Environment: env, Thread: &createThreadOpts{Cmd: "true", Model: "opus"}},
 	} {
 		req.ID = "no"
 		_, status, err := e.s.createBoxWithThread(t.Context(), tok, req)
-		if err == nil || status != http.StatusBadRequest || !strings.Contains(err.Error(), field) {
+		// A status of 0 is the error's to say.
+		if err == nil || status != http.StatusBadRequest && rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), field) {
 			t.Errorf("%s: %d %v", field, status, err)
 		}
 		if req.Thread == nil && req.Environment != "" {
