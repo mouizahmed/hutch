@@ -190,7 +190,9 @@ func TestDrainAndRevoked(t *testing.T) {
 	p, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}},
 		Logins: []Login{refreshLogin("https://auth.example/oauth/token")}}, upstream, "auth.example")
 	release := make(chan struct{})
+	storing := make(chan struct{}, 1)
 	p.Refreshed = func(context.Context, string, []Change, time.Time) error {
+		storing <- struct{}{}
 		<-release
 		return nil
 	}
@@ -208,8 +210,14 @@ func TestDrainAndRevoked(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	if code := refresh(); code != http.StatusOK {
-		t.Fatalf("refresh: %d", code)
+	// The box's answer waits until its tokens are stored (HUTCH-384).
+	answered := make(chan int)
+	go func() { answered <- refresh() }()
+	<-storing
+	select {
+	case code := <-answered:
+		t.Fatalf("a refresh was answered before it was stored: %d", code)
+	case <-time.After(50 * time.Millisecond):
 	}
 	drained := make(chan error)
 	go func() { drained <- p.Drain(context.Background()) }()
@@ -219,10 +227,17 @@ func TestDrainAndRevoked(t *testing.T) {
 		t.Fatalf("the drain ended before the refresh was stored: %v", err)
 	default:
 	}
-	if code := refresh(); code != http.StatusBadGateway {
+	// One that waited for the first is refused too.
+	late := make(chan int)
+	go func() { late <- refresh() }()
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	if code := <-answered; code != http.StatusOK {
+		t.Fatalf("refresh: %d", code)
+	}
+	if code := <-late; code != http.StatusBadGateway {
 		t.Fatalf("a refresh while draining: %d", code)
 	}
-	close(release)
 	if err := <-drained; err != nil {
 		t.Fatal(err)
 	}

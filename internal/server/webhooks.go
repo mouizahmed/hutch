@@ -80,7 +80,7 @@ func (s *Server) addWebhook(p api.WebhookAddParams) (api.WebhookAddResult, error
 	}
 	h := api.Webhook{ID: "wh_" + randomHex(6), URL: u.String(), Events: events, Created: time.Now().UTC().Truncate(time.Second)}
 	ev, _ := json.Marshal(events)
-	if _, err := s.store.exec(`INSERT INTO webhooks (id, url, events, secret, created) VALUES (?, ?, ?, ?, ?)`,
+	if _, err := s.store.secretExec(`INSERT INTO webhooks (id, url, events, secret, created) VALUES (?, ?, ?, ?, ?)`,
 		h.ID, h.URL, string(ev), s.store.userKey.Seal("webhook/"+h.ID, []byte(secret)), h.Created); err != nil {
 		return api.WebhookAddResult{}, err
 	}
@@ -109,7 +109,7 @@ func (s *Server) webhookRm(_ context.Context, params json.RawMessage, _ *rpc.Out
 }
 
 func (s *Server) removeWebhook(id string) error {
-	res, err := s.store.exec(`DELETE FROM webhooks WHERE id = ?`, id)
+	res, err := s.store.secretExec(`DELETE FROM webhooks WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

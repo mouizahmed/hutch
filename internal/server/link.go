@@ -68,7 +68,7 @@ func (s *store) ensureLink(address string) (*linkState, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.exec(`INSERT OR IGNORE INTO link (id, ca_cert, ca_key, address, term) VALUES (1, ?, ?, ?, 1)`,
+		if _, err := s.secretExec(`INSERT OR IGNORE INTO link (id, ca_cert, ca_key, address, term) VALUES (1, ?, ?, ?, 1)`,
 			ca.PEM, s.userKey.Seal("link/ca-key", keyPEM), address); err != nil {
 			return nil, err
 		}

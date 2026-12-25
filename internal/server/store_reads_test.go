@@ -1,0 +1,247 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/durable"
+)
+
+// Nothing that only reads waits for a change being made, however long its flush
+// takes (HUTCH-384). The open transaction holds what a flush holds.
+func TestReadsDontWaitForAWrite(t *testing.T) {
+	s := newTestServer(t)
+	if err := s.store.ensureWorker("a", "a"); err != nil {
+		t.Fatal(err)
+	}
+	box := said("x", api.BoxAsleep, 1, 1)
+	box.Worker = "a"
+	if err := s.store.putBox(box); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.writeDB.Exec(`UPDATE workers SET ssh = 'host'`); err != nil {
+		t.Fatal(err)
+	}
+	get := adminAPI(t, s)
+	// A token used within the last minute isn't written again.
+	get("GET", "/v1/boxes", "", http.StatusOK)
+
+	tx, err := s.store.writeDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE workers SET cpus = 1`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		get("GET", "/v1/boxes", "", http.StatusOK)
+		get("GET", "/v1/boxes/x", "", http.StatusOK)
+		get("GET", "/v1/environments", "", http.StatusOK)
+		get("GET", "/v1/operations", "", http.StatusOK)
+		get("GET", "/v1/boxes/x/shares", "", http.StatusOK)
+		// What every command does first: hello, then the config.
+		hello, _ := json.Marshal(api.Handshake{Protocol: api.Protocol, SSH: "host"})
+		if _, err := s.hello(t.Context(), hello, nil); err != nil {
+			t.Error(err)
+		}
+		if _, err := s.configGet(t.Context(), nil, nil); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("a read waited for a write")
+	}
+	tx.Rollback()
+	<-done
+}
+
+// What was written is read back at once, by the writer and by whoever it tells.
+func TestWritesAreReadBack(t *testing.T) {
+	s := newTestServer(t)
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			told := make(chan int64)
+			var readers sync.WaitGroup
+			name := fmt.Sprintf("doc%d", i)
+			read := func(want int64) {
+				if d, err := s.store.config(name); err != nil || d.Version != want {
+					t.Errorf("%s: read version %d, wrote %d: %v", name, d.Version, want, err)
+				}
+			}
+			readers.Go(func() {
+				for v := range told {
+					read(v)
+				}
+			})
+			for v := range int64(20) {
+				if _, conflict, err := s.store.putConfig(name, v, "x"); err != nil || conflict {
+					t.Errorf("%s: %v, conflict %v", name, err, conflict)
+					break
+				}
+				read(v + 1)
+				told <- v + 1
+			}
+			close(told)
+			readers.Wait()
+		})
+	}
+	wg.Wait()
+}
+
+func TestReadPoolRefusesWrites(t *testing.T) {
+	s := newTestServer(t)
+	var n int
+	err := s.store.readDB.QueryRow(`INSERT INTO owners (term, n) VALUES (1, 1) RETURNING n`).Scan(&n)
+	if err == nil || !strings.Contains(err.Error(), "readonly") {
+		t.Fatalf("readDB wrote: %v", err)
+	}
+}
+
+func syncMode(t *testing.T, db *sql.DB) (mode string, sync int) {
+	t.Helper()
+	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`PRAGMA synchronous`).Scan(&sync); err != nil {
+		t.Fatal(err)
+	}
+	return mode, sync
+}
+
+// The lead's database doesn't flush each commit (1 is NORMAL), and is in WAL
+// mode, without which that could damage it: new, opened again as after a kill,
+// and as a handover or a restore leaves it.
+func TestCommitsWaitForNoFlush(t *testing.T) {
+	s := newTestServer(t)
+	check := func(when string, st *store) {
+		t.Helper()
+		if mode, sync := syncMode(t, st.writeDB); mode != "wal" || sync != 1 {
+			t.Errorf("%s: journal_mode %s, synchronous %d", when, mode, sync)
+		}
+	}
+	check("new", s.store)
+	path := filepath.Join(s.cfg.Dir, "hutch.db")
+	again, err := openStore(path, s.store.userKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.close()
+	check("opened again", again)
+	// A handover's and a backup's copies aren't in WAL mode until opened.
+	copied := filepath.Join(t.TempDir(), "hutch.db")
+	if err := s.store.copyTo(t.Context(), copied); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareHandover(copied, "a", "addr", 2); err != nil {
+		t.Fatal(err)
+	}
+	taken, err := openStore(copied, s.store.userKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.close()
+	check("a copy", taken)
+}
+
+// A write by onDisk leaves the connection as it found it, however it ends.
+func TestOnDiskRestoresTheConnection(t *testing.T) {
+	s := newTestServer(t)
+	for name, write := range map[string]func(*sql.Tx) error{
+		"success": func(*sql.Tx) error { return nil },
+		"error":   func(*sql.Tx) error { return errors.New("no") },
+		"panic":   func(*sql.Tx) error { panic("no") },
+	} {
+		func() {
+			defer func() { recover() }()
+			_ = s.store.onDisk(write)
+		}()
+		if _, sync := syncMode(t, s.store.writeDB); sync != 1 {
+			t.Errorf("after %s: synchronous %d", name, sync)
+		}
+	}
+}
+
+// A secret is on disk before its write returns; other writes aren't flushed.
+// strace says which: the test runs itself under it.
+func TestSecretWritesSync(t *testing.T) {
+	if dir := os.Getenv("HUTCH_SYNC_DIR"); dir != "" {
+		st, err := openStore(filepath.Join(dir, "hutch.db"), durable.NewKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mark := func(s string) { os.Stat(filepath.Join(dir, "mark-"+s)) }
+		// The WAL's first sync is its own.
+		st.event("", "first", "")
+		write := func(name string, f func() error) {
+			mark(name)
+			if err := f(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("plain", func() error { st.event("", "plain", ""); return nil })
+		write("layer-plain", func() error {
+			return st.putLayerParts(map[string][]byte{selectionPart("default", "codex"): []byte("{}")})
+		})
+		write("layer-secret", func() error {
+			return st.putLayerParts(map[string][]byte{loginFilesPart("default", "codex"): []byte("{}")})
+		})
+		write("environment-secret", func() error {
+			_, err := st.addEnvironment(api.Environment{ID: "env_a", Slug: "a"})
+			if err == nil {
+				err = st.putEnvironmentSecrets("env_a", "d", []byte("x"))
+			}
+			return err
+		})
+		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
+		write("plain-after", func() error { st.event("", "plain", ""); return nil })
+		mark("end")
+		return
+	}
+	if _, err := exec.LookPath("strace"); err != nil {
+		t.Skip("no strace")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "strace")
+	cmd := exec.Command("strace", "-f", "-qq", "-e", "trace=fsync,fdatasync,%stat", "-o", log, os.Args[0], "-test.run=^TestSecretWritesSync$")
+	cmd.Env = append(os.Environ(), "HUTCH_SYNC_DIR="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "ptrace") || strings.Contains(string(out), "PTRACE") {
+			t.Skipf("strace isn't allowed: %s", out)
+		}
+		t.Fatalf("%v: %s", err, out)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := map[string]bool{}
+	at := ""
+	for line := range strings.Lines(string(data)) {
+		if _, rest, ok := strings.Cut(line, dir+"/mark-"); ok {
+			at, _, _ = strings.Cut(rest, `"`)
+		} else if at != "" && strings.Contains(line, "sync(") {
+			synced[at] = true
+		}
+	}
+	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "plain-after": false} {
+		if synced[name] != want {
+			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
+		}
+	}
+}

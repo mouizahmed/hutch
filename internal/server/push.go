@@ -119,7 +119,7 @@ func (s *store) vapidKey() (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	// Two first uses at once keep whichever was stored first.
-	if _, err := s.exec(`INSERT OR IGNORE INTO push_vapid (id, key) VALUES (1, ?)`, s.userKey.Seal("push/vapid", raw)); err != nil {
+	if _, err := s.secretExec(`INSERT OR IGNORE INTO push_vapid (id, key) VALUES (1, ?)`, s.userKey.Seal("push/vapid", raw)); err != nil {
 		return nil, err
 	}
 	return read()
@@ -163,7 +163,7 @@ func (s *store) pushTried(id string, at time.Time, errText string) {
 }
 
 func (s *store) deletePushDevice(id string) (bool, error) {
-	res, err := s.exec(`DELETE FROM push_devices WHERE id = ?`, id)
+	res, err := s.secretExec(`DELETE FROM push_devices WHERE id = ?`, id)
 	if err != nil {
 		return false, err
 	}
@@ -229,7 +229,7 @@ func (s *Server) pushSubscribe(p api.PushSubscribeParams) (api.PushDevice, error
 	if n >= pushMaxDevices {
 		return api.PushDevice{}, rpc.Errorf(rpc.Conflict, "%d devices are subscribed already; remove one first", n)
 	}
-	if _, err := s.store.exec(`INSERT INTO push_devices (id, name, service, sub, created) VALUES (?, ?, ?, ?, ?)
+	if _, err := s.store.secretExec(`INSERT INTO push_devices (id, name, service, sub, created) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, sub = excluded.sub, last_error = ''`,
 		d.ID, d.Name, d.Service, s.store.userKey.Seal("push/"+d.ID, raw), d.Created); err != nil {
 		return api.PushDevice{}, err

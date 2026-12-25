@@ -1019,12 +1019,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	}
 	p.busy++
 	p.mu.Unlock()
-	queued := false
-	defer func() {
-		if !queued {
-			p.done()
-		}
-	}()
+	defer p.done()
 	// Only the refresh token becomes real, as sent (JSON or form-encoded).
 	swaps := map[string]string{}
 	for _, ph := range sec.Placeholders {
@@ -1078,11 +1073,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	expiresAt, hasExpiry := responseExpiry(m)
 	changes := Placeholdered(m, l)
 	if len(changes) > 0 || hasExpiry {
-		p.mu.Lock()
-		p.addPending(l, changes)
-		p.mu.Unlock()
-		p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
-		queued = true
+		p.keep(ctx, st, l, changes, expiresAt)
 	}
 	log.Printf("keys proxy: refreshed %s's login for %s", l.Name, box)
 	data, _ = json.Marshal(m)
@@ -1201,18 +1192,7 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	expiresAt, hasExpiry := responseExpiry(m)
 	changes := Placeholdered(m, l)
 	if len(changes) > 0 || hasExpiry {
-		p.mu.Lock()
-		p.addPending(l, changes)
-		p.mu.Unlock()
-		if p.Refreshed != nil {
-			if err := p.Refreshed(rctx, l.refreshStoreName(), changes, expiresAt); err != nil {
-				// Fall back to ordered retry queue so the rotated token is never lost.
-				p.mu.Lock()
-				p.busy++
-				p.mu.Unlock()
-				p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
-			}
-		}
+		p.keep(rctx, st, l, changes, expiresAt)
 	}
 	st.at, st.refresh, st.view, st.answer = time.Now(), sec.Real, l.Name, RefreshAnswer{}
 	for _, c := range changes {
@@ -1235,6 +1215,30 @@ func responseExpiry(m map[string]any) (time.Time, bool) {
 		return time.Time{}, true
 	}
 	return time.Now().UTC().Add(time.Duration(secs) * time.Second), true
+}
+
+// keep has the server save a refresh, and only then puts its tokens to use. One
+// that can't be saved is used all the same, being the only one that works, and
+// saved again until it is; so is one that follows it, after it.
+func (p *Proxy) keep(ctx context.Context, st *refreshState, l Login, changes []Change, expiresAt time.Time) {
+	st.storeMu.Lock()
+	saved := len(st.queue) == 0
+	st.storeMu.Unlock()
+	if saved && p.Refreshed != nil {
+		if err := p.Refreshed(ctx, l.refreshStoreName(), changes, expiresAt); err != nil {
+			log.Printf("keys proxy: store %s's refresh: %v", l.Name, err)
+			saved = false
+		}
+	}
+	p.mu.Lock()
+	p.addPending(l, changes)
+	if !saved {
+		p.busy++
+	}
+	p.mu.Unlock()
+	if !saved {
+		p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
+	}
 }
 
 // queueStore preserves refresh order while allowing the box to use the new

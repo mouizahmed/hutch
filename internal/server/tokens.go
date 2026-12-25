@@ -268,7 +268,7 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if tok.Session {
 		sessInt = 1
 	}
-	_, err = s.exec(
+	_, err = s.secretExec(
 		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, environment, profiles, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Environment, profiles, tok.Created.UTC(), expires, sessInt,
 	)
@@ -318,7 +318,7 @@ func (s *store) listAPITokens() ([]api.APIToken, error) {
 }
 
 func (s *store) deleteAPIToken(id string) error {
-	res, err := s.exec(`DELETE FROM api_tokens WHERE id = ?`, id)
+	res, err := s.secretExec(`DELETE FROM api_tokens WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

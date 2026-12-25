@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
@@ -138,6 +140,35 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	newTok, err := s.refreshMCPOAuth(ctx, "default:mcp/track")
 	if err != nil || newTok != "mcp-at-refreshed-1234" {
 		t.Fatalf("refresh: tok=%q err=%v", newTok, err)
+	}
+
+	// A rotated token that can't be saved is used, kept and saved again (HUTCH-384).
+	stored := func() string {
+		secs, err := s.mcpOAuthSecrets("default", "track")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(secs)
+	}
+	if err := s.store.putLayerParts(map[string][]byte{mcpOAuthKeysPart("default", "track"): []byte(`[{"key":"refreshtoken","real":"mcp-rt-old"}]`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.writeDB.Exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE ON user_layer BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := s.refreshMCPOAuth(ctx, "default:mcp/track"); err != nil || tok != "mcp-at-refreshed-1234" {
+		t.Fatalf("a refresh that can't be saved: tok=%q err=%v", tok, err)
+	}
+	if got := stored(); !strings.Contains(got, "mcp-rt-old") {
+		t.Fatalf("saved although it couldn't be: %s", got)
+	}
+	if _, err := s.store.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(stored(), "mcp-rt-refreshed-1234"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the rotated token was never saved: %s", stored())
+		}
 	}
 
 	// Revocation (invalid_grant) stops injection and reports revoked in doctor & list.

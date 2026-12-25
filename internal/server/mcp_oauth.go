@@ -435,7 +435,8 @@ func (s *Server) logoutMCPOAuth(ctx context.Context, profile, name string) error
 // login via mcpRefreshLocks. On invalid_grant it marks the login revoked and
 // pushes keys so boxes stop receiving the token immediately.
 func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, error) {
-	defer s.mcpRefreshLocks.lock(login)()
+	unlock := s.mcpRefreshLocks.lock(login)
+	defer func() { unlock() }()
 	prof, name := splitProfLogin(login)
 	name = strings.TrimPrefix(name, mcpGrantPrefix)
 	prof, err := s.resolveProfile(s.currentProfile(prof))
@@ -477,22 +478,45 @@ func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, err
 		newRT = rt
 	}
 	newSecs = append(newSecs, keys.Secret{Key: keys.Norm("refresh_token"), Real: newRT})
-	s.keysMu.Lock()
-	meta, _ := s.mcpOAuthMeta(prof, name)
-	meta.ExpiresAt = tok.ExpiresAt
-	meta.Updated = now
-	secData, _ := json.Marshal(newSecs)
-	metaData, _ := json.Marshal(meta)
-	err = s.store.putLayerParts(map[string][]byte{
-		mcpOAuthKeysPart(prof, name): secData,
-		mcpOAuthMetaPart(prof, name): metaData,
-	})
-	s.keysMu.Unlock()
-	if err != nil {
-		return "", err
+	save := func() error {
+		s.keysMu.Lock()
+		defer s.keysMu.Unlock()
+		// Signed out or in again since: that's the newer word.
+		if held, err := s.mcpOAuthSecrets(prof, name); err != nil || !slices.ContainsFunc(held, func(sec keys.Secret) bool {
+			return sec.Key == keys.Norm("refresh_token") && sec.Real == rt
+		}) {
+			return err
+		}
+		meta, _ := s.mcpOAuthMeta(prof, name)
+		meta.ExpiresAt = tok.ExpiresAt
+		meta.Updated = now
+		secData, _ := json.Marshal(newSecs)
+		metaData, _ := json.Marshal(meta)
+		return s.store.putLayerParts(map[string][]byte{
+			mcpOAuthKeysPart(prof, name): secData,
+			mcpOAuthMetaPart(prof, name): metaData,
+		})
 	}
-	s.loginWorks(rec.grantLogin())
-	s.pushKeys(context.WithoutCancel(ctx), nil)
+	saved := func() {
+		s.loginWorks(rec.grantLogin())
+		s.pushKeys(context.WithoutCancel(ctx), nil)
+	}
+	if err := save(); err != nil {
+		// The provider has ended the old token: this one is used, and saved again
+		// until it is. The login stays locked so no refresh starts from the old one.
+		log.Printf("mcp oauth: store %s's refresh: %v", name, err)
+		held := unlock
+		unlock = func() {}
+		go func() {
+			defer held()
+			for wait := time.Second; save() != nil; wait = min(2*wait, time.Minute) {
+				time.Sleep(wait)
+			}
+			saved()
+		}()
+		return tok.AccessToken, nil
+	}
+	saved()
 	return tok.AccessToken, nil
 }
 

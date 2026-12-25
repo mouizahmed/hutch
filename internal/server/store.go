@@ -417,6 +417,79 @@ func (s *store) exec(query string, args ...any) (sql.Result, error) {
 	return res, err
 }
 
+// inTx runs write in a transaction.
+func (s *store) inTx(write func(*sql.Tx) error) error {
+	tx, err := s.writeDB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := write(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// onDisk is inTx for a secret that can't be had again by asking (a login's
+// tokens, a key or secret someone entered), written, replaced or deleted: it is
+// on disk when this returns, and with it every change committed before, since
+// they're all in one WAL. Other commits don't wait for the disk, and nothing
+// else is to use this.
+func (s *store) onDisk(write func(*sql.Tx) error) error {
+	ctx := context.Background()
+	// The pragma can't change inside a transaction, and is the connection's: held
+	// until it's NORMAL again, after a failure or a panic too.
+	c, err := s.writeDB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if _, err := c.ExecContext(ctx, `PRAGMA synchronous=FULL`); err != nil {
+		return err
+	}
+	defer c.ExecContext(ctx, `PRAGMA synchronous=NORMAL`)
+	tx, err := c.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := write(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// secretExec is exec through onDisk.
+func (s *store) secretExec(query string, args ...any) (res sql.Result, err error) {
+	err = s.onDisk(func(tx *sql.Tx) error {
+		res, err = tx.Exec(query, args...)
+		return err
+	})
+	if err == nil {
+		s.changed()
+	}
+	return res, err
+}
+
+// secretPart reports whether a part of the user layer holds a secret. The rest
+// is settings, what's selected, and lists that are read again.
+func secretPart(part string) bool {
+	if p, ok := strings.CutPrefix(part, profilePrefix); ok {
+		_, rest, _ := strings.Cut(p, "/")
+		return !strings.HasPrefix(rest, "models/") && !strings.HasPrefix(rest, "default-provider/")
+	}
+	return strings.HasPrefix(part, credentialsPrefix) || part == githubPart ||
+		strings.HasPrefix(part, keysPrefix) && !strings.HasSuffix(part, "/mcp-source")
+}
+
+// layerTx is the transaction a write of these parts goes in.
+func (s *store) layerTx(parts []string, write func(*sql.Tx) error) error {
+	if slices.ContainsFunc(parts, secretPart) {
+		return s.onDisk(write)
+	}
+	return s.inTx(write)
+}
+
 func (s *store) changed() {
 	if s.onChange != nil {
 		s.onChange()
@@ -1402,25 +1475,22 @@ func (s *store) configChangedFor(environment string, t api.Template) (map[string
 // editEnvironment runs edit in a transaction and counts the categories of
 // change it reports, or does neither.
 func (s *store) editEnvironment(environment string, edit func(*sql.Tx) ([]string, error)) error {
-	tx, err := s.writeDB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	changed, err := edit(tx)
-	if err != nil {
-		return err
-	}
-	if len(changed) > 0 {
-		if err := bumpConfig(tx, environment, changed...); err != nil {
+	return s.editEnvironmentIn(s.inTx, environment, edit)
+}
+
+// editEnvironmentIn is editEnvironment in the transaction in runs: inTx or onDisk.
+func (s *store) editEnvironmentIn(in func(func(*sql.Tx) error) error, environment string, edit func(*sql.Tx) ([]string, error)) error {
+	err := in(func(tx *sql.Tx) error {
+		changed, err := edit(tx)
+		if err != nil || len(changed) == 0 {
 			return err
 		}
+		return bumpConfig(tx, environment, changed...)
+	})
+	if err == nil {
+		s.changed()
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.changed()
-	return nil
+	return err
 }
 
 // setEnvironmentRepos replaces an environment's repositories and counts the change.
@@ -1747,34 +1817,37 @@ func (s *store) putLayerPart(part string, base int64, content []byte) (int64, bo
 // putLayerPartWith is putLayerPart that also writes also's parts, unversioned,
 // in the same transaction: a part stored in pieces stays whole.
 func (s *store) putLayerPartWith(part string, base int64, content []byte, also map[string][]byte) (int64, bool, error) {
-	tx, err := s.writeDB.Begin()
-	if err != nil {
-		return 0, false, err
-	}
-	defer tx.Rollback()
 	var cur int64
-	err = tx.QueryRow(`SELECT version FROM user_layer WHERE part = ?`, part).Scan(&cur)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, err
-	}
-	if base >= 0 && cur != base {
-		return cur, true, nil
-	}
-	_, err = tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, ?, ?, ?)
-		ON CONFLICT(part) DO UPDATE SET version = excluded.version, content = excluded.content, updated = excluded.updated`,
-		part, cur+1, s.userKey.Seal("user/"+part, content), time.Now().UTC())
+	conflict := false
+	err := s.layerTx(append(slices.Collect(maps.Keys(also)), part), func(tx *sql.Tx) error {
+		err := tx.QueryRow(`SELECT version FROM user_layer WHERE part = ?`, part).Scan(&cur)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if base >= 0 && cur != base {
+			conflict = true
+			return nil
+		}
+		_, err = tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, ?, ?, ?)
+			ON CONFLICT(part) DO UPDATE SET version = excluded.version, content = excluded.content, updated = excluded.updated`,
+			part, cur+1, s.userKey.Seal("user/"+part, content), time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		for name, c := range also {
+			if _, err = tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
+				ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
+				name, s.userKey.Seal("user/"+name, c), time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, false, err
 	}
-	for name, c := range also {
-		if _, err = tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
-			ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
-			name, s.userKey.Seal("user/"+name, c), time.Now().UTC()); err != nil {
-			return 0, false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, false, err
+	if conflict {
+		return cur, true, nil
 	}
 	s.loginChanged(part)
 	return cur + 1, false, nil
@@ -1799,38 +1872,39 @@ func (s *store) deleteLayerParts(parts []string) error {
 // moveLayerParts writes and deletes parts, and makes any more changes, in one
 // transaction.
 func (s *store) moveLayerParts(put map[string][]byte, del []string, more func(*sql.Tx) error) error {
-	tx, err := s.writeDB.Begin()
+	names := append(slices.Collect(maps.Keys(put)), del...)
+	now := time.Now().UTC()
+	err := s.layerTx(names, func(tx *sql.Tx) error {
+		for _, part := range del {
+			if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, part); err != nil {
+				return err
+			}
+		}
+		for part, content := range put {
+			if _, err := tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
+				ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
+				part, s.userKey.Seal("user/"+part, content), now); err != nil {
+				return err
+			}
+		}
+		if more != nil {
+			return more(tx)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	now := time.Now().UTC()
-	for _, part := range del {
-		if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, part); err != nil {
-			return err
-		}
-	}
-	for part, content := range put {
-		if _, err := tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
-			ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
-			part, s.userKey.Seal("user/"+part, content), now); err != nil {
-			return err
-		}
-	}
-	if more != nil {
-		if err := more(tx); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
 	s.changed()
-	s.loginChanged(append(slices.Collect(maps.Keys(put)), del...)...)
+	s.loginChanged(names...)
 	return nil
 }
 
 func (s *store) deleteLayerPart(part string) error {
+	if secretPart(part) {
+		_, err := s.secretExec(`DELETE FROM user_layer WHERE part = ?`, part)
+		return err
+	}
 	_, err := s.exec(`DELETE FROM user_layer WHERE part = ?`, part)
 	return err
 }
@@ -1838,23 +1912,22 @@ func (s *store) deleteLayerPart(part string) error {
 // putLayerParts commits related encrypted parts together. In particular, a
 // refresh's credential files and proxy aliases must survive or roll back as one.
 func (s *store) putLayerParts(parts map[string][]byte) error {
-	tx, err := s.writeDB.Begin()
+	names := slices.Collect(maps.Keys(parts))
+	now := time.Now().UTC()
+	err := s.layerTx(names, func(tx *sql.Tx) error {
+		for part, content := range parts {
+			if _, err := tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
+				ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
+				part, s.userKey.Seal("user/"+part, content), now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	now := time.Now().UTC()
-	for part, content := range parts {
-		if _, err := tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
-			ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
-			part, s.userKey.Seal("user/"+part, content), now); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.loginChanged(slices.Collect(maps.Keys(parts))...)
+	s.loginChanged(names...)
 	return nil
 }
 
@@ -1962,7 +2035,7 @@ func (s *store) environmentSecrets(environment string) (digest string, content [
 }
 
 func (s *store) putEnvironmentSecrets(environment, digest string, content []byte) error {
-	return s.editEnvironment(environment, func(tx *sql.Tx) ([]string, error) {
+	return s.editEnvironmentIn(s.onDisk, environment, func(tx *sql.Tx) ([]string, error) {
 		var have string
 		if err := tx.QueryRow(`SELECT digest FROM environment_secrets WHERE environment_id = ?`, environment).Scan(&have); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -2053,26 +2126,24 @@ func (s *store) environments() ([]string, error) {
 
 // deleteEnvironment forgets an environment and its templates and secrets.
 func (s *store) deleteEnvironment(id string) error {
-	tx, err := s.writeDB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, q := range []string{
-		`DELETE FROM template_builds WHERE environment_id = ?`,
-		`DELETE FROM templates WHERE environment_id = ?`,
-		`DELETE FROM operations WHERE environment_id = ? AND ended IS NOT NULL`,
-		`DELETE FROM environments WHERE id = ?`,
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			return err
+	// Its secret files go with it.
+	err := s.onDisk(func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM template_builds WHERE environment_id = ?`,
+			`DELETE FROM templates WHERE environment_id = ?`,
+			`DELETE FROM operations WHERE environment_id = ? AND ended IS NOT NULL`,
+			`DELETE FROM environments WHERE id = ?`,
+		} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err == nil {
+		s.changed()
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.changed()
-	return nil
+	return err
 }
 
 // boxNetwork is a box's own network policy; egress is empty when the box
