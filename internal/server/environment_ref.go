@@ -249,5 +249,5 @@ func (s *Server) newEnvironment(p api.EnvironmentParams) (api.Environment, error
 	} else if rpc.KindOf(err) != rpc.NotFound {
 		return e, err
 	}
-	return e, nil
+	return e, s.checkSlugFree(e.Slug)
 }

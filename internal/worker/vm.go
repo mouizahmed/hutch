@@ -101,7 +101,7 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 	fmt.Fprintf(console, "\n--- hutchd: starting %s at %s ---\n", b.ID, time.Now().UTC().Format(time.RFC3339))
 
 	cmd := exec.Command(w.fcBin(b.FCVersion, "jailer"),
-		"--id", b.ID,
+		"--id", JailID(b.ID),
 		"--exec-file", w.fcBin(b.FCVersion, "firecracker"),
 		"--uid", fmt.Sprint(uid), "--gid", fmt.Sprint(uid),
 		"--chroot-base-dir", filepath.Join(w.Root, "jail"),
@@ -284,7 +284,7 @@ func (w *Worker) killFirecracker(b *Box) {
 	w.saveFCLog(b.ID)
 	os.RemoveAll(filepath.Dir(w.jailRoot(b.ID)))
 	os.Remove(w.consoleInPath(b.ID))
-	os.Remove(filepath.Join("/sys/fs/cgroup/firecracker", b.ID))
+	os.Remove(filepath.Join("/sys/fs/cgroup/firecracker", JailID(b.ID)))
 }
 
 // saveFCLog appends the log of the box's last Firecracker run, which lives in the

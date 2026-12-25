@@ -21,6 +21,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -1298,6 +1299,15 @@ func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
 	}
 	e.ConfigVersion = 1
 	base := e.Slug
+	// A slug made up here passes over those whose box names are in use.
+	boxes, err := s.boxes()
+	if err != nil {
+		return api.Environment{}, err
+	}
+	used := map[string]bool{}
+	for _, b := range boxes {
+		used[slugTaking(b.ID)] = true
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return api.Environment{}, err
@@ -1305,7 +1315,10 @@ func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
 	defer tx.Rollback()
 	for n := 1; ; n++ {
 		if n > 1 {
-			e.Slug = fmt.Sprintf("%s-%d", base, n)
+			e.Slug = names.Fit(base, fmt.Sprintf("-%d", n), maxSlug)
+		}
+		if used[e.Slug] {
+			continue
 		}
 		name := e.Name
 		if name == "" {

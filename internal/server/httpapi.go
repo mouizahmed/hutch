@@ -534,7 +534,7 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 }
 
 type createBoxHTTPRequest struct {
-	ID          string `json:"id"`
+	ID          string `json:"id" doc:"The new box's name: up to 63 lowercase letters, digits and hyphens, not one an environment keeps for its templates; generated when empty"`
 	Environment string `json:"environment"`
 	Image       string `json:"image"`
 	Branch      string `json:"branch"`

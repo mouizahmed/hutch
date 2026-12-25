@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -589,5 +590,21 @@ func TestFailedSaveSaysWhatItCost(t *testing.T) {
 		if _, err := save(t.Context(), "b"); err == nil || !strings.Contains(err.Error(), "snapshot of 2026-01-02T03:04:05Z") {
 			t.Fatalf("%s of a box that died = %v", name, err)
 		}
+	}
+}
+
+// Every name a box may have leaves its jail's sockets dialable.
+func TestJailPathsFitASocket(t *testing.T) {
+	w := &Worker{Root: "/var/lib/hutch"}
+	long := strings.Repeat("a", 62)
+	for _, id := range []string{long + "a", long + "b", "short"} {
+		for _, p := range []string{w.vsockPath(id), w.jailAPIPath(id)} {
+			if len(p) > 107 {
+				t.Errorf("%d bytes: %s", len(p), p)
+			}
+		}
+	}
+	if JailID(long+"a") == JailID(long+"b") || JailID("short") != "short" || names.Valid(JailID(long+"a")) {
+		t.Errorf("jail ids: %s %s", JailID(long+"a"), JailID(long+"b"))
 	}
 }
