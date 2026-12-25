@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -151,6 +152,8 @@ type repoVM struct {
 
 	handed func(api.ExecParams)      // called as the lead hands a box something
 	flood  func(api.ExecParams) bool // a command that writes without end
+
+	hold func(context.Context, api.ExecParams) // called before a command runs
 
 	fingerprints int // taken so far; each finds another node
 
@@ -338,9 +341,13 @@ type boxCommand struct {
 
 func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 	v.mu.Lock()
+	hold := v.hold
 	v.ran = append(v.ran, boxCommand{p.ID, strings.Join(p.Argv, " "), v.egress[p.ID]})
 	mark := v.marks[p.ID]
 	v.mu.Unlock()
+	if hold != nil {
+		hold(ctx, p)
+	}
 	if p.Argv[len(p.Argv)-1] == githubMarkScript {
 		return rpc.ExitCode(0), out.Stdout([]byte(mark))
 	}
@@ -754,5 +761,222 @@ func TestRepositoriesAreDistinctAndNeverNull(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(e); !strings.Contains(string(raw), `"repos":[]`) {
 		t.Errorf("an environment without repositories is %s, want repos []", raw)
+	}
+}
+
+// cloned is the box of each clone run since it was last asked.
+func (v *repoVM) cloned() (boxes []string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, c := range v.ran {
+		if strings.HasPrefix(c.argv, "git clone ") {
+			boxes = append(boxes, c.box)
+		}
+	}
+	v.ran = nil
+	return boxes
+}
+
+// nothingLeft fails when environment e has a box or a version.
+func (v *repoVM) nothingLeft(e api.Environment) {
+	v.t.Helper()
+	boxes, err := v.s.store.boxes()
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	for _, b := range boxes {
+		if b.Environment == e.ID {
+			v.t.Errorf("box %s is left", b.ID)
+		}
+	}
+	if templates, err := v.s.store.templates(e.ID); err != nil || len(templates) > 0 {
+		v.t.Errorf("versions = %+v, %v", templates, err)
+	}
+}
+
+// publish posts body and returns the status and the answer.
+func (v *repoVM) publish(path string, body any) (int, string) {
+	v.t.Helper()
+	resp := doHTTPJSON(v.t, http.MethodPost, v.url+path, v.token, body)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		v.t.Error(err)
+	}
+	return resp.StatusCode, string(data)
+}
+
+func TestFirstPublishBuildsOnce(t *testing.T) {
+	v := newRepoVM(t, "app", "lib")
+	main, dev := map[string]string{}, map[string]string{}
+	for _, name := range []string{"app", "lib"} {
+		main[name] = gitIn(t, v.origin(name), "rev-parse", "main")
+		tree := gitIn(t, v.origin(name), "rev-parse", "main^{tree}")
+		dev[name] = gitIn(t, v.origin(name), "commit-tree", tree, "-p", "main", "-m", "dev")
+		gitIn(t, v.origin(name), "branch", "dev", dev[name])
+	}
+	for _, tc := range []struct {
+		slug  string
+		repos map[string]string
+		body  map[string]any
+		want  map[string]string
+	}{
+		{"one", map[string]string{".": "app"}, map[string]any{}, map[string]string{".": main["app"]}},
+		// As the CLI sends it.
+		{"ref", map[string]string{".": "app"}, map[string]any{"ref": "dev", "vcpus": 0}, map[string]string{".": dev["app"]}},
+		{"nested", map[string]string{".": "app", "docs/lib": "lib"}, map[string]any{"refs": map[string]string{"docs/lib": "dev"}}, map[string]string{".": main["app"], "docs/lib": dev["lib"]}},
+		{"siblings", map[string]string{"web": "app", "api": "lib"}, map[string]any{}, map[string]string{"web": main["app"], "api": main["lib"]}},
+		{"none", nil, map[string]any{}, map[string]string{}},
+	} {
+		e := v.environment(tc.slug, tc.repos)
+		v.cloned()
+		// The second publish has no template box either.
+		for n := 1; n <= 2; n++ {
+			got := v.snapshot(tc.slug, tc.body)
+			if got.Version != n || !maps.Equal(got.Commits, tc.want) {
+				t.Fatalf("%s: v%d commits = %v, want %v", tc.slug, got.Version, got.Commits, tc.want)
+			}
+			if boxes := v.cloned(); !slices.Equal(boxes, slices.Repeat([]string{e.Slug + "-template"}, len(tc.repos))) {
+				t.Fatalf("%s: cloned in %v", tc.slug, boxes)
+			}
+			for p, commit := range tc.want {
+				if at := gitIn(t, filepath.Join(v.ws(got.Box), p), "rev-parse", "HEAD"); at != commit {
+					t.Fatalf("%s: %s is at %s, want %s", tc.slug, p, at, commit)
+				}
+			}
+		}
+	}
+
+	// The console's create flow, and a build alone.
+	created := readBody[opDoneHTTPResponse](t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments", v.token,
+		map[string]any{"slug": "console", "mode": "build_snapshot", "ref": "dev", "repos": []api.EnvironmentRepo{{Repo: "github.com/acme/app", Path: "."}}}))
+	if created.Template == nil || created.Template.Commits["."] != dev["app"] {
+		t.Fatalf("created = %+v", created)
+	}
+	if boxes := v.cloned(); !slices.Equal(boxes, []string{"console-template"}) {
+		t.Fatalf("console: cloned in %v", boxes)
+	}
+	v.environment("build", map[string]string{".": "app"})
+	built := readBody[opDoneHTTPResponse](t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/build/template-build", v.token, map[string]any{"ref": "dev"}))
+	if built.Commit != dev["app"] {
+		t.Fatalf("build commit = %q", built.Commit)
+	}
+	if boxes := v.cloned(); !slices.Equal(boxes, []string{"build-template"}) {
+		t.Fatalf("build: cloned in %v", boxes)
+	}
+}
+
+// A first publish that stops before its checkout leaves nothing to clean up.
+func TestFirstPublishStoppedEarly(t *testing.T) {
+	v := newRepoVM(t, "app", "lib")
+	e := v.environment("app", map[string]string{".": "app", "lib": "lib"})
+	const snapshot = "/v1/environments/app/template-snapshot"
+	for _, body := range []map[string]any{{"ref": "nope"}, {"refs": map[string]string{"lib": "nope"}}} {
+		for _, path := range []string{snapshot, "/v1/environments/app/template-build"} {
+			if code, got := v.publish(path, body); code == http.StatusOK || !strings.Contains(got, "could not resolve ref nope") {
+				t.Fatalf("%s %v: %d %s", path, body, code, got)
+			}
+			v.nothingLeft(e)
+		}
+	}
+	if code, got := v.publish("/v1/environments", map[string]any{"slug": "console", "mode": "build_snapshot", "ref": "nope", "repos": []api.EnvironmentRepo{{Repo: "github.com/acme/app", Path: "."}}}); !strings.Contains(got, "could not resolve ref nope") {
+		t.Fatalf("create: %d %s", code, got)
+	}
+	console, err := v.s.lookupEnvironment("console")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.nothingLeft(console)
+
+	// A repository that can't be cloned.
+	away := v.origin("lib") + ".away"
+	if err := os.Rename(v.origin("lib"), away); err != nil {
+		t.Fatal(err)
+	}
+	if code, got := v.publish(snapshot, map[string]any{}); code == http.StatusOK || !strings.Contains(got, "clone") {
+		t.Fatalf("no origin: %d %s", code, got)
+	}
+	v.nothingLeft(e)
+	if err := os.Rename(away, v.origin("lib")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Canceled while it clones.
+	cloning := make(chan struct{})
+	var once sync.Once
+	v.mu.Lock()
+	v.hold = func(ctx context.Context, p api.ExecParams) {
+		if len(p.Argv) > 1 && p.Argv[1] == "clone" {
+			once.Do(func() { close(cloning) })
+			<-ctx.Done()
+		}
+	}
+	v.mu.Unlock()
+	answered := make(chan string)
+	go func() {
+		_, got := v.publish(snapshot, map[string]any{})
+		answered <- got
+	}()
+	<-cloning
+	v.s.ops.mu.Lock()
+	var running []string
+	for id, o := range v.s.ops.ops {
+		if o.snapshot().State == api.OperationRunning {
+			running = append(running, id)
+		}
+	}
+	v.s.ops.mu.Unlock()
+	if len(running) != 1 {
+		t.Fatalf("running = %v", running)
+	}
+	if _, err := v.s.cancelOp(t.Context(), running[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; !strings.Contains(got, "cancel") {
+		t.Fatalf("canceled: %s", got)
+	}
+	v.nothingLeft(e)
+	v.mu.Lock()
+	v.hold = nil
+	v.mu.Unlock()
+	v.snapshot("app", map[string]any{})
+}
+
+// A build that fails after its checkout leaves its box, and the next publish
+// takes the code there is then. A version records what was checked out, though
+// origin has moved by the time it's made.
+func TestFirstPublishRetriedAndOvertaken(t *testing.T) {
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{".": "app"})
+	recipe := func(script string) {
+		t.Helper()
+		if _, err := v.s.store.editRecipe(e.ID, "test", func(files map[string][]byte) error {
+			files["on-create.sh"] = []byte(script)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recipe("test -e fixed\n")
+	if code, got := v.publish("/v1/environments/app/template-snapshot", map[string]any{}); code == http.StatusOK || !strings.Contains(got, "hutch template shell") {
+		t.Fatalf("failing build: %d %s", code, got)
+	}
+	if _, err := v.s.store.box("app-template"); err != nil {
+		t.Fatalf("the failed build's box: %v", err)
+	}
+	head := v.push("app", "fixed", "")
+	if got := v.snapshot("app", map[string]any{}); got.Commits["."] != head {
+		t.Fatalf("retried: %v, want %s", got.Commits, head)
+	}
+
+	tree := gitIn(t, v.origin("app"), "rev-parse", "main^{tree}")
+	next := gitIn(t, v.origin("app"), "commit-tree", tree, "-p", "main", "-m", "next")
+	recipe(fmt.Sprintf("git --git-dir='%s' update-ref refs/heads/main %s\n", v.origin("app"), next))
+	got := v.snapshot("app", map[string]any{})
+	if now := gitIn(t, v.origin("app"), "rev-parse", "main"); now != next || got.Commits["."] != head {
+		t.Fatalf("overtaken: recorded %v, built %s, origin %s", got.Commits, head, now)
+	}
+	if raw, err := v.s.store.templateParams(e.ID, got.Version); err != nil || !strings.Contains(raw, head) {
+		t.Fatalf("params = %q, %v", raw, err)
 	}
 }
