@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -346,7 +347,8 @@ const (
 )
 
 type store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 	// userKey seals the user layer, so a copy of the database alone doesn't expose credentials.
 	userKey durable.Key
 	// onChange is called after every write, for events; onLogin after a login's
@@ -357,6 +359,8 @@ type store struct {
 	configGen atomic.Int64
 	// eventInserts counts inserts into events to trigger periodic pruning.
 	eventInserts atomic.Int64
+	// heartbeats counts the rows changed only to say a machine was seen.
+	heartbeats atomic.Int64
 }
 
 func (s *store) exec(query string, args ...any) (sql.Result, error) {
@@ -431,14 +435,27 @@ func openStore(path string, userKey durable.Key) (*store, error) {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
-	return &store{db: db, userKey: userKey}, nil
+	return &store{db: db, path: path, userKey: userKey}, nil
 }
 
-// changes counts the rows the server has changed since it started.
+// changes counts the rows the server has changed since it started, but for
+// machines being seen, which alone is no reason for a backup.
 func (s *store) changes() (int64, error) {
 	var n int64
 	err := s.db.QueryRow(`SELECT total_changes()`).Scan(&n)
-	return n, err
+	return n - s.heartbeats.Load(), err
+}
+
+// copyTo writes a consistent copy of the database to path. It reads over a
+// connection of its own: on the store's only one, every request would wait for it.
+func (s *store) copyTo(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", "file:"+s.path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.ExecContext(ctx, `VACUUM INTO ?`, path)
+	return err
 }
 
 func hashSecret(secret string) string {
@@ -479,6 +496,21 @@ func (s *store) setWorkerGone(id string) error {
 func (s *store) workerSeen(id string, w api.Worker) error {
 	_, err := s.exec(`UPDATE workers SET class = ?, version = ?, cpus = ?, mem_mib = ?, arch = ?, disk_bytes = ?, last_seen = ? WHERE id = ?`,
 		w.Class, w.Version, w.CPUs, w.MemMiB, w.Arch, w.Disk.Total, time.Now().UTC(), id)
+	return err
+}
+
+// workerReported records that a machine was heard from, so that one gone while
+// the lead was down shows as offline since then.
+func (s *store) workerReported(id string) error {
+	// Counted first: were changes ever read too high, a backup would take the
+	// next change for one it has. Too low only costs a backup.
+	s.heartbeats.Add(1)
+	res, err := s.exec(`UPDATE workers SET last_seen = ? WHERE id = ?`, time.Now().UTC(), id)
+	var n int64
+	if err == nil {
+		n, err = res.RowsAffected()
+	}
+	s.heartbeats.Add(n - 1)
 	return err
 }
 
@@ -532,8 +564,15 @@ func (s *store) putBox(b api.Box) error {
 }
 
 // putReport records a box as its machine's report has it, unless the lead has
-// something newer, which it says by returning false.
+// something newer, which it says by returning false. One that says what the lead
+// has already, as most do, writes nothing.
 func (s *store) putReport(b api.Box) (bool, error) {
+	var same bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM boxes WHERE id = ? AND worker_id = ? AND state = ? AND vcpus = ? AND mem_mib = ?
+		AND generation = ? AND uploaded = ? AND class = ? AND reach_ip = ? AND rev = ?)`,
+		b.ID, b.Worker, b.State, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Rev).Scan(&same); err != nil || same {
+		return same, err
+	}
 	res, err := s.exec(putBoxSQL, putBoxArgs(true, b, b.Worker, time.Now().UTC())...)
 	if err != nil {
 		return false, err

@@ -260,7 +260,7 @@ func (s *Server) handoverCopy(ctx context.Context, local, address string, term i
 	tmp := filepath.Join(s.cfg.Dir, "handover.db")
 	os.Remove(tmp)
 	defer os.Remove(tmp)
-	if _, err := s.store.db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
+	if err := s.store.copyTo(ctx, tmp); err != nil {
 		return nil, err
 	}
 	if err := prepareHandover(tmp, local, address, term); err != nil {

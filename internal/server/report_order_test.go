@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -265,4 +267,64 @@ func (l orderLead) answer2(id string, state api.BoxState, rev int64) {
 	}
 	// As callForBox does: a box made again under a removed one's name is known by it.
 	l.s.store.event(id, api.BoxSleep, string(state))
+}
+
+// A report that says nothing new changes no row but the machine's last-seen
+// time, and so is no reason for a backup (HUTCH-381).
+func TestReportWithNothingNew(t *testing.T) {
+	l := newOrderLead(t)
+	changes := func() int64 {
+		t.Helper()
+		n, err := l.s.store.changes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	b := said("x", api.BoxRunning, 1, 10)
+	l.answer("a", b)
+	report := func() {
+		t.Helper()
+		raw, _ := json.Marshal(api.Report{Boxes: []api.BoxReport{{Box: b, Threads: []api.ThreadState{{N: 1, State: api.ThreadWorking}}, Git: &guestproto.GitStatus{Branch: "main"}}}})
+		if _, err := l.s.workerMux("a")[api.WorkerReport](t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report()
+	before := changes()
+	for range 3 {
+		report()
+	}
+	if after := changes(); after != before {
+		t.Fatalf("3 reports with nothing new changed %d rows", after-before)
+	}
+	b.Rev, b.Uploaded = 11, 1
+	report()
+	if got, _ := l.s.store.box("x"); got.Uploaded != 1 || changes() == before {
+		t.Fatalf("a report with something new was dropped: %+v", got)
+	}
+}
+
+// Requests don't wait for a backup, nor it for them (HUTCH-381).
+func TestBackupHasItsOwnConnection(t *testing.T) {
+	st := newOrderLead(t).s.store
+	tx, err := st.db.Begin() // the store's only connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "copy.db")
+	if err := st.copyTo(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := openStore(path, st.userKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.db.Close()
+	if ws, err := backup.workers(); err != nil || len(ws) != 2 {
+		t.Fatalf("the copy holds %d machines, want 2: %v", len(ws), err)
+	}
 }
