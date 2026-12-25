@@ -18,17 +18,6 @@ type knownBug struct {
 }
 
 var knownBugs = []knownBug{
-	{ticket: "HUTCH-295", cells: `
-		machines/template/v1/secret@move,restore
-		contract/cloud/cli/secret@made,wake,restart,cold,resize
-		contract/cloud/mcp/secret@made,wake,restart,cold,resize
-		contract/template/cli/secret@made,wake,restart,cold,resize
-		contract/template/mcp/secret@made,wake,restart,cold,resize
-		contract/template/schedule/secret@made,wake,restart,cold,resize
-		contract/template/v1/secret@made,wake,restart,cold,resize
-		contract/work/cli/secret@made,wake,restart,cold,resize
-		contract/work/mcp/secret@made,wake,restart,cold,resize
-		contract/work/v1/secret@made,wake,restart,cold,resize`},
 	{ticket: "HUTCH-296", cells: `
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},

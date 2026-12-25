@@ -222,7 +222,16 @@ hutch env secrets set <slug> .env.local .env.local     # path in the box, local 
 hutch env secrets ls <slug>
 ```
 
-They're stored encrypted on the machine and written into each template build. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box made from that template, and in its snapshots: treat them as visible to every agent in the environment.
+They're stored encrypted on the machine, and written into each template build and each new box. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box of the environment, and in its snapshots: treat them as visible to every agent in the environment.
+
+A new box gets the secret files the environment has when it's made, whatever its template was built with:
+
+| New box | Secret files |
+| --- | --- |
+| From the template, `hutch cloud` or `--work-from` | the current ones, written before `on-create.sh` runs |
+| Fork or `--from` a box | its source's. It counts as outdated when they are, and Apply config updates it |
+
+When the current files differ from the template's, Hutch also deletes the ones removed since and restarts the recipe's `services`, so none runs on old values. Containers or processes that `on-create.sh` or you started aren't restarted. If the files can't be written, the box isn't created. A template with other secrets still counts as out of date, since what its build made may hold old values: rebuild it to be rid of them.
 
 An environment's secret files can be 1 MiB together, counting each file's path and 256 bytes of its own. One that would go over is refused when you add it.
 

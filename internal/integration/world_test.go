@@ -28,6 +28,7 @@ echo "disk=$(s "$HOME/disk.marker")"
 echo "image=$(cat /etc/hutch-suite-image 2>/dev/null)"
 [ -p /tmp/svc.fifo ] && echo "svc=$(timeout 3 head -n1 /tmp/svc.fifo)"
 [ -p /tmp/src.fifo ] && echo "src=$(timeout 3 head -n1 /tmp/src.fifo)"
+echo "ram=$(cat /dev/shm/template.ram 2>/dev/null)"
 echo "head=$(git -C /workspace rev-parse HEAD 2>/dev/null)"
 echo "branch=$(git -C /workspace branch --show-current 2>/dev/null)"
 echo "wip=$(s /workspace/wip.txt)"
@@ -63,7 +64,9 @@ var (
 
 // want is what a box must have. An empty string is something it must not have.
 type want struct {
-	disk, image, svc, src, head, branch, wip, secret, oncreate string
+	disk, image, svc, src, ram, head, branch, wip, secret, oncreate string
+	// The template's service, where newer secrets must have restarted it.
+	oldSvc string
 	def                                                        string // the memory of the default image's template
 	network, inbound                                           string
 	logins                                                     bool
@@ -119,7 +122,7 @@ func (s *suite) publishedEnvironment(name string) *world {
 		// would look like lost memory.
 		"services":     `trap '' PIPE; n=$(cat /proc/sys/kernel/random/uuid); mkfifo /tmp/svc.fifo 2>/dev/null; while :; do echo "$n" > /tmp/svc.fifo; sleep 0.2; done` + "\n",
 		"on-create.sh": "hostname >> \"$HOME/oncreate.log\"\n",
-		"verify.sh":    "echo template-" + s.nonce + " > \"$HOME/disk.marker\"\n",
+		"verify.sh":    "echo template-" + s.nonce + " > \"$HOME/disk.marker\"\necho template-" + s.nonce + " > /dev/shm/template.ram\n",
 	})
 	w.env.secret(".env.local", suiteSecretOld)
 	if _, err := s.cli("template", "build", "--env", w.env.Slug, "--ref", suiteOldCommit); err != nil {
@@ -235,7 +238,7 @@ func (w *world) expect(y way, id, source string) want {
 	w.t.Helper()
 	t := w.template
 	// From the template: the environment's settings and secrets as they are now.
-	env := want{disk: t["disk"], image: "stub-image", svc: t["svc"], head: suiteHead, branch: "hutch/" + id,
+	env := want{disk: t["disk"], image: "stub-image", oldSvc: t["svc"], ram: t["ram"], head: suiteHead, branch: "hutch/" + id,
 		secret: sum(w.secretNow), oncreate: t["oncreate"] + " " + id, network: netAllowlist, inbound: "proxy",
 		logins: true, vcpus: 1, mem: 1024, config: w.configNow, oldConfig: w.configThen}
 	switch y.from {
@@ -272,7 +275,7 @@ func (w *world) expect(y way, id, source string) want {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	c := want{disk: had["disk"], image: had["image"], svc: had["svc"], src: had["src"], head: had["head"], wip: had["wip"],
+	c := want{disk: had["disk"], image: had["image"], svc: had["svc"], src: had["src"], ram: had["ram"], head: had["head"], wip: had["wip"],
 		secret: had["secret"], oncreate: had["oncreate"], network: network, inbound: lock, logins: had["logins"] != "0" && had["logins"] != "",
 		vcpus: b.VCPUs, mem: b.MemMiB, config: b.ConfigVersion, oldConfig: b.ConfigVersion}
 	if c.head != "" {
@@ -329,8 +332,14 @@ func (w *world) check(m made, phase string) map[string]error {
 		switch {
 		case wn.def != "":
 			is("memory", "default", wn.def)
+		case wn.oldSvc != "":
+			is("memory", "ram", wn.ram, "src", wn.src)
+			// It read the secrets the template had.
+			if got["memory"] == nil && (seen["svc"] == "" || seen["svc"] == wn.oldSvc) && slices.Contains(m.props, "memory") {
+				got["memory"] = fmt.Errorf("the service is %q, not restarted since the template's", seen["svc"])
+			}
 		default:
-			is("memory", "svc", wn.svc, "src", wn.src)
+			is("memory", "svc", wn.svc, "src", wn.src, "ram", wn.ram)
 		}
 	}
 	is("code", "head", wn.head, "branch", wn.branch, "wip", wn.wip)
