@@ -32,13 +32,6 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-296", cells: `
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},
-	{ticket: "HUTCH-310", cells: `
-		git/changed-file
-		git/deleted-base
-		git/failing-hook
-		git/merge-in-progress
-		git/renamed-default
-		git/replaced-branch`},
 	{ticket: "HUTCH-314", cells: `
 		refusals/removed-secret`},
 	{ticket: "HUTCH-326", cells: `
@@ -58,10 +51,6 @@ var knownBugs = []knownBug{
 		inputs/secret/large`},
 	{ticket: "HUTCH-348: applying a secret under a symlinked folder writes it outside the checkout", cells: `
 		inputs/secret/symlinked-folder`},
-	{ticket: "HUTCH-310: --from-box silently drops a repository inside the checkout", cells: `
-		inputs/git/nested`},
-	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `
-		inputs/git/submodules`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

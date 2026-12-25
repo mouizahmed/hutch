@@ -143,7 +143,7 @@ func TestSlowBoxDoesNotHoldUpAnother(t *testing.T) {
 	v.push("app", "NEW", "x\n")
 	stalled, release := make(chan struct{}), make(chan struct{})
 	v.handed = func(p api.ExecParams) {
-		if p.ID == "slow" && p.Argv[1] == "index-pack" {
+		if p.ID == "slow" && slices.Contains(p.Argv, "index-pack") {
 			close(stalled)
 			<-release
 		}
