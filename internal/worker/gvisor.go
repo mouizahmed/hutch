@@ -144,8 +144,9 @@ func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
+		// Both ends: a failed checkpoint dumps its objects ahead of the cause.
 		if len(msg) > 2000 {
-			msg = msg[:2000]
+			msg = msg[:1000] + " … " + msg[len(msg)-1000:]
 		}
 		return out, fmt.Errorf("runsc %s: %w: %s", args[0], err, msg)
 	}
