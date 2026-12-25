@@ -3,12 +3,10 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -120,11 +118,8 @@ func (u *uploader) run(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		// Default templates first: a box made from one compares its upload with
-		// the template's.
-		slices.SortStableFunc(boxes, func(a, b *worker.Box) int { return cmp.Compare(rank(a), rank(b)) })
-		for _, b := range boxes {
-			if !b.Pending() || time.Since(failed[b.ID]) < time.Minute {
+		for _, b := range due(boxes) {
+			if time.Since(failed[b.ID]) < time.Minute {
 				continue
 			}
 			s, k, ok := u.store(b.ID, b.Store)
@@ -153,10 +148,25 @@ func (u *uploader) run(ctx context.Context) {
 	}
 }
 
-// rank orders uploads: default templates, then everything else.
-func rank(b *worker.Box) int {
-	if b.Store != nil && strings.HasPrefix(b.Store.Environment, durable.SharedPrefix) {
-		return 0
+// due is the boxes to upload now, in order. A default template is uploaded once
+// a box made from it has something to upload, ahead of it, so a machine building
+// its template isn't also uploading it, and one nobody saves a box of stays put.
+func due(boxes []*worker.Box) []*worker.Box {
+	wanted := map[string]bool{}
+	for _, b := range boxes {
+		if b.Pending() && b.Store.Shared != "" {
+			wanted[b.Store.Shared] = true
+		}
 	}
-	return 1
+	var templates, rest []*worker.Box
+	for _, b := range boxes {
+		switch {
+		case !b.Pending():
+		case !strings.HasPrefix(b.Store.Environment, durable.SharedPrefix):
+			rest = append(rest, b)
+		case wanted[b.Store.Environment]:
+			templates = append(templates, b)
+		}
+	}
+	return append(templates, rest...)
 }
