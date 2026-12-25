@@ -188,7 +188,7 @@ func TestCrashPoints(t *testing.T) {
 	// Resizing a sleeping box: killed as its new size is about to be recorded,
 	// then done again.
 	s.must("POST", "/v1/boxes/"+sleeper+"/sleep", nil, nil)
-	resize := func() error { _, err := s.cli("resize", sleeper, "--cpus", "2"); return err }
+	resize := func() error { _, err := s.cli("resize", sleeper, "--cpu", "2"); return err }
 	if err := killAt(t, boxesDir+sleeper+"/box.json.tmp", resize); err != nil {
 		t.Error(err)
 	} else {
