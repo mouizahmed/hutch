@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -70,9 +71,9 @@ const (
 	agentsSetup                    // installed as part of setting it up, then the network is locked
 )
 
-// boxRow is one way of making a box. Settings other than the network (idle,
-// size, network.allow) are what the request carries: only the CLI reads them
-// from files (HUTCH-328).
+// boxRow is one way of making a box. One that copies no box's disk takes its
+// settings from its environment's and yours (applySettings); a copy keeps its
+// source's.
 type boxRow struct {
 	name     string
 	own      bool // a box someone works in: its own place in the bucket
@@ -150,6 +151,8 @@ type newBox struct {
 	recipe  *api.TemplateParams // a build's or template box's
 	imageID string              // a diagnostic build's own image
 	from    string              // what a built image was built from
+	// settings are what applySettings read them from.
+	settings *config.Config
 	// then is what only this row does, after the setup every box gets.
 	then func(ctx context.Context, w *workerConn, b api.Box) error
 }
@@ -240,6 +243,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err := deletedWhileCreating(cctx, b.ID); err != nil {
 		return api.Box{}, w, err
 	}
+	b.Withheld = withheld(n.settings, n.env)
 	return b, w, nil
 }
 
@@ -307,6 +311,11 @@ func (s *Server) tellCreated(ctx context.Context, id string) {
 // settle decides the network and logins n gets, and refuses what it may not.
 func (s *Server) settle(ctx context.Context, n *newBox) error {
 	var err error
+	if n.row.own && n.row.disk != diskSource {
+		if err := s.applySettings(n); err != nil {
+			return err
+		}
+	}
 	if n.row.logins == loginsSource {
 		if err := s.sourceLogins(n); err != nil {
 			return err
@@ -671,9 +680,9 @@ func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b
 			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, n.source.Base, work)
 		case n.Branch != "":
 			step(stdout, "your changes")
-			b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, n.ForkParams, stderr)
+			err = s.takeOver(ctx, w, n, b, stderr)
 		default:
-			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, cmp.Or(n.Base, r.Ref), stderr)
+			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, cmp.Or(n.Base, n.settings.String("base"), r.Ref), stderr)
 		}
 		if err != nil {
 			if r.Path != api.RootPath {
@@ -683,6 +692,25 @@ func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b
 		}
 	}
 	return nil
+}
+
+// takeOver puts the root repository on the laptop's branch (hutch cloud),
+// compared with the base setting where there is one.
+func (s *Server) takeOver(ctx context.Context, w *workerConn, n *newBox, b *api.Box, stderr io.Writer) error {
+	base, p := n.settings.String("base"), n.ForkParams
+	// Work on the base itself moves to the box's own branch, as on the default one.
+	if base != "" && p.Branch == base {
+		p.Branch = "hutch/" + b.ID
+	}
+	var err error
+	if b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, p, stderr); err != nil || base == "" {
+		return err
+	}
+	if err := s.run(ctx, w, b.ID, api.ExecParams{Dir: workspace, Argv: []string{"git", "rev-parse", "-q", "--verify", "refs/remotes/origin/" + base}}, io.Discard, stderr); err != nil {
+		return rpc.Errorf(rpc.Invalid, "base %q is not a branch on origin", base)
+	}
+	b.Base = base
+	return s.store.setBoxGit(b.ID, b.Branch, b.Base)
 }
 
 // branchCopy starts a copy's own branch (n.Branch, else hutch/<box>) in each of

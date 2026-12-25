@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -343,7 +342,7 @@ type createThreadOpts struct {
 
 // validateCreateThread checks a thread for a box about to be made in profile;
 // an error comes with its HTTP status.
-func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, profile string) (int, error) {
+func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, profile, environment string) (int, error) {
 	if o == nil {
 		return 0, nil
 	}
@@ -359,23 +358,18 @@ func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, 
 	if err := s.allowGrant(ctx, profile); err != nil {
 		return http.StatusForbidden, err
 	}
-	p := s.createThreadParams("", *o)
-	p.Profile = profile
+	p := createThreadParams("", *o)
+	p.Profile, p.Environment = profile, environment
 	return http.StatusBadRequest, s.validateThreadProvider(p)
 }
 
-// createThreadParams fills in the configured autonomy, as the CLI does; the
-// box's credential profile gives the default agent and model.
-func (s *Server) createThreadParams(box string, o createThreadOpts) api.ThreadParams {
-	p := api.ThreadParams{Box: box, Agent: o.Agent, Cmd: o.Cmd, Model: o.Model, Provider: o.Provider, Prompt: o.Prompt, Rows: o.Rows, Cols: o.Cols}
-	if cfg, err := s.settings(); err == nil {
-		p.Autonomy = agents.Autonomy(strings.TrimSpace(cfg.String("autonomy")))
-	}
-	return p
+// createThreadParams is the terminal o asks for; startThread fills in the rest.
+func createThreadParams(box string, o createThreadOpts) api.ThreadParams {
+	return api.ThreadParams{Box: box, Agent: o.Agent, Cmd: o.Cmd, Model: o.Model, Provider: o.Provider, Prompt: o.Prompt, Rows: o.Rows, Cols: o.Cols}
 }
 
 func (s *Server) startCreatedThread(ctx context.Context, box string, o createThreadOpts) (api.Thread, error) {
-	raw, err := json.Marshal(s.createThreadParams(box, o))
+	raw, err := json.Marshal(createThreadParams(box, o))
 	if err != nil {
 		return api.Thread{}, err
 	}
@@ -390,13 +384,12 @@ func (s *Server) startCreatedThread(ctx context.Context, box string, o createThr
 // and with what, without starting anything.
 type boxPlanHTTPResponse struct {
 	api.Plan
-	Environment string          `json:"environment"`
-	Branch      string          `json:"branch,omitempty"`
-	Agent       string          `json:"agent,omitempty"`
-	Cmd         string          `json:"cmd,omitempty"`
-	Model       string          `json:"model,omitempty"`
-	Provider    string          `json:"provider,omitempty"`
-	Autonomy    agents.Autonomy `json:"autonomy,omitempty"`
+	Environment string `json:"environment"`
+	Branch      string `json:"branch,omitempty"`
+	Agent       string `json:"agent,omitempty"`
+	Cmd         string `json:"cmd,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Provider    string `json:"provider,omitempty"`
 }
 
 func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
@@ -438,7 +431,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
-	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req)); err != nil {
+	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req), req.Environment); err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
 	logins, status, err := s.createLogins(tok, req)
@@ -457,17 +450,14 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch}
 	out.Plan = res.(api.Plan)
 	if req.Thread != nil {
-		tp := s.createThreadParams("", *req.Thread)
+		tp := createThreadParams("", *req.Thread)
 		if tp.Agent == "" && tp.Cmd == "" {
-			tp.Agent = s.profileDefaultAgent(out.Profile)
+			tp.Agent = out.DefaultAgent
 		}
 		if tp.Cmd == "" && tp.Model == "" && tp.Provider == "" {
 			tp.Model = s.profileModel(out.Profile, tp.Agent)
 		}
-		out.Agent, out.Cmd, out.Model, out.Provider, out.Autonomy = tp.Agent, tp.Cmd, tp.Model, tp.Provider, tp.Autonomy
-		if out.Autonomy == "" {
-			out.Autonomy = agents.AutonomyFull
-		}
+		out.Agent, out.Cmd, out.Model, out.Provider = tp.Agent, tp.Cmd, tp.Model, tp.Provider
 	}
 	return out, http.StatusOK, nil
 }

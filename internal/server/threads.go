@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,15 +32,17 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 
 // startThread opens a thread, on the agent's conversation picker with pick.
 func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool) (any, error) {
-	// The API's POST /v1/boxes/{id}/threads can name no agent; the CLI and
-	// box creation name one already.
-	if p.Agent == "" && p.Cmd == "" {
-		p.Agent = s.defaultAgent(p.Box)
+	cfg, err := s.boxSettings(p.Box)
+	if err != nil {
+		return nil, err
 	}
+	if p.Agent == "" && p.Cmd == "" {
+		p.Agent = s.defaultAgent(p.Box, cfg)
+	}
+	p.Autonomy = cmp.Or(p.Autonomy, agents.Autonomy(cfg.String("autonomy")))
 	if p.Cmd == "" && p.Resume == "" && !pick {
 		p.Model = s.defaultModel(p.Box, p.Agent, p.Provider, p.Model)
 	}
-	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
 		return nil, rpc.Errorf(rpc.Invalid, "%w", err)
 	}

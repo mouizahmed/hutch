@@ -41,13 +41,23 @@ hutch config validate                  # check every layer against the schema
 | `autonomy` | user, environment request | `full` | `full`: agents run without asking permission; `ask`: they ask |
 | `credentials` | user, environment request | `["*"]` | Which of its credential profile's logins a box gets, and with `gh`, its GitHub account's |
 
-Each agent's default model and your default agent are a [credential profile](agents.md#credential-profiles)'s: `hutch auth profile set <name> --default-agent codex --model codex=gpt-6.1-sol`. The `models.<agent>` setting and `default_agent` in your own config, from before profiles, are ignored.
 | `network.allow` | environment request | none | Private `host:port` targets boxes may reach |
 | `network.egress` | user, environment request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts (including granted `mcp/<name>` hosts) and `network.allow`, through the proxy; `deny`: only granted login hosts (including granted `mcp/<name>` hosts) and `network.allow` |
 | `network.domains` | user, environment request | none | Domains (and their subdomains) boxes may reach when `network.egress` is `allowlist` |
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
 | `machine.registry_mirrors` | machine | none | Docker Hub mirror hosts tried before Docker Hub |
 | `notify.command` | user | none | A command run on events, like an agent waiting for you |
+
+Each agent's default model and your default agent are a [credential profile](agents.md#credential-profiles)'s: `hutch auth profile set <name> --default-agent codex --model codex=gpt-6.1-sol`. The `models.<agent>` setting and `default_agent` in your own config, from before profiles, are ignored.
+
+### Where they apply
+
+The server resolves these settings, so a box or terminal gets the same ones whether the CLI, the console, `/v1`, MCP or a schedule asks for it. What you pass in a request or a flag wins.
+
+- A box from an environment's template, or with another box's Git work (`--from-box`), takes the environment's `idle_timeout`, `idle.cpu_threshold`, `network.*` and `autonomy` as its `hutch.toml` is now, and `base` when it starts from the template.
+- A copy of a box (fork, `--from`, a snapshot) keeps its source's size, idle settings, logins and allowed addresses; its network is never looser than its environment asks now.
+- A box outside an environment takes your settings. A box of an image other than the default one is sized by the defaults of `size.cpu`, `size.memory` and `disk.size`.
+- Every new terminal and headless run takes `autonomy` and `default_agent` from your settings and the box's environment as they are then.
 
 The [settings reference](reference/settings.md) has the rest, including the machine's memory, placement, and backup settings.
 
@@ -68,8 +78,7 @@ hutch config sync --theirs   # the machine's copy wins
 
 A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, `network.egress`, and `network.domains`. An environment gets what it asks for up to your own value, plus whatever you've granted it. `network.egress` runs from `deny`, the strictest, through `allowlist` to `open`, so an environment can always ask for a stricter one. While your own `network.egress` is `allowlist`, an environment's `network.domains` can narrow your list (a subdomain of one of yours counts) but not add to it without a grant; while it's `open`, it picks its own. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile an environment takes is yours to choose, with `hutch env profile`, and so is its GitHub account, with `hutch env github`.
 
-When an environment asks for more, Hutch shows the difference before making a box, and asks whether to grant it. A grant is written to your user config, under `grants.<repository>` (like `github.com/me/app`), and applies to that repository only. Without one, the box is made with what's already granted.
-
+When an environment asks for more, the box is made with what's granted, and the answer says what was withheld: the `withheld` field of `/v1` and MCP, the console, and `hutch new --dry-run`. A template build prints it too. `hutch new` and `hutch cloud`, at a terminal, show the difference before making the box and ask whether to grant it. A grant is written to your user config, under `grants.<repository>` (like `github.com/me/app`), and applies to that repository only. 
 ```sh
 hutch config grants                    # what you've granted each environment
 hutch config grants <repository> --revoke

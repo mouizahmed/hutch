@@ -16,10 +16,12 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const offers = useProfileModels(box.profile);
   const { agents } = offers;
   const [agentChoice, setAgent] = useState("");
+  // Unchosen, hutchd picks; this is the menus' best guess.
   const agent = agentChoice || ((agents.find((a) => a.default) ?? agents[0])?.name ?? "");
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
-  const [autonomy, setAutonomy] = useState<Autonomy>("full");
+  // "" asks for nothing: your setting and the environment's decide.
+  const [autonomy, setAutonomy] = useState<Autonomy | "">("");
   const [dir, setDir] = useState("");
   const [prompt, setPrompt] = useState("");
   const [sessionId, setSessionId] = useState("");
@@ -49,7 +51,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
 
     setEvents((prev) => [
       ...prev,
-      { type: "prompt", text: `${agent}: ${text}` },
+      { type: "prompt", text: `${agentChoice || "default agent"}: ${text}` },
     ]);
 
     try {
@@ -57,10 +59,11 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         box.id,
         {
           prompt: text,
-          agent,
+          // A model or provider is one of the menus' agent, so that one is named.
+          agent: agentChoice || (model || provider ? agent : undefined),
           model: model || undefined,
           provider: provider || undefined,
-          autonomy,
+          autonomy: autonomy || undefined,
           dir: dir.trim() || undefined,
           session_id: sessionId || undefined,
         },
@@ -170,14 +173,14 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         <div className="mb-2.5 grid grid-cols-2 gap-2">
           <PixelSelect
             ariaLabel="Agent"
-            value={agent}
+            value={agentChoice}
             onChange={(v) => {
               setAgent(v);
               setModel("");
               setProvider("");
             }}
             icon={<AgentIcon agent={agent} />}
-            options={agents.map(a => ({ value: a.name, label: a.display_name || a.name }))}
+            options={[{ value: "", label: "default agent" }, ...agents.map(a => ({ value: a.name, label: a.display_name || a.name }))]}
           />
           <PixelSelect
             ariaLabel="Autonomy"
@@ -185,6 +188,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             onChange={setAutonomy}
             icon={<Shield />}
             options={[
+              { value: "", label: "autonomy: default" },
               { value: "full", label: "autonomy: full" },
               { value: "ask", label: "autonomy: ask" },
             ]}

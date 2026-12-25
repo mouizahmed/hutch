@@ -78,24 +78,11 @@ func (s *Server) newNetwork(ctx context.Context, e api.Environment, egress keys.
 // settledNetwork is what a new box of environment e (zero outside one) reaches
 // unasked: what e's hutch.toml text asks for, as far as your settings and grants
 // allow, and else your settings'. An isolated environment's box is denied
-// unless text says otherwise. named says text picks the mode. Other settings a
-// box takes from these files can be resolved here too.
+// unless text says otherwise. named says text picks the mode.
 func (s *Server) settledNetwork(e api.Environment, text []byte) (p keys.EgressPolicy, allow []string, named bool, err error) {
-	base, err := s.settings()
+	cfg, err := s.settingsWith(e, text)
 	if err != nil {
 		return p, nil, false, err
-	}
-	docs := []*config.Doc{base.Doc(config.Machine), base.Doc(config.User)}
-	if len(text) > 0 {
-		doc, err := config.Parse(config.Environment, "hutch.toml", text)
-		if err != nil {
-			return p, nil, false, err
-		}
-		docs = append(docs, doc)
-	}
-	cfg := config.New(docs...)
-	if e.ID != "" {
-		cfg.EnvironmentID = grantsID(e)
 	}
 	set, err := cfg.Get("network.egress")
 	if err != nil {

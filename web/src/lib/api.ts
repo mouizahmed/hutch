@@ -40,6 +40,8 @@ export interface Box {
   /** The GitHub account it uses: its environment's, or the main one without an environment. */
   github?: string;
   state: BoxState;
+  /** In the answer that made the box: what its environment asks for and it didn't get. */
+  withheld?: ConfigSetting[];
   /** Set while it is being created: in "setup" only delete works; in "on_create" terminals, files, ports and commands do too. */
   creating?: "setup" | "on_create";
   machine?: string;
@@ -463,6 +465,8 @@ export interface CreatedBox extends Box {
 }
 
 export interface BoxPlan {
+  default_agent?: string;
+  withheld?: ConfigSetting[];
   template: string;
   size: string;
   worker?: string;
