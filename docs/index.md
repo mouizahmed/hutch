@@ -1,4 +1,8 @@
-# Hutch
+---
+title: "Hutch"
+sidebarTitle: "Overview"
+description: "What Hutch is, what you need, and where to start."
+---
 
 Hutch gives every coding agent its own computer, on a Linux machine you rent or own. Each agent works in a box: an isolated machine cloned from a snapshot of your environment's setup, with its own files, processes, and services. Terminals keep running when you disconnect, and idle boxes sleep until you come back.
 

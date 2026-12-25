@@ -1,4 +1,7 @@
-# Boxes and terminals
+---
+title: "Boxes and terminals"
+description: "Make boxes, work in their terminals, and sleep, move, resize and remove them."
+---
 
 A box is one agent's computer: a copy of the environment's template with its own files, processes, services, and branch. This page covers making boxes, working in their terminals, and sleeping, moving, resizing, and removing them. Most of it is also in [the web console](console.md).
 

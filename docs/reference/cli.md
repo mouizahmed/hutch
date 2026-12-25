@@ -1,4 +1,8 @@
-# CLI reference
+---
+title: "CLI reference"
+sidebarTitle: "CLI"
+description: "Every hutch command and flag."
+---
 
 Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed.
 
@@ -968,7 +972,7 @@ hutch auth provider add <name> [flags]
 | --- | --- |
 | `--api-key-stdin` | read the API key from stdin |
 | `--base-url <string>` | provider HTTPS base URL (required) |
-| `--env <string>` | env var holding the placeholder for protocol http (default: <NAME>_API_KEY) |
+| `--env <string>` | env var holding the placeholder for protocol http (default: `<NAME>_API_KEY`) |
 | `--header <string>` | auth header name to substitute (default: Authorization: Bearer for http, X-Api-Key for anthropic) |
 | `--protocol <string>` | wire protocol: anthropic, openai, or http (required) |
 
@@ -1688,7 +1692,7 @@ hutch web
 
 ### hutch webhook
 
-Send box events to URLs: each delivery is a POST of one hutch events `--json` line, with the headers Hutch-Event (the event below it matched), Hutch-Delivery (the same on each retry) and Hutch-Signature: "t=`<unix time>`,v1=<hex HMAC-SHA256 of the time, a dot and the body, keyed with the endpoint's secret>".
+Send box events to URLs: each delivery is a POST of one hutch events `--json` line, with the headers Hutch-Event (the event below it matched), Hutch-Delivery (the same on each retry) and Hutch-Signature: "t=`<unix time>`,v1=`<hex HMAC-SHA256 of the time, a dot and the body, keyed with the endpoint's secret>`".
 
 The events: created, asleep, awake, removed (a box), failed (a box failed or crashed), attention and finished. A delivery that doesn't get a 2xx answer is tried 5 times over about 7 minutes; a hutchd restart drops the ones still waiting.
 

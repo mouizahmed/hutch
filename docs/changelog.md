@@ -1,4 +1,8 @@
-# Release notes
+---
+title: "Release notes"
+sidebarTitle: "All releases"
+description: "What changed in each release, and the limitations that still apply."
+---
 
 Each release's notes say what changed, how to upgrade, and the limitations that still apply. Upgrading is the same each time: run the installer again for the new CLI, then `hutch machine upgrade`. See [install](install.md#upgrading).
 

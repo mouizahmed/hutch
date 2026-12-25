@@ -1,4 +1,7 @@
-# The web console
+---
+title: "The web console"
+description: "See every environment, box and terminal, and review changes, in your browser."
+---
 
 The web console is Hutch's interactive view: every environment, box, and terminal, an agent's changes, and the machine's settings, in your browser. The CLI does the same work one command at a time.
 

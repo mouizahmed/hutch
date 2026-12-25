@@ -1,4 +1,7 @@
-# Backups and recovery
+---
+title: "Backups and recovery"
+description: "What is backed up and when, and how to bring boxes back on a new machine."
+---
 
 Without a backup bucket, a machine's boxes exist only on that machine: lose it, and they're gone. With one, Hutch keeps encrypted copies of every box and of the lead's own state, and can bring them back on a new machine. This page covers setting up a bucket, what's in it, and what to do when a machine is lost.
 

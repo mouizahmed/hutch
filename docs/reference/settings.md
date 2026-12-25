@@ -1,4 +1,8 @@
-# Settings reference
+---
+title: "Settings reference"
+sidebarTitle: "Settings"
+description: "Each setting's default, and where you can set it."
+---
 
 Every setting Hutch reads, generated from its schema. See [configuration](../configuration.md) for the layers, and how to set them.
 

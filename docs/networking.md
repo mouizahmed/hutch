@@ -1,4 +1,7 @@
-# Ports, SSH, and editors
+---
+title: "Ports, SSH, and editors"
+description: "Reach a box's ports and shell, open it in your editor, and limit what it can reach."
+---
 
 Boxes have no public address. You reach a box's services and shell through Hutch, over the same SSH connection the CLI uses, so nothing is exposed to the internet. This page covers forwarding ports, SSH and editors, and what boxes themselves can reach.
 

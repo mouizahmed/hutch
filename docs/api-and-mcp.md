@@ -1,4 +1,8 @@
-# HTTP API, Headless Runs & MCP Server
+---
+title: "HTTP API, headless runs and MCP server"
+sidebarTitle: "HTTP API and MCP"
+description: "Drive boxes from scripts, CI and other agents, without a terminal."
+---
 
 Hutch exposes three layered integration surfaces so external ADEs, coding agents, CI pipelines, and scripts can drive isolated Firecracker/gVisor boxes without a terminal:
 
@@ -8,7 +12,7 @@ Hutch exposes three layered integration surfaces so external ADEs, coding agents
 
 ---
 
-## 1. HTTP API & Scoped Tokens
+## 1. HTTP API and Scoped Tokens
 
 See [Sandbox benchmarks and soak](sandbox-benchmarks.md) for create-to-first-exec timings, placement density, and lifecycle leak checks.
 

@@ -1,4 +1,7 @@
-# First box
+---
+title: "First box"
+description: "Set up one machine, build your environment, and start an agent."
+---
 
 This guide goes from an empty Linux machine to an agent working in a box on your project. You'll need the `hutch` CLI on your computer ([install](install.md)) and a Git repository with an `origin` remote.
 

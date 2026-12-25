@@ -34,7 +34,7 @@ func TestCLIReference(t *testing.T) {
 
 func cliReference(root *cobra.Command) string {
 	var b strings.Builder
-	b.WriteString("# CLI reference\n\n")
+	b.WriteString("---\ntitle: \"CLI reference\"\nsidebarTitle: \"CLI\"\ndescription: \"Every hutch command and flag.\"\n---\n\n")
 	b.WriteString("Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed.\n")
 	groups := []struct{ id, title string }{{"boxes", "Boxes"}, {"environments", "Environments and templates"}, {"setup", "Setup"}, {"", "Other"}}
 	for _, g := range groups {
@@ -57,7 +57,7 @@ func cliReference(root *cobra.Command) string {
 
 // placeholder is a <name> in help text, which Markdown would take for HTML, or a
 // --flag, which it would turn into a dash.
-var placeholder = regexp.MustCompile(`[\w.-]*<[a-z][a-z -]*>[\w.-]*|--[a-z][a-z-]*`)
+var placeholder = regexp.MustCompile(`[\w.-]*<[A-Za-z][^<>]*>[\w.-]*|--[a-z][a-z-]*`)
 
 func writeCommand(b *strings.Builder, c *cobra.Command) {
 	fmt.Fprintf(b, "\n### %s\n\n", c.CommandPath())
