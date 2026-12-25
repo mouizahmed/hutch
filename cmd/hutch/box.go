@@ -187,7 +187,7 @@ checkout is unchanged.`,
 					p.Environment = environment.ID
 				}
 				if dryRun {
-					return printPlan(ctx, sess, p, agent)
+					return printPlan(ctx, sess, p, agent, asked)
 				}
 				if err := callOperation(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
 					return err
@@ -819,7 +819,7 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 
 // printPlan shows what hutch new would do: where the box goes and why, and what
 // it would get.
-func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags) error {
+func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags, asked bool) error {
 	var plan api.Plan
 	if err := rpc.Call(ctx, sess, api.BoxPlan, p, &plan); err != nil {
 		return err
@@ -876,7 +876,9 @@ func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent
 			fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
 		}
 	})
-	printWithheld(p.Environment, plan.Withheld)
+	if !asked {
+		printWithheld(p.Environment, plan.Withheld)
+	}
 	for _, w := range plan.Warnings {
 		fmt.Printf("warning: %s\n", w)
 	}
