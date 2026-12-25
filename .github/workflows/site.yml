@@ -3,7 +3,7 @@ name: deploy site
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'docs/**', '.github/workflows/site.yml']
+    paths: ['site/**', 'docs/assets/**', '.github/workflows/site.yml']
   workflow_dispatch:
 
 permissions:
