@@ -185,17 +185,12 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		return api.Box{}, nil, err
 	}
 	var b api.Box
-	boot := func(ctx context.Context, _, _ io.Writer) (err error) {
+	err = bounded(ctx, bootLimit, io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) (err error) {
 		b, err = s.startBox(ctx, w, n)
 		return err
-	}
-	// A user's boot is waited out: its image and disk may be any size.
-	if n.row.name == defaultTemplateBuild.name {
-		if err = bounded(ctx, bootLimit, io.Discard, io.Discard, boot); err != nil {
-			err = fmt.Errorf("boot it: %w", err)
-		}
-	} else {
-		err = boot(ctx, nil, nil)
+	})
+	if errors.Is(err, errStalled) {
+		err = fmt.Errorf("start %s: %w", n.ID, err)
 	}
 	// From here the box counts for itself.
 	release()

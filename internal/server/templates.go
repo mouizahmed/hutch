@@ -120,12 +120,15 @@ var stepStall = 5 * time.Minute
 // prints nothing. It leaves a silent fetch its whole fetchTimeout.
 const setupStall = fetchTimeout + 5*time.Minute
 
+// errStalled is what ends a step that made no progress.
+var errStalled = errors.New("so it was stopped")
+
 // bounded runs one step of making a box, and stops it once it has written
 // nothing to stdout or stderr for limit.
 func bounded(ctx context.Context, limit time.Duration, stdout, stderr io.Writer, do func(ctx context.Context, stdout, stderr io.Writer) error) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	stalled := fmt.Errorf("no progress for %s, so it was stopped", limit)
+	stalled := fmt.Errorf("no progress for %s, %w", limit, errStalled)
 	t := time.AfterFunc(limit, func() { cancel(stalled) })
 	defer t.Stop()
 	heard := func(w io.Writer) io.Writer {
