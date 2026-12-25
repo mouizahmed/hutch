@@ -18,6 +18,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // forkOnly starts a fork without a VM: it is left asleep.
@@ -46,6 +47,21 @@ type countingBucket struct {
 	onPut  func(key string)
 	// linked: a linked machine's, which only creates objects.
 	linked bool
+	// fail is how many more reads and writes of a key fail.
+	fail map[string]int
+	// refused is a key the lead refuses this machine.
+	refused string
+}
+
+func (c *countingBucket) Head(ctx context.Context, key string) (bucket.Object, error) {
+	if c.fail[key] > 0 {
+		c.fail[key]--
+		return bucket.Object{}, errors.New("503 from the bucket")
+	}
+	if key == c.refused {
+		return bucket.Object{}, rpc.Errorf(rpc.Forbidden, "%s isn't readable from this machine", key)
+	}
+	return c.Mem.Head(ctx, key)
 }
 
 func (c *countingBucket) Delete(ctx context.Context, key string) error {
@@ -56,7 +72,12 @@ func (c *countingBucket) Delete(ctx context.Context, key string) error {
 }
 
 func (c *countingBucket) Put(ctx context.Context, key string, data []byte, ifAbsent bool) error {
-	err := c.Mem.Put(ctx, key, data, ifAbsent)
+	if c.fail[key] > 0 {
+		c.fail[key]--
+		return errors.New("503 from the bucket")
+	}
+	// The lead replaces what a linked machine stored and didn't record.
+	err := c.Mem.Put(ctx, key, data, ifAbsent && !(c.linked && !strings.HasPrefix(key, "chunks/")))
 	if err == nil && strings.HasPrefix(key, "chunks/") {
 		c.chunks.Add(1)
 	}

@@ -190,13 +190,23 @@ func (s *Store) CheckFormat(ctx context.Context) error {
 	return nil
 }
 
+// PutManifest stores m as name, where nothing is yet.
 func (s *Store) PutManifest(ctx context.Context, k Key, name string, m *Manifest) error {
+	return s.putManifest(ctx, k, name, m, true)
+}
+
+// ReplaceManifest stores m as name, in place of what's there.
+func (s *Store) ReplaceManifest(ctx context.Context, k Key, name string, m *Manifest) error {
+	return s.putManifest(ctx, k, name, m, false)
+}
+
+func (s *Store) putManifest(ctx context.Context, k Key, name string, m *Manifest, ifAbsent bool) error {
 	m.Format = Format
 	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	return s.Bucket.Put(ctx, name, k.Seal(name, encoder.EncodeAll(data, nil)), true)
+	return s.Bucket.Put(ctx, name, k.Seal(name, encoder.EncodeAll(data, nil)), ifAbsent)
 }
 
 func (s *Store) GetManifest(ctx context.Context, k Key, name string) (*Manifest, error) {

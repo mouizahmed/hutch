@@ -218,6 +218,14 @@ func TestBoxWithoutTheTemplateUploadsEverything(t *testing.T) {
 			}
 		},
 		"removed": func(c *copies) { c.upload("tmpl"); c.forget("tmpl"); c.collect() },
+		"no longer readable": func(c *copies) {
+			c.upload("tmpl")
+			b, err := c.w.load("b")
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			c.bk.refused = b.RefFrom
+		},
 		"no key": func(c *copies) {
 			c.upload("tmpl")
 			c.st.KeyOf = func(string) (durable.Key, bool) { return durable.Key{}, false }
@@ -245,4 +253,105 @@ func TestBoxWithoutTheTemplateUploadsEverything(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A generation number used twice: after a power cut the machine has generation 1
+// again, and saves another 2 than the one in the bucket. What's stored next must
+// be what the machine has.
+func TestGenerationSavedTwice(t *testing.T) {
+	for _, linked := range []bool{true, false} {
+		t.Run(fmt.Sprintf("linked=%v", linked), func(t *testing.T) {
+			c := newCopies(t, "env")
+			save := func(gen int, data []byte) {
+				t.Helper()
+				b, err := c.w.load("a")
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := c.w.genDir("a", gen)
+				os.RemoveAll(dir)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dir+"/rootfs.ext4", data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				b.Generation, c.disks["a"] = gen, data
+				if err := c.w.save(b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			changed := func() []byte {
+				data := bytes.Clone(c.disks["a"])
+				rand.Read(data[durable.ChunkSize : 2*durable.ChunkSize])
+				return data
+			}
+			before, err := c.w.load("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, ref := c.disks["a"], t.TempDir()+"/ref"
+			if err := cloneDir(c.w.refDir("a"), ref); err != nil {
+				t.Fatal(err)
+			}
+			save(2, changed())
+			c.upload("a")
+			// The power cut.
+			os.RemoveAll(c.w.refDir("a"))
+			if err := os.Rename(ref, c.w.refDir("a")); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.w.save(before); err != nil {
+				t.Fatal(err)
+			}
+			c.disks["a"] = first
+			c.bk.linked = linked
+			save(2, changed())
+			c.upload("a")
+			c.restores("a")
+			save(3, c.disks["a"])
+			c.upload("a")
+			c.restores("a")
+			c.bk.linked = false // the lead collects
+			c.collect()
+			c.restores("a")
+		})
+	}
+}
+
+// The bucket failing once doesn't cost a box what it shares.
+func TestSharingOutlastsAFailedRead(t *testing.T) {
+	c := fromTemplate(t)
+	c.upload("tmpl")
+	c.fork("tmpl", "b", "")
+	b, err := c.w.load("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.bk.fail = map[string]int{b.RefFrom: 1}
+	if _, err := c.w.Upload(t.Context(), "b", c.st, c.key("b")); err == nil {
+		t.Fatal("uploaded without knowing whether the template is there")
+	}
+	if n := c.upload("b"); n != 1 {
+		t.Fatalf("b wrote %d chunks, want the 1 it changed", n)
+	}
+	c.restores("b")
+}
+
+// A template is stored for its disk: boxes share none of its memory.
+func TestTemplateIsStoredWithoutItsMemory(t *testing.T) {
+	c := fromTemplate(t)
+	mem := make([]byte, durable.ChunkSize)
+	rand.Read(mem)
+	if err := os.WriteFile(c.w.genDir("tmpl", 1)+"/mem", mem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.upload("tmpl"); n != 3 {
+		t.Fatalf("wrote %d chunks, want the disk's 3", n)
+	}
+	c.fork("tmpl", "b", "")
+	if n := c.upload("b"); n != 1 {
+		t.Fatalf("b wrote %d chunks, want the 1 it changed", n)
+	}
+	c.restores("b")
 }

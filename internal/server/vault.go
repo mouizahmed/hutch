@@ -145,22 +145,23 @@ func (s *Server) sharedBy(id string) (string, error) {
 }
 
 // templateRecorded reports whether the lead still has the default template that
-// namespace ns is, whose record in the bucket garbage collection then needs.
+// namespace ns is, on a machine that isn't lost.
 func (s *Server) templateRecorded(ns string) bool {
 	boxes, err := s.store.boxes()
 	return err != nil || slices.ContainsFunc(boxes, func(b api.Box) bool {
-		return boxNamespace(b.Kind, b.Environment, b.UID) == ns
+		if boxNamespace(b.Kind, b.Environment, b.UID) != ns {
+			return false
+		}
+		lost, err := s.workerLost(b.Worker)
+		return err != nil || !lost
 	})
 }
 
-// dropTemplate deletes what the bucket holds of a default template whose
-// machine is lost: it's never used again, and the chunks boxes made from it
-// share are listed by their own manifests.
-func (s *Server) dropTemplate(ctx context.Context, b api.Box) {
-	if b.UID == "" {
-		return
-	}
-	store := s.templateStore(b.UID)
+// dropTemplate deletes what the bucket holds of the default template that
+// namespace ns is, once its machine rebuilt it or is lost: it's never used again,
+// and the chunks boxes made from it share are listed by their own manifests.
+func (s *Server) dropTemplate(ctx context.Context, ns string) {
+	store := s.templateStore(strings.TrimPrefix(ns, durable.SharedPrefix))
 	s.deletePrefix(ctx, store.Prefix)
 	s.forgetNamespace(ctx, store)
 }
@@ -731,13 +732,6 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		return r, err
 	}
 	if !dryRun {
-		if boxes, err := s.store.boxes(); err == nil {
-			for _, b := range boxes {
-				if lost, err := s.workerLost(b.Worker); err == nil && lost && b.Kind == api.BoxDefault {
-					s.dropTemplate(ctx, b)
-				}
-			}
-		}
 		s.pruneHeads(ctx)
 	}
 	keys := map[string]durable.Key{}
@@ -766,6 +760,16 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		}
 		if err != nil {
 			return durable.Key{}, false, fmt.Errorf("environment record: %w", err)
+		}
+		// A default template that was rebuilt or lost, where that didn't get to
+		// the bucket: a lead killed meanwhile, or restored from before.
+		if ns := string(id); strings.HasPrefix(ns, durable.SharedPrefix) && !s.templateRecorded(ns) {
+			if !dryRun {
+				s.dropTemplate(ctx, ns)
+			}
+			r.Pruned++
+			r.PrunedBytes += obj.Size
+			return durable.Key{}, false, nil
 		}
 		k := s.master.EnvironmentKey(string(id))
 		keys[parts[1]] = k

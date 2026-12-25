@@ -149,35 +149,67 @@ func TestBucketPutRefusesAnotherTemplate(t *testing.T) {
 	}
 }
 
-// A lost machine's default template is never used again: its manifests go,
-// and the chunks boxes share stay theirs.
-func TestLostDefaultTemplateIsCollected(t *testing.T) {
+// A default template that was lost with its machine, or rebuilt without that
+// getting to the bucket (a lead killed meanwhile, or restored from before), is
+// never used again: its manifests go, and the chunks boxes share stay theirs.
+func TestUnusedDefaultTemplatesAreCollected(t *testing.T) {
 	s, fake := bucketServer(t)
 	ctx := t.Context()
-	if err := s.store.ensureWorker("w-gone", "gone"); err != nil {
+	for id, gone := range map[string]bool{"w-gone": true, "w-here": false} {
+		if err := s.store.ensureWorker(id, id); err != nil {
+			t.Fatal(err)
+		}
+		if gone {
+			if err := s.store.setWorkerGone(id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		box := "hutch-default-" + strings.TrimPrefix(id, "w-")
+		if err := s.store.putBox(api.Box{ID: box, Worker: id, State: api.BoxAsleep, Created: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.putMeta(box, boxMeta{kind: api.BoxDefault, uid: "b-" + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for uid, kept := range map[string]bool{"b-w-gone": false, "b-w-here": true, "b-rebuilt": false} {
+		store := s.templateStore(uid)
+		s.environmentRecord(ctx, store.Environment)
+		name := durable.ManifestName(store.Prefix, "", 1)
+		if err := (&durable.Store{Bucket: fake}).PutManifest(ctx, s.master.EnvironmentKey(store.Environment), name, &durable.Manifest{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.collectGarbage(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fake.Head(ctx, name); err != nil {
+			t.Fatalf("a dry run deleted %s: %v", uid, err)
+		}
+		if _, err := s.gc(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{name, s.environmentPrefix(store.Environment) + "/id"} {
+			if _, err := fake.Head(ctx, key); (err == nil) != kept {
+				t.Errorf("%s of %s: %v, want kept %v", key, uid, err, kept)
+			}
+		}
+	}
+}
+
+// Each machine has its own default template: one that says it has another's
+// neither takes it over nor gets its key.
+func TestAnotherMachinesDefaultTemplate(t *testing.T) {
+	s, _ := bucketServer(t)
+	if err := s.store.putBox(api.Box{ID: "hutch-default-a", Worker: "w-a", State: api.BoxAsleep, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.setWorkerGone("w-gone"); err != nil {
+	if err := s.store.putMeta("hutch-default-a", boxMeta{kind: api.BoxDefault, uid: "b-tmpl"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putBox(api.Box{ID: "hutch-default-gone", Worker: "w-gone", State: api.BoxAsleep, Created: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store.putMeta("hutch-default-gone", boxMeta{kind: api.BoxDefault, uid: "b-tmpl"}); err != nil {
-		t.Fatal(err)
-	}
-	store := s.templateStore("b-tmpl")
-	s.environmentRecord(ctx, store.Environment)
-	name := durable.ManifestName(store.Prefix, "", 1)
-	if err := (&durable.Store{Bucket: fake}).PutManifest(ctx, s.master.EnvironmentKey(store.Environment), name, &durable.Manifest{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.gc(ctx); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{name, s.environmentPrefix(store.Environment) + "/id"} {
-		if _, err := fake.Head(ctx, key); err == nil {
-			t.Errorf("%s is still in the bucket", key)
+	said := []api.Box{{ID: "hutch-default-a", State: api.BoxAsleep, UID: "b-tmpl", Environment: durable.SharedPrefix + "b-tmpl"}}
+	for id, want := range map[string]int{"w-a": 1, "w-b": 0} {
+		if keep, _ := s.reconcile(t.Context(), &workerConn{id: id}, said); len(keep) != want {
+			t.Errorf("%s has %+v, want %d", id, keep, want)
 		}
 	}
 }

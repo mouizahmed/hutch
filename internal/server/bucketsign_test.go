@@ -12,6 +12,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // bucketServer is a server leading two linked workers, w-a and w-b, over a fake
@@ -147,6 +148,10 @@ func TestBucketSign(t *testing.T) {
 			t.Errorf("%s: signed", name)
 		}
 	}
+	// Which a copy's upload tells from the bucket failing (worker.Upload).
+	if _, err := s.bucketSign(ctx, "w-a", api.BucketSignParams{Get: []string{s.environmentPrefix("q") + "/boxes/x/0000000001"}}); rpc.KindOf(err) != rpc.Forbidden {
+		t.Errorf("another environment's snapshot: %v, want forbidden", err)
+	}
 	if u, err := s.bucketSign(ctx, "w-b", api.BucketSignParams{Get: []string{durable.ChunkKey(id), web.Prefix + "/1.2-0000000001"}}); err != nil || len(u.Gets) != 2 || len(u.Puts) != 0 {
 		t.Fatalf("reads of the environment's chunks and snapshots: %+v %v", u, err)
 	}
@@ -212,6 +217,23 @@ func TestBucketPut(t *testing.T) {
 	// The lead remembers it wrote it (S12).
 	if owner, gen, ok, _ := s.store.anchor(web.Prefix); !ok || owner != web.Owner || gen == 0 {
 		t.Fatalf("no record of the manifest the lead wrote: %q %d %v", owner, gen, ok)
+	}
+
+	// A try the machine didn't record is replaced by its next one, whose chunks
+	// may differ; an older backup never is.
+	empty := manifest(k, name, nil)
+	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: name, Data: empty}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := st.GetManifest(ctx, k, name); err != nil || len(m.Files) != 0 {
+		t.Fatalf("the bucket has the first try's manifest: %+v, %v", m, err)
+	}
+	second := durable.ManifestName(web.Prefix, "1.2", 2)
+	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: second, Data: manifest(k, second, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: name, Data: good}); err == nil {
+		t.Fatal("a machine replaced an older backup")
 	}
 
 	// A chunk sent through the lead, where presigned creates aren't enforced.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -106,7 +107,7 @@ func (u *uploader) store(box string, st *worker.Store) (*durable.Store, durable.
 }
 
 func (u *uploader) run(ctx context.Context) {
-	failed := map[string]time.Time{}
+	failed := map[string]failure{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -118,10 +119,7 @@ func (u *uploader) run(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		for _, b := range due(boxes) {
-			if time.Since(failed[b.ID]) < time.Minute {
-				continue
-			}
+		for _, b := range due(boxes, failed, time.Now()) {
 			s, k, ok := u.store(b.ID, b.Store)
 			if !ok {
 				continue
@@ -130,7 +128,11 @@ func (u *uploader) run(ctx context.Context) {
 			st, err := u.w.Upload(ctx, b.ID, s, k)
 			if err != nil {
 				log.Printf("upload %s: %v", b.ID, err)
-				failed[b.ID] = time.Now()
+				failed[b.ID] = failure{time.Now(), failed[b.ID].tries + 1}
+				if strings.HasPrefix(b.Store.Environment, durable.SharedPrefix) {
+					u.kick() // which boxes are due has changed
+					break
+				}
 				continue
 			}
 			delete(failed, b.ID)
@@ -148,10 +150,21 @@ func (u *uploader) run(ctx context.Context) {
 	}
 }
 
-// due is the boxes to upload now, in order. A default template is uploaded once
-// a box made from it has something to upload, ahead of it, so a machine building
-// its template isn't also uploading it, and one nobody saves a box of stays put.
-func due(boxes []*worker.Box) []*worker.Box {
+// failure is when a box last failed to upload, and how many times in a row.
+type failure struct {
+	at    time.Time
+	tries int
+}
+
+// templateTries is how often a default template may fail to upload before the
+// boxes made from it stop waiting for it, and upload everything themselves.
+const templateTries = 3
+
+// due is the boxes to upload now, in order: those that failed in the last minute
+// wait. A default template is uploaded once a box made from it has something to
+// upload, ahead of it, so a machine building its template isn't also uploading
+// it, and one nobody saves a box of stays put.
+func due(boxes []*worker.Box, failed map[string]failure, now time.Time) []*worker.Box {
 	wanted := map[string]bool{}
 	for _, b := range boxes {
 		if b.Pending() && b.Store.Shared != "" {
@@ -159,14 +172,21 @@ func due(boxes []*worker.Box) []*worker.Box {
 		}
 	}
 	var templates, rest []*worker.Box
+	waiting := map[string]bool{} // templates whose boxes wait for them
 	for _, b := range boxes {
+		f := failed[b.ID]
+		recent := now.Sub(f.at) < time.Minute
 		switch {
 		case !b.Pending():
+		case recent && strings.HasPrefix(b.Store.Environment, durable.SharedPrefix):
+			waiting[b.Store.Environment] = f.tries < templateTries
+		case recent:
 		case !strings.HasPrefix(b.Store.Environment, durable.SharedPrefix):
 			rest = append(rest, b)
 		case wanted[b.Store.Environment]:
 			templates = append(templates, b)
 		}
 	}
+	rest = slices.DeleteFunc(rest, func(b *worker.Box) bool { return waiting[b.Store.Shared] })
 	return append(templates, rest...)
 }

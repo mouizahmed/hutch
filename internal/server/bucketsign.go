@@ -16,6 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/link"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Only the lead holds a key to the bucket that can write or delete. A linked
@@ -173,7 +174,7 @@ func (s *Server) bucketSign(ctx context.Context, workerID string, p api.BucketSi
 	out := &bucket.URLs{Gets: map[string]string{}, Heads: map[string]string{}, Puts: map[string]string{}, Expires: time.Now().Add(signTTL)}
 	for _, key := range p.Get {
 		if !s.readable(key, environments) {
-			return nil, fmt.Errorf("%s isn't readable from this machine", key)
+			return nil, rpc.Errorf(rpc.Forbidden, "%s isn't readable from this machine", key)
 		}
 		out.Gets[key] = ps.Presign(http.MethodGet, key, nil, signTTL)
 		out.Heads[key] = ps.Presign(http.MethodHead, key, nil, signTTL)
@@ -250,7 +251,16 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	if err := s.chunks.check(ctx, v.bucket, st.Prefix, ids); err != nil {
 		return fmt.Errorf("refused manifest %s: %w", p.Key, err)
 	}
-	if err := v.bucket.Put(ctx, p.Key, p.Data, true); err != nil && !errors.Is(err, bucket.ErrExists) {
+	err = v.bucket.Put(ctx, p.Key, p.Data, true)
+	if errors.Is(err, bucket.ErrExists) {
+		// Left by a try the machine didn't record, so this one replaces it (see
+		// worker.Upload). Only the newest: a machine can't undo older backups.
+		if aOwner, aGen, ok, aerr := s.store.anchor(st.Prefix); aerr != nil || ok && durable.Newer(aOwner, aGen, owner, gen) {
+			return errors.Join(fmt.Errorf("refused manifest %s: it's stored already, and so is a newer one", p.Key), aerr)
+		}
+		err = v.bucket.Put(ctx, p.Key, p.Data, false)
+	}
+	if err != nil {
 		return err
 	}
 	s.recordUpload(time.Now().UTC())

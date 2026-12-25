@@ -249,6 +249,10 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
 			continue
+		case err == nil && known.Kind == api.BoxDefault && known.Worker != w.id:
+			// Each machine makes its own, and gets the key of no other's.
+			log.Printf("worker %s: ignoring %s, which is %s's default template", w.id, b.ID, known.Worker)
+			continue
 		case err == nil && known.Kind != api.BoxWork:
 			// A default template stored elsewhere than the lead records (a lead
 			// restored from an older backup) is built again.
