@@ -227,7 +227,12 @@ jobs:
           go test -tags runtime -count=1 -timeout 25m -v -run "$run" ./internal/integration
       - name: Machine logs
         if: failure()
+        env:
+          HUTCH_MACHINE: hutch-ci
         run: |
+          for op in $(dist/runtime/hutch operations --all --json | jq -r '[.[] | select(.state == "failed")] | sort_by(.started) | .[-3:][].id'); do
+            dist/runtime/hutch operations "$op" --log | tail -n 60 || true
+          done
           sudo journalctl -u hutchd --no-pager -n 400
           sudo journalctl -k --no-pager --since '30 minutes ago' --grep='oom|Out of memory|Killed process|runsc|gvisor' -n 100 || true
       - name: What hutchd was waiting for (ends it)
