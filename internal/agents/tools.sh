@@ -1,7 +1,9 @@
 # agent-browser (a browser CLI for agents) with Chrome for Testing, and tuistory
 # (a scripted terminal), pinned, so agents can see what they build. Run as root
 # it adds what the image lacks, then run as dev the tools' skills: the image
-# needs no sudo.
+# needs no sudo. The default image has all of it, so a template built from it
+# downloads nothing here.
+skills=/usr/local/share/hutch/skills
 if [ "$(id -u)" = 0 ]; then
 if command -v npm >/dev/null; then
   # Both tools' READMEs install with npm.
@@ -37,18 +39,23 @@ if [ "$(uname -m)" = x86_64 ] && ! command -v google-chrome >/dev/null && ! comm
     echo "Chrome for agent-browser: skipped, the image has no apt-get"
   fi
 fi
-exit 0
-fi
-# Each tool's skill, at its release, for Claude Code (whose skills OpenCode
-# reads too) and Codex, unless one of that name is there already, as synced
-# from your computer.
+# Each tool's skill, at its release.
 for s in "agent-browser vercel-labs/agent-browser/f0a98351ec920bd826b22c98dacf8414f04b9832" \
   "tuistory remorses/tuistory/7a6acd89c465060559c4b2ecbaf1566e87464f08"; do
   set -- $s
-  command -v "$1" >/dev/null || continue
+  command -v "$1" >/dev/null && [ ! -e "$skills/$1/SKILL.md" ] || continue
+  mkdir -p "$skills/$1"
+  curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o "$skills/$1/SKILL.md" "https://raw.githubusercontent.com/$2/skills/$1/SKILL.md"
+done
+exit 0
+fi
+# The skills for Claude Code (whose skills OpenCode reads too) and Codex, unless
+# one of that name is there already, as synced from your computer.
+for s in agent-browser tuistory; do
+  [ -e "$skills/$s/SKILL.md" ] || continue
   for d in ~/.claude/skills ~/.codex/skills; do
-    [ -e "$d/$1/SKILL.md" ] && continue
-    mkdir -p "$d/$1"
-    curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o "$d/$1/SKILL.md" "https://raw.githubusercontent.com/$2/skills/$1/SKILL.md"
+    [ -e "$d/$s/SKILL.md" ] && continue
+    mkdir -p "$d/$s"
+    cp "$skills/$s/SKILL.md" "$d/$s/SKILL.md"
   done
 done
