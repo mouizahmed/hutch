@@ -115,9 +115,10 @@ func TestStoppedClaimIsTakenBackWhenTheDestinationReconnectsEmpty(t *testing.T) 
 		t.Fatal("the stale copy doesn't outrank the box's later snapshot: this test shows nothing")
 	}
 	connect(t, s, "w-dst", nil)
-	eventually(t, "the claimed copy was kept", func() bool { return !hasManifest(t, mem, store, claimed.Owner, 3) })
-	if n := claimRows(t, s); n != 0 {
-		t.Fatalf("%d claims left", n)
+	// The copy goes first, then the claim's record.
+	eventually(t, "the claim was kept", func() bool { return claimRows(t, s) == 0 })
+	if hasManifest(t, mem, store, claimed.Owner, 3) {
+		t.Fatal("the claimed copy was kept")
 	}
 	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 4 {
 		t.Fatalf("the newest snapshot: %q %d %v, want the box's own 4", owner, gen, err)
