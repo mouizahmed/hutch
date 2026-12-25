@@ -245,10 +245,10 @@ func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error)
 		}
 	case ctx.Err() != nil:
 		o.info.State = api.OperationCanceled
-		o.info.Error = err.Error()
+		o.info.Error = rpc.Plain(err)
 	default:
 		o.info.State = api.OperationFailed
-		o.info.Error = err.Error()
+		o.info.Error = rpc.Plain(err)
 		log.Printf("operation %s (%s %s): failed (kind=%q): %v", o.info.ID, o.info.Kind, o.info.Box, rpc.KindOf(err), err)
 	}
 	info := o.info

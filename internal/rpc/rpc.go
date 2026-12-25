@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -215,6 +216,13 @@ func Stream(ctx context.Context, sess *yamux.Session, method string, params any,
 			return nil
 		}
 	}
+}
+
+// Plain is err as a person is to read it: a time limit that passed says so,
+// not "context deadline exceeded".
+func Plain(err error) string {
+	return strings.ReplaceAll(err.Error(), context.DeadlineExceeded.Error(),
+		"it took too long to answer: the machine may be busy or its disk slow; try again, or run hutch doctor")
 }
 
 // Call calls method and decodes its result into result (which may be nil),

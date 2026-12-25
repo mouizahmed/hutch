@@ -79,8 +79,9 @@ func TestWritesAreReadBack(t *testing.T) {
 			told := make(chan int64)
 			var readers sync.WaitGroup
 			name := fmt.Sprintf("doc%d", i)
+			// Never an older one; the writer may have written a newer one since.
 			read := func(want int64) {
-				if d, err := s.store.config(name); err != nil || d.Version != want {
+				if d, err := s.store.config(name); err != nil || d.Version < want {
 					t.Errorf("%s: read version %d, wrote %d: %v", name, d.Version, want, err)
 				}
 			}

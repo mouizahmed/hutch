@@ -599,7 +599,11 @@ func randomHex(n int) string {
 func rpcCall(ctx context.Context, w *workerConn, method string, params any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	return rpc.Call(ctx, w.sess, method, params, nil)
+	err := rpc.Call(ctx, w.sess, method, params, nil)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s took more than a minute to answer: %w", w.info.Name, err)
+	}
+	return err
 }
 
 // workerKeys is a connected worker's part of the keys table.

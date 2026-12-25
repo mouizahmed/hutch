@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"runtime"
@@ -182,7 +183,11 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			err = rpc.Call(cctx, conn.sess, api.WorkerDoctor, struct{}{}, &checks)
 			cancel()
 			if err != nil {
-				wwarn(area, "checks", "this hutchd can't run them: "+err.Error(), "upgrade hutchd on it")
+				if errors.Is(err, context.DeadlineExceeded) {
+					wwarn(area, "checks", "it took more than 30 seconds to answer", "try again; if it goes on, look at journalctl -u hutchd there")
+				} else {
+					wwarn(area, "checks", "this hutchd can't run them: "+err.Error(), "upgrade hutchd on it")
+				}
 			}
 			if !runs {
 				wcheck(area, "boxes", nil, "none: it coordinates only (machine.run_boxes = false)", "")
