@@ -39,6 +39,9 @@ func writeFiles(req guestproto.Files) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
+	if req.Root != "" {
+		return writeUnder(req, uid, gid)
+	}
 	for _, f := range req.Files {
 		path := f.Path
 		if rest, ok := strings.CutPrefix(path, "~/"); ok {

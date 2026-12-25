@@ -32,8 +32,6 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-296", cells: `
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},
-	{ticket: "HUTCH-314", cells: `
-		refusals/removed-secret`},
 	{ticket: "HUTCH-326", cells: `
 		crash/create/setting-up
 		crash/publish/renamed`},
@@ -42,10 +40,6 @@ var knownBugs = []knownBug{
 		inputs/size/cpus-beyond-any-machine
 		inputs/size/disk-smaller-than-template
 		inputs/size/memory-beyond-any-machine`},
-	{ticket: "HUTCH-348: a secret file of a few MB is accepted, and then no template can be built", cells: `
-		inputs/secret/large`},
-	{ticket: "HUTCH-348: applying a secret under a symlinked folder writes it outside the checkout", cells: `
-		inputs/secret/symlinked-folder`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

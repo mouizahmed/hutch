@@ -219,12 +219,18 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 				v.wrote[p.ID] = append(v.wrote[p.ID], f.Path)
 				v.mu.Unlock()
 				to := ""
-				if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
+				if p.Files.Root == workspace {
+					to = filepath.Join(v.ws(p.ID), f.Path)
+				} else if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
 					to = filepath.Join(v.ws(p.ID), rel)
 				} else if rel, ok := strings.CutPrefix(f.Path, recipeDir+"/"); ok && f.Mode == 0o644 {
 					to = filepath.Join(v.recipeDir(p.ID), rel)
 				}
-				if to != "" {
+				if to != "" && f.Remove {
+					if err := os.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
+						return nil, err
+					}
+				} else if to != "" {
 					if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 						return nil, err
 					}
