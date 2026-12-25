@@ -114,10 +114,17 @@ type StatusParams struct {
 type Files struct {
 	User  string `json:"user,omitempty"`
 	Files []File `json:"files"`
+	// Root makes every path relative to it, reached without following any
+	// symlink, and lets files be removed.
+	Root string `json:"root,omitempty"`
+	// Keep, under Root, leaves a file whose contents are not one of its Was,
+	// and fails naming it.
+	Keep bool `json:"keep,omitempty"`
 }
 
 type File struct {
-	// Path is absolute, or under the user's home with a "~/" prefix.
+	// Path is absolute, or under the user's home with a "~/" prefix, or
+	// relative to Files.Root.
 	Path string `json:"path"`
 	Mode uint32 `json:"mode"`
 	Data []byte `json:"data"`
@@ -128,6 +135,10 @@ type File struct {
 	// removed from the existing file before Merge applies Data. Older guests
 	// ignore it.
 	Delete [][]string `json:"delete,omitempty"`
+	// Under Files.Root: Remove deletes the file, and Was is the hex SHA-256 of
+	// each content the writer may have left there.
+	Remove bool     `json:"remove,omitempty"`
+	Was    []string `json:"was,omitempty"`
 }
 
 // Dial connects to a TCP port on the guest's loopback. After the guest answers

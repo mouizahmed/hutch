@@ -623,7 +623,7 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 		}
 	}
 	if n.row.secrets == secretsCurrent {
-		if _, err := s.installSecrets(ctx, w, b.ID, n.env, stdout); err != nil {
+		if _, err := s.bringSecrets(ctx, w, b.ID, n.env.ID, false, stdout); err != nil {
 			return err
 		}
 	}

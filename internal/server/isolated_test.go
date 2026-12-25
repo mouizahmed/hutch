@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -394,5 +395,56 @@ func TestIsolatedTemplateKeepsItsAgents(t *testing.T) {
 		if got := v.s.agentsOutdated(tmpl); got == isolated {
 			t.Errorf("%s: outdated = %v", name, got)
 		}
+	}
+}
+
+// Apply config takes away the secret files the environment no longer has, from
+// a box made from a template version too.
+func TestApplyConfigRemovesSecretFiles(t *testing.T) {
+	v := newRepoVM(t, "app")
+	v.environment("app", map[string]string{".": "app"})
+	set := func(path string) {
+		v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": path, "text": "A=1"}, http.StatusOK)
+	}
+	rm := func(path string) {
+		v.call(http.MethodDelete, "/v1/environments/app/secrets/file?path="+path, nil, http.StatusOK)
+	}
+	set("old.env")
+	v.snapshot("app", map[string]any{})
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": "app"}, http.StatusCreated)
+	apply := func(when string, have ...string) {
+		t.Helper()
+		var out applyConfigHTTPResponse
+		_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments/app/apply-config", nil, http.StatusOK), &out)
+		if len(out.Applied) != 1 || out.Applied[0].Error != "" || !slices.Equal(out.Applied[0].Changes, []string{"secrets"}) {
+			t.Fatalf("%s: applied = %+v", when, out)
+		}
+		for _, name := range []string{"old.env", "new.env"} {
+			_, err := os.Stat(v.ws("work") + "/" + name)
+			if (err == nil) != slices.Contains(have, name) {
+				t.Errorf("%s: %s: %v", when, name, err)
+			}
+		}
+	}
+	// Renamed: only the new path stays.
+	set("new.env")
+	rm("old.env")
+	apply("renamed", "new.env")
+	// The last one removed.
+	rm("new.env")
+	apply("none left")
+	if m, err := v.s.store.meta("work"); err != nil || len(m.secrets) != 0 {
+		t.Fatalf("recorded %v, %v", m.secrets, err)
+	}
+}
+
+func TestSecretFilesAreLimited(t *testing.T) {
+	v := newRepoVM(t)
+	v.environment("app", nil)
+	half := strings.Repeat("a", api.MaxSecretsSize/2)
+	v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": "a", "text": half}, http.StatusOK)
+	got := v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": "b", "text": half}, http.StatusBadRequest)
+	if !strings.Contains(string(got), "1 MiB") {
+		t.Fatalf("refused with %s", got)
 	}
 }

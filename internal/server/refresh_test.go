@@ -106,7 +106,7 @@ func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	if err := s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("app-v1", boxMeta{environment: refreshEnvironment, kind: api.BoxVersion, commits: map[string]string{api.RootPath: "c1"}, secrets: "d1"}); err != nil {
+	if err := s.store.putMeta("app-v1", boxMeta{environment: refreshEnvironment, kind: api.BoxVersion, commits: map[string]string{api.RootPath: "c1"}, secrets: secretRecord{".env": {"d1"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.setBoxCredentials("app-v1", []string{"default:claude"}); err != nil {
@@ -116,7 +116,7 @@ func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{Environment: refreshEnvironment, Version: 1, Commits: map[string]string{api.RootPath: "c1"}, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Secrets: "d1", Image: "ubuntu@sha256:1", Agents: agents}); err != nil {
+	if err := s.store.addTemplate(api.Template{Environment: refreshEnvironment, Version: 1, Commits: map[string]string{api.RootPath: "c1"}, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Image: "ubuntu@sha256:1", Agents: agents}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.addTemplateBuild(refreshEnvironment, 1, "c1", "app-v1"); err != nil {
@@ -203,7 +203,7 @@ func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
 		t.Fatalf("versions = %+v, %v", versions, err)
 	}
 	v2 := versions[0]
-	if v2.Version != 2 || v2.Box != "app-v2" || v2.RootCommit() != "c1" || v2.Secrets != "d1" || v2.Image != "ubuntu@sha256:1" {
+	if v2.Version != 2 || v2.Box != "app-v2" || v2.RootCommit() != "c1" || v2.Image != "ubuntu@sha256:1" {
 		t.Fatalf("v2 = %+v", v2)
 	}
 	if raw, _ := s.store.templateParams(refreshEnvironment, 2); raw != func() string { b, _ := json.Marshal(p); return string(b) }() {
@@ -212,7 +212,7 @@ func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
 	if logins, _ := s.store.boxCredentials("app-v2"); !slices.Equal(logins, []string{"default:claude"}) {
 		t.Errorf("v2 logins = %v", logins)
 	}
-	if m, err := s.store.meta("app-v2"); err != nil || m.kind != api.BoxVersion || m.commits[api.RootPath] != "c1" || m.secrets != "d1" {
+	if m, err := s.store.meta("app-v2"); err != nil || m.kind != api.BoxVersion || m.commits[api.RootPath] != "c1" || !m.secrets.equal(secretRecord{".env": {"d1"}}) {
 		t.Errorf("v2 meta = %+v, %v", m, err)
 	}
 	if _, err := s.store.box("app-v1-refresh"); err == nil {
