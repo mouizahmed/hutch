@@ -87,7 +87,11 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	}
 	var stderr bytes.Buffer
 	p := api.ExecParams{ID: source.ID, Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit, worktree}}
-	code, err := s.exec(ctx, w, p, nil, work, &stderr)
+	var code int
+	err = bounded(ctx, stepStall, work, &stderr, func(ctx context.Context, stdout, stderr io.Writer) (err error) {
+		code, err = s.exec(ctx, w, p, nil, stdout, stderr)
+		return err
+	})
 	msg := strings.TrimSpace(stderr.String())
 	switch {
 	case err != nil:

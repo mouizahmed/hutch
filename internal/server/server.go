@@ -71,8 +71,11 @@ type Server struct {
 	gcMu       sync.Mutex
 	holdsMu    sync.Mutex
 	holds      map[string]*boxHold // boxes held or waited for, by ID (hold.go)
-	movesMu    sync.Mutex
-	moves      map[string]*movingBox // boxes moving, by ID (moving.go)
+	defaultMu  sync.Mutex          // guards defaultBuilds
+	// defaultBuilds are the last default template builds started, by worker ID.
+	defaultBuilds map[string]*operation
+	movesMu       sync.Mutex
+	moves         map[string]*movingBox // boxes moving, by ID (moving.go)
 	// networks is held while a box's network policy is changed, or read to be
 	// sent to its worker, so an older one never follows a newer one.
 	networks keyedMutex // box ID
@@ -244,7 +247,7 @@ func New(cfg Config) (*Server, error) {
 	if err := st.interruptOps(time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, threadStates: map[string]map[int]api.ThreadState{},
+	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change, expiresAt time.Time) error {
@@ -541,7 +544,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	go s.resolveClaims(ctx, id)
 	go s.pushMissedGitHub(ctx, id)
 	if s.running.Load() && !info.Draining {
-		go s.warmDefaultTemplate(ctx, w)
+		go s.warmDefaultTemplate(w)
 	}
 
 	<-sess.CloseChan()

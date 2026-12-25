@@ -196,7 +196,14 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		return api.Box{}, nil, err
 	}
 	defer created()
-	b, err := s.startBox(ctx, w, n)
+	var b api.Box
+	err = bounded(ctx, bootLimit, io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) (err error) {
+		b, err = s.startBox(ctx, w, n)
+		return err
+	})
+	if errors.Is(err, errStalled) {
+		err = fmt.Errorf("start %s: %w", n.ID, err)
+	}
 	// From here the box counts for itself.
 	release()
 	if n.row.disk == diskSource {
@@ -214,6 +221,14 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 
 	// A delete ends cctx, and with it whatever is left of the create.
 	setup := func() error { return s.setUpBox(cctx, w, n, &b, repos, work, stdout, stderr) }
+	if !n.row.keep && n.recipe == nil {
+		// A build has its own limit, and the default template's steps theirs.
+		setup = func() error {
+			return bounded(cctx, setupStall, stdout, stderr, func(ctx context.Context, stdout, stderr io.Writer) error {
+				return s.setUpBox(ctx, w, n, &b, repos, work, stdout, stderr)
+			})
+		}
+	}
 	if n.row.keep {
 		err := setup()
 		return b, w, cmp.Or(deletedWhileCreating(cctx, n.ID), err)
@@ -442,8 +457,12 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 		// A copy is of the box as it is now, unless its last snapshot is asked
 		// for.
 		if n.source.State == api.BoxRunning && !n.LastSnapshot {
-			if _, err := s.callForBox(ctx, w, api.BoxSnapshot, api.IDParams{ID: n.source.ID}); err != nil {
-				return nil, nil, err
+			step(stdout, "save %s, to copy it as it is now", n.source.ID)
+			if err := bounded(ctx, saveLimit(n.source.MemMiB), stdout, stderr, func(ctx context.Context, _, _ io.Writer) error {
+				_, err := s.callForBox(ctx, w, api.BoxSnapshot, api.IDParams{ID: n.source.ID})
+				return err
+			}); err != nil {
+				return nil, nil, fmt.Errorf("save %s: %w", n.source.ID, err)
 			}
 		}
 		return w, func() {}, nil
@@ -678,6 +697,9 @@ func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b
 	// A source box's Git work comes with what it needs.
 	if work != nil {
 		fetch = slices.DeleteFunc(slices.Clone(repos), func(r api.EnvironmentRepo) bool { return r.Path == api.RootPath })
+	}
+	if len(fetch) > 0 {
+		step(stdout, "fetch from origin")
 	}
 	if err := s.fetchOrigins(ctx, w, b.ID, fetch); err != nil {
 		return err

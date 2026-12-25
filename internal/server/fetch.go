@@ -41,11 +41,14 @@ func refused(err error, said string) error {
 // fetches them itself. For any other the lead does and hands them in, so the
 // box, and whatever was already running in it, never goes online.
 func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r api.EnvironmentRepo) error {
+	// The lead's fetch has these limits too (fetchMirror).
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
 	var err error
 	if s.boxReaches(box, r.Repo) {
 		out, msg := &capped{max: maxMessage}, &capped{max: maxMessage}
 		var code int
-		code, err = s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"sh", "-ec", fetchScript}}, nil, out, msg)
+		code, err = s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"sh", "-ec", fetchScript, "sh", fmt.Sprint(leadStall)}}, nil, out, msg)
 		if err == nil && code != 0 {
 			err = refused(withOutput(fmt.Errorf("exit %d", code), msg.String()), msg.String())
 		}
@@ -66,8 +69,10 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 // 2.48 says it nowhere but in its packet trace. A server that doesn't send it
 // that way is asked again. A box just forked pages in each program it starts,
 // so with nothing changed this runs git and no other.
+//
+// $1 is how many seconds a transfer may stall.
 const fetchScript = gitShell + `trace=$(export GIT_TRACE_PACKET=3
-  git -c 'remote.origin.fetch=+HEAD*:refs/hutch/HEAD*' fetch -q --prune --no-recurse-submodules origin 3>&1 >/dev/null)
+  git -c http.lowSpeedLimit=1000 -c "http.lowSpeedTime=$1" -c 'remote.origin.fetch=+HEAD*:refs/hutch/HEAD*' fetch -q --prune --no-recurse-submodules origin 3>&1 >/dev/null)
 git update-ref -d refs/hutch/HEAD
 case $trace in
 *'HEAD symref-target:refs/heads/'*) head=${trace#*HEAD symref-target:refs/heads/}; head=${head%%[[:space:]]*} ;;

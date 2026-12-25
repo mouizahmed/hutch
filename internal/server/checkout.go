@@ -65,7 +65,7 @@ func submodulesShell() string {
 	return `submodules() {
   [ -f .gitmodules ] || return 0
   ( export GIT_ALLOW_PROTOCOL=` + submoduleProtocols + `
-    set -- -c url.https://github.com/.insteadOf=git@github.com: -c url.https://github.com/.insteadOf=ssh://git@github.com/
+    set -- -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=` + fmt.Sprint(leadStall) + ` -c url.https://github.com/.insteadOf=git@github.com: -c url.https://github.com/.insteadOf=ssh://git@github.com/
     git "$@" submodule sync -q --recursive && git "$@" submodule update -q --init --recursive --force ) >&2 ||
     { echo "couldn't fetch a submodule of $PWD" >&2; exit 4; }
 }

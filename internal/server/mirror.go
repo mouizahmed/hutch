@@ -162,7 +162,11 @@ func (s *Server) readMirror(ctx context.Context, mirror, input string, args ...s
 // fetchMirror brings a mirror of repo up to date and returns its branches and
 // tags, one "object ref" a line, and the name of its default branch.
 func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (refs, head string, err error) {
-	defer s.mirrors.lock(mirror)()
+	unlock, err := s.mirrors.lockContext(ctx, mirror)
+	if err != nil {
+		return "", "", err
+	}
+	defer unlock()
 	cfg, err := s.settings()
 	if err != nil {
 		return "", "", err

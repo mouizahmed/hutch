@@ -30,22 +30,57 @@ func TestRingBufferWrap(t *testing.T) {
 	}
 }
 
-func TestTermScannerBellAndOSCTitle(t *testing.T) {
-	var sc termScanner
-	// OSC 0 title terminated by BEL must set title and NOT trigger standalone bell.
-	bell, title, hasTitle := sc.feed([]byte("\x1b]0;Claude Code\x07hello"))
-	if bell || !hasTitle || title != "Claude Code" {
-		t.Fatalf("osc title: bell=%v hasTitle=%v title=%q", bell, hasTitle, title)
+func TestTermScanner(t *testing.T) {
+	// What an idle Codex sends each minute.
+	idle := "\x1b[?2026h\x1b[39m\x1b[49m\x1b[0m\x1b[37;3H\x1b[?25h\x1b[?2026l"
+	for _, c := range []struct {
+		name, out string
+		want      shown
+	}{
+		{"idle redraw", idle, shown{}},
+		{"text after a redraw", idle + "ok", shown{text: true}},
+		{"text in a redraw", "\x1b[1mok\x1b[0m", shown{text: true}},
+		{"beyond ASCII", "\u2736", shown{text: true}},
+		{"spaces and line ends", " \r\n\t", shown{}},
+		{"title ended by a bell", "\x1b]0;Claude Code\x07", shown{title: "Claude Code", hasTitle: true}},
+		{"title ended by ST", "\x1b]2;Working...\x1b\\", shown{title: "Working...", hasTitle: true}},
+		{"bell", "\x07", shown{bell: true}},
+		{"character set, keypad and saved cursor", "\x1b(B\x1b=\x1b7\x1b8", shown{}},
+		{"string that is no title", "\x1bP0;q\x1b\\\x1b_Ga=q;AAAA\x1b\\", shown{}},
+	} {
+		var whole termScanner
+		if got := whole.feed([]byte(c.out)); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+		// Reads may split it anywhere.
+		var split termScanner
+		var got shown
+		for i := range len(c.out) {
+			seen := split.feed([]byte{c.out[i]})
+			got.text, got.bell = got.text || seen.text, got.bell || seen.bell
+			if seen.hasTitle {
+				got.title, got.hasTitle = seen.title, true
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s, a byte at a time: %+v, want %+v", c.name, got, c.want)
+		}
 	}
-	// Standalone BEL triggers bell.
-	bell, _, hasTitle = sc.feed([]byte("done\x07"))
-	if !bell || hasTitle {
-		t.Fatalf("standalone bell: bell=%v hasTitle=%v", bell, hasTitle)
+}
+
+// A terminal that only redraws has printed nothing: its box may sleep.
+func TestRedrawsAreNotOutput(t *testing.T) {
+	m := newPTYManager(filepath.Join(t.TempDir(), "threads.json"))
+	ts, err := m.handleOp(guestproto.ThreadOp{Op: "new", Rows: 24, Cols: 80,
+		Argv: []string{"sh", "-c", `printf 'ready\a'; sleep 1.5; while :; do printf '\033[?2026h\033[0m\033[3;1H\033[?2026l'; sleep 0.1; done`}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// OSC 2 terminated by ST (ESC \).
-	bell, title, hasTitle = sc.feed([]byte("\x1b]2;Working...\x1b\\"))
-	if bell || !hasTitle || title != "Working..." {
-		t.Fatalf("osc ST title: bell=%v hasTitle=%v title=%q", bell, hasTitle, title)
+	defer m.removeThread(ts.N)
+	time.Sleep(3500 * time.Millisecond)
+	got, _ := m.snapshot()
+	if len(got) != 1 || time.Now().Unix()-got[0].LastOutput < 3 || !got[0].Bell {
+		t.Fatalf("after redraws alone: %+v at %d", got, time.Now().Unix())
 	}
 }
 

@@ -499,19 +499,19 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 			continue
 		}
 		step(stdout, "install %s", a.Name)
-		if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
+		if err := s.runStep(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install %s: %w", a.Name, err)
 		}
 	}
 	step(stdout, "install agent-browser and tuistory")
 	for _, user := range []string{"root", "dev"} {
-		if err := s.run(ctx, w, box, api.ExecParams{User: user, Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
+		if err := s.runStep(ctx, w, box, api.ExecParams{User: user, Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install agent-browser and tuistory: %w", err)
 		}
 	}
 	if l.UserSetup != "" {
 		step(stdout, "user-setup.sh (as dev)")
-		if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", l.UserSetup}}, stdout, stderr); err != nil {
+		if err := s.runStep(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", l.UserSetup}}, stdout, stderr); err != nil {
 			return fmt.Errorf("user-setup.sh: %w", err)
 		}
 	}
@@ -644,6 +644,9 @@ func (s *Server) hasCommand(ctx context.Context, w *workerConn, box, command str
 
 // boxSays reports whether a shell test passes in box, as dev.
 func (s *Server) boxSays(ctx context.Context, w *workerConn, box, test string) bool {
+	// A box that doesn't answer says no: what runs next says why.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", test}}, io.Discard, io.Discard) == nil
 }
 
