@@ -138,7 +138,7 @@ func TestCrashPoints(t *testing.T) {
 		}
 	}
 
-	// Sleeping: with the snapshot half written; written and the VM still there;
+	// Sleeping: with the snapshot's memory written and not its disk; written and the VM still there;
 	// and the VM stopped, not yet recorded. Memory must be as it was last left,
 	// and the box usable (HUTCH-375).
 	sleeper := "crash-sleep-" + s.nonce
@@ -149,7 +149,7 @@ func TestCrashPoints(t *testing.T) {
 	if os.Getenv("HUTCH_TEST_BACKEND") == "gvisor" {
 		stopped = "/box.json.tmp"
 	}
-	for i, p := range []struct{ step, file string }{{"saving", "/snapshots/.%d.tmp"}, {"committed", "/stopped"}, {"not-recorded", stopped}} {
+	for i, p := range []struct{ step, file string }{{"saving", "/snapshots/.%d.tmp/rootfs.ext4"}, {"committed", "/stopped"}, {"not-recorded", stopped}} {
 		mark := fmt.Sprint(i + 1)
 		// /dev/shm is memory: only a snapshot of it brings it through a sleep.
 		if _, err := sh(sleeper, "echo "+mark+" > /dev/shm/mark"); err != nil {
@@ -206,7 +206,7 @@ func TestCrashPoints(t *testing.T) {
 
 	// Publishing version 2: as its box is about to be renamed, and renamed,
 	// before the lead records it.
-	for n, p := range []struct{ step, file string }{{"before-rename", ""}, {"renamed", "/box.json"}} {
+	for n, p := range []struct{ step, file string }{{"before-rename", ""}, {"renamed", "/box.json.renamed"}} {
 		t.Run("publish-"+p.step, func(t *testing.T) {
 			defer s.under(t)()
 			env := s.environment(fmt.Sprintf("publish%d", n), map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
