@@ -376,6 +376,15 @@ func (b *Builder) Clean() error {
 	} else if err != nil {
 		return err
 	}
+	// The default image's layout is replaced after the image itself: with the
+	// old one gone, the new one is whole.
+	layout := filepath.Join(b.Dir(Default), "oci")
+	_, built := os.Stat(filepath.Join(b.Dir(Default), "image.json"))
+	if _, err := os.Stat(layout); built == nil && errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(layout+".tmp", layout); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	var cut []string
 	for _, pattern := range []string{"tmp/build-*", "images/*/rootfs.ext4.tmp", "images/*/image.json.tmp", "images/*/oci.tmp"} {
 		found, err := filepath.Glob(filepath.Join(b.Root, pattern))

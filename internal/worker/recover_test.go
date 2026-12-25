@@ -218,6 +218,29 @@ func TestRecoverNetworks(t *testing.T) {
 		t.Fatalf("torn down while a box was starting: %v", k.closed)
 	}
 	unlock()
+	// A box being deleted has its network until it's torn down: neither cleared
+	// under it nor given to another.
+	going := filepath.Join(w.Root, "boxes", trashPrefix+"1-gone")
+	if err := os.MkdirAll(going, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(filepath.Join(going, "box.json"), &Box{ID: "gone", State: Running, Slot: straySlot}); err != nil {
+		t.Fatal(err)
+	}
+	w.sweepSlots("starting")
+	if held, err := w.heldSlots(); err != nil || len(k.closed) != 0 || !held[straySlot] || !held[boxSlot] {
+		t.Fatalf("while a box is being deleted: torn down %v, held %v, %v", k.closed, held, err)
+	}
+	// Nor while a record can't be read: the box may hold it.
+	unread := filepath.Join(w.boxDir("starting"), "box.json")
+	if err := os.WriteFile(unread, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.Recover(t.Context())
+	if len(k.closed) != 0 {
+		t.Fatalf("torn down with an unreadable record: %v", k.closed)
+	}
+	os.Remove(unread)
 	w.Recover(t.Context())
 	if want := []string{slot(straySlot).netns()}; !slices.Equal(k.closed, want) {
 		t.Fatalf("torn down %v, want %v", k.closed, want)

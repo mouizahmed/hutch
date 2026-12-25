@@ -22,7 +22,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -308,20 +307,27 @@ func (w *Worker) sweepSlots(own string) {
 		log.Printf("clear unused networks: %v", err)
 		return
 	}
-	var used []int
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == own {
 			continue
 		}
-		if b, err := w.load(e.Name()); err == nil && b.Slot != 0 {
-			used = append(used, b.Slot)
-		} else if e.Name() != own {
+		b, err := w.load(e.Name())
+		if err != nil && rpc.KindOf(err) != rpc.NotFound {
+			return // which it holds can't be told
+		}
+		if err != nil || b.Slot == 0 {
 			other, err := w.lockBox(e.Name(), unix.LOCK_EX|unix.LOCK_NB)
 			if err != nil {
 				return
 			}
 			other()
 		}
+	}
+	// Read last: a box that was starting has its record by now.
+	held, err := w.heldSlots()
+	if err != nil {
+		log.Printf("clear unused networks: %v", err)
+		return
 	}
 	netns, err := os.ReadDir(w.netns)
 	if err != nil {
@@ -335,9 +341,9 @@ func (w *Worker) sweepSlots(own string) {
 		if m == nil {
 			continue
 		}
-		if n, _ := strconv.Atoi(m[1]); !slices.Contains(used, n) {
+		if n, _ := strconv.Atoi(m[1]); !held[n] {
 			log.Printf("clearing network slot %d, which no box holds", n)
-			used = append(used, n)
+			held[n] = true
 			w.teardown(slot(n))
 		}
 	}

@@ -53,3 +53,23 @@ func TestClean(t *testing.T) {
 		t.Fatalf("left %v, want %v", left(), want)
 	}
 }
+
+// A default image cut as its layout was replaced has the new one.
+func TestCleanFinishesTheDefaultLayout(t *testing.T) {
+	b := &Builder{Root: t.TempDir()}
+	for _, f := range []string{"buildkit/build.lock", "images/base/image.json", "images/base/oci.tmp/index.json"} {
+		path := filepath.Join(b.Root, f)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Clean(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(b.Dir(Default), "oci", "index.json")); err != nil {
+		t.Fatal(err)
+	}
+}

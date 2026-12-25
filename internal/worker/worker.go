@@ -377,15 +377,9 @@ func (w *Worker) newNetwork(id string, allow []string, egress keys.EgressPolicy)
 		return 0, err
 	}
 	defer unlock()
-	boxes, err := w.List()
+	used, err := w.heldSlots()
 	if err != nil {
 		return 0, err
-	}
-	used := map[int]bool{}
-	for _, b := range boxes {
-		if b.Slot != 0 {
-			used[b.Slot] = true
-		}
 	}
 	for s := 1; s <= maxSlot; s++ {
 		if !used[s] {
@@ -405,6 +399,22 @@ func (w *Worker) newNetwork(id string, allow []string, egress keys.EgressPolicy)
 		}
 	}
 	return 0, errors.New("no free network slots")
+}
+
+// heldSlots is the slots that boxes' records name, those of boxes being deleted
+// included: their networks are still being torn down.
+func (w *Worker) heldSlots() (map[int]bool, error) {
+	entries, err := os.ReadDir(filepath.Join(w.Root, "boxes"))
+	if err != nil {
+		return nil, err
+	}
+	held := map[int]bool{}
+	for _, e := range entries {
+		if b, err := readRecord(filepath.Join(w.Root, "boxes", e.Name(), "box.json")); err == nil && b.Slot != 0 {
+			held[b.Slot] = true
+		}
+	}
+	return held, nil
 }
 
 // teardown removes a slot's network and the box's proxy in it.
