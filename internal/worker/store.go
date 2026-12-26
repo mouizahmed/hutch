@@ -64,26 +64,52 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	defer w.endUpload(id, up)
 	defer os.RemoveAll(work)
 
-	var ref *durable.Manifest
-	if data, err := os.ReadFile(filepath.Join(w.refDir(id), "manifest.json")); err == nil {
-		ref = &durable.Manifest{}
-		if json.Unmarshal(data, ref) != nil {
-			ref = nil
+	sharing := *s
+	if ns := b.Store.Shared; ns != "" && s.KeyOf != nil {
+		if key, ok := s.KeyOf(ns); ok {
+			sharing.Shared = &key
 		}
 	}
+	s = &sharing
+	ref := w.reference(id)
 	// A copy reuses its source's chunks, which garbage collection keeps only while
 	// the source's manifest is there. Without it, every chunk is read and checked.
-	if b.RefFrom != "" {
-		if _, err := s.Bucket.Head(ctx, b.RefFrom); errors.Is(err, bucket.ErrNotFound) {
+	switch {
+	case b.Store.Shared != "" && s.Shared == nil:
+		// Without the template's key, the box uploads everything.
+		ref = nil
+	case b.RefFrom != "":
+		// The lead refuses a linked machine the manifest of a source that was
+		// removed (rpc.Forbidden).
+		if _, err := s.Bucket.Head(ctx, b.RefFrom); errors.Is(err, bucket.ErrNotFound) || rpc.KindOf(err) == rpc.Forbidden {
 			ref = nil
 		} else if err != nil {
 			return st, err
+		} else if ref == nil && b.Store.Shared != "" {
+			// A fork of the template itself: its manifest is in the bucket alone.
+			// Another box's, which the template's key doesn't open, was copied
+			// here with the fork; if that was lost, the fork uploads everything.
+			data, err := s.Bucket.Get(ctx, b.RefFrom)
+			if err != nil {
+				return st, err
+			}
+			if m, err := durable.OpenManifest(*s.Shared, b.RefFrom, data); err == nil {
+				m.Reference(true)
+				ref = m
+			}
 		}
 	}
+	name := ManifestName(b.Store, b.Generation)
+	template := strings.HasPrefix(b.Store.Environment, durable.SharedPrefix)
 	m := &durable.Manifest{Created: time.Now().UTC(), Files: map[string]*durable.File{},
 		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class,
 			IdleTimeout: b.Idle.Timeout, CPUThreshold: b.Idle.CPUThreshold, Allow: b.Allow, Egress: b.Egress, Domains: b.Domains}}
 	for _, name := range snapshotFiles {
+		// A default template is stored for the chunks boxes share with it, never
+		// restored: they share its disk and next to none of its memory.
+		if template && name != "rootfs.ext4" {
+			continue
+		}
 		f, err := os.Open(filepath.Join(work, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -102,11 +128,19 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 		}
 		m.Files[name] = file
 		st[name] = fst
+		if len(file.Shared) > 0 {
+			m.Shared = b.Store.Shared
+		}
 	}
 	m.Box.Archived = m.Files["mem"] == nil && m.Files["pages.img"] == nil
-	name := ManifestName(b.Store, b.Generation)
-	// Already there: an earlier attempt stored it before failing to record that.
-	if err := s.PutManifest(ctx, k, name, m); err != nil && !errors.Is(err, bucket.ErrExists) {
+	err = s.PutManifest(ctx, k, name, m)
+	if errors.Is(err, bucket.ErrExists) {
+		// Left by a try that wasn't recorded, or by a save this machine lost in a
+		// power cut. It may list other chunks than m, or be of other contents, and
+		// the box's next uploads build on m.
+		err = s.ReplaceManifest(ctx, k, name, m)
+	}
+	if err != nil {
 		return st, err
 	}
 	// Looked at again now the copy's own manifest holds the chunks: a source
@@ -119,11 +153,27 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 			return st, fmt.Errorf("upload %s: the box it was copied from went away, so it uploads again: %w", id, err)
 		}
 	}
-	data, _ := json.Marshal(m)
+	data, err := json.Marshal(m)
+	if err != nil {
+		return st, err
+	}
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
 		return st, err
 	}
 	return st, w.finishUpload(id, work, b)
+}
+
+// reference is what the box's next upload compares with, if it's on this machine.
+func (w *Worker) reference(id string) *durable.Manifest {
+	data, err := os.ReadFile(filepath.Join(w.refDir(id), "manifest.json"))
+	if err != nil {
+		return nil
+	}
+	ref := &durable.Manifest{}
+	if json.Unmarshal(data, ref) != nil {
+		return nil
+	}
+	return ref
 }
 
 // prepareUpload reflinks the latest generation into work under the box's lock, so
@@ -271,6 +321,17 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	if m.Box == nil || m.Files["rootfs.ext4"] == nil {
 		return nil, fmt.Errorf("%s is not a box snapshot", name)
 	}
+	placed := *store
+	store, placed.Shared = &placed, m.Shared
+	if m.Shared != "" {
+		key, ok := s.KeyOf(m.Shared)
+		if !ok {
+			return nil, fmt.Errorf("no key for the default template %s shares on this worker", id)
+		}
+		sharing := *s
+		sharing.Shared = &key
+		s = &sharing
+	}
 	warm := w.restoresWarm(m.Box)
 	tmp := filepath.Join(w.Root, "boxes", ".restore-"+id)
 	os.RemoveAll(tmp)
@@ -313,7 +374,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	stored := m
 	if !warm {
 		// The reference must match the files kept: the disk only.
-		stored = &durable.Manifest{Format: m.Format, Created: m.Created, Box: m.Box, Files: map[string]*durable.File{"rootfs.ext4": m.Files["rootfs.ext4"]}}
+		stored = &durable.Manifest{Format: m.Format, Created: m.Created, Box: m.Box, Shared: m.Shared, Files: map[string]*durable.File{"rootfs.ext4": m.Files["rootfs.ext4"]}}
 	}
 	data, _ := json.Marshal(stored)
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {

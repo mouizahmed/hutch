@@ -185,7 +185,7 @@ func toStore(s *api.Store) *worker.Store {
 	if s == nil {
 		return nil
 	}
-	return &worker.Store{Environment: s.Environment, Prefix: s.Prefix, Owner: s.Owner}
+	return &worker.Store{Environment: s.Environment, Prefix: s.Prefix, Owner: s.Owner, Shared: s.Shared}
 }
 
 func boxHandler[P any](w *worker.Worker, m *monitor, u *uploader, op func(context.Context, P) (*worker.Box, error)) rpc.Handler {

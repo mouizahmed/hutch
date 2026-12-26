@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -103,6 +104,9 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 			return s.versionStore(environment, class, version), nil
 		}
 	}
+	if b.Kind == api.BoxDefault && b.UID != "" {
+		return s.templateStore(b.UID), nil
+	}
 	if b.Kind != api.BoxWork {
 		return nil, fmt.Errorf("%s isn't stored in the bucket", b.ID)
 	}
@@ -118,24 +122,27 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	return s.boxStore(b.Environment, uid, b.Owner), nil
 }
 
-// backedUpIn reports whether the bucket holds a snapshot of the box with this
-// bucket ID under the namespace (an environment, or a box outside one's own),
-// readable with its key.
-func (s *Server) backedUpIn(ctx context.Context, ns, uid string) bool {
+// backedUpIn returns the manifest of the newest snapshot the bucket holds of the
+// box with this bucket ID under the namespace (an environment, or a box outside
+// one's own), readable with its key, or nil.
+func (s *Server) backedUpIn(ctx context.Context, ns, uid string) *durable.Manifest {
 	store := s.boxStore(ns, uid, "")
 	if store == nil || uid == "" {
-		return false
+		return nil
 	}
 	owner, gen, err := s.latestSnapshot(ctx, store)
 	if err != nil {
-		return false
+		return nil
 	}
 	st, err := s.bucketStore()
 	if err != nil {
-		return false
+		return nil
 	}
-	_, err = st.GetManifest(ctx, s.master.EnvironmentKey(ns), durable.ManifestName(store.Prefix, owner, gen))
-	return err == nil
+	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(ns), durable.ManifestName(store.Prefix, owner, gen))
+	if err != nil {
+		return nil
+	}
+	return m
 }
 
 // needsStore reports whether a box, as the lead has it and as its worker
@@ -210,7 +217,11 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			if b.Environment == "" && ns != "" && ns != storageNS("", b.UID) {
 				ns = "" // another box's, or no uid
 			}
-			if ns != "" && !s.backedUpIn(ctx, ns, b.UID) {
+			var stored *durable.Manifest
+			if ns != "" {
+				stored = s.backedUpIn(ctx, ns, b.UID)
+			}
+			if ns != "" && stored == nil {
 				log.Printf("worker %s: adopting %s without its claimed environment %s: no snapshot of it there", w.id, b.ID, ns)
 				s.store.event(b.ID, "adopted", fmt.Sprintf("without the environment %s it claimed: no snapshot of it in that environment", ns))
 				b.Environment, ns = "", ""
@@ -227,13 +238,30 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				continue
 			}
 			if ns != "" {
-				s.store.putMeta(b.ID, boxMeta{environment: b.Environment, uid: b.UID})
+				meta := boxMeta{environment: b.Environment, uid: b.UID}
+				// The template it shares, from the manifest the lead checked.
+				if stored != nil && strings.HasPrefix(stored.Shared, durable.SharedPrefix) {
+					meta.shared = stored.Shared
+				}
+				s.store.putMeta(b.ID, meta)
 				s.store.setOwner(b.ID, b.Owner)
 			}
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
 			continue
+		case err == nil && known.Kind == api.BoxDefault && known.Worker != w.id:
+			// Each machine makes its own, and gets the key of no other's.
+			log.Printf("worker %s: ignoring %s, which is %s's default template", w.id, b.ID, known.Worker)
+			continue
 		case err == nil && known.Kind != api.BoxWork:
+			// A default template stored elsewhere than the lead records (a lead
+			// restored from an older backup) is built again.
+			if known.Kind == api.BoxDefault && b.UID != known.UID {
+				if meta, err := s.store.meta(b.ID); err == nil {
+					meta.commits = nil
+					s.store.putMeta(b.ID, meta)
+				}
+			}
 			keep = append(keep, b)
 			continue
 		case err == nil && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
@@ -521,7 +549,7 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 	if err != nil {
 		return b, err
 	}
-	if have, err := s.storedGeneration(ctx, store); err != nil || have < b.Generation {
+	if !s.stored(ctx, b.ID, store, b.Generation) {
 		return b, fmt.Errorf("generation %d isn't in the bucket yet", b.Generation)
 	}
 	r, err := s.move(ctx, b.ID, moveOpts{mode: moveForWake}, io.Discard, io.Discard)

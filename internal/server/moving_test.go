@@ -58,11 +58,11 @@ func (f *movingFixture) machine(name string) {
 				f.restoring <- struct{}{}
 				<-f.release
 			}
-			gen := 3
+			gen, uploaded := 3, 3
 			if b, err := s.store.box(p.ID); err == nil {
-				gen = b.Generation
+				gen, uploaded = b.Generation, b.Uploaded
 			}
-			return api.Box{ID: p.ID, State: state, Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}, nil
+			return api.Box{ID: p.ID, State: state, Generation: gen, Uploaded: uploaded, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}, nil
 		}
 	}
 	serveWorker(f.t, s, "w-"+name, api.Worker{Name: name, Class: "intel", CPUs: 8, MemMiB: 16384}, rpc.Mux{
@@ -429,5 +429,24 @@ func TestDestinationReconnectsDuringRestore(t *testing.T) {
 				t.Fatalf("box %+v, calls %v, %d claims", b, f.calls, claimRows(t, f.s))
 			}
 		})
+	}
+}
+
+// A snapshot in the bucket with a box's number isn't the box's until its machine
+// says it uploaded it: a machine put back to an earlier state counts from there.
+func TestMoveWaitsForTheBoxsOwnSnapshot(t *testing.T) {
+	f := newMovingFixture(t)
+	for uploaded, want := range map[int]bool{2: false, 3: true} {
+		b, err := f.s.store.box("x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Uploaded = uploaded
+		if err := f.s.store.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.s.stored(t.Context(), "x", f.store, 3); got != want {
+			t.Errorf("uploaded %d: snapshot 3 stored = %v, want %v", uploaded, got, want)
+		}
 	}
 }
