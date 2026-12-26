@@ -33,8 +33,6 @@ var knownBugs = []knownBug{
 		random/lock-left`},
 	{ticket: "HUTCH-407", backend: "firecracker", cells: `
 		random/jail-left`},
-	{ticket: "HUTCH-409", cells: `
-		random/template-failed`},
 	{ticket: "HUTCH-410", backend: "gvisor", cells: `
 		random/save-left
 		random/save-paused`},

@@ -286,8 +286,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 			return api.Box{}, err
 		}
 	}
-	// With no commit known there was no template box, so a build that stops before
-	// its checkout leaves none: there is nothing in it to look at.
+	// Resolving commits in the new box can fail before checkout, leaving nothing to inspect.
 	unresolved := len(p.Commits) == 0 && len(environment.Repos) > 0
 	discard := func(err error) (api.Box, error) {
 		if _, gone := s.store.box(id); gone == nil {
