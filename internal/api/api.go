@@ -221,6 +221,7 @@ const (
 	OpEnvironmentCreate = "environment_create"
 	OpUpgrade           = "upgrade"
 	OpDefaultTemplate   = "default_template"
+	OpGC                = "gc"
 )
 
 // An Operation is a long box operation hutchd runs on its own, whoever started

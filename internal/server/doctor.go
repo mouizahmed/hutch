@@ -91,6 +91,9 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {
 		check("machine", "bucket", checkBucket(ctx, v.bucket), v.cfg.Name, "check the bucket's credentials, and that it supports conditional writes")
+		if w := s.cleanupWarning(time.Now()); w != "" {
+			warn("machine", "bucket cleanup", w, "hutch machine gc")
+		}
 		s.backupMu.Lock()
 		last, at := s.backedUp, s.lastBackup
 		s.backupMu.Unlock()
@@ -267,6 +270,26 @@ func backupWarning(changes, backedUp int64, at, started, now time.Time, after ti
 		return fmt.Sprintf("changes since the last backup, %s ago", now.Sub(at).Round(time.Second))
 	}
 	return ""
+}
+
+func (s *Server) cleanupWarning(now time.Time) string {
+	cfg, err := s.settings()
+	if err != nil {
+		return ""
+	}
+	last, err := s.store.lastGC()
+	since, what := last.finished, "the last one finished"
+	if since.IsZero() {
+		since, what = last.since, "none has finished since"
+	}
+	if err != nil || now.Sub(since) <= 3*cfg.Duration("gc.interval") {
+		return ""
+	}
+	w := fmt.Sprintf("overdue: %s %s", what, since.Local().Format(time.DateTime))
+	if last.error != "" {
+		w += "; the last run failed: " + last.error
+	}
+	return w
 }
 
 // boxCheck names the worker checks that matter only to a machine running boxes.
