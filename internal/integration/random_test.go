@@ -35,23 +35,14 @@ type crashBox struct {
 	egress  []string // what its policy may be
 	states  []held   // what it held, each state a write after the one before
 	wrote   int      // the newest state whose write was answered
-	saves   []save   // answered, oldest first
 	touched time.Time
 	up      bool
 	held    bool // its memory holds blocks: it was read or written since a cold boot
-	cold    bool // a snapshot it may go back to has no such memory
+	cold    bool // its last snapshot has no such memory
 	leaving bool // a delete was begun
 	// A copy holds what its source did from state fromLow on.
 	from    *crashBox
 	fromLow int
-}
-
-type save struct {
-	state int
-	at    time.Time
-	// disk is a resize's or an archive's: without memory, and on disk when answered.
-	disk bool
-	cold bool // no memory in it to compare
 }
 
 type step struct {
@@ -602,9 +593,7 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 	b := c.boxes[name]
 	path := "/v1/boxes/" + name
 	st := step{op: op, box: name, begin: func() { b.touched = time.Now() }}
-	var at int
 	saved := func() {
-		b.saves = append(b.saves, save{state: at, at: time.Now(), cold: !b.held})
 		if b.held {
 			b.cold = false
 		}
@@ -613,7 +602,6 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 	case "wake":
 		st.run, st.done = c.post(path+"/wake", nil), func() { b.up = true }
 	case "sleep", "save":
-		st.begin = func() { b.touched, at = time.Now(), b.wrote }
 		if op == "sleep" {
 			st.run, st.done = c.post(path+"/sleep", nil), func() { saved(); b.up = false }
 			break
@@ -640,13 +628,10 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 		mem := 1024 + 1536 - b.mem[len(b.mem)-1]
 		st.op = fmt.Sprintf("resize to %d MiB", mem)
 		st.run = c.post(path+"/resize", map[string]any{"mem_mib": mem})
-		st.begin = func() { at, b.touched, b.cold, b.held, b.mem = b.wrote, time.Now(), true, false, append(b.mem, mem) }
-		st.done = func() {
-			b.mem, b.up = []int{mem}, false
-			b.saves = append(b.saves, save{state: at, at: time.Now(), disk: true})
-		}
+		st.begin = func() { b.touched, b.cold, b.held, b.mem = time.Now(), true, false, append(b.mem, mem) }
+		st.done = func() { b.mem, b.up = []int{mem}, false }
 	case "archive":
-		st.begin = func() { at, b.touched, b.cold, b.held = b.wrote, time.Now(), true, false }
+		st.begin = func() { b.touched, b.cold, b.held = time.Now(), true, false }
 		st.run = func() error {
 			if err := c.v1("POST", path+"/sleep", nil, nil); err != nil {
 				return err
@@ -654,10 +639,7 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 			_, err := onHost(c.hostOf(name), "hutchd box archive "+name)
 			return err
 		}
-		st.done = func() {
-			b.up = false
-			b.saves = append(b.saves, save{state: at, at: time.Now(), disk: true})
-		}
+		st.done = func() { b.up = false }
 	case "delete":
 		if rng.IntN(2) == 0 {
 			st.op, path = "forced delete", path+"?force=true"
@@ -694,7 +676,6 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 			}
 			return errorf("no machine to move it to")
 		}
-		st.begin = func() { b.touched, at = time.Now(), b.wrote }
 		st.done = func() { saved(); b.touched = time.Now() }
 	}
 	done := st.done
