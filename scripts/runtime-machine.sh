@@ -61,10 +61,12 @@ if [[ -n $ci_cleanup_pid ]]; then
   wait "$ci_cleanup_pid"
 fi
 # Mount before seeding: setup would otherwise hide the files under its XFS mount.
-sudo truncate -s 32G /var/lib/hutch.img
-sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img
-sudo mkdir -p /var/lib/hutch
-sudo mount -o loop /var/lib/hutch.img /var/lib/hutch
+if ! mountpoint -q /var/lib/hutch; then
+  sudo truncate -s 32G /var/lib/hutch.img
+  sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img
+  sudo mkdir -p /var/lib/hutch
+  sudo mount -o loop /var/lib/hutch.img /var/lib/hutch
+fi
 if [[ -f dist/runtime/base.tar.zst ]]; then
   # Setup reuses the installed base when the installed guest matches. Seed both
   # layer files from the same artifacts used to build and cache the image.
