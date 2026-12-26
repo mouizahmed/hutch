@@ -193,3 +193,68 @@ func TestDeletesFinish(t *testing.T) {
 	j.report(t, "environment/freed", err)
 	j.finish(t)
 }
+
+// A lead whose database is from during two creates, as after a restore, loses the
+// machine they were on: the box that was finished, and is in the bucket, comes back.
+// It takes the second machine away, so it runs last.
+func TestLostMachineOfCutOffCreates(t *testing.T) {
+	_, second := connectSecond(t)
+	host := os.Getenv("HUTCH_TEST_WORKER")
+	s := startSuite(t)
+	j := s.judge("lost")
+	setConfig(t, "user", noAgents)
+	e := s.environment("lost", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
+	e.mustPublish("")
+	ended, half := "ended-"+s.nonce, "half-"+s.nonce
+	for _, id := range []string{ended, half} {
+		cleanupBox(t, id)
+		s.must("POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID, "worker": second.Name}, nil)
+	}
+	inBox(t, ended, "echo work > /workspace/work.txt && sync")
+	mustCall(t, api.BoxSleep, api.IDParams{ID: ended}, nil)
+	waitFor(t, 5*time.Minute, "the upload", func() bool { b, err := s.box(ended); return err == nil && b.Uploaded == b.Generation })
+	if _, err := onHost(host, "systemctl stop hutchd"); err != nil {
+		t.Fatal(err)
+	}
+	remote(t, "systemctl", "stop", "hutchd")
+	remote(t, "sh", "-c", quoteRemote(python(fmt.Sprintf(`
+import json, sqlite3
+db = sqlite3.connect("/var/lib/hutch/state/hutch.db")
+for box in (%q, %q):
+    worker, created, env, uid = db.execute("SELECT worker_id, created, environment_id, uid FROM boxes JOIN box_meta ON box_id = id WHERE id = ?", (box,)).fetchone()
+    db.execute("INSERT INTO intents (id, kind, target, worker_id, payload, created) VALUES (?, 'create', ?, ?, ?, ?)", ("create " + box, box, worker, json.dumps({"Environment": env, "UID": uid}), created))
+db.commit()
+`, ended, half))))
+	remote(t, "systemctl", "start", "hutchd")
+	remove := func() error { return s.v1("DELETE", "/v1/environments/"+e.ID, nil, nil) }
+	refused := func(why string) error {
+		if err := remove(); err == nil || !strings.Contains(err.Error(), why) {
+			return errorf("the delete of its environment: %v", err)
+		}
+		return nil
+	}
+	waitFor(t, time.Minute, "the lead's return", func() bool { return s.v1("GET", "/v1/boxes", nil, nil) == nil })
+	j.report(t, "machine-away", refused("--lost"))
+	if _, err := s.cli("machine", "rm", second.Name, "--lost"); err != nil {
+		t.Fatal(err)
+	}
+	j.report(t, "half-made", func() error {
+		if b, err := s.box(half); err == nil {
+			return errorf("it's there: %+v", b)
+		}
+		return nil
+	}())
+	j.report(t, "ended", func() error {
+		if err := refused("remove its boxes first: " + ended); err != nil {
+			return err
+		}
+		out, err := sh(ended, "cat /workspace/work.txt")
+		if err == nil && out != "work" {
+			err = errorf("it holds %q", out)
+		}
+		return err
+	}())
+	removeBox(t, ended)
+	j.report(t, "environment", remove())
+	j.finish(t)
+}
