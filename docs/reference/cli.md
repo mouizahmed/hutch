@@ -658,7 +658,7 @@ hutch env repo rm <environment> <path>
 
 ### hutch env rm
 
-Remove an environment's templates and secrets from the machine (default: this repository).
+Remove an environment's templates and secrets, stopping what runs in it (default: this repository).
 
 ```text
 hutch env rm [<environment>] [flags]

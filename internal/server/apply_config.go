@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -28,9 +29,10 @@ func changedSince(changed map[string]int, version int, categories ...string) []s
 	return out
 }
 
-// workBox reports whether b is one of its environment's boxes to work in.
+// workBox reports whether b is one of e's boxes to work in. A doctor's isn't: it's
+// recorded as one, but has no place in the bucket.
 func workBox(e api.Environment, b api.Box) bool {
-	return b.Environment == e.ID && b.ID != templateBoxID(e) && b.Kind != api.BoxTemplate && b.Kind != api.BoxVersion
+	return b.Environment == e.ID && b.Kind == api.BoxWork && (b.UID != "" || !strings.HasPrefix(b.ID, doctorBox))
 }
 
 // outdatedBox reports whether work box b was set up with older config than e's.

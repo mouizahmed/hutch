@@ -209,7 +209,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/environments/{id}": {
 		"get":    {summary: "One environment, by ID or slug, with its templates and boxes", resp: ty[httpEnvironmentDetailResp]()},
 		"patch":  {summary: "Change an environment's name, slug, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
-		"delete": {summary: "Delete an environment (admin)", resp: ty[environmentDeletedHTTPResponse]()},
+		"delete": {summary: "Delete an environment, stopping what runs in it (admin)", resp: ty[environmentDeletedHTTPResponse]()},
 	},
 	"/v1/environments/{id}/repos": {
 		"put":    {summary: "Replace an environment's repositories (admin)", body: ty[environmentReposPutHTTPRequest](), resp: ty[api.Environment]()},

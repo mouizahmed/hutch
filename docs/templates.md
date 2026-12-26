@@ -282,4 +282,6 @@ Each change to what boxes are set up with raises the environment's `config_versi
 hutch env rm <environment>
 ```
 
-This removes the environment's template versions and uploaded files from the machine. It's refused while it has boxes: remove them first. It doesn't touch your repositories.
+This removes the environment's template versions and uploaded files from the machine. It stops what still runs in it and waits up to a minute for that to end: a build, a snapshot, a refresh, the doctor, a box that isn't set up yet. Nothing new starts in it meanwhile. It doesn't touch your repositories.
+
+It's refused while it has boxes, also ones whose `on-create.sh` still runs: remove them first. A box whose create was cut off on a machine that's away counts too, since it may hold work: start that machine, or remove it with `hutch machine rm <name> --lost` if it's gone for good.

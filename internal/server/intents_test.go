@@ -31,7 +31,8 @@ type fakeMachine struct {
 	has   []api.Box
 	fails atomic.Bool // box.rm fails
 	onRm  func(call, box, when string)
-	lost  bool // it loses its next connection before it's taken in
+	busy  sync.Locker // what a removal waits for, as a real machine's does
+	lost  bool        // it loses its next connection before it's taken in
 	close func()
 }
 
@@ -68,6 +69,10 @@ func (m *fakeMachine) connect(t *testing.T, s *Server, boxes []api.Box, mux rpc.
 			json.Unmarshal(raw, &p)
 			if m.fails.Load() {
 				return nil, errors.New("busy")
+			}
+			if m.busy != nil {
+				m.busy.Lock()
+				defer m.busy.Unlock()
 			}
 			if m.onRm != nil {
 				m.onRm("rm", p.ID, "before")
@@ -637,7 +642,7 @@ func TestCutOffRecoveryKeepsTheLostMachinesCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.live.Delete(moveID(claimed))
+	s.live.end(moveID(claimed))
 	connect(t, s, "w-dst", []api.Box{{ID: "x", State: api.BoxAsleep, Owner: claimed.Owner, Environment: "p", UID: "b-x", Generation: 3}})
 	if b, _ := s.store.box("x"); b.Worker != "w-dst" || len(intentsLeft(t, s)) != 0 {
 		t.Fatalf("box %+v, intents %+v", b, intentsLeft(t, s))

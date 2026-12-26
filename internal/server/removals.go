@@ -133,7 +133,7 @@ func (s *Server) removeBoxes(ctx context.Context, ids []string, also func(*sql.T
 	for i, id := range ids {
 		var release func()
 		if ctx, release, err = s.holdBox(ctx, id, errRemoved, holdRemove, "being deleted", nil); err != nil {
-			return "", err
+			return "", fmt.Errorf("what uses %s hasn't ended: %w", id, cmp.Or(context.Cause(ctx), err))
 		}
 		defer release()
 		if boxes[i], err = s.store.box(id); err != nil {

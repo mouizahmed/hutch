@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"path"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -242,6 +244,114 @@ func (in intent) unpublished() []intent {
 	}
 }
 
+// underWay is the work this process does, by the ID of its intent, or of its own
+// before it has one and where it has none.
+type underWay struct {
+	mu       sync.Mutex
+	work     map[string]*work
+	deleting map[string]bool // the environments being deleted, where nothing starts
+}
+
+type work struct {
+	what, environment string
+	stop              context.CancelCauseFunc // nil once it goes on to its end
+	ended             chan struct{}
+}
+
+var errEnvironmentGoing = rpc.Errorf(rpc.Conflict, "its environment is being deleted")
+
+// begin records work until end. The context it returns also ends when a delete of
+// environment ("" for none) stops the work, which stopped says.
+func (u *underWay) begin(ctx context.Context, id, what, environment string) (context.Context, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.deleting[environment] {
+		return ctx, errEnvironmentGoing
+	} else if u.work[id] != nil {
+		return ctx, rpc.Errorf(rpc.Conflict, "%s is under way already", what)
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	if u.work == nil {
+		u.work = map[string]*work{}
+	}
+	u.work[id] = &work{what, environment, stop, make(chan struct{})}
+	return ctx, nil
+}
+
+func (u *underWay) end(id string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if w := u.work[id]; w != nil {
+		close(w.ended)
+		delete(u.work, id)
+	}
+}
+
+func (u *underWay) has(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.work[id] != nil
+}
+
+// keep has work go on to its end, unless it was stopped.
+func (u *underWay) keep(id string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if w := u.work[id]; w != nil {
+		if u.deleting[w.environment] {
+			return errEnvironmentGoing
+		}
+		w.stop = nil
+	}
+	return nil
+}
+
+// stop refuses new work in environment until release, stops what there is, and
+// waits for its end.
+func (u *underWay) stop(ctx context.Context, environment string) (release func(), err error) {
+	u.mu.Lock()
+	if u.deleting[environment] {
+		u.mu.Unlock()
+		return nil, errEnvironmentGoing
+	}
+	if u.deleting == nil {
+		u.deleting = map[string]bool{}
+	}
+	u.deleting[environment] = true
+	var stopping []*work
+	for _, w := range u.work {
+		if w.environment == environment {
+			stopping = append(stopping, w)
+			if w.stop != nil {
+				w.stop(errEnvironmentGoing)
+			}
+		}
+	}
+	u.mu.Unlock()
+	release = func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		delete(u.deleting, environment)
+	}
+	for _, w := range stopping {
+		select {
+		case <-w.ended:
+		case <-ctx.Done():
+			release()
+			return nil, fmt.Errorf("%s hasn't stopped: %w", w.what, context.Cause(ctx))
+		}
+	}
+	return release, nil
+}
+
+// stopped is err, or why ctx was ended where a delete of the environment did it.
+func stopped(ctx context.Context, err error) error {
+	if err != nil && errors.Is(context.Cause(ctx), errEnvironmentGoing) {
+		return errEnvironmentGoing
+	}
+	return err
+}
+
 func (s *Server) warnCutOff() {
 	cut, err := s.store.intents(intentOnCreate)
 	if err != nil {
@@ -271,7 +381,7 @@ func (s *Server) settleLost(ctx context.Context) {
 		if lost, err := s.workerLost(in.worker); err != nil || !lost {
 			continue
 		}
-		if _, live := s.live.Load(in.id); !live {
+		if !s.live.has(in.id) {
 			s.giveUp(ctx, in)
 		}
 	}
@@ -325,7 +435,7 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 		if in.worker != w.id {
 			continue
 		}
-		_, live := s.live.Load(in.id)
+		live := s.live.has(in.id)
 		if in.kind == intentBuild {
 			if !live {
 				s.undo(in)
@@ -378,7 +488,7 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 // still ran, or something held the box.
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
 	for _, in := range w.unsettled {
-		if _, live := s.live.Load(in.id); !live {
+		if !s.live.has(in.id) {
 			s.settleMove(ctx, in, w, w.reported, true)
 		}
 	}
@@ -441,7 +551,7 @@ func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes
 // giveUp undoes what in began and carries out what that leaves to do.
 func (s *Server) giveUp(ctx context.Context, in intent) {
 	s.carryOut(ctx, s.undo(in), nil)
-	s.live.Delete(in.id)
+	s.live.end(in.id)
 }
 
 // undo gives up a create or a move, unless it was settled meanwhile: in its place
@@ -454,17 +564,18 @@ func (s *Server) undo(in intent) []intent {
 	return left
 }
 
-// undoBuilds undoes the builds in an environment being deleted that were cut off. It
-// refuses the delete for a create that still runs, and for one of a work box, which
-// its machine, when it's back, may say had ended.
-func (s *Server) undoBuilds(tx *sql.Tx, environment string) (left []intent, err error) {
-	begun, err := queryAll(tx, intentSelect+` WHERE kind = ? AND json_extract(payload, '$.Environment') = ?`,
+// beingMade is the creates begun in environment and not ended.
+func beingMade(q querier, environment string) ([]intent, error) {
+	return queryAll(q, intentSelect+` WHERE kind = ? AND json_extract(payload, '$.Environment') = ?`,
 		func(rows *sql.Rows) (intent, error) { return scanIntent(rows) }, intentCreate, environment)
+}
+
+// undoBuilds undoes the builds in an environment being deleted that were cut off.
+func (s *Server) undoBuilds(tx *sql.Tx, environment string) (left []intent, err error) {
+	begun, err := beingMade(tx, environment)
 	for _, in := range begun {
-		if _, live := s.live.Load(in.id); live {
-			return nil, rpc.Errorf(rpc.Conflict, "%s is being made in it: try again when that has ended", in.target)
-		} else if in.UID != "" {
-			return nil, rpc.Errorf(rpc.Conflict, "%s was being made in it on %s when hutchd stopped: try again once that machine is back", in.target, s.workerName(in.worker))
+		if in.UID != "" {
+			return nil, errBoxesChanged
 		}
 		undone, err := s.undoIn(tx, in)
 		if err != nil {

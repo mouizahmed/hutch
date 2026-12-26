@@ -764,8 +764,10 @@ func (s *Server) tryBuild(ctx context.Context, w *workerConn, environment api.En
 	defer release()
 	in := intent{id: "create " + randomHex(8), kind: intentCreate, target: environment.Slug + "-try-" + randomHex(3), worker: w.id,
 		intentData: intentData{Environment: environment.ID}}
-	s.live.Store(in.id, true)
-	defer s.live.Delete(in.id)
+	if ctx, err = s.live.begin(ctx, in.id, "the trial of "+build.ID, environment.ID); err != nil {
+		return err
+	}
+	defer s.live.end(in.id)
 	if err := s.store.putCreate(in, false); err != nil {
 		return err
 	}
@@ -887,13 +889,16 @@ func (s *Server) finishPublish(ctx context.Context, w *workerConn, in intent) (b
 // cold booting. At most one runs per environment; forks never wait on it. It waits
 // in the background for room, up to an hour.
 func (s *Server) refreshTemplate(ctx context.Context, environment string, version int) {
-	if _, busy := s.refreshing.LoadOrStore(environment, true); busy {
+	id := "refresh " + environment
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
+	ctx, err := s.live.begin(ctx, id, fmt.Sprintf("the refresh of template v%d", version), environment)
+	if err != nil {
+		cancel()
 		return
 	}
 	go func() {
-		defer s.refreshing.Delete(environment)
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
 		defer cancel()
+		defer s.live.end(id)
 		t, err := s.refreshVersion(ctx, environment, version)
 		if err != nil {
 			log.Printf("refresh template %s v%d: %v", environment, version, err)
@@ -1457,8 +1462,11 @@ func (s *Server) pruneAll(ctx context.Context) {
 	}
 }
 
-// environmentRm removes an environment's template box and versions and forgets it. Boxes
-// must be removed first: they hold work.
+// stopLimit is how long an environment's delete waits for what runs in it to stop.
+var stopLimit = time.Minute
+
+// environmentRm stops what runs in an environment, removes its template box and
+// versions, and forgets it. Boxes must be removed first: they hold work.
 func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.EnvironmentParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -1468,38 +1476,78 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 	if err != nil {
 		return nil, err
 	}
-	defer s.templateRemoval.lock(environment.ID)()
-	boxes, err := s.store.boxes()
-	if err != nil {
+	// Before anything is stopped for a delete that's refused.
+	if _, err := s.boxesToGo(environment); err != nil {
 		return nil, err
 	}
-	var owned, work []string
-	for _, b := range boxes {
-		if b.Environment != environment.ID {
-			continue
-		}
-		if b.Kind == api.BoxWork {
-			work = append(work, b.ID)
-		}
-		owned = append(owned, b.ID)
-	}
-	if len(work) > 0 {
-		return nil, rpc.Errorf(rpc.Conflict, "remove its boxes first: %s", strings.Join(work, ", "))
-	}
-	still, err := s.removeBoxes(ctx, owned, func(tx *sql.Tx) ([]intent, error) {
-		left, err := s.undoBuilds(tx, environment.ID)
-		if err != nil {
-			return nil, err
-		}
-		return append(left, intent{kind: intentPurge, target: environment.Slug, intentData: intentData{Environment: environment.ID, Prefix: s.environmentPrefix(environment.ID)}}),
-			deleteEnvironmentIn(tx, environment.ID)
-	})
-	// Waited for while it was published, a build is a version now.
-	if rpc.KindOf(err) == rpc.NotFound {
-		err = rpc.Errorf(rpc.Conflict, "%w: %s's templates changed meanwhile: try again", err, environment.Slug)
-	}
+	ctx, cancel := context.WithTimeoutCause(ctx, stopLimit, rpc.Errorf(rpc.Conflict, "it had %s to, so %s isn't deleted: delete it once that has ended", stopLimit, environment.Slug))
+	defer cancel()
+	still, err := s.removeEnvironment(ctx, environment)
 	if err == nil {
 		go s.sweepImages()
 	}
 	return api.RmResult{Pending: still}, err
+}
+
+func (s *Server) removeEnvironment(ctx context.Context, environment api.Environment) (still string, err error) {
+	release, err := s.live.stop(ctx, environment.ID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	// Only now: a publish that ends takes it, to prune.
+	unlock, err := s.templateRemoval.lockContext(ctx, environment.ID)
+	if err != nil {
+		return "", fmt.Errorf("the removal of a version hasn't ended: %w", context.Cause(ctx))
+	}
+	defer unlock()
+	for {
+		boxes, err := s.boxesToGo(environment)
+		if err != nil {
+			return "", err
+		}
+		still, err := s.removeBoxes(ctx, boxes, func(tx *sql.Tx) ([]intent, error) {
+			left, err := s.undoBuilds(tx, environment.ID)
+			if err != nil {
+				return nil, err
+			}
+			return append(left, intent{kind: intentPurge, target: environment.Slug, intentData: intentData{Environment: environment.ID, Prefix: s.environmentPrefix(environment.ID)}}),
+				deleteEnvironmentIn(tx, environment.ID)
+		})
+		// A machine that connected settled a publish, or brought a box back.
+		if !errors.Is(err, errBoxesChanged) && rpc.KindOf(err) != rpc.NotFound || ctx.Err() != nil {
+			return still, err
+		}
+	}
+}
+
+// boxesToGo is the boxes that go with an environment, Hutch's own. It refuses while
+// there are others, or one that was cut off as it was made: its machine may say that
+// it was finished, and somebody works in it.
+func (s *Server) boxesToGo(environment api.Environment) (own []string, err error) {
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return nil, err
+	}
+	var work []string
+	for _, b := range boxes {
+		switch {
+		case b.Environment != environment.ID:
+		case !workBox(environment, b):
+			own = append(own, b.ID)
+		case b.Creating != api.CreatingSetup:
+			work = append(work, b.ID)
+		}
+	}
+	if len(work) > 0 {
+		return nil, rpc.Errorf(rpc.Conflict, "remove its boxes first: %s", strings.Join(work, ", "))
+	}
+	begun, err := beingMade(s.store.writeDB, environment.ID)
+	for _, in := range begun {
+		if in.UID != "" && !s.live.has(in.id) {
+			w := s.workerName(in.worker)
+			return nil, rpc.Errorf(rpc.Conflict, "%s was being made in it on %s when hutchd stopped, and may hold work: start %s, or if it's gone for good, run hutch machine rm %s --lost", in.target, w, w, w)
+		}
+	}
+	return own, err
 }

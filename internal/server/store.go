@@ -2124,13 +2124,16 @@ func (s *store) environments() ([]string, error) {
 	})
 }
 
+// errBoxesChanged: a delete's list of an environment's boxes is out of date.
+var errBoxesChanged = errors.New("its boxes changed meanwhile")
+
 // deleteEnvironmentIn forgets an environment and its templates and secrets.
 func deleteEnvironmentIn(tx *sql.Tx, id string) error {
-	var made string
-	if err := tx.QueryRow(`SELECT box_id FROM box_meta WHERE environment_id = ? LIMIT 1`, id).Scan(&made); err == nil {
-		return rpc.Errorf(rpc.Conflict, "%s was made in it meanwhile: try again", made)
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	var boxes bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM box_meta WHERE environment_id = ?)`, id).Scan(&boxes); err != nil {
 		return err
+	} else if boxes {
+		return errBoxesChanged
 	}
 	if err := markRemoved(tx, id); err != nil {
 		return err

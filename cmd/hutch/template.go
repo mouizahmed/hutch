@@ -186,7 +186,7 @@ func environmentCommands() *cobra.Command {
 	var yes bool
 	rm := &cobra.Command{
 		Use:   "rm [<environment>]",
-		Short: "Remove an environment's templates and secrets from the machine (default: this repository)",
+		Short: "Remove an environment's templates and secrets, stopping what runs in it (default: this repository)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			id := ""
@@ -200,7 +200,7 @@ func environmentCommands() *cobra.Command {
 			if id == "" {
 				return errors.New("which environment? hutch env rm <environment>")
 			}
-			if !yes && !(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Remove "+id+" and all its template versions from the machine?")) {
+			if !yes && !(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Remove "+id+" and all its template versions from the machine? Builds and boxes still being made in it are stopped.")) {
 				return errors.New("not removed (pass --yes to skip the question)")
 			}
 			var r api.RmResult

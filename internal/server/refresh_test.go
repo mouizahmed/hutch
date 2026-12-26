@@ -155,7 +155,7 @@ func waitRefreshed(t *testing.T, s *Server) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, busy := s.refreshing.Load(refreshEnvironment); !busy {
+		if !s.live.has("refresh " + refreshEnvironment) {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -358,7 +358,7 @@ func TestRefreshWaitsForRoom(t *testing.T) {
 	if n := rw.refreshForks(); n != 0 {
 		t.Fatalf("refresh forks without room = %d", n)
 	}
-	if _, busy := s.refreshing.Load(refreshEnvironment); !busy {
+	if !s.live.has("refresh " + refreshEnvironment) {
 		t.Fatal("the refresh gave up instead of waiting")
 	}
 	var queued int

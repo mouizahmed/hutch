@@ -85,7 +85,7 @@ func (f *movingFixture) record(claimed *api.Store) {
 	}
 	b, _ := f.s.store.box("x")
 	b.Worker = "w-dst"
-	f.s.live.Delete(in.id)
+	f.s.live.end(in.id)
 	if err := f.s.store.recordMove(in, b); err != nil {
 		f.t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		f.s.live.Delete(moveID(claimed)) // the hutchd that made it stopped
+		f.s.live.end(moveID(claimed)) // the hutchd that made it stopped
 		return claimed
 	}
 
@@ -357,7 +357,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 		f := newMovingFixture(t)
 		claimed := claim(f)
 		f.record(claimed)
-		f.s.live.Store(moveID(claimed), true)
+		f.s.live.begin(t.Context(), moveID(claimed), "", "")
 		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 || f.asked("dst:"+api.BoxRm) {
 			t.Fatalf("kept %+v, %v", kept, f.calls)
 		}

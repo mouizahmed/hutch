@@ -464,7 +464,7 @@ func environmentBoxes(e api.Environment, all []api.Box) (template *api.Box, work
 			if outdatedBox(e, b) {
 				outdated = append(outdated, b.ID)
 			}
-		case b.Environment == e.ID && b.Kind != api.BoxVersion:
+		case b.Environment == e.ID && b.Kind == api.BoxTemplate:
 			template = &b
 		}
 	}
