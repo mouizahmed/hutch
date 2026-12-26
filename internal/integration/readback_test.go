@@ -39,6 +39,10 @@ func (c *crashes) check(cut, victim string) []violation {
 	}
 	// lately is whether a change may have been lost with the power.
 	lately := func(at time.Time) bool { return power && cutAt.Sub(at) < powerLoss && at.After(c.synced) }
+	c.forgotten = func(name string) bool {
+		b := c.boxes[name]
+		return power && (b != nil && (b.made.IsZero() || lately(b.made)) || strings.HasPrefix(name, c.env.Slug+"-"))
+	}
 	for _, b := range c.boxes {
 		if b.from != nil {
 			b.states = slices.Clone(b.from.states[b.fromLow:])
@@ -65,7 +69,7 @@ func (c *crashes) check(cut, victim string) []violation {
 		}
 	}
 	for name, host := range c.unlisted(boxes, machines) {
-		found = append(found, violation{"kill/create-left", errorf("%s is on its machine, never saved, and the lead doesn't list it", name)})
+		found = append(found, violation{"power/reused-name", errorf("%s is on its machine, and the lead takes it for the box removed before", name)})
 		if _, err := onHost(host, "hutchd box rm "+name); err != nil {
 			return append(found, violation{"delete", err})
 		}
@@ -124,20 +128,13 @@ func (c *crashes) check(cut, victim string) []violation {
 		if i := strings.Index(id, "-returned"); i > 0 {
 			old, returned = id[:i], true
 		}
-		at, deleted := c.gone[old]
+		_, deleted := c.gone[old]
 		switch {
-		case known != nil && b.Creating != "" && known.made.IsZero():
-			found = append(found, violation{"kill/create-left", errorf("%s is still being created (%s), by nobody", id, b.Creating)})
-			c.clear(&found, id)
-			forget(id)
+		case known != nil && b.Creating != "":
+			found = append(found, violation{"records", errorf("%s is still being created (%s), by nobody", id, b.Creating)})
 		case known != nil:
-		case strings.HasPrefix(id, "hutch-default-"):
-			found = append(found, violation{"kill/create-left", errorf("%s's default template is listed as an ordinary box", b.Machine)})
-			c.clear(&found, id)
-		case returned && c.boxes[old] != nil && c.boxes[old].made.IsZero():
-			found = append(found, violation{"kill/create-left", errorf("%s was left by a create of %s that was cut off", id, old)})
-			c.clear(&found, id)
-		case returned && (deleted && lately(at) || c.boxes[old] != nil && lately(c.boxes[old].made)):
+		case returned && c.forgotten(old):
+			found = append(found, violation{"power/reused-name", errorf("%s was kept for the box %s that was removed before", id, old)})
 			c.clear(&found, id)
 		case deleted:
 			found = append(found, violation{"came-back", errorf("%s was answered as deleted, and is there as %s, %s", old, id, b.State)})
@@ -153,9 +150,7 @@ func (c *crashes) check(cut, victim string) []violation {
 	for _, name := range c.names(func(*crashBox) bool { return true }) {
 		b, box := c.boxes[name], listed[name]
 		if box.ID == "" {
-			// Its machine has it, and the lead may have lost why it was made.
-			_, returned := listed[name+"-returned"]
-			if !b.leaving && !b.made.IsZero() && !(returned && lately(b.made)) {
+			if !b.leaving && !b.made.IsZero() && !c.forgotten(name) {
 				found = append(found, violation{"missing", errorf("%s was answered as made, and isn't there", name)})
 			}
 			forget(name)
@@ -229,10 +224,7 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	if !slices.Contains(b.mem, box.MemMiB) {
 		return wrong("records", "it has %d MiB, not one of %v", box.MemMiB, b.mem)
 	}
-	newBox := power && cutAt.Sub(b.made) < powerLoss && b.made.After(c.synced)
-	if box.Environment != b.env && b.made.IsZero() {
-		return &violation{"kill/create-left", errorf("%s: it was left by a create that was cut off, without its environment", name)}
-	}
+	newBox := c.forgotten(name)
 	if box.Environment != b.env && !newBox {
 		return wrong("records", "it's of the environment %q, not %q", box.Environment, b.env)
 	}
@@ -386,16 +378,13 @@ func (c *crashes) settled() ([]api.Box, []*found, error) {
 	}
 }
 
-// unsaved is a box that a power cut may take: its create had no answer, or it
-// was never saved.
-func (b *crashBox) unsaved() bool { return b != nil && (b.made.IsZero() || len(b.saves) == 0) }
-
-// unlisted is the unsaved boxes that only their machine knows of, and where they are.
+// unlisted is the boxes the lead forgot that only their machine knows of, and
+// where they are.
 func (c *crashes) unlisted(boxes []api.Box, machines []*found) map[string]string {
 	out := map[string]string{}
 	for i, m := range machines {
 		for name := range m.Boxes {
-			if c.boxes[name].unsaved() && !slices.ContainsFunc(boxes, func(l api.Box) bool { return l.ID == name }) {
+			if c.forgotten(name) && !slices.ContainsFunc(boxes, func(l api.Box) bool { return l.ID == name }) {
 				out[name] = c.hosts()[i]
 			}
 		}
@@ -443,7 +432,7 @@ func (c *crashes) look() ([]api.Box, []*found, error) {
 		if strings.HasPrefix(name, "hutch-default-") {
 			continue // which the lead doesn't list
 		}
-		if c.boxes[name].unsaved() {
+		if c.forgotten(name) {
 			continue // see unlisted
 		}
 		return nil, nil, errorf("a machine has a box %s, and the lead doesn't", name)
@@ -465,28 +454,34 @@ func (c *crashes) removeVersion(found *[]violation, n int) {
 	delete(c.versions, n)
 }
 
+// showLost cuts the power, which shows a bug by what the lead loses.
+func (c *crashes) showLost(cell string) {
+	c.t.Helper()
+	c.cut("power", c.hosts()[0], "", "", 0)
+	if os.Getenv("HUTCH_TEST_BUCKET") != "" {
+		// Work with the bucket syncs the lead's database, so it may not show.
+		c.j.seen["random/"+cell] = "not shown"
+		c.judge(c.check("power", ""))
+		return
+	}
+	c.show(c.check("power", ""), cell)
+}
+
+// show judges what a check found, which must have the listed bugs.
+func (c *crashes) show(found []violation, cells ...string) {
+	c.t.Helper()
+	c.judge(found)
+	for _, cell := range cells {
+		if !slices.ContainsFunc(found, func(v violation) bool { return v.cell == cell }) {
+			c.j.report(c.t, cell, nil)
+		}
+	}
+}
+
 // known shows each listed bug in the way that always meets it, so that one that
 // is fixed is noticed.
 func (c *crashes) known() {
 	c.t.Helper()
-	show := func(cells []string, found []violation) {
-		c.judge(found)
-		for _, cell := range cells {
-			if !slices.ContainsFunc(found, func(v violation) bool { return v.cell == cell }) {
-				c.j.report(c.t, cell, nil)
-			}
-		}
-	}
-
-	c.round = "known, create:"
-	slow := "rc-" + c.nonce + "-slow"
-	c.boxes[slow] = &crashBox{env: c.env.ID, touched: time.Now()}
-	creating := goDo(c.post("/v1/boxes", map[string]any{"id": slow, "environment": c.env.ID}))
-	waitFor(c.t, 2*time.Minute, "box "+slow, func() bool { b, err := c.box(slow); return err == nil && b.Creating == api.CreatingOnCreate })
-	c.cut("kill", c.hosts()[0], "", "", 0)
-	<-creating
-	show([]string{"kill/create-left"}, c.check("kill", ""))
-
 	c.round = "known, publish:"
 	if _, err := c.cli("template", "build", "--env", c.env.Slug); err != nil {
 		c.t.Fatal(err)
@@ -494,7 +489,7 @@ func (c *crashes) known() {
 	if err := killAt(c.t, boxesDir+c.env.Slug+"-v2/box.json.renamed", c.post("/v1/environments/"+c.env.ID+"/template-snapshot", map[string]any{})); err != nil {
 		c.t.Fatal(err)
 	}
-	show([]string{"kill/publish-left", "lock-left"}, c.check("kill", ""))
+	c.show(c.check("kill", ""), "kill/publish-left", "lock-left")
 
 	c.round = "known, template:"
 	if _, err := c.cli("template", "build", "--env", c.env.Slug); err != nil {
@@ -502,7 +497,7 @@ func (c *crashes) known() {
 	}
 	c.cut("kill a VM", c.hosts()[0], c.env.Slug+"-template", "", 0)
 	waitFor(c.t, time.Minute, "the loss of the template box", func() bool { b, err := c.box(c.env.Slug + "-template"); return err == nil && b.State == api.BoxFailed })
-	show([]string{"template-failed"}, c.check("kill a VM", ""))
+	c.show(c.check("kill a VM", ""), "template-failed")
 
 	if c.j.backend == "gvisor" {
 		c.round = "known, save:"
@@ -514,7 +509,7 @@ func (c *crashes) known() {
 			saving := goDo(c.post("/v1/boxes/"+name+"/snapshot", nil))
 			c.cut("kill", c.hosts()[0], "", after("runsc", 0, ""), 0)
 			<-saving
-			show([]string{cell}, c.check("kill", ""))
+			c.show(c.check("kill", ""), cell)
 		}
 	}
 
@@ -526,7 +521,7 @@ func (c *crashes) known() {
 		creating := goDo(c.post("/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}))
 		c.cut("kill", c.hosts()[0], "", after("jailer", 0, ""), 0)
 		<-creating
-		show([]string{"jail-left"}, c.check("kill", ""))
+		c.show(c.check("kill", ""), "jail-left")
 	}
 
 	if os.Getenv("HUTCH_TEST_BUCKET") == "" {
@@ -541,7 +536,7 @@ func (c *crashes) known() {
 		c.must("DELETE", "/v1/boxes/"+name+"?force=true", nil, nil)
 		remote(c.t, "docker", "start", "rustfs")
 		time.Sleep(5 * time.Second)
-		show([]string{"bucket/left"}, c.check("none", ""))
+		c.show(c.check("none", ""), "bucket/left")
 	}
 
 	c.round = "known, version:"
@@ -554,11 +549,16 @@ func (c *crashes) known() {
 	c.sync()
 	c.must("DELETE", "/v1/environments/"+c.env.ID+"/templates/1?force=true", nil, nil)
 	delete(c.versions, 1)
-	c.cut("power", c.hosts()[0], "", "", 0)
-	cells := []string{"version-left"}
-	if os.Getenv("HUTCH_TEST_BUCKET") != "" {
-		// What the bucket's deletes sync may put this on disk too.
-		c.j.seen["random/version-left"], cells = "not shown", nil
+	c.showLost("version-left")
+
+	c.round = "known, name:"
+	name := "rc-" + c.nonce + "-again"
+	for range 2 {
+		if c.boxes[name] != nil {
+			c.must("DELETE", "/v1/boxes/"+name+"?force=true", nil, nil)
+		}
+		c.must("POST", "/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}, nil)
+		c.boxes[name] = &crashBox{made: time.Now(), mem: []int{1024}, egress: []string{netOpen}, states: []held{make(held, 2*heldBlocks)}, cold: true}
 	}
-	show(cells, c.check("power", ""))
+	c.showLost("power/reused-name")
 }

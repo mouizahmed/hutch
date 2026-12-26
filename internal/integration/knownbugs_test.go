@@ -23,10 +23,9 @@ var knownBugs = []knownBug{
 		refusals/snapshot-number-restore`},
 	{ticket: "HUTCH-326", cells: `
 		crash/publish/renamed`},
-	{ticket: "HUTCH-382", cells: `
-		random/kill/create-left`},
 	{ticket: "HUTCH-395", cells: `
 		random/version-left
+		random/power/reused-name
 		random/bucket/left`},
 	{ticket: "HUTCH-396", cells: `
 		random/kill/publish-left`},

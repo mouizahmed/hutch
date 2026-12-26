@@ -89,6 +89,7 @@ type crashes struct {
 	settledAt time.Time                // and so are the snapshots from before this
 	usual     map[string]time.Duration // how long each operation takes
 	outlived  []violation
+	forgotten func(name string) bool // whether the lead may have lost what it knew of a box with the power
 }
 
 func (c *crashes) say(format string, args ...any) {
@@ -125,8 +126,7 @@ func TestRandomCrashes(t *testing.T) {
 	t.Logf("SEED %d: repeat with HUTCH_TEST_SEED=%[1]d HUTCH_TEST_DURATION=%s HUTCH_TEST_BACKEND=%s", seed, limit, c.j.backend)
 	setConfig(t, "user", noAgents)
 	c.env = s.environment("random", map[string]string{
-		"hutch.toml":   "[size]\ncpu = 1\nmemory = \"1G\"\n",
-		"on-create.sh": "case $(hostname) in *-slow) sleep 90;; esac\n",
+		"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n",
 	})
 	c.env.mustPublish("")
 	c.versions[1] = time.Now()
