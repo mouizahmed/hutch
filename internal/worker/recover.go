@@ -74,6 +74,18 @@ func (w *Worker) Recover(ctx context.Context) {
 		}
 		folders[id] = append(folders[id], name)
 	}
+	for _, e := range entries {
+		name := e.Name()
+		id, dotted := strings.CutPrefix(name, ".")
+		id, lock := strings.CutSuffix(id, ".lock")
+		if !dotted || !lock || !e.Type().IsRegular() || id == "slots" || id == "" || len(folders[id]) != 0 {
+			continue
+		}
+		if unlock, err := w.lockBox(id, unix.LOCK_EX|unix.LOCK_NB); err == nil {
+			w.removeBoxLockIfAbsent(id)
+			unlock()
+		}
+	}
 	var boxes sync.WaitGroup
 	for id, names := range folders {
 		// Held only by a `hutchd box` command running now, which has it in hand.
@@ -96,9 +108,7 @@ func (w *Worker) Recover(ctx context.Context) {
 					log.Printf("recover %s: %v", name, err)
 				}
 			}
-			if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
-				os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
-			}
+			w.removeBoxLockIfAbsent(id)
 		})
 	}
 	done := make(chan struct{})
@@ -118,6 +128,15 @@ func (w *Worker) Recover(ctx context.Context) {
 	}
 }
 
+// removeBoxLockIfAbsent removes an unused box lock while the caller still holds it.
+func (w *Worker) removeBoxLockIfAbsent(id string) {
+	if id != "slots" {
+		if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
+			os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
+		}
+	}
+}
+
 // recoverFolder is Recover for one of box id's folders, under its lock.
 func (w *Worker) recoverFolder(ctx context.Context, id, name string) error {
 	dir := filepath.Join(w.Root, "boxes", name)
@@ -127,7 +146,9 @@ func (w *Worker) recoverFolder(ctx context.Context, id, name string) error {
 	case strings.HasPrefix(name, trashPrefix):
 		// A newer box of the same name has whatever runs by that name.
 		if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
-			w.discard(dir, id)
+			if err := w.discard(dir, id); err != nil {
+				return err
+			}
 		}
 		return removeDir(dir)
 	}
@@ -142,14 +163,25 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 	b, err := w.load(id)
 	if rpc.KindOf(err) == rpc.NotFound {
 		log.Printf("%s: clearing what a create cut short left", id)
-		w.discard(w.boxDir(id), id)
+		if err := w.discard(w.boxDir(id), id); err != nil {
+			return err
+		}
 		return removeDir(w.boxDir(id))
 	} else if errors.Is(err, errUnreadable) {
-		w.discard(w.boxDir(id), id)
+		if err := w.discard(w.boxDir(id), id); err != nil {
+			return err
+		}
 		return w.save(&Box{ID: id, State: Failed, Created: time.Now().UTC(), Problem: fmt.Sprintf(
 			"%v, so it can't start; its files are kept in %s on its machine: copy what you need, then remove it (hutch rm %s)", err, w.boxDir(id), id)})
 	} else if err != nil {
 		return fmt.Errorf("kept as it is: %w", err)
+	}
+	if b.State == Running && b.GVisor != "" {
+		lock, err := lockMount(w.boxDir(id))
+		if err != nil {
+			return err
+		}
+		lock.Close()
 	}
 	for _, f := range []string{"upload", "rootfs.ext4.reset", "box.json.tmp", renamedRecord + ".tmp"} {
 		if err := os.RemoveAll(filepath.Join(w.boxDir(id), f)); err != nil {
@@ -162,7 +194,9 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 	switch {
 	case b.State != Running:
 		// A wake that was cut may have left a VM the record knows nothing of.
-		w.discard(w.boxDir(id), id)
+		if err := w.discard(w.boxDir(id), id); err != nil {
+			return err
+		}
 	case w.Alive(b):
 		ctx, cancel := context.WithTimeout(ctx, recoverResume)
 		w.runtime(b).resume(ctx, b)
@@ -293,7 +327,9 @@ func (w *Worker) free(id string) error {
 	if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	w.discard(w.boxDir(id), id)
+	if err := w.discard(w.boxDir(id), id); err != nil {
+		return err
+	}
 	if err := removeDir(w.boxDir(id)); err != nil {
 		return err
 	}
@@ -303,21 +339,26 @@ func (w *Worker) free(id string) error {
 
 // discard ends whatever runs of the box called id, whose folder is dir, going by
 // its name alone: its record says nothing runs, or there is none.
-func (w *Worker) discard(dir, id string) {
+func (w *Worker) discard(dir, id string) error {
+	if f, err := lockMount(dir); err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	b := &Box{ID: id}
 	if r, err := readRecord(filepath.Join(dir, "box.json")); err == nil {
 		b.GVisor = r.GVisor
 	}
 	for _, path := range []string{w.fcCgroup(id), filepath.Dir(w.jailRoot(id))} {
 		if _, err := os.Stat(path); err == nil {
+			if err := w.stopJailer(id); err != nil {
+				return err
+			}
 			w.killFirecracker(b)
 			break
 		}
 	}
 	// A sandbox exists only while its disk is mounted.
-	if f, err := lockMount(dir); err == nil {
-		f.Close()
-	}
 	if mounted(filepath.Join(dir, "root")) {
 		if v := w.gvisorVersions(); b.GVisor == "" && len(v) > 0 {
 			b.GVisor = v[len(v)-1]
@@ -325,6 +366,7 @@ func (w *Worker) discard(dir, id string) {
 		w.killSandbox(b)
 	}
 	os.Remove(filepath.Join("/sys/fs/cgroup", w.cgroupPath(id)))
+	return nil
 }
 
 // removeDir deletes a box's folder, never descending into its mounted disk.

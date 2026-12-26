@@ -122,17 +122,14 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if id == newID {
 		return nil, fmt.Errorf("box %q already has that id", id)
 	}
-	first, second := min(id, newID), max(id, newID)
-	unlockFirst, err := w.lock(first)
-	if err != nil {
-		return nil, err
+	for _, name := range []string{min(id, newID), max(id, newID)} {
+		unlock, err := w.lock(name)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		defer w.removeBoxLockIfAbsent(name)
 	}
-	defer unlockFirst()
-	unlockSecond, err := w.lock(second)
-	if err != nil {
-		return nil, err
-	}
-	defer unlockSecond()
 	b, err := w.load(id)
 	if err != nil {
 		return nil, err
@@ -167,7 +164,6 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if err := disk.SyncOne(filepath.Join(w.Root, "boxes")); err != nil {
 		return nil, err
 	}
-	os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
 	return b, nil
 }
 

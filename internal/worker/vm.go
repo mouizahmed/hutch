@@ -120,7 +120,14 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 	cmd.Stdout = console
 	cmd.Stderr = console
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	lock, err := lockMount(w.boxDir(b.ID))
+	if err != nil {
+		return nil, err
+	}
+	cmd.ExtraFiles = []*os.File{lock}
+	err = cmd.Start()
+	lock.Close()
+	if err != nil {
 		return nil, err
 	}
 	b.PID = cmd.Process.Pid
@@ -286,6 +293,69 @@ func (m *vm) resume(ctx context.Context) error {
 }
 
 func (m *vm) kill() { m.w.killFirecracker(m.box) }
+
+// The jailer closes extra descriptors before joining its cgroup. Its stdin
+// still identifies this launch in that interval, before Firecracker takes over.
+func (w *Worker) stopJailer(id string) error {
+	console, err := os.Stat(w.consoleInPath(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		proc := filepath.Join("/proc", entry.Name())
+		stdin, err := os.Stat(filepath.Join(proc, "fd/0"))
+		if err != nil || !os.SameFile(console, stdin) {
+			continue
+		}
+		fd, err := unix.PidfdOpen(pid, 0)
+		if errors.Is(err, unix.ESRCH) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		args := cmdline(pid)
+		i := slices.Index(args, "--exec-file")
+		j := slices.Index(args, "--id")
+		if j < 0 || j+1 >= len(args) || args[j+1] != JailID(id) || i < 0 || i+1 >= len(args) {
+			continue
+		}
+		version := filepath.Base(filepath.Dir(args[0]))
+		if filepath.Dir(args[0]) != filepath.Dir(w.fcBin(version, "jailer")) || args[i+1] != w.fcBin(version, "firecracker") {
+			continue
+		}
+		exe, err := os.Stat(filepath.Join(proc, "exe"))
+		if err != nil {
+			continue
+		}
+		installed, err := os.Stat(args[0])
+		if err != nil || !os.SameFile(exe, installed) {
+			continue
+		}
+		if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
+			return err
+		}
+		for {
+			_, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, -1)
+			if !errors.Is(err, unix.EINTR) {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // killFirecracker stops the box's Firecracker and removes its jail and cgroup.
 // It kills what is in the box's cgroup, and b.PID only when that is the box's VM.

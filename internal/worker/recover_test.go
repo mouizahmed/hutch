@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -425,5 +426,249 @@ func TestRemoveRenamesAway(t *testing.T) {
 	}
 	if got := tree(t, filepath.Join(w.Root, "boxes")); got != "" {
 		t.Fatalf("left %s", got)
+	}
+}
+
+func TestRecoverOutlivedRunsc(t *testing.T) {
+	if root := os.Getenv("HUTCH_CUT_RUNSC_ROOT"); root != "" {
+		w := &Worker{Root: root}
+		b := &Box{ID: os.Getenv("HUTCH_CUT_BOX"), GVisor: "fixture"}
+		args := []string{os.Getenv("HUTCH_CUT_COMMAND")}
+		if args[0] == "checkpoint" {
+			args = append(args, "--image-path", filepath.Join(w.snapshots(b.ID), ".1.tmp"))
+		}
+		if err := w.runscBox(t.Context(), b, args...); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	for _, command := range []string{"pause", "checkpoint"} {
+		t.Run(command, func(t *testing.T) {
+			root := t.TempDir()
+			w := &Worker{Root: root}
+			id := "cut-" + strconv.Itoa(os.Getpid()) + "-" + command
+			t.Setenv("HUTCH_CUT_BOX", id)
+			t.Setenv("HUTCH_CUT_COMMAND", command)
+			t.Setenv("HUTCH_CUT_FIXTURE", root)
+			bin := filepath.Join(root, "gvisor", "fixture", "runsc")
+			makeTestDir(t, filepath.Dir(bin))
+			if err := os.WriteFile(bin, []byte(`#!/bin/sh
+set -eu
+for arg in "$@"; do
+  case "$arg" in
+    resume) rm -f "$HUTCH_CUT_FIXTURE/paused"; exit ;;
+    pause|checkpoint) break ;;
+  esac
+  shift
+done
+touch "$HUTCH_CUT_FIXTURE/ready"
+while [ ! -e "$HUTCH_CUT_FIXTURE/proceed" ]; do sleep 0.01; done
+touch "$HUTCH_CUT_FIXTURE/paused"
+if [ "$1" = checkpoint ]; then mkdir -p "$3"; touch "$3/checkpoint.img"; fi
+touch "$HUTCH_CUT_FIXTURE/done"
+`), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gen := filepath.Join(w.snapshots(id), ".1.tmp")
+			makeTestDir(t, gen)
+			sandbox := exec.Command("sh", "-c", "read -r line", "sandbox", sandboxID(id))
+			stdin, err := sandbox.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sandbox.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { stdin.Close(); sandbox.Wait() })
+			if err := w.save(&Box{ID: id, State: Running, GVisor: "fixture", PID: sandbox.Process.Pid}); err != nil {
+				t.Fatal(err)
+			}
+			daemon := exec.Command(os.Args[0], "-test.run=^TestRecoverOutlivedRunsc$")
+			daemon.Env = append(os.Environ(), "HUTCH_CUT_RUNSC_ROOT="+root)
+			cutTestProcess(t, daemon, filepath.Join(root, "ready"))
+			proceed := filepath.Join(root, "proceed")
+			t.Cleanup(func() { os.WriteFile(proceed, nil, 0o600) })
+			recovered := make(chan struct{})
+			go func() { w.Recover(t.Context()); close(recovered) }()
+			select {
+			case <-recovered:
+			case <-time.After(200 * time.Millisecond):
+			}
+			if err := os.WriteFile(proceed, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			waitForTestFile(t, filepath.Join(root, "done"))
+			<-recovered
+			for _, path := range []string{gen, filepath.Join(root, "paused")} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("recovery left %s: stat = %v", filepath.Base(path), err)
+				}
+			}
+		})
+	}
+}
+
+func cutTestProcess(t *testing.T, cmd *exec.Cmd, ready string) {
+	t.Helper()
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	waitForTestFile(t, ready)
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+}
+
+func waitForTestFile(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		} else if !os.IsNotExist(err) || time.Now().After(deadline) {
+			t.Fatalf("waiting for %s: %v", filepath.Base(path), err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func makeTestDir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoverOrphanLock(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	makeTestDir(t, w.boxDir("present"))
+	for _, id := range []string{"present", "absent", "held", ""} {
+		unlock, err := w.lock(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == "held" {
+			defer unlock()
+		} else {
+			unlock()
+		}
+	}
+	if err := w.save(&Box{ID: "present", State: Asleep}); err != nil {
+		t.Fatal(err)
+	}
+	w.Recover(t.Context())
+	entries, err := os.ReadDir(filepath.Dir(w.boxDir("present")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		got = append(got, entry.Name())
+	}
+	if want := []string{".held.lock", ".present.lock", ".slots.lock", "present"}; !slices.Equal(got, want) {
+		t.Fatalf("after recovery: %v, want %v", got, want)
+	}
+}
+
+func TestRecoverOutlivedJailer(t *testing.T) {
+	const script = `
+set -eu
+exec 3>&-
+echo "$$" > "$HUTCH_CUT_JAIL_ROOT/pid"
+touch "$HUTCH_CUT_JAIL_ROOT/ready"
+while [ ! -e "$HUTCH_CUT_JAIL_ROOT/proceed" ]; do sleep 0.01; done
+mkdir -p "$HUTCH_CUT_JAIL_PATH"
+touch "$HUTCH_CUT_JAIL_PATH/firecracker"
+`
+	if root := os.Getenv("HUTCH_CUT_JAIL_ROOT"); root != "" {
+		w := &Worker{Root: root}
+		id := os.Getenv("HUTCH_CUT_BOX")
+		in, err := os.OpenFile(w.consoleInPath(id), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		jailer := exec.Command(w.fcBin("fixture", "jailer"), "-c", script, "jailer",
+			"--id", JailID(id), "--exec-file", w.fcBin("fixture", "firecracker"))
+		jailer.Env = append(os.Environ(), "HUTCH_CUT_JAIL_PATH="+w.jailRoot(id))
+		jailer.Stdin = in
+		lock, err := lockMount(w.boxDir(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jailer.ExtraFiles = []*os.File{lock}
+		err = jailer.Start()
+		lock.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		jailer.Wait()
+		return
+	}
+	root := t.TempDir()
+	id := "cut-" + strconv.Itoa(os.Getpid()) + "-jailer"
+	t.Setenv("HUTCH_CUT_BOX", id)
+	w := &Worker{Root: root}
+	makeTestDir(t, w.boxDir(id))
+	makeTestDir(t, w.jailRoot(id))
+	if err := unix.Mkfifo(w.consoleInPath(id), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sh, err := os.ReadFile("/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := w.fcBin("fixture", "jailer")
+	makeTestDir(t, filepath.Dir(bin))
+	if err := os.WriteFile(bin, sh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	daemon := exec.Command(os.Args[0], "-test.run=^TestRecoverOutlivedJailer$")
+	daemon.Env = append(os.Environ(), "HUTCH_CUT_JAIL_ROOT="+root)
+	cutTestProcess(t, daemon, filepath.Join(root, "ready"))
+	proceed := filepath.Join(root, "proceed")
+	t.Cleanup(func() { os.WriteFile(proceed, nil, 0o600) })
+	pidText, err := os.ReadFile(filepath.Join(root, "pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidText)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Recover(t.Context())
+	if slices.Contains(cmdline(pid), JailID(id)) {
+		if err := os.WriteFile(proceed, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitForTestFile(t, filepath.Join(w.jailRoot(id), "firecracker"))
+		t.Fatal("jailer survived recovery and recreated its jail")
+	}
+	for _, path := range []string{w.boxDir(id), w.jailRoot(id)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("recovery left %s: stat = %v", path, err)
+		}
+	}
+}
+
+func TestFailedRenameDropsUnusedLock(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	id, target := "source", "target"
+	makeTestDir(t, w.boxDir(id))
+	if err := w.save(&Box{ID: id, State: Failed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Rename(id, target, nil); err == nil || !strings.Contains(err.Error(), "must be asleep") {
+		t.Fatalf("expected rename to fail because the source is not asleep, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(w.Root, "boxes", "."+target+".lock")); !os.IsNotExist(err) {
+		t.Errorf("failed rename left %s's lock: stat = %v", target, err)
+	}
+	if _, err := os.Stat(filepath.Join(w.Root, "boxes", "."+id+".lock")); err != nil {
+		t.Errorf("failed rename removed %s's lock: %v", id, err)
 	}
 }
