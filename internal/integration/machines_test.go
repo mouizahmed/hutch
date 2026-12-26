@@ -48,13 +48,20 @@ func connectSecond(t *testing.T) (lead, second api.Worker) {
 	if have.Name == "" {
 		mustCall(t, api.ServerInit, init, nil)
 	}
+	return addSecond(t)
+}
+
+// addSecond adds the second machine to the lead unless it's there.
+func addSecond(t *testing.T) (lead, second api.Worker) {
+	t.Helper()
+	present := func(w api.Worker) bool { return w.Name == "second" && !w.Gone }
 	var connected []api.Worker
 	mustCall(t, api.WorkerList, struct{}{}, &connected)
-	if !slices.ContainsFunc(connected, func(w api.Worker) bool { return w.Name == "second" && !w.Gone }) {
+	if !slices.ContainsFunc(connected, present) {
 		files := os.Getenv("HUTCH_TEST_FILES")
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, filepath.Join(files, "hutch"), "machine", "add", host, "--name", "second", "--yes",
+		out, err := exec.CommandContext(ctx, filepath.Join(files, "hutch"), "machine", "add", os.Getenv("HUTCH_TEST_WORKER"), "--name", "second", "--yes",
 			"--hutchd", filepath.Join(files, "hutchd"), "--images", files).CombinedOutput()
 		if err != nil {
 			t.Fatalf("add the second machine: %v: %s", err, out)
@@ -62,7 +69,7 @@ func connectSecond(t *testing.T) (lead, second api.Worker) {
 	}
 	var workers []api.Worker
 	mustCall(t, api.WorkerList, struct{}{}, &workers)
-	i := slices.IndexFunc(workers, func(w api.Worker) bool { return w.Name == "second" })
+	i := slices.IndexFunc(workers, present)
 	if i < 0 {
 		t.Fatalf("the second machine isn't there: %+v", workers)
 	}

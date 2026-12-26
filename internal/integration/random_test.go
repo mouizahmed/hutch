@@ -81,6 +81,7 @@ type crashes struct {
 	usual     map[string]time.Duration // how long each operation takes
 	outlived  []violation
 	leaving   []*testEnv             // environments whose delete was begun while they were busy
+	wentBack  bool                   // the lead's database is from during the round
 	forgotten func(name string) bool // whether the lead may have lost what it knew of a box with the power
 }
 
@@ -229,11 +230,16 @@ func (c *crashes) start(st step) <-chan error {
 
 func (c *crashes) run(rng *rand.Rand) {
 	c.t.Helper()
-	cut := pick(rng, map[string]int{"none": 8, "kill": 25, "kill twice": 10, "kill at start": 12, "kill a VM": 12, "restart": 5, "power": 22})
+	cuts := map[string]int{"none": 8, "kill": 25, "kill twice": 10, "kill at start": 12, "kill a VM": 12, "restart": 5, "power": 22}
+	if c.second != "" {
+		cuts["go back"], cuts["remove a machine"] = 20, 8
+	}
+	cut := pick(rng, cuts)
+	c.wentBack = cut == "go back"
 	busy := map[string]bool{}
 	var steps []step
 	for range 1 + rng.IntN(3) {
-		if st, ok := c.plan(rng, busy, cut == "power"); ok {
+		if st, ok := c.plan(rng, busy, cut); ok {
 			steps = append(steps, st)
 		}
 	}
@@ -325,14 +331,25 @@ func (c *crashes) run(rng *rand.Rand) {
 			}
 		}
 	}
-	c.cut(cut, host, victim, after(child, wait, ""), time.Duration(rng.IntN(1500))*time.Millisecond)
+	var removed <-chan error
+	switch cut {
+	case "go back":
+		time.Sleep(wait)
+		if err := c.backUp("", ""); err != nil {
+			c.t.Fatal(err)
+		}
+	case "remove a machine":
+		removed = goDo(func() error { _, err := c.cli("machine", "rm", "second"); return err })
+	default:
+		c.cut(cut, host, victim, after(child, wait, ""), time.Duration(rng.IntN(1500))*time.Millisecond)
+	}
 
 	var found []violation
 	deadline := time.After(3 * time.Minute)
 	for i, w := range waits {
 		select {
 		case err := <-w:
-			if err != nil && cut == "none" {
+			if err != nil && (cut == "none" || c.wentBack) {
 				found = append(found, violation{"refused", errorf("%s %s, with nothing cut: %v", steps[i].op, steps[i].box, err)})
 			}
 		case <-deadline:
@@ -341,6 +358,15 @@ func (c *crashes) run(rng *rand.Rand) {
 		}
 	}
 	c.judge(append(found, c.outlived...))
+	if c.wentBack {
+		if err := c.goBack(); err != nil {
+			c.t.Fatal(err)
+		}
+	} else if removed != nil {
+		// Refused, it has every box still.
+		c.say("remove a machine: %v", <-removed)
+		addSecond(c.t)
+	}
 	c.judge(c.check(cut, victim))
 }
 
@@ -461,7 +487,7 @@ func (c *crashes) names(ok func(b *crashBox) bool) []string {
 }
 
 // plan is a step that can be done now, on a box no other step of the round has.
-func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, power bool) (step, bool) {
+func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, cut string) (step, bool) {
 	var free []string
 	for i := range 6 {
 		if n := fmt.Sprintf("rc%d-%s", i, c.nonce); c.boxes[n] == nil && !busy[n] {
@@ -474,12 +500,22 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, power bool) (step, 
 	if len(any) > 0 {
 		weights = map[string]int{"make": 1, "copy": 4, "sleep": 5, "wake": 12, "save": 5, "write": 8, "resize": 2, "archive": 2, "delete": 4,
 			"network": 1, "hutchd box": 4, "publish": 1, "brief": 2, "secret": 1, "setting": 1, "environment": 5}
-		if power {
+		if cut == "power" {
 			weights["delete"], weights["network"] = 10, 3
 		}
 		if c.second != "" {
 			weights["move"] = 6
 		}
+	}
+	if cut == "go back" { // what the machines and the bucket know as well as the lead
+		weights = map[string]int{"make": 3}
+		if len(any) > 0 {
+			weights = map[string]int{"make": 2, "copy": 3, "sleep": 2, "wake": 2, "save": 2, "write": 5, "move": 14, "delete": 2}
+		}
+	}
+	if cut == "remove a machine" { // a save by hand, as the lead moves the box, is newer work
+		delete(weights, "archive")
+		delete(weights, "hutchd box")
 	}
 	if len(any)+len(busy) < 3 {
 		weights["make"] += 10
@@ -680,7 +716,7 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 		st.run = func() error {
 			host := c.hostOf(name)
 			for _, w := range c.workers() {
-				if (host == os.Getenv("HUTCH_MACHINE")) != w.Lead {
+				if !w.Gone && (host == os.Getenv("HUTCH_MACHINE")) != w.Lead {
 					return c.v1("POST", path+"/move", map[string]any{"to": w.Name}, nil)
 				}
 			}
