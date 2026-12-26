@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
@@ -60,24 +61,29 @@ func relayTerminal(ctx context.Context, conn net.Conn, dial func(context.Context
 				return nil // the caller hung up
 			}
 			// The terminal ends with an exit or an error: this is neither.
-			if !again || !answered || !guestproto.Lost(g) {
-				return wire.Write(conn, guestproto.Response{Type: guestproto.RespError,
-					Error: "the box was saved or stopped, which ended this terminal's connection; open it again"})
+			why := "the box was saved or stopped, which ended this terminal's connection; open it again"
+			if answered && guestproto.Lost(g) {
+				next, err := dial(ctx)
+				if err == nil && again {
+					mu.Lock()
+					g.Close()
+					g = next
+					err = wire.Write(g, first)
+					mu.Unlock()
+					if err == nil {
+						reattached = true
+						continue
+					}
+				} else if err == nil {
+					next.Close()
+				}
+				if rpc.KindOf(err) == rpc.NotFound {
+					why = "the box was removed, which ended this terminal's connection"
+				} else if again {
+					why = "the box went to sleep, which ended this terminal's connection; attach again to wake it"
+				}
 			}
-			next, err := dial(ctx)
-			if err == nil {
-				mu.Lock()
-				g.Close()
-				g = next
-				err = wire.Write(g, first)
-				mu.Unlock()
-			}
-			if err != nil {
-				return wire.Write(conn, guestproto.Response{Type: guestproto.RespError,
-					Error: "the box went to sleep, which ended this terminal's connection; attach again to wake it"})
-			}
-			reattached = true
-			continue
+			return wire.Write(conn, guestproto.Response{Type: guestproto.RespError, Error: why})
 		}
 		if reattached && r.Type == guestproto.RespOK {
 			// Clear the screen: the scrollback comes again.

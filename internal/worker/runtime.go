@@ -39,6 +39,8 @@ type boxRuntime interface {
 	// pause freezes b's guest, so it writes nothing more to its disk.
 	pause(ctx context.Context, b *Box) error
 	stop(b *Box)
+	// kill ends b's processes, and nothing more of it.
+	kill(b *Box)
 	// owns reports whether b.PID is b's VM or sandbox still: the number alone
 	// may have been used again.
 	owns(b *Box) bool
@@ -204,7 +206,7 @@ func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 	if err != nil || !leaveRunning {
 		return cleanup, err
 	}
-	if err := m.api.Resume(ctx); err != nil {
+	if err := m.api.Resume(context.WithoutCancel(ctx)); err != nil {
 		return nil, fmt.Errorf("resume after checkpoint: %w", err)
 	}
 	r.w.saved(b.ID)
@@ -217,7 +219,10 @@ func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume
 func (r microVM) pause(ctx context.Context, b *Box) error {
 	return r.w.running(b).api.Pause(ctx)
 }
-func (r microVM) stop(b *Box)      { r.w.killFirecracker(b) }
+func (r microVM) stop(b *Box) { r.w.killFirecracker(b) }
+func (r microVM) kill(b *Box) {
+	killProcesses(r.w.fcCgroup(b.ID), b.PID, b.PID > 0 && isVM(b.PID, b.ID))
+}
 func (r microVM) owns(b *Box) bool { return isVM(b.PID, b.ID) }
 
 // guest is the box's hutch-guest over vsock.
@@ -327,7 +332,10 @@ func (r sandbox) pause(_ context.Context, b *Box) error {
 	_, err := r.w.runsc(b.GVisor, "pause", sandboxID(b.ID))
 	return err
 }
-func (r sandbox) stop(b *Box)      { r.w.killSandbox(b) }
+func (r sandbox) stop(b *Box) { r.w.killSandbox(b) }
+func (r sandbox) kill(b *Box) {
+	killProcesses(filepath.Join("/sys/fs/cgroup", r.w.cgroupPath(b.ID)), b.PID, b.PID > 0 && r.owns(b))
+}
 func (r sandbox) owns(b *Box) bool { return slices.Contains(cmdline(b.PID), sandboxID(b.ID)) }
 
 // guest is the box's hutch-guest over TCP with the machine's token, through

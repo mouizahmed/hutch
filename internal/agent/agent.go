@@ -616,35 +616,10 @@ func (l leadKeys) RefreshInjected(ctx context.Context, login string) (string, er
 }
 
 // Fence puts every running box to sleep and keeps this machine from acting on
-// its own: another machine has its boxes now, or leads in its place. If a box
-// cannot be put to sleep cleanly, it is force-stopped so it cannot keep running
-// after takeover.
+// its own: another machine has its boxes now, or leads in its place.
 func (a *Agent) Fence(ctx context.Context, why string) error {
 	a.fenced.Store(&why)
-	bs, err := a.w.List()
-	if err != nil {
-		log.Printf("fenced: %v", err)
-		return err
-	}
-	var errs []error
-	for _, b := range bs {
-		if b.State != worker.Running {
-			continue
-		}
-		if _, err := a.w.Sleep(ctx, b.ID); err != nil {
-			log.Printf("fenced: sleep %s: %v; force-stopping", b.ID, err)
-			if ferr := a.w.ForceStop(b.ID); ferr != nil {
-				log.Printf("fenced: force-stop %s: %v", b.ID, ferr)
-				errs = append(errs, fmt.Errorf("box %s: sleep: %w; force-stop: %w", b.ID, err, ferr))
-			} else {
-				log.Printf("fenced: %s force-stopped", b.ID)
-				errs = append(errs, fmt.Errorf("box %s: sleep failed (force-stopped): %w", b.ID, err))
-			}
-		} else {
-			log.Printf("fenced: %s asleep", b.ID)
-		}
-	}
-	return errors.Join(errs...)
+	return a.w.Fence(ctx)
 }
 
 // takeLead makes this worker the lead: it keeps the database and master key the

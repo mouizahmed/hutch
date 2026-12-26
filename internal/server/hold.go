@@ -39,10 +39,12 @@ var (
 	errWoken   = errors.New("it was woken")
 	errSlept   = errors.New("it was put to sleep")
 	errRemoved = errors.New("it is being removed")
+	errForced  = fmt.Errorf("%w by force", errRemoved)
 )
 
 type boxHold struct {
 	refs, readers, writers int // writers are those waiting to own it
+	forced                 int // forced deletes waiting: no owner waits for a machine
 	owner                  *holding
 	doing                  string
 	changed                chan struct{} // closed and replaced when anything above changes
@@ -58,10 +60,11 @@ type holding struct {
 }
 
 // calloff ends the part of a holder's work that others needn't wait out: a
-// create's setup, for a delete, or a wait for room, for a sleep too.
+// create's setup, for a delete, a wait for room, for a sleep too, or a wait for
+// its machine, for a forced delete.
 type calloff struct {
-	cancel context.CancelCauseFunc
-	create bool
+	cancel         context.CancelCauseFunc
+	create, forced bool
 }
 
 type heldKey string
@@ -239,13 +242,24 @@ func (s *Server) holdBox(ctx context.Context, id string, why error, kind holdKin
 		}
 	}
 	s.movesMu.Unlock()
-	removal, slept := errors.Is(why, errRemoved), errors.Is(why, errSlept)
+	removal, slept, forced := errors.Is(why, errRemoved), errors.Is(why, errSlept), errors.Is(why, errForced)
 	s.holdsMu.Lock()
 	if e := s.holds[id]; e != nil && e.owner != nil {
+		if forced {
+			// Those that hold it before this delete does wait no longer either.
+			e.refs++
+			e.forced++
+			defer func() {
+				s.holdsMu.Lock()
+				defer s.holdsMu.Unlock()
+				e.forced--
+				s.drop(id, e)
+			}()
+		}
 		h := e.owner
 		h.removed = h.removed || removal
 		for _, c := range h.calloff {
-			if removal || slept && !c.create {
+			if c.forced && forced || !c.forced && (removal || slept && !c.create) {
 				c.cancel(why)
 			}
 		}
@@ -267,9 +281,26 @@ func (s *Server) callable(ctx context.Context, id string, create bool) (_ contex
 	}
 	cctx, cancel := context.WithCancelCause(ctx)
 	s.holdsMu.Lock()
-	h.calloff = append(h.calloff, calloff{cancel, create})
+	h.calloff = append(h.calloff, calloff{cancel: cancel, create: create})
 	if create && h.removed {
 		cancel(errRemoved)
+	}
+	s.holdsMu.Unlock()
+	return cctx, func() { cancel(nil) }
+}
+
+// overtakable returns a context that a forced delete of box id ends, for what
+// its holder, which ctx is, waits for from the box's machine.
+func (s *Server) overtakable(ctx context.Context, id string) (_ context.Context, done func()) {
+	h := s.held(ctx, id)
+	if h == nil {
+		return ctx, func() {}
+	}
+	cctx, cancel := context.WithCancelCause(ctx)
+	s.holdsMu.Lock()
+	h.calloff = append(h.calloff, calloff{cancel: cancel, forced: true})
+	if e := s.holds[id]; e != nil && e.forced > 0 {
+		cancel(errForced)
 	}
 	s.holdsMu.Unlock()
 	return cctx, func() { cancel(nil) }
@@ -280,7 +311,7 @@ func (s *Server) callable(ctx context.Context, id string, create bool) (_ contex
 func (s *Server) commit(ctx context.Context, id string) error {
 	if h := s.held(ctx, id); h != nil {
 		s.holdsMu.Lock()
-		h.calloff = slices.DeleteFunc(h.calloff, func(c calloff) bool { return !c.create })
+		h.calloff = slices.DeleteFunc(h.calloff, func(c calloff) bool { return !c.create && !c.forced })
 		s.holdsMu.Unlock()
 	}
 	return context.Cause(ctx)
