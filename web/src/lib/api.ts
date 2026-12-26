@@ -3,7 +3,7 @@ import { createEnvironmentBody, environmentRepoURL, environmentURL, gitURL, reci
 export type ThreadState = "working" | "waiting" | "exited" | "verifying";
 
 /** A box's state as hutchd reports it (internal/api BoxState). Crashed: its VM
- * died and the next report rolls it back to its snapshot. */
+ * died, and the next report says what became of it. */
 export type BoxState = "running" | "asleep" | "archived" | "failed" | "crashed";
 
 /** How far a box may reach outward (internal/keys EgressMode). */

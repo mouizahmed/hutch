@@ -1539,6 +1539,8 @@ type Crash struct {
 	How   string    `json:"how"` // how its VM ended, in a few words
 	// Slept: it was asleep, and its last snapshot was lost to a power cut.
 	Slept bool `json:"slept,omitempty"`
+	// Kept: its files are as they were, and only its programs ended.
+	Kept bool `json:"kept,omitempty"`
 }
 
 type BoxReport struct {

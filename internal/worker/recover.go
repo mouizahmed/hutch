@@ -210,7 +210,7 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 				return err
 			}
 		}
-	case w.newest(id) > b.Generation:
+	case w.newest(id) > b.Generation && hasMemory(w.genDir(id, w.newest(id))):
 		// A sleep that had saved the box and stopped it: finish it.
 		w.stop(b)
 		if err := w.rollBackStopped(b); err != nil {
@@ -218,8 +218,8 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 		}
 		log.Printf("%s: finished saving it: %s at snapshot %d", id, b.State, b.Generation)
 	}
-	// A box whose VM died with nothing newer is rolled back, and reported, by
-	// the monitor like any that does.
+	// A box whose VM died with nothing newer is recorded so, and reported, by the
+	// monitor like any that does.
 	return w.tidy(b)
 }
 

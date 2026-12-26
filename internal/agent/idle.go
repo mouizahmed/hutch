@@ -211,13 +211,13 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	g.SetLimit(8)
 	for _, b := range boxes {
 		if b.State == worker.Running && !m.w.Alive(b) {
-			if rb, death, err := m.w.RollBack(b.ID); err != nil {
-				log.Printf("roll back %s: %v", b.ID, err)
+			if rb, death, err := m.w.RecordDeath(b.ID); err != nil {
+				log.Printf("%s's VM died: %v", b.ID, err)
 			} else {
-				log.Printf("%s's VM died (%s); rolled back to snapshot %d (%s)%s", b.ID, death.How, rb.Generation, rb.State, death.Last)
+				log.Printf("%s's VM died (%s); it has snapshot %d (%s), its disk as it was left: %v%s", b.ID, death.How, rb.Generation, rb.State, death.Kept, death.Last)
 				reportMu.Lock()
 				report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, rb)})
-				report.Crashed = append(report.Crashed, api.Crash{Box: b.ID, State: rb.State, Since: b.Checkpointed, How: death.How})
+				report.Crashed = append(report.Crashed, api.Crash{Box: b.ID, State: rb.State, Since: b.Checkpointed, How: death.How, Kept: death.Kept})
 				reportMu.Unlock()
 			}
 			continue

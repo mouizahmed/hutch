@@ -515,12 +515,8 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 	return b, nil
 }
 
-// RollBack resets a box whose VM died (killed when the worker ran out of memory)
-// to its newest snapshot: memory and the disk copy taken with it, so they match.
-// It is then asleep, or archived if that snapshot kept only the disk. A box never
-// snapshotted can't be rolled back and is marked failed. The newest snapshot is
-// the newest completely written, recorded or not.
-func (w *Worker) RollBack(id string) (*Box, Death, error) {
+// RecordDeath records a box whose VM died, with its disk as it was left (keepDisk).
+func (w *Worker) RecordDeath(id string) (*Box, Death, error) {
 	// A box being ended didn't die on its own.
 	_, unlock, err := w.lockVM(context.Background(), id)
 	if err != nil {
@@ -541,7 +537,47 @@ func (w *Worker) RollBack(id string) (*Box, Death, error) {
 			d.Last += "\n" + filepath.Base(path) + ": " + tail
 		}
 	}
-	return b, d, w.rollBackStopped(b)
+	d.Kept, err = w.keepDisk(b)
+	return b, d, err
+}
+
+// keepDisk makes the disk that b's VM left when it stopped b's newest snapshot,
+// without memory: its files, and its agents' conversations among them, are worth
+// more than the programs of an older one. A disk that e2fsck can't repair isn't
+// kept: b goes back to the snapshot it has.
+func (w *Worker) keepDisk(b *Box) (kept bool, err error) {
+	live := filepath.Join(w.boxDir(b.ID), "rootfs.ext4")
+	if err := w.unmountDisk(b.ID); err != nil {
+		return false, err
+	}
+	if err := checkDisk(live); err != nil {
+		log.Printf("%s: its disk can't be used as it was left: %v", b.ID, err)
+		return false, w.rollBackStopped(b)
+	}
+	w.adopt(b)
+	gen, commit, err := w.stage(b.ID, b.Generation+1)
+	if err != nil {
+		return false, err
+	}
+	if err := clone(live, filepath.Join(gen, "rootfs.ext4")); err != nil {
+		return false, err
+	}
+	if err := w.markUnsynced(gen); err != nil {
+		return false, err
+	}
+	if err := commit(); err != nil {
+		return false, err
+	}
+	if b.Slot != 0 {
+		w.teardown(slot(b.Slot))
+	}
+	b.State, b.Generation, b.Checkpointed = Archived, b.Generation+1, time.Now().UTC()
+	b.Slot, b.PID, b.BaseMem, b.Fresh = 0, 0, "", false
+	if err := w.save(b); err != nil {
+		return false, err
+	}
+	w.settle(b)
+	return true, nil
 }
 
 // Death is what is known of how a box's VM ended.
@@ -549,6 +585,7 @@ type Death struct {
 	OutOfMemory bool   // the kernel killed it when memory ran out
 	How         string // in a few words
 	Last        string // the last lines of its logs
+	Kept        bool   // its disk was usable as it was left, and nothing on it is lost
 }
 
 // deathOf reads how b's VM ended, before what it left is cleared away.

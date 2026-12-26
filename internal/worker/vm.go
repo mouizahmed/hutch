@@ -178,6 +178,10 @@ func fileTail(path string, n int64) string {
 	return string(bytes.TrimSpace(b))
 }
 
+// writeSoonArgs has the guest write files out within about 5 s, not 30: that is
+// what a power cut takes of them.
+const writeSoonArgs = "sysctl.vm.dirty_expire_centisecs=300 sysctl.vm.dirty_writeback_centisecs=200"
+
 func (m *vm) coldBoot(ctx context.Context, vendor string) error {
 	tmpl, err := firecracker.CPUTemplate(vendor)
 	if err != nil {
@@ -191,13 +195,14 @@ func (m *vm) coldBoot(ctx context.Context, vendor string) error {
 		func() error {
 			return m.api.PutBootSource(ctx, firecracker.BootSource{
 				KernelImagePath: jailKernel,
-				BootArgs:        "console=ttyS0 reboot=k panic=1 pci=off clocksource=kvm-clock init=/usr/local/bin/hutch-guest " + bootIPArg,
+				BootArgs:        "console=ttyS0 reboot=k panic=1 pci=off clocksource=kvm-clock " + writeSoonArgs + " init=/usr/local/bin/hutch-guest " + bootIPArg,
 			})
 		},
 		// Firecracker's default engine, Sync. With Async, a request that finishes while
 		// the VM is saved can lose its interrupt, and the restored disk never answers.
+		// Writeback, as its default ignores a guest that asks for its writes to be on disk.
 		func() error {
-			return m.api.PutDrive(ctx, firecracker.Drive{ID: "rootfs", PathOnHost: jailRootfs, IsRootDevice: true})
+			return m.api.PutDrive(ctx, firecracker.Drive{ID: "rootfs", PathOnHost: jailRootfs, IsRootDevice: true, CacheType: "Writeback"})
 		},
 		func() error {
 			return m.api.PutNetworkInterface(ctx, firecracker.NetworkInterface{ID: "eth0", HostDevName: "tap0", GuestMAC: guestMAC})

@@ -99,15 +99,23 @@ func growDisk(path string, size int64) error {
 	if err := os.Truncate(path, size); err != nil {
 		return err
 	}
-	// A snapshot's disk was never unmounted: e2fsck replays its journal and exits 1
-	// (errors corrected) or 2; only 4 and up are failures.
+	if err := checkDisk(path); err != nil {
+		return err
+	}
+	return run("resize2fs", "-f", path)
+}
+
+// checkDisk repairs a box's disk that nothing has mounted. It was never unmounted:
+// e2fsck replays its journal and exits 1 (errors corrected) or 2; only 4 and up
+// are failures.
+func checkDisk(path string) error {
 	if out, err := exec.Command("e2fsck", "-fp", path).CombinedOutput(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() >= 4 {
 			return fmt.Errorf("e2fsck %s: %w: %s", path, err, out)
 		}
 	}
-	return run("resize2fs", "-f", path)
+	return nil
 }
 
 // Rename gives a sleeping box a new id and bucket place; template versions are
@@ -724,9 +732,8 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 	return nil
 }
 
-// ForceStop unconditionally stops a box's VM or sandbox, tears down its network
-// slot, and rolls it back to its last snapshot (asleep/archived) or marks it failed
-// if none exists.
+// ForceStop unconditionally stops a box's VM or sandbox. It is then archived, with
+// its disk as it was left (keepDisk).
 func (w *Worker) ForceStop(id string) error {
 	release, err := w.end(id)
 	if err != nil {
@@ -741,7 +748,8 @@ func (w *Worker) ForceStop(id string) error {
 		return nil
 	}
 	w.stop(b)
-	return w.rollBackStopped(b)
+	_, err = w.keepDisk(b)
+	return err
 }
 
 // Remove deletes a box, once its upload in flight, if any, has stopped. The box

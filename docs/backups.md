@@ -7,7 +7,9 @@ Without a backup bucket, a machine's boxes exist only on that machine: lose it, 
 
 Stopping or crashing Hutch loses nothing. A power cut or a kernel crash of the lead's machine keeps its logins, secrets and settings, but can lose its other changes from up to about the last 30 seconds, for example an environment you had just made.
 
-A box goes back to its last sleep, checkpoint or snapshot that had reached the disk: usually any older than about 10 seconds, but on a slow disk writing one takes minutes, and a cut before then takes the box back to the one before it. A box that has only one, not yet on disk, keeps its files and loses its running programs; a running box that has none is lost.
+A running box starts again with its files as they were, and its agents' conversations among them. Its programs end: open an agent's terminal to resume its conversation. A cut takes what programs wrote in about the last 10 seconds, or longer on a slow disk that is still writing, but not what they asked the disk to keep, as databases do, and Git does in a box. The same goes for a box whose VM dies on its own, which loses less.
+
+A sleeping box stays as it was. One that fell asleep in the last seconds may lose its running programs, but not its files. A box goes back to its last checkpoint only when its disk can't be repaired after the cut.
 
 ## Add a bucket
 
