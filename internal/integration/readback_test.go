@@ -147,13 +147,14 @@ func (c *crashes) check(cut, victim string) []violation {
 	wrong := map[string]*violation{}
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 3)
+	var missing []string
 	for _, name := range c.names(func(*crashBox) bool { return true }) {
 		b, box := c.boxes[name], listed[name]
 		if box.ID == "" {
 			if !b.leaving && !b.made.IsZero() && !c.forgotten(name) {
 				found = append(found, violation{"missing", errorf("%s was answered as made, and isn't there", name)})
 			}
-			forget(name)
+			missing = append(missing, name)
 			continue
 		}
 		slots <- struct{}{}
@@ -167,6 +168,9 @@ func (c *crashes) check(cut, victim string) []violation {
 		})
 	}
 	wg.Wait()
+	for _, name := range missing {
+		forget(name)
+	}
 	for name, v := range wrong {
 		if v.err != nil {
 			found = append(found, *v)
