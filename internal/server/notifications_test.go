@@ -15,7 +15,7 @@ func TestThreadNotificationsRequireNewAgentEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if err := st.ensureWorker("worker", "fixture"); err != nil {
 		t.Fatal(err)
 	}

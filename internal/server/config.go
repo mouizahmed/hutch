@@ -447,7 +447,7 @@ func (s *Server) runNoBoxes(id string) error {
 	if err != nil || !c.Bool("machine.run_boxes") {
 		return err
 	}
-	d, err := s.store.config(machineDoc(id))
+	d, err := configIn(s.store.writeDB, machineDoc(id))
 	if err != nil {
 		return err
 	}

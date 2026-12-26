@@ -45,7 +45,7 @@ func TestLegacyClaudeCaptureScopesLoginAndProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st, master: durable.NewKey()}
 	a := agents.Builtin()["claude"]
 	const login = "synthetic-agent-access-token"

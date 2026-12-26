@@ -114,8 +114,11 @@ type Server struct {
 	// loginWrites is held while a box's login files are written, and envWrites
 	// its environment: whoever writes last has read its latest profile.
 	loginWrites, envWrites keyedMutex // box ID
-	mcpRefreshLocks        keyedMutex // "<profile>:mcp/<name>"
-	githubMissed           sync.Map   // box ID -> true
+	mcpRefreshLocks        keyedMutex // by mcpOAuthRecord.grantKey
+	// mcpUnsaved are refreshes the database couldn't take, by the grantKey of what
+	// each replaces. keysMu guards it.
+	mcpUnsaved   map[string]*mcpRefresh
+	githubMissed sync.Map // box ID -> true
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
 	superseded atomic.Pointer[link.Record]
@@ -196,7 +199,7 @@ type Server struct {
 	// whoIsCache keeps callers' Tailscale identities for whoIsTTL.
 	whoIsMu    sync.Mutex
 	whoIsCache map[string]whoIsEntry
-	// selectionPushes tracks running boxes' updates after a credential switch.
+	// selectionPushes tracks running boxes' updates after a credential switch or refresh.
 	selectionPushes sync.WaitGroup
 	// keyOps serialises changes to a provider's set of keys.
 	keyOps sync.Mutex
@@ -341,6 +344,10 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.settleLost(ctx)
 	go s.backupLoop(ctx)
 	go s.gcLoop(ctx)
+	go s.recur(ctx, nil, time.Minute, func() time.Duration {
+		s.store.trimWAL(16 << 20)
+		return time.Minute
+	})
 	go s.renewBucketURLs(ctx)
 	go s.archiveLoop(ctx)
 	go s.maxAwakeLoop(ctx)
@@ -585,10 +592,14 @@ func (s *Server) recordLocalSSH(ssh string) {
 		return
 	}
 	s.mu.Lock()
-	if s.localSSH == "" {
+	first := s.localSSH == ""
+	if first {
 		s.localSSH = ssh
 	}
 	s.mu.Unlock()
+	if !first {
+		return
+	}
 	if err := s.store.setWorkerSSHIfEmpty(local, ssh); err != nil {
 		log.Printf("worker %s: record ssh %q: %v", local, ssh, err)
 	}
@@ -603,7 +614,11 @@ func randomHex(n int) string {
 func rpcCall(ctx context.Context, w *workerConn, method string, params any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	return rpc.Call(ctx, w.sess, method, params, nil)
+	err := rpc.Call(ctx, w.sess, method, params, nil)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s took more than a minute to answer: %w", w.info.Name, err)
+	}
+	return err
 }
 
 // workerKeys is a connected worker's part of the keys table.
@@ -684,7 +699,16 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			if err := rpc.Decode(params, &r); err != nil {
 				return nil, err
 			}
-			if err := s.store.workerReported(workerID); err != nil {
+			sameGit := map[string]bool{}
+			s.mu.Lock()
+			for _, br := range r.Boxes {
+				if g := br.Git; g != nil && s.gitStates[br.Box.ID] == *g {
+					sameGit[br.Box.ID] = true
+				}
+			}
+			s.mu.Unlock()
+			stored, err := s.store.putReport(workerID, r.Boxes, sameGit)
+			if err != nil {
 				return nil, err
 			}
 			s.mu.Lock()
@@ -718,40 +742,23 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			}
 			s.diskEvents(w, workerID, r)
 			s.coldWakeEvents(w, workerID, r)
-			for _, br := range r.Boxes {
-				prev, err := s.store.box(br.Box.ID)
+			for i, br := range r.Boxes {
+				prev, known := stored[i].prev, stored[i].known
 				br.Box.Worker = workerID
-				// Not adopted: its create records it, or it's removed.
-				if err != nil && s.store.creatingOn(br.Box.ID, workerID) {
+				if !stored[i].applied {
 					continue
 				}
-				applied, perr := s.store.putReport(br.Box)
-				if perr != nil {
-					return nil, perr
-				}
-				if !applied {
-					continue // older than what the lead has, or a box moved off this machine or removed
-				}
-				// A box first heard of here needs a policy to be run again.
-				if err != nil {
-					if err := s.store.adoptBoxNetwork(br.Box); err != nil {
-						return nil, err
-					}
-				}
-				if err == nil && prev.State != br.Box.State {
-					s.store.event(br.Box.ID, "state", string(br.Box.State))
-				}
 				// What the worker uploaded, the bucket has: restores never go below it.
-				if err == nil && br.Box.Uploaded > 0 {
+				if known && br.Box.Uploaded > 0 {
 					if st, serr := s.storeOf(prev); serr == nil && prev.Kind == api.BoxWork {
 						go s.recordSnapshot(context.WithoutCancel(ctx), st, prev.Owner, br.Box.Uploaded)
 					}
 				}
 				// Its create ended while the machine couldn't be told.
-				if w != nil && err == nil && br.Box.Creating != "" && prev.Creating == "" {
+				if w != nil && known && br.Box.Creating != "" && prev.Creating == "" {
 					go s.tellCreated(context.WithoutCancel(ctx), br.Box.ID)
 				}
-				if w != nil && err == nil && needsStore(prev, br.Box) {
+				if w != nil && known && needsStore(prev, br.Box) {
 					if _, tried := w.unstored.LoadOrStore(prev.ID, true); !tried {
 						go s.backUnstored(context.WithoutCancel(ctx), w, prev)
 					}
@@ -761,15 +768,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				s.mu.Lock()
 				alerts, verify, finished := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {
-					if s.gitStates[br.Box.ID] != *g {
-						if serr := s.store.setGitStatus(br.Box.ID, *g); serr != nil {
-							log.Printf("git status of %s: %v", br.Box.ID, serr)
-						}
-					}
 					s.gitStates[br.Box.ID] = *g
-					if g.Branch != "" && prev.Branch != "" && g.Branch != prev.Branch {
-						s.store.setBoxGit(br.Box.ID, g.Branch, prev.Base)
-					}
 				}
 				s.mu.Unlock()
 				s.afterThreads(alerts, verify, finished)

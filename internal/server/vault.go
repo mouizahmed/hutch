@@ -467,7 +467,7 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 		return time.Time{}, err
 	}
 	err = restored(ctx, db, b, address)
-	closeErr := db.db.Close()
+	closeErr := db.close()
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -1191,11 +1191,11 @@ func (s *Server) unclaim(ctx context.Context, claimed *api.Store, gen int) {
 // here or elsewhere when used), and the term is claimed afresh. With address,
 // other machines dial this one there.
 func restored(ctx context.Context, db *store, b bucket.Bucket, address string) error {
-	if _, err := db.db.Exec(`UPDATE workers SET gone = 1 WHERE linked = 0; UPDATE link SET term = 0`); err != nil {
+	if _, err := db.writeDB.Exec(`UPDATE workers SET gone = 1 WHERE linked = 0; UPDATE link SET term = 0`); err != nil {
 		return err
 	}
 	if address != "" {
-		if _, err := db.db.Exec(`UPDATE link SET address = ? WHERE id = 1`, address); err != nil {
+		if _, err := db.writeDB.Exec(`UPDATE link SET address = ? WHERE id = 1`, address); err != nil {
 			return err
 		}
 	}
@@ -1211,11 +1211,11 @@ func restored(ctx context.Context, db *store, b bucket.Bucket, address string) e
 			return err
 		}
 		if ok {
-			if _, err := db.db.Exec(`UPDATE workers SET gone = 1 WHERE id = ?`, r.WorkerID); err != nil {
+			if _, err := db.writeDB.Exec(`UPDATE workers SET gone = 1 WHERE id = ?`, r.WorkerID); err != nil {
 				return err
 			}
 		}
 	}
-	_, err = db.db.Exec(`UPDATE boxes SET state = 'asleep' WHERE state = 'running' AND worker_id IN (SELECT id FROM workers WHERE gone = 1)`)
+	_, err = db.writeDB.Exec(`UPDATE boxes SET state = 'asleep' WHERE state = 'running' AND worker_id IN (SELECT id FROM workers WHERE gone = 1)`)
 	return err
 }

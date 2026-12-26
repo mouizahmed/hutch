@@ -59,7 +59,7 @@ func scanIntent(rows rowScanner) (in intent, err error) {
 }
 
 func (s *store) intents(kinds ...string) ([]intent, error) {
-	all, err := queryAll(s.db, intentSelect+` ORDER BY created, rowid`, func(rows *sql.Rows) (intent, error) { return scanIntent(rows) })
+	all, err := queryAll(s.writeDB, intentSelect+` ORDER BY created, rowid`, func(rows *sql.Rows) (intent, error) { return scanIntent(rows) })
 	if len(kinds) > 0 {
 		all = slices.DeleteFunc(all, func(in intent) bool { return !slices.Contains(kinds, in.kind) })
 	}
@@ -67,7 +67,7 @@ func (s *store) intents(kinds ...string) ([]intent, error) {
 }
 
 func (s *store) intent(id string) (intent, bool, error) {
-	in, err := scanIntent(s.db.QueryRow(intentSelect+` WHERE id = ?`, id))
+	in, err := scanIntent(s.writeDB.QueryRow(intentSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return intent{}, false, nil
 	}
@@ -76,8 +76,10 @@ func (s *store) intent(id string) (intent, bool, error) {
 
 const intentInsert = `INSERT INTO intents (id, kind, target, worker_id, payload, created) VALUES (?, ?, ?, ?, ?, ?)`
 
+// putIntent is on disk when it returns, so that a power cut can't keep an
+// effect and lose the record of it.
 func (s *store) putIntent(in intent) error {
-	_, err := s.exec(intentInsert, in.id, in.kind, in.target, in.worker, in.payload(), time.Now().UTC())
+	_, err := s.execOnDisk(intentInsert, in.id, in.kind, in.target, in.worker, in.payload(), time.Now().UTC())
 	return err
 }
 
@@ -85,7 +87,7 @@ func (s *store) putIntent(in intent) error {
 // when a box or another create has it, or, for a box someone names (own), when
 // an environment's templates do.
 func (s *store) putCreate(in intent, own bool) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -127,9 +129,7 @@ func (s *store) dropIntent(id string) error {
 
 // takenSlugs maps each slug whose environment would name a box there is, or one
 // being made, to that box.
-func takenSlugs(q interface {
-	Query(string, ...any) (*sql.Rows, error)
-}) (map[string]string, error) {
+func takenSlugs(q querier) (map[string]string, error) {
 	rows, err := q.Query(`SELECT id FROM boxes UNION ALL SELECT target FROM intents WHERE kind = ?`, intentCreate)
 	if err != nil {
 		return nil, err
@@ -148,47 +148,42 @@ func takenSlugs(q interface {
 	return taken, rows.Err()
 }
 
-func (s *store) creatingOn(box, worker string) bool {
+func creatingOn(tx *sql.Tx, box, worker string) bool {
 	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM intents WHERE kind = ? AND target = ? AND worker_id = ?`, intentCreate, box, worker).Scan(&n)
+	err := tx.QueryRow(`SELECT count(*) FROM intents WHERE kind = ? AND target = ? AND worker_id = ?`, intentCreate, box, worker).Scan(&n)
 	return err == nil && n > 0
 }
 
+// recordMove is on disk when it returns: the old copy is removed next.
 func (s *store) recordMove(in intent, b api.Box) error {
-	tx, err := s.db.Begin()
-	if err != nil {
+	err := s.onDisk(func(tx *sql.Tx) error {
+		var from, owner string
+		if err := tx.QueryRow(`SELECT worker_id, COALESCE(owner, '') FROM boxes LEFT JOIN box_meta ON box_id = id WHERE id = ?`, in.target).Scan(&from, &owner); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, now)...); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, in.Owner, in.target); err != nil {
+			return err
+		}
+		// The box is back where an older move left a copy: that one is gone.
+		if _, err := tx.Exec(`DELETE FROM intents WHERE kind = ? AND target = ? AND worker_id = ?`, intentDeleteCopy, in.target, b.Worker); err != nil {
+			return err
+		}
+		if from != b.Worker && !in.Relocation {
+			old := intent{intentData: intentData{Owner: owner, Gen: in.Gen}}
+			_, err := tx.Exec(`UPDATE intents SET kind = ?, worker_id = ?, payload = ? WHERE id = ?`, intentDeleteCopy, from, old.payload(), in.id)
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
 		return err
+	})
+	if err == nil {
+		s.changed()
 	}
-	defer tx.Rollback()
-	var from, owner string
-	if err := tx.QueryRow(`SELECT worker_id, COALESCE(owner, '') FROM boxes LEFT JOIN box_meta ON box_id = id WHERE id = ?`, in.target).Scan(&from, &owner); err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, now)...); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, in.Owner, in.target); err != nil {
-		return err
-	}
-	// The box is back where an older move left a copy: that one is gone.
-	if _, err := tx.Exec(`DELETE FROM intents WHERE kind = ? AND target = ? AND worker_id = ?`, intentDeleteCopy, in.target, b.Worker); err != nil {
-		return err
-	}
-	if from != b.Worker && !in.Relocation {
-		old := intent{intentData: intentData{Owner: owner, Gen: in.Gen}}
-		_, err = tx.Exec(`UPDATE intents SET kind = ?, worker_id = ?, payload = ? WHERE id = ?`, intentDeleteCopy, from, old.payload(), in.id)
-	} else {
-		_, err = tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
-	}
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.changed()
-	return nil
+	return err
 }
 
 func (s *Server) warnCutOff() {

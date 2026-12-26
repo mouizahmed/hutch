@@ -643,11 +643,13 @@ func (s *Server) moveProfile(c profileCatalog, from, to string) error {
 	for name, p := range parts {
 		content := p.content
 		if strings.HasSuffix(name, "/record") {
-			var r authRecord
+			var r map[string]json.RawMessage // of any kind: a login's, an MCP sign-in's
 			if err := json.Unmarshal(content, &r); err != nil {
 				return err
 			}
-			r.Profile = to
+			if r["profile"] != nil {
+				r["profile"], _ = json.Marshal(to)
+			}
 			content, _ = json.Marshal(r)
 		}
 		put[profileParts(to)+strings.TrimPrefix(name, profileParts(from))] = content

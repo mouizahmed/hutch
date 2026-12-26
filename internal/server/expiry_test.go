@@ -149,7 +149,7 @@ func TestExpiredBoxesAreRemoved(t *testing.T) {
 		if b, err := st.box("running-old"); err != nil || b.Expires == nil || b.Expires.Unix() != past.Unix() {
 			t.Fatalf("%s: running-old = %+v, %v; want its expiry kept", filepath.Base(path), b, err)
 		}
-		st.db.Close()
+		st.close()
 	}
 
 	s.removeExpired(t.Context())
@@ -306,7 +306,7 @@ func TestCreateTTLSurvivesCallerLeaving(t *testing.T) {
 	// The create is queued for room; its caller loses patience.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var n int
-		_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "late").Scan(&n)
+		_ = s.store.readDB.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "late").Scan(&n)
 		if n > 0 {
 			break
 		} else if time.Now().After(deadline) {

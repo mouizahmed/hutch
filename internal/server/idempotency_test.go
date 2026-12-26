@@ -115,7 +115,7 @@ func TestIdempotentCreate(t *testing.T) {
 	}
 
 	// A restarted lead opens the same store.
-	s.store.db.Close()
+	s.store.close()
 	st, err := openStore(filepath.Join(s.cfg.Dir, "hutch.db"), s.master.Derive("user-layer"))
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestIdempotentCreate(t *testing.T) {
 	}
 
 	// A key is forgotten after 24 hours.
-	if _, err := s.store.db.Exec(`UPDATE idempotency_keys SET created = ?`, time.Now().UTC().Add(-25*time.Hour)); err != nil {
+	if _, err := s.store.writeDB.Exec(`UPDATE idempotency_keys SET created = ?`, time.Now().UTC().Add(-25*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if r := create(tok, "k1", `{"image":"base","vcpus":2}`); r.status != http.StatusCreated || r.replayed {

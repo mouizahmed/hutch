@@ -361,7 +361,7 @@ func TestHTTPTokensAuthScopesAndBoxAllowlist(t *testing.T) {
 	}
 	// Backdate expiration in DB so the test never flakes on clock granularity.
 	past := time.Now().UTC().Add(-time.Minute)
-	if _, err := s.store.db.Exec(`UPDATE api_tokens SET expires = ? WHERE id = ?`, past, expTok.Token.ID); err != nil {
+	if _, err := s.store.writeDB.Exec(`UPDATE api_tokens SET expires = ? WHERE id = ?`, past, expTok.Token.ID); err != nil {
 		t.Fatal(err)
 	}
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes", expTok.Secret, nil)
@@ -1411,7 +1411,7 @@ func TestDefaultBoxResizeWaitsForRoom(t *testing.T) {
 	}()
 	queued := func() int {
 		var n int
-		_ = s.store.db.QueryRow(`SELECT count(*) FROM events WHERE box_id = 'small' AND kind = 'queued'`).Scan(&n)
+		_ = s.store.readDB.QueryRow(`SELECT count(*) FROM events WHERE box_id = 'small' AND kind = 'queued'`).Scan(&n)
 		return n
 	}
 	deadline := time.Now().Add(20 * time.Second)

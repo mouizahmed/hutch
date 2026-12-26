@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -19,7 +20,7 @@ func TestStoreIndexesExist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	for _, idx := range []string{
 		"events_box_id",
 		"boxes_worker_id",
@@ -27,7 +28,7 @@ func TestStoreIndexesExist(t *testing.T) {
 		"template_builds_box_id",
 	} {
 		var name string
-		if err := st.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
+		if err := st.readDB.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Fatalf("missing index %q: %v", idx, err)
 		}
 	}
@@ -38,7 +39,7 @@ func TestStoreSyncWorkerBoxesSingleNotifyAndStateSince(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if err := st.ensureWorker("w1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestStoreSyncWorkerBoxesSingleNotifyAndStateSince(t *testing.T) {
 	}
 	// Seed state_since to a known past time to verify unchanged state preserves it.
 	past := now.Add(-time.Hour)
-	if _, err := st.db.Exec(`UPDATE boxes SET state_since = ? WHERE id = 'b1'`, past); err != nil {
+	if _, err := st.writeDB.Exec(`UPDATE boxes SET state_since = ? WHERE id = 'b1'`, past); err != nil {
 		t.Fatal(err)
 	}
 	boxes[1].State = "running" // state changed for b2; b1 unchanged
@@ -85,7 +86,7 @@ func TestStoreDeleteBoxSingleNotify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if err := st.ensureWorker("w1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestStoreDeleteEnvironmentDeletesTemplateBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if _, err := st.addTestEnvironment("p1", "environment"); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestStoreDeleteEnvironmentDeletesTemplateBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.db.QueryRow(`SELECT COUNT(*) FROM template_builds WHERE environment_id = 'p1'`).Scan(&n); err != nil {
+	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM template_builds WHERE environment_id = 'p1'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -145,7 +146,7 @@ func TestStoreLayerPartsExactPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	for _, p := range []string{
 		"credentials/a_b",
 		"credentials/a_b/mcp",
@@ -178,7 +179,7 @@ func TestStoreMetaReadsUIDAndVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if err := st.ensureWorker("w1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -211,9 +212,9 @@ func TestStorePruneEventsPreservesRemovedBoxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	now := time.Now().UTC()
-	tx, err := st.db.Begin()
+	tx, err := st.writeDB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestStorePruneEventsPreservesRemovedBoxes(t *testing.T) {
 	st.pruneEvents(50)
 
 	var count int
-	if err := st.db.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&count); err != nil {
+	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	// 50 newest + 1 preserved BoxRm for old-removed.
@@ -291,7 +292,7 @@ func TestHubTypedEqualityAndEventStreamCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{events: h, store: st}
 	h.mu.Lock()
 	h.dirty = false
@@ -330,7 +331,7 @@ func TestStorePutBoxSetsAndPreservesStateSince(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if err := st.ensureWorker("w1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +342,7 @@ func TestStorePutBoxSetsAndPreservesStateSince(t *testing.T) {
 	}
 
 	var rawSince sql.NullTime
-	if err := st.db.QueryRow(`SELECT state_since FROM boxes WHERE id = ?`, b.ID).Scan(&rawSince); err != nil {
+	if err := st.readDB.QueryRow(`SELECT state_since FROM boxes WHERE id = ?`, b.ID).Scan(&rawSince); err != nil {
 		t.Fatal(err)
 	}
 	if !rawSince.Valid {
@@ -381,5 +382,30 @@ func TestStorePutBoxSetsAndPreservesStateSince(t *testing.T) {
 	}
 	if !since3[b.ID].After(since1[b.ID]) {
 		t.Fatalf("state-changing putBox did not advance state_since: got %v, initial %v", since3[b.ID], since1[b.ID])
+	}
+}
+
+// What a box did just before its removal, recorded after it, doesn't bring the
+// box back with its machine's next report.
+func TestLateEventLeavesARemovedBoxRemoved(t *testing.T) {
+	st := newTestServer(t).store
+	b := api.Box{ID: "b", Worker: "w", State: api.BoxAsleep, Created: time.Now()}
+	if err := errors.Join(st.ensureWorker("w", "w"), st.putBox(b)); err != nil {
+		t.Fatal(err)
+	}
+	st.lateEvent("b", api.BoxPTY, "before")
+	if err := st.deleteBox("b", ""); err != nil {
+		t.Fatal(err)
+	}
+	st.lateEvent("b", api.BoxPTY, "after")
+	if _, err := st.putReport("w", []api.BoxReport{{Box: b}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := st.box("b"); err == nil {
+		t.Fatalf("a removed box is back: %+v", b)
+	}
+	var kinds string
+	if err := st.readDB.QueryRow(`SELECT group_concat(message) FROM events WHERE kind = ?`, api.BoxPTY).Scan(&kinds); err != nil || kinds != "before" {
+		t.Fatalf("recorded %q, %v", kinds, err)
 	}
 }

@@ -47,7 +47,7 @@ func TestDoctorUserMissingLoginAndMCPReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	find := func(checks []api.Check, name string) api.Check {
 		t.Helper()

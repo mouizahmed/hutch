@@ -1332,6 +1332,9 @@ func (s *Server) authRefreshLoop(ctx context.Context) {
 }
 
 func (s *Server) checkProactiveRefreshes(ctx context.Context) {
+	if err := s.saveMCPRefreshes(ctx); err != nil {
+		log.Printf("auth: store refreshed MCP sign-ins: %v", err)
+	}
 	set := s.adapters()
 	profiles, err := s.profileNames()
 	if err != nil {

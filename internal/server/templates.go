@@ -145,7 +145,7 @@ func errNameReserved(name, slug string) error {
 
 // checkSlugFree refuses a slug whose environment would name a box there is.
 func (s *Server) checkSlugFree(slug string) error {
-	taken, err := takenSlugs(s.store.db)
+	taken, err := takenSlugs(s.store.writeDB)
 	if box := taken[slug]; err == nil && box != "" {
 		return errSlugTaken(slug, box)
 	}
