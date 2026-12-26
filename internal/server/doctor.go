@@ -88,7 +88,8 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			}
 		}
 	}
-	if v := s.vault.Load(); v == nil {
+	v := s.vault.Load()
+	if v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {
 		check("machine", "bucket", checkBucket(ctx, v.bucket), v.cfg.Name, "check the bucket's credentials, and that it supports conditional writes")
@@ -241,6 +242,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			"move their work to new boxes and remove them, then hutch login again")
 	}
 	stranded, n := 0, 0
+	var behind []string
 	for _, b := range boxes {
 		if b.Kind != api.BoxWork {
 			continue
@@ -250,6 +252,32 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			stranded++
 			check("boxes", b.ID, err, "", "hutch resize "+b.ID+" --cpu N --memory SIZE, or a bigger machine")
 		}
+		if v == nil {
+			continue
+		}
+		st, err := s.storeOf(b)
+		if err != nil {
+			continue // this box has no store yet
+		}
+		owner, newest, ok, err := s.store.anchor(st.Prefix)
+		if err != nil {
+			return nil, fmt.Errorf("read backup record for %s: %w", b.ID, err)
+		}
+		if !ok || owner != st.Owner {
+			newest = 0
+		}
+		if newest <= b.Generation && b.Worker == local {
+			// A rollback of the lead's disk also rolls back its backup records.
+			if newest, err = s.storedGeneration(ctx, st); err != nil {
+				check("boxes", "backup", err, "", "check the bucket")
+				v = nil // it won't answer for the others either
+				continue
+			}
+		}
+		// Asked again: it may have been saved since the boxes were listed.
+		if now, err := s.store.box(b.ID); err == nil && newest > now.Generation {
+			behind = append(behind, b.ID)
+		}
 	}
 	if stranded == 0 {
 		where := "the machine"
@@ -257,6 +285,10 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			where = "a machine"
 		}
 		check("boxes", "fit", nil, fmt.Sprintf("all %d fit %s", n, where), "")
+	}
+	if len(behind) > 0 {
+		warn("boxes", "backup", "new work isn't being backed up for "+strings.Join(behind, ", ")+": the bucket has newer snapshots, so their machines appear to have gone back to an earlier state",
+			"run hutch fork <box> for each, then remove the originals once the copies are backed up")
 	}
 	return r, nil
 }
