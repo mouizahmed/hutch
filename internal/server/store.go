@@ -953,8 +953,8 @@ func deleteBoxIn(tx *sql.Tx, id, why string) error {
 	return addEvent(tx, id, api.BoxRm, why)
 }
 
-// removedKey is what a removed box is remembered by: its bucket ID, or its name,
-// for a version, whose ID is its number, and for a box stored nowhere.
+// removedKey is what a removed box is remembered by: its bucket ID, or for one
+// stored nowhere its name.
 func removedKey(uid, id string) string {
 	if strings.HasPrefix(uid, "b-") {
 		return uid
@@ -1030,7 +1030,8 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 	for _, b := range boxes {
 		keep[b.ID] = true
 	}
-	rows, err := tx.Query(`SELECT id FROM boxes WHERE worker_id = ?`, workerID)
+	// A build whose publish isn't settled keeps its record: the version takes it.
+	rows, err := tx.Query(`SELECT id FROM boxes WHERE worker_id = ? AND id NOT IN (SELECT target FROM intents WHERE kind = ?)`, workerID, intentPublish)
 	if err != nil {
 		return err
 	}
@@ -1208,22 +1209,6 @@ func (s *store) putMeta(box string, m boxMeta) error {
 	if err == nil {
 		s.changed()
 	}
-	return err
-}
-
-// putVersion records in one step that box from has become a template version's: a
-// kill leaves no version that isn't recorded, and a delete of the environment sees
-// one box or the other.
-func (s *store) putVersion(from, why, box string, m boxMeta, record func(execer) error) error {
-	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) {
-		if err := putMetaIn(tx, box, m); err != nil {
-			return nil, err
-		}
-		if err := record(tx); err != nil {
-			return nil, err
-		}
-		return nil, deleteBoxIn(tx, from, why)
-	})
 	return err
 }
 
@@ -1674,9 +1659,58 @@ func (s *store) updateEnvironment(e api.Environment) error {
 	return err
 }
 
-func (s *store) addTemplate(t api.Template) error { return addTemplateIn(s.writeDB, t) }
+// recordVersion records that b is the version, or the version's build for another
+// class, that in began to publish, with what was recorded of the build it was. An
+// error of a kind says that it can't be, ever.
+func (s *store) recordVersion(in intent, b api.Box) error {
+	v := in.Publish
+	built, err := s.meta(in.target)
+	if err != nil {
+		return err
+	}
+	_, err = s.decide(func(tx *sql.Tx) ([]intent, error) {
+		if _, begun, err := publishOf(tx, in.target); err != nil || !begun {
+			return nil, cmp.Or(err, rpc.Errorf(rpc.NotFound, "%s was deleted while it was being published", in.target))
+		}
+		var taken, version bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM boxes WHERE id = ?),
+			EXISTS (SELECT 1 FROM templates WHERE environment_id = ? AND version = ?)`, v.Box, v.Environment, v.Version).Scan(&taken, &version); err != nil {
+			return nil, err
+		}
+		if taken || version != (v.Class != "") {
+			return nil, rpc.Errorf(rpc.Conflict, "template v%d was published or removed meanwhile", v.Version)
+		}
+		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...); err != nil {
+			return nil, err
+		}
+		if err := putMetaIn(tx, v.Box, boxMeta{environment: v.Environment, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest,
+			configVersion: v.ConfigVersion, uid: in.UID, secrets: built.secrets, isolated: built.isolated}); err != nil {
+			return nil, err
+		}
+		for _, q := range []string{
+			`INSERT INTO box_credentials (box_id, credentials) SELECT ?, credentials FROM box_credentials WHERE box_id = ?`,
+			`INSERT OR IGNORE INTO box_warnings (box_id, warning) SELECT ?, warning FROM box_warnings WHERE box_id = ? ORDER BY rowid`,
+		} {
+			if _, err := tx.Exec(q, v.Box, in.target); err != nil {
+				return nil, err
+			}
+		}
+		if v.Class != "" {
+			err = addTemplateBuild(tx, v.Environment, v.Version, v.Class, v.Box)
+		} else {
+			t := v.Template
+			t.VCPUs, t.MemMiB, t.Agents = b.VCPUs, b.MemMiB, v.Agents
+			err = errors.Join(addTemplate(tx, t), setTemplateParams(tx, v.Environment, v.Version, v.Params))
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, deleteBoxIn(tx, in.target, "snapshotted as "+v.Box)
+	})
+	return err
+}
 
-func addTemplateIn(x execer, t api.Template) error {
+func addTemplate(x execer, t api.Template) error {
 	_, err := x.Exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Image, t.Agents)
 	return err
@@ -2039,6 +2073,12 @@ func (s *store) versionsInUse(environment string) (map[int][]string, error) {
 }
 
 func deleteTemplateIn(tx *sql.Tx, environment string, version int) error {
+	var made string
+	if err := tx.QueryRow(`SELECT id FROM boxes JOIN template_builds ON box_id = id WHERE environment_id = ? AND version = ?`, environment, version).Scan(&made); err == nil {
+		return rpc.Errorf(rpc.Conflict, "%s was built meanwhile: try again", made)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM template_builds WHERE environment_id = ? AND version = ?`, environment, version); err != nil {
 		return err
 	}
@@ -2047,8 +2087,8 @@ func deleteTemplateIn(tx *sql.Tx, environment string, version int) error {
 }
 
 // setTemplateParams keeps how a version was built, to build it again for another class.
-func (s *store) setTemplateParams(environment string, version int, params string) error {
-	_, err := s.exec(`UPDATE templates SET params = ? WHERE environment_id = ? AND version = ?`, params, environment, version)
+func setTemplateParams(x execer, environment string, version int, params string) error {
+	_, err := x.Exec(`UPDATE templates SET params = ? WHERE environment_id = ? AND version = ?`, params, environment, version)
 	return err
 }
 
@@ -2071,19 +2111,9 @@ func (s *store) templateBuilds(environment string, version int) ([]templateBuild
 		}, environment, version, environment, version)
 }
 
-func (s *store) addTemplateBuild(environment string, version int, class, box string) error {
-	return addTemplateBuildIn(s.writeDB, environment, version, class, box)
-}
-
-func addTemplateBuildIn(x execer, environment string, version int, class, box string) error {
+func addTemplateBuild(x execer, environment string, version int, class, box string) error {
 	_, err := x.Exec(`INSERT OR REPLACE INTO template_builds (environment_id, version, class, box_id) VALUES (?, ?, ?, ?)`, environment, version, class, box)
 	return err
-}
-
-// buildVersion finds which version and class a per-class build box is.
-func (s *store) buildVersion(box string) (environment string, version int, class string, err error) {
-	err = s.readDB.QueryRow(`SELECT environment_id, version, class FROM template_builds WHERE box_id = ?`, box).Scan(&environment, &version, &class)
-	return
 }
 
 func (s *store) environments() ([]string, error) {

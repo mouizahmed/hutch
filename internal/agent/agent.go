@@ -314,7 +314,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return append(doctor(w), placeChecks(w, m.settings.Load())...), nil
 		},
 		api.BoxRename: boxHandler(w, m, u, func(_ context.Context, p api.RenameParams) (*worker.Box, error) {
-			return w.Rename(p.ID, p.NewID, toStore(p.Store), p.Archived)
+			return w.Rename(p.ID, p.NewID, toStore(p.Store), p.Archived, func(b *worker.Box) bool { return p.Means(b.Created, b.Generation) })
 		}),
 		api.BoxSetStore: boxHandler(w, m, u, func(_ context.Context, p api.SetStoreParams) (*worker.Box, error) {
 			return w.SetStore(p.ID, toStore(&p.Store))

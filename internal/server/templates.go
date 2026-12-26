@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"path"
 	"regexp"
 	"slices"
@@ -111,8 +112,8 @@ func templateBoxID(p api.Environment) string { return p.Slug + "-template" }
 
 // environmentBoxName matches the names of the boxes Hutch makes for an
 // environment, the slug first: its template box, the box that resolves its
-// commits, its versions and what builds them.
-var environmentBoxName = regexp.MustCompile(`^(.+)-(?:template|resolve|v[0-9]+(?:-refresh|-[0-9a-f]{6}(?:-build)?)?)$`)
+// commits, those that try its builds, its versions and what builds them.
+var environmentBoxName = regexp.MustCompile(`^(.+)-(?:template|resolve|try-[0-9a-f]{6}|v[0-9]+(?:-refresh|-[0-9a-f]{6}(?:-build)?)?)$`)
 
 // slugTaking is the slug of the environment that would name a box name, or "".
 func slugTaking(name string) string {
@@ -223,7 +224,13 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
-	return s.buildBox(ctx, environment, p, templateBoxID(environment), stdout, stderr, false)
+	id := templateBoxID(environment)
+	unlock, err := s.lockBuild(ctx, id, stdout)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return s.buildBox(ctx, environment, p, id, stdout, stderr, false)
 }
 
 // templateParams is the environment a template call names, and what it asks for.
@@ -601,6 +608,11 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	}
 	stdout, stderr := out.Writers()
 	id := templateBoxID(environment)
+	unlock, err := s.lockBuild(ctx, id, stdout)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	m, err := s.store.meta(id)
 	if err != nil {
 		return nil, err
@@ -652,7 +664,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.publishVersion(ctx, w, environment, id, p, 0, stdout)
+	t, err := s.publishVersion(ctx, w, environment, id, p, publishing{}, 0, stdout)
 	if err == nil {
 		s.pruneVersions(ctx, environment.ID)
 	}
@@ -661,10 +673,23 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 
 var errSuperseded = errors.New("a newer template version was published meanwhile")
 
+// lockBuild is held while box id is built and published, so that nobody replaces a
+// build another operation is making.
+func (s *Server) lockBuild(ctx context.Context, id string, out io.Writer) (unlock func(), err error) {
+	soon, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if unlock, err = s.building.lockContext(soon, id); err == nil {
+		return unlock, nil
+	}
+	fmt.Fprintf(out, "%s is being built or published already: waiting until that's done\n", id)
+	return s.building.lockContext(ctx, id)
+}
+
 // publishVersion snapshots box id, a build of the environment at p's commits with its
-// services up, as the environment's next template version. With after set, it
-// publishes only while v<after> is still the newest version (errSuperseded).
-func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int, stdout io.Writer) (api.Template, error) {
+// services up, tries it, and makes it v: the environment's next template version, or
+// with v.Class a version's build for that class. With after set, it publishes only
+// while v<after> is still the newest version (errSuperseded).
+func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, v publishing, after int, stdout io.Writer) (api.Template, error) {
 	if err := s.refuseCreating(ctx, id); err != nil {
 		return api.Template{}, err
 	}
@@ -683,71 +708,178 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 
 	step(stdout, "snapshot")
 	defer s.setKind(ctx, id, holdSleep)()
-	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id}); err != nil {
+	b, err := s.store.box(id)
+	if err != nil {
 		return api.Template{}, err
 	}
-	t, err := s.numberVersion(ctx, w, environment, id, p, after)
+	if err := bounded(ctx, saveLimit(b.MemMiB), io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) (err error) {
+		b, err = s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
+		return err
+	}); err != nil {
+		return api.Template{}, fmt.Errorf("save %s: %w", id, err)
+	}
+	if err := s.tryBuild(ctx, w, environment, b, after > 0, stdout); err != nil {
+		return api.Template{}, err
+	}
+	in, err := s.beginPublish(ctx, w, environment, b, p, v, after)
 	if err != nil {
-		return t, err
+		return api.Template{}, err
+	}
+	// Decided: whether or not the caller waits, it ends as a version or as nothing.
+	for {
+		_, err := s.finishPublish(context.WithoutCancel(ctx), w, in)
+		if err == nil {
+			break
+		}
+		if _, pending, perr := s.store.intent(in.id); perr != nil || !pending {
+			return api.Template{}, errors.Join(err, perr)
+		}
+		// Its machine may have dialed in again before there was anything to settle.
+		now, werr := s.worker(w.id)
+		if werr != nil || now == w {
+			return api.Template{}, fmt.Errorf("%w; v%d is finished once %s can be reached", err, in.Publish.Version, w.info.Name)
+		}
+		w = now
 	}
 	go s.sweepImages()
-	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %s\n", t.Version, commitsLabel(t.Commits))
-	return t, nil
+	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %s\n", in.Publish.Version, commitsLabel(in.Publish.Commits))
+	return in.Publish.Template, nil
 }
 
-// numberVersion renames the snapshotted box id to the environment's next version.
-func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int) (api.Template, error) {
+// tryBuild makes a box from the snapshotted build, as a user's would be, and removes
+// it: a version that no box can start from is never published. The lead records only
+// that the box was begun, so it's in no list, and one that was cut off goes.
+func (s *Server) tryBuild(ctx context.Context, w *workerConn, environment api.Environment, build api.Box, yield bool, stdout io.Writer) (err error) {
+	step(stdout, "start a box from it, to try it")
+	n := need{memMiB: build.MemMiB, vcpus: build.VCPUs, yield: yield}
+	var release func()
+	if yield {
+		_, release, err = s.place(n, w.id)
+	} else {
+		_, release, err = s.placeWait(ctx, n, w.id, build.ID, stdout)
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	in := intent{id: "create " + randomHex(8), kind: intentCreate, target: environment.Slug + "-try-" + randomHex(3), worker: w.id,
+		intentData: intentData{Environment: environment.ID}}
+	s.live.Store(in.id, true)
+	defer s.live.Delete(in.id)
+	if err := s.store.putCreate(in, false); err != nil {
+		return err
+	}
+	defer s.giveUp(context.WithoutCancel(ctx), in)
+	err = bounded(ctx, bootLimit, io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) error {
+		// Its services run, and reach nothing.
+		if err := rpc.Call(ctx, w.sess, api.BoxFork, api.ForkParams{Source: build.ID, ID: in.target, Creating: true, FreshGuest: true, Egress: keys.EgressDeny}, nil); err != nil {
+			return err
+		}
+		code, err := guestproto.RunCommand(ctx, func(ctx context.Context) (net.Conn, error) {
+			return rpc.OpenStream(ctx, w.sess, api.BoxGuest, api.IDParams{ID: in.target})
+		}, guestproto.Exec{Argv: []string{"true"}}, nil, io.Discard, io.Discard)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("true exited %d in it", code)
+		}
+		return err
+	})
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	// So the next publish builds again, rather than take this build as it is.
+	_, uerr := s.store.exec(`UPDATE box_meta SET verified = 0 WHERE box_id = ?`, build.ID)
+	return errors.Join(fmt.Errorf("not published: a box made from %s doesn't start: %w\n  the build is kept to look at until the next one replaces it", build.ID, err), uerr)
+}
+
+var errVersionRemoved = rpc.Errorf(rpc.Conflict, "the template version was removed while it was being built")
+
+// beginPublish settles what build b on w becomes, and records that it's becoming that.
+func (s *Server) beginPublish(ctx context.Context, w *workerConn, environment api.Environment, b api.Box, p api.TemplateParams, v publishing, after int) (intent, error) {
 	defer s.templateNumber.lock(environment.ID)()
-	latest, err := s.store.latestTemplate(environment.ID)
+	built, err := s.store.meta(b.ID)
 	if err != nil {
-		return api.Template{}, err
+		return intent{}, err
 	}
-	n := latest.Version + 1
-	if after > 0 && n != after+1 {
-		return api.Template{}, errSuperseded
-	}
-	vid := fmt.Sprintf("%s-v%d", environment.Slug, n)
-	// Read before the box's row goes: its meta goes with it.
-	built, err := s.store.meta(id)
+	versions, err := s.store.templates(environment.ID)
 	if err != nil {
-		return api.Template{}, err
+		return intent{}, err
 	}
-	if p.Agents == nil {
-		p.Agents = s.agentNames(p.Recipe["hutch.toml"])
+	if v.Class != "" && !slices.ContainsFunc(versions, func(t api.Template) bool { return t.Version == v.Version }) {
+		return intent{}, errVersionRemoved
 	}
-	// What the build checked out, which p may name only some of.
-	if built.commits != nil {
-		p.Commits = built.commits
+	if v.Class == "" {
+		// One that was cut off keeps its number until its machine is back.
+		pending, err := s.store.intents(intentPublish)
+		if err != nil {
+			return intent{}, err
+		}
+		n := 0
+		if len(versions) > 0 {
+			n = versions[0].Version
+		}
+		for _, in := range pending {
+			if in.Environment == environment.ID {
+				n = max(n, in.Publish.Version)
+			}
+		}
+		if after > 0 && n != after {
+			return intent{}, errSuperseded
+		}
+		// A lead restored from an older backup may have a later version as a box.
+		name := func() string { return fmt.Sprintf("%s-v%d", environment.Slug, n) }
+		for err = nil; err == nil; _, err = s.store.box(name()) {
+			n++
+		}
+		if rpc.KindOf(err) != rpc.NotFound {
+			return intent{}, err
+		}
+		if p.Agents == nil {
+			p.Agents = s.agentNames(p.Recipe["hutch.toml"])
+		}
+		// What the build checked out, which p may name only some of.
+		if built.commits != nil {
+			p.Commits = built.commits
+		}
+		params, err := json.Marshal(p)
+		if err != nil {
+			return intent{}, err
+		}
+		v = publishing{Agents: built.agents, Params: string(params), Template: api.Template{Environment: environment.ID, Version: n, Commits: p.Commits,
+			RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: name(), Created: time.Now().UTC(), Image: built.image}}
 	}
+	v.Built = b.Created
+	uid := "b-" + randomHex(8)
+	in := intent{id: "publish " + randomHex(8), kind: intentPublish, target: b.ID, worker: w.id,
+		intentData: intentData{Environment: environment.ID, UID: uid, Gen: b.Generation, Prefix: s.versionStore(environment.ID, uid).Prefix, Publish: &v}}
 	s.hostEnvironment(ctx, w, environment.ID)
-	if err := s.clearName(ctx, w, vid); err != nil {
-		return api.Template{}, err
+	if err := s.clearName(ctx, w, v.Box); err != nil {
+		return intent{}, err
 	}
-	vb, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: id, NewID: vid, Store: s.versionStore(environment.ID, w.info.Class, n)})
+	return in, s.store.putIntent(in)
+}
+
+// finishPublish has w rename the build, which does nothing when it has, and records
+// the version. If w refuses, or the version can't be recorded, it's given up and the
+// build stays; if w is lost first, settlePublishes or finishRemovals does this again.
+func (s *Server) finishPublish(ctx context.Context, w *workerConn, in intent) (b api.Box, err error) {
+	v := in.Publish
+	err = rpc.Call(ctx, w.sess, api.BoxRename, api.RenameParams{ID: in.target, NewID: v.Box, Created: v.Built, Generation: in.Gen,
+		Store: &api.Store{Environment: in.Environment, Prefix: in.Prefix}}, &b)
+	if err == nil {
+		v.renamed = true
+		b.Worker, b.Environment, b.Creating = w.id, in.Environment, ""
+		err = s.store.recordVersion(in, b)
+	}
 	if err != nil {
-		return api.Template{}, err
+		// Whoever else was finishing it may have.
+		if b, berr := s.store.box(v.Box); berr == nil && b.UID == in.UID {
+			return b, nil
+		}
+		if rpc.Answered(err) || rpc.KindOf(err) != "" {
+			s.carryOut(ctx, s.undo(in), w)
+		}
 	}
-	logins, err := s.store.boxCredentials(id)
-	if err != nil {
-		return api.Template{}, err
-	}
-	if err := s.store.setBoxCredentials(vid, logins); err != nil {
-		return api.Template{}, err
-	}
-	if err := s.store.copyWarnings(id, vid); err != nil {
-		return api.Template{}, err
-	}
-	m := built
-	m.kind, m.version, m.verified, m.commits = api.BoxVersion, 0, false, p.Commits
-	m.recipeDigest, m.configVersion = p.RecipeDigest, environment.ConfigVersion
-	t := api.Template{Environment: environment.ID, Version: n, Commits: p.Commits, RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Image: built.image, Agents: built.agents}
-	if err := s.store.putVersion(id, "snapshotted as "+vid, vid, m, func(x execer) error { return addTemplateIn(x, t) }); err != nil {
-		return api.Template{}, err
-	}
-	if params, err := json.Marshal(p); err == nil {
-		s.store.setTemplateParams(environment.ID, n, string(params))
-	}
-	return t, nil
+	return b, err
 }
 
 // refreshTemplate starts making a fresh version of an environment's template v<version>,
@@ -880,7 +1012,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 			}
 			// The refreshed version has v's disk, so its config is as old.
 			e.ConfigVersion = v.ConfigVersion
-			t, err = s.publishVersion(ctx, w, e, id, p, v.Version, io.Discard)
+			t, err = s.publishVersion(ctx, w, e, id, p, publishing{}, v.Version, io.Discard)
 			return err
 		},
 	}, io.Discard, io.Discard)
@@ -1362,6 +1494,10 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 		return append(left, intent{kind: intentPurge, target: environment.Slug, intentData: intentData{Environment: environment.ID, Prefix: s.environmentPrefix(environment.ID)}}),
 			deleteEnvironmentIn(tx, environment.ID)
 	})
+	// Waited for while it was published, a build is a version now.
+	if rpc.KindOf(err) == rpc.NotFound {
+		err = rpc.Errorf(rpc.Conflict, "%w: %s's templates changed meanwhile: try again", err, environment.Slug)
+	}
 	if err == nil {
 		go s.sweepImages()
 	}

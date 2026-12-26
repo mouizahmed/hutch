@@ -1401,8 +1401,18 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 // A usable template box has the commits fetched in it, for a snapshot to compare
 // with what it holds. With no usable box, the build resolves refs from its own clone.
 func (s *Server) templateBuildParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
-	if b, err := s.store.box(templateBoxID(environment)); err == nil && b.State != api.BoxFailed {
-		return s.resolveWebTemplateParams(ctx, environment, req, out)
+	id := templateBoxID(environment)
+	if b, err := s.store.box(id); err == nil && b.State != api.BoxFailed {
+		p, err := s.resolveWebTemplateParams(ctx, environment, req, out)
+		// Nor is one usable that its machine can't wake: what no box could start
+		// from (tryBuild) would be in the way for ever.
+		if !rpc.Answered(err) {
+			return p, err
+		}
+		m, merr := s.store.meta(id)
+		if b, berr := s.store.box(id); merr != nil || m.verified || berr != nil || !b.State.Sleeping() {
+			return p, err
+		}
 	}
 	p, err := s.baseWebTemplateParams(environment, req)
 	p.Refs = req.targetRefs()

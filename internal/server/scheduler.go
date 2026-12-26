@@ -401,7 +401,7 @@ func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, request
 		if have {
 			continue
 		}
-		if _, err := s.buildForClass(ctx, v, w, out); err != nil {
+		if err := s.buildForClass(ctx, v, w, out); err != nil {
 			return nil, nil, "", err
 		}
 	}
@@ -444,9 +444,6 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 			// No limit on the whole: the machine's bucket client ends a request, one
 			// chunk, that takes five minutes, and a slow copy goes on.
 			err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
-			if rpc.KindOf(err) == rpc.Conflict {
-				err = nil // the worker has it; the server hadn't recorded it
-			}
 		}
 	}
 	if err != nil {
@@ -460,64 +457,63 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 }
 
 // buildForClass builds template version v again on worker w, for its snapshot
-// class, from the recipe and settings v was built with.
-func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerConn, out io.Writer) (string, error) {
+// class, from the recipe and settings v was built with. Boxes that need it at once
+// wait for the one build.
+func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerConn, out io.Writer) (err error) {
 	environment, err := s.store.environment(v.Environment)
 	if err != nil {
-		return "", err
+		return err
 	}
 	raw, err := s.store.templateParams(v.Environment, v.Version)
 	if err != nil || raw == "" {
-		return "", fmt.Errorf("template v%d can't be built for snapshot class %s: it predates per-class builds; run hutch template snapshot", v.Version, w.info.Class)
+		return fmt.Errorf("template v%d can't be built for snapshot class %s: it predates per-class builds; run hutch template snapshot", v.Version, w.info.Class)
 	}
 	var p api.TemplateParams
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
-		return "", err
+		return err
 	}
 	p.Worker = w.id
 	// The same base images as the version was built from, not what their tags are now.
 	if v.Image != "" {
 		p.Pins = strings.Split(v.Image, ", ")
 	}
-	class := w.info.Class
-	tag := fmt.Sprintf("%x", sha256.Sum256([]byte(class)))[:6]
-	id, buildID := fmt.Sprintf("%s-v%d-%s", environment.Slug, v.Version, tag), fmt.Sprintf("%s-v%d-%s-build", environment.Slug, v.Version, tag)
-	fmt.Fprintf(out, "Template v%d has no snapshot for %s yet; building one there (a few minutes, once).\n", v.Version, class)
-	if _, err := s.store.box(buildID); err == nil {
-		s.removeBox(ctx, buildID)
-	}
-	if _, err := s.buildBox(ctx, environment, p, buildID, out, out, false); err != nil {
-		return "", err
-	}
-	if err := s.waitQuiet(ctx, w, buildID, p.QuietTimeout); err != nil {
-		return "", err
-	}
-	s.run(ctx, w, buildID, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
-	if err := bounded(ctx, saveLimit(v.MemMiB), out, out, func(ctx context.Context, _, _ io.Writer) error {
-		_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: buildID})
+	v.Box = fmt.Sprintf("%s-v%d-%.3x", environment.Slug, v.Version, sha256.Sum256([]byte(w.info.Class)))
+	buildID := v.Box + "-build"
+	fmt.Fprintf(out, "Template v%d has no snapshot for %s yet; building one there (a few minutes, once).\n", v.Version, w.info.Class)
+	unlock, err := s.lockBuild(ctx, buildID, out)
+	if err != nil {
 		return err
-	}); err != nil {
-		return "", fmt.Errorf("save %s: %w", buildID, err)
 	}
-	s.hostEnvironment(ctx, w, environment.ID)
-	if err := s.clearName(ctx, w, id); err != nil {
-		return "", err
+	defer unlock()
+	builds, err := s.store.templateBuilds(v.Environment, v.Version)
+	if err != nil || slices.ContainsFunc(builds, func(b templateBuild) bool { return b.class == w.info.Class }) {
+		return err
 	}
-	if _, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: buildID, NewID: id, Store: s.versionStore(environment.ID, class, v.Version)}); err != nil {
-		return "", err
+	if _, err := s.store.box(buildID); err == nil {
+		if err := s.removeBox(ctx, buildID); err != nil {
+			return err
+		}
 	}
-	built, _ := s.store.meta(buildID)
-	if err := s.store.copyWarnings(buildID, id); err != nil {
-		return "", err
+	in := intent{id: "build " + buildID, kind: intentBuild, target: buildID, worker: w.id}
+	s.live.Store(in.id, true)
+	defer s.live.Delete(in.id)
+	if err := s.store.putIntent(in); err != nil {
+		return err
 	}
-	m := boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets, isolated: built.isolated}
-	if err := s.store.putVersion(buildID, "built as "+id, id, m, func(x execer) error {
-		return addTemplateBuildIn(x, environment.ID, v.Version, class, id)
-	}); err != nil {
-		return "", err
+	// One that fails is left to look at, but not one that was cut off with its
+	// machine, or whose version is gone.
+	defer func() {
+		if err != nil && (w.sess.IsClosed() || errors.Is(err, errVersionRemoved)) {
+			s.giveUp(context.WithoutCancel(ctx), in)
+		} else {
+			s.dropIntent(in.id)
+		}
+	}()
+	if _, err := s.buildBox(ctx, environment, p, buildID, out, out, false); err != nil {
+		return err
 	}
-	s.store.event(id, "built", fmt.Sprintf("template v%d for %s", v.Version, class))
-	return id, nil
+	_, err = s.publishVersion(ctx, w, environment, buildID, p, publishing{Template: v, Class: w.info.Class}, 0, out)
+	return err
 }
 
 // boxPlan says what forking the environment's newest template would do: which worker

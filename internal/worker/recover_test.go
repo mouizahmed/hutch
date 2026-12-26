@@ -669,7 +669,7 @@ func TestFailedRenameDropsUnusedLock(t *testing.T) {
 	if err := w.save(&Box{ID: id, State: Failed}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Rename(id, target, nil, false); err == nil || !strings.Contains(err.Error(), "must be asleep") {
+	if _, err := w.Rename(id, target, nil, false, nil); err == nil || !strings.Contains(err.Error(), "must be asleep") {
 		t.Fatalf("expected rename to fail because the source is not asleep, got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "boxes", "."+target+".lock")); !os.IsNotExist(err) {

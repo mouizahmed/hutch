@@ -273,10 +273,10 @@ func TestDeadBoxCanBeSetAside(t *testing.T) {
 		t.Fatalf("reported %+v", crashes)
 	}
 	// Nothing could be made from it as a template version.
-	if _, err := w.Rename("b", "env-v1", nil, false); rpc.KindOf(err) != rpc.Conflict {
+	if _, err := w.Rename("b", "env-v1", nil, false, nil); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatal(err)
 	}
-	if b, err := w.Rename("b", "b-returned", nil, true); err != nil || b.State != Archived {
+	if b, err := w.Rename("b", "b-returned", nil, true, nil); err != nil || b.State != Archived {
 		t.Fatal(b, err)
 	}
 }

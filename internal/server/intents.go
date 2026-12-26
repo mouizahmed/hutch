@@ -25,6 +25,8 @@ const (
 	intentOnCreate = "on_create" // set up and usable, its last step running
 	intentMove     = "move"      // a box being restored on worker, at a new ownership number
 	intentCopy     = "copy"      // a template version being copied to worker
+	intentBuild    = "build"     // a version being built on worker for its class; target is the build
+	intentPublish  = "publish"   // a build that was tried, becoming a template version on worker
 	intentRemove   = "remove"    // a copy of a box to remove from worker (removals.go)
 	intentPurge    = "purge"     // what the bucket has of a box, to delete
 )
@@ -36,14 +38,25 @@ type intent struct {
 }
 
 type intentData struct {
-	Environment string `json:",omitempty"` // create: the box's, "" outside one; move, remove: its storage namespace
-	UID         string `json:",omitempty"` // create, remove: the box's bucket ID
-	Prefix      string `json:",omitempty"` // move: the box's place in the bucket; purge: what goes
+	Environment string `json:",omitempty"` // create: the box's, "" outside one; move, remove, publish: its storage namespace
+	UID         string `json:",omitempty"` // create, remove, publish: the box's bucket ID
+	Prefix      string `json:",omitempty"` // move, publish: the box's place in the bucket; purge: what goes
 	Owner       string `json:",omitempty"` // move: the new number; remove, purge: the copy's
-	Gen         int    `json:",omitempty"` // the generation moved; remove, purge: only that one
+	Gen         int    `json:",omitempty"` // the generation moved, or published; remove, purge: only that one
 	Creating    bool   `json:",omitempty"` // remove: only a box still being created
 	Relocation  bool   `json:",omitempty"` // move: off a lost machine, whose copy may hold newer work
 	Script      bool   `json:",omitempty"` // on_create: on-create.sh, else installing agents
+
+	Publish *publishing `json:",omitempty"`
+}
+
+// publishing is the version a build becomes, or with Class the version it's that
+// class's build of.
+type publishing struct {
+	api.Template
+	Class, Agents, Params string    // api.Template leaves Agents out of its JSON
+	Built                 time.Time // when the build that was tried was made
+	renamed               bool      // its machine has it under its new name
 }
 
 func moveID(claimed *api.Store) string { return claimed.Prefix + " " + claimed.Owner }
@@ -191,6 +204,44 @@ func (in intent) moved(worker, owner string) intent {
 		intentData: intentData{Environment: in.Environment, UID: path.Base(in.Prefix), Owner: owner, Gen: in.Gen}}
 }
 
+// publishOf is the publish of box build under way.
+func publishOf(q querier, build string) (intent, bool, error) {
+	in, err := scanIntent(q.QueryRow(intentSelect+` WHERE kind = ? AND target = ?`, intentPublish, build))
+	if errors.Is(err, sql.ErrNoRows) {
+		return intent{}, false, nil
+	}
+	return in, err == nil, err
+}
+
+// unpublish gives up publish in, unless the version was recorded. It removes what may
+// be left: the build under its new name, and what was uploaded of it. A build that
+// was renamed is no longer there under its own.
+func (in intent) unpublish(tx *sql.Tx) ([]intent, error) {
+	if b, err := boxIn(tx, in.Publish.Box); err == nil && b.UID == in.UID {
+		return nil, nil
+	}
+	res, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 && !in.Publish.renamed {
+		return nil, err
+	}
+	if _, err := boxIn(tx, in.target); err == nil && in.Publish.renamed {
+		if err := deleteBoxIn(tx, in.target, "removed: it couldn't be published as "+in.Publish.Box); err != nil {
+			return nil, err
+		}
+	}
+	return in.unpublished(), nil
+}
+
+func (in intent) unpublished() []intent {
+	return []intent{
+		{kind: intentRemove, target: in.Publish.Box, worker: in.worker, intentData: intentData{Environment: in.Environment, UID: in.UID}},
+		{kind: intentPurge, target: in.Publish.Box, intentData: intentData{Environment: in.Environment, Prefix: in.Prefix}},
+	}
+}
+
 func (s *Server) warnCutOff() {
 	cut, err := s.store.intents(intentOnCreate)
 	if err != nil {
@@ -210,12 +261,13 @@ func (s *Server) warnCutOff() {
 }
 
 func (s *Server) settleLost(ctx context.Context) {
-	left, err := s.store.intents(intentCreate, intentMove)
-	if err != nil {
+	publishes, err := s.store.intents(intentPublish)
+	left, lerr := s.store.intents(intentCreate, intentMove, intentBuild)
+	if err := errors.Join(err, lerr); err != nil {
 		log.Printf("intents: %v", err)
 		return
 	}
-	for _, in := range left {
+	for _, in := range append(publishes, left...) {
 		if lost, err := s.workerLost(in.worker); err != nil || !lost {
 			continue
 		}
@@ -223,6 +275,36 @@ func (s *Server) settleLost(ctx context.Context) {
 			s.giveUp(ctx, in)
 		}
 	}
+}
+
+// settlePublishes finishes the publishes that were cut off on machine w, which has
+// just connected with boxes, and returns what it has now. It asks w rather than go
+// by boxes: a rename asked for over its last connection may still be running. That
+// operation may be too, and records the version once with this.
+func (s *Server) settlePublishes(ctx context.Context, w *workerConn, boxes []api.Box) []api.Box {
+	left, err := s.store.intents(intentPublish)
+	if err != nil {
+		log.Printf("intents: %v", err)
+	}
+	for _, in := range left {
+		if in.worker != w.id {
+			continue
+		}
+		b, err := s.finishPublish(ctx, w, in)
+		if err != nil {
+			log.Printf("publish %s: %v", in.Publish.Box, err)
+		}
+		if _, pending, perr := s.store.intent(in.id); err != nil && perr == nil && !pending && !in.Publish.renamed {
+			continue
+		}
+		boxes = slices.DeleteFunc(slices.Clone(boxes), func(b api.Box) bool {
+			return b.ID == in.target || b.ID == in.Publish.Box && b.UID == in.UID
+		})
+		if err == nil {
+			boxes = append(boxes, b)
+		}
+	}
+	return boxes
 }
 
 // settleConnected settles what waits on machine w, which has just connected with
@@ -235,7 +317,7 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 		b, err := boxIn(s.store.writeDB, box)
 		return err == nil && b.Worker == w.id
 	}
-	left, err := s.store.intents(intentCreate, intentMove)
+	left, err := s.store.intents(intentCreate, intentMove, intentBuild)
 	if err != nil {
 		log.Printf("intents: %v", err)
 	}
@@ -244,7 +326,11 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 			continue
 		}
 		_, live := s.live.Load(in.id)
-		if in.kind == intentCreate && !live {
+		if in.kind == intentBuild {
+			if !live {
+				s.undo(in)
+			}
+		} else if in.kind == intentCreate && !live {
 			s.settleCreate(in, boxes)
 		} else if live || !s.settleMove(ctx, in, w, boxes, false) {
 			// A live create gives itself up.
@@ -390,6 +476,13 @@ func (s *Server) undoBuilds(tx *sql.Tx, environment string) (left []intent, err 
 }
 
 func (s *Server) undoIn(tx *sql.Tx, in intent) ([]intent, error) {
+	if in.kind == intentPublish {
+		return in.unpublish(tx)
+	}
+	// A build being published is what that says it is, once it's settled.
+	if _, publishing, err := publishOf(tx, in.target); err != nil || publishing {
+		return nil, err
+	}
 	res, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
 	if err != nil {
 		return nil, err
@@ -410,7 +503,7 @@ func (s *Server) undoIn(tx *sql.Tx, in intent) ([]intent, error) {
 	if err := markRemoved(tx, removedKey(in.UID, in.target)); err != nil {
 		return nil, err
 	}
-	copied := intent{kind: intentRemove, target: in.target, worker: in.worker, intentData: intentData{UID: in.UID, Creating: in.UID == ""}}
+	copied := intent{kind: intentRemove, target: in.target, worker: in.worker, intentData: intentData{UID: in.UID, Creating: in.kind == intentCreate && in.UID == ""}}
 	store := s.boxStore(in.Environment, in.UID, "")
 	if in.UID == "" || store == nil {
 		return []intent{copied}, nil

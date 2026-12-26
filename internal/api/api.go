@@ -1435,6 +1435,14 @@ type RenameParams struct {
 	Store *Store `json:"store,omitempty"`
 	// Archived: also a box without memory, which a template version can't be.
 	Archived bool `json:"archived,omitempty"`
+	// With Generation, only the box made at Created and still asleep at that one.
+	Created    time.Time `json:"created,omitzero"`
+	Generation int       `json:"generation,omitempty"`
+}
+
+// Means reports whether p means the box made at created and saved as generation.
+func (p RenameParams) Means(created time.Time, generation int) bool {
+	return p.Generation == 0 || p.Generation == generation && p.Created.Equal(created)
 }
 
 // SetStoreParams gives box ID, asleep and without one, its place in the bucket.

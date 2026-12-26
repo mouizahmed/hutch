@@ -92,7 +92,7 @@ If the lead is gone, promote a worker from the backup:
 hutch machine lead <worker-ssh-host> --from-backup
 ```
 
-This asks for the passphrase, fences the old lead over SSH (or, with `--down`, takes your word that it's off), restores the lead's newest backup on the worker, and makes it the lead. Changes since the last state backup, at most `backup.interval`, are lost; boxes made or moved in that window are recovered from the workers' reports. The old lead's boxes come back elsewhere when used.
+This asks for the passphrase, fences the old lead over SSH (or, with `--down`, takes your word that it's off), restores the lead's newest backup on the worker, and makes it the lead. Changes since the last state backup, at most `backup.interval`, are lost; boxes made or moved in that window are recovered from the workers' reports. A template version published in it comes back as a sleeping box, for you to remove: take a new snapshot to have it as a version again. The old lead's boxes come back elsewhere when used.
 
 Leads are numbered by term in a signed record in the bucket. An old lead that comes back and finds a newer term stops leading, and keeps its old state aside. Once you've checked the new lead, delete that state with `hutch machine forget-stale <ssh-host>`, and add the machine back as a worker with `hutch machine add`.
 

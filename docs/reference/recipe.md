@@ -36,7 +36,7 @@ A build uses the newest revision. A box has the recipe it was built with in `/va
 
 The build reports its peak memory and CPU use. It must finish within `template.build_timeout` (1 hour). A failed build leaves the template box running for `hutch template shell`.
 
-`hutch template snapshot` builds first unless the template box already holds a verified build of the same recipe, commits and secret files, waits up to `template.quiet_timeout` (2 minutes) for the services to be up, and saves the box as the next template version.
+`hutch template snapshot` builds first unless the template box already holds a verified build of the same recipe, commits and secret files, waits up to `template.quiet_timeout` (2 minutes) for the services to be up, and saves the box. It then tries the snapshot: it starts a box from it, with no network, and removes that box. Only if the box starts does the snapshot become the next template version; if it doesn't, the version in use stays, and so does the template box. The trial needs room for one box of the template's size. A snapshot that was cut off, by a restart or a power cut, is finished when the machine is back or leaves nothing. A second `hutch template snapshot` of an environment waits for the first.
 
 ## Dockerfile
 

@@ -87,9 +87,10 @@ type Server struct {
 	live      sync.Map   // intent ID → true, while an operation of this process runs it
 	finishing keyedMutex // "<box>@<worker>", held while a removal is carried out
 	copying   keyedMutex // "<version>@<worker>", held while a template copies there
+	building  keyedMutex // box ID of a template build, held while it's made and published (lockBuild)
 
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
-	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered and published
+	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered
 	environmentEdit keyedMutex     // environment ID, held while its settings or repositories are changed
 	refreshing      sync.Map       // environment ID → true while a stale template version is refreshed
 	templateForks   map[string]int // version box ID → in-flight forks; guarded by mu

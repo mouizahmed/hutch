@@ -313,6 +313,10 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 		return nil, err
 	}
 	defer unlock()
+	// There already, from a copy the lead didn't hear had ended.
+	if b, err := w.load(id); err == nil && b.Store != nil && b.Store.Prefix == store.Prefix && b.Store.Owner == store.Owner && b.Generation == gen {
+		return b, nil
+	}
 	if err := w.free(id); err != nil {
 		return nil, err
 	}

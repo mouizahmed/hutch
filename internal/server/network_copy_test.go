@@ -336,7 +336,8 @@ func TestEveryBoxIsMadeInOnePlace(t *testing.T) {
 		"setup.go:makeBox BoxFork",
 		"setup.go:startBox BoxBoot",
 		"setup.go:startBox BoxFork",
-		"api.go:apiMux BoxBoot", // the RPCs' names
+		"templates.go:tryBuild BoxFork", // never recorded as a box
+		"api.go:apiMux BoxBoot",         // the RPCs' names
 		"api.go:apiMux BoxFork",
 	}
 	slices.Sort(got)

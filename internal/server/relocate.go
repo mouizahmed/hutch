@@ -98,19 +98,10 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 
 // storeOf is where a box's snapshots are in the bucket.
 func (s *Server) storeOf(b api.Box) (*api.Store, error) {
-	if b.Kind == api.BoxVersion {
-		versions, err := s.store.templates(b.Environment)
-		if err != nil {
-			return nil, err
-		}
-		for _, v := range versions {
-			if v.Box == b.ID {
-				return s.versionStore(b.Environment, b.Class, v.Version), nil
-			}
-		}
-		if environment, version, class, err := s.store.buildVersion(b.ID); err == nil {
-			return s.versionStore(environment, class, version), nil
-		}
+	// A version that a lead restored from before it was published took back is a box
+	// like others, but for its place: nobody else gives a box such a name.
+	if b.UID != "" && (b.Kind == api.BoxVersion || b.Kind == api.BoxWork && b.Environment != "" && slugTaking(b.ID) == s.environmentSlug(b.Environment)) {
+		return s.versionStore(b.Environment, b.UID), nil
 	}
 	if b.Kind == api.BoxDefault && b.UID != "" {
 		return s.templateStore(b.UID), nil
@@ -130,12 +121,12 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	return s.boxStore(b.Environment, uid, b.Owner), nil
 }
 
-// backedUpIn returns the manifest of the newest snapshot the bucket holds of the
-// box with this bucket ID under the namespace (an environment, or a box outside
-// one's own), readable with its key, or nil.
-func (s *Server) backedUpIn(ctx context.Context, ns, uid string) *durable.Manifest {
-	store := s.boxStore(ns, uid, "")
-	if store == nil || uid == "" {
+// storedAs returns the manifest of the newest snapshot the bucket holds of box b, as
+// its machine has it, readable with the key of its namespace (its environment, or
+// for a box outside one its own), or nil.
+func (s *Server) storedAs(ctx context.Context, b api.Box) *durable.Manifest {
+	store, err := s.storeOf(b)
+	if err != nil || b.UID == "" {
 		return nil
 	}
 	owner, gen, err := s.latestSnapshot(ctx, store)
@@ -146,7 +137,7 @@ func (s *Server) backedUpIn(ctx context.Context, ns, uid string) *durable.Manife
 	if err != nil {
 		return nil
 	}
-	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(ns), durable.ManifestName(store.Prefix, owner, gen))
+	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(store.Environment), durable.ManifestName(store.Prefix, owner, gen))
 	if err != nil {
 		return nil
 	}
@@ -190,6 +181,7 @@ func (s *Server) backUnstored(ctx context.Context, w *workerConn, b api.Box) {
 // a new box, <name>-returned, never deleted. It returns the boxes to record, and
 // separately the template versions the worker holds copies of.
 func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) (keep []api.Box, copies []string) {
+	boxes = s.settlePublishes(ctx, w, boxes)
 	// Settled before a destination's copy could outrank a box used since.
 	skip := s.settleConnected(ctx, w, boxes)
 	for _, b := range boxes {
@@ -205,7 +197,9 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		if _, going, err := s.store.removalOf(w.id, b); err != nil || going {
 			continue
 		}
-		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion {
+		// Another build that had the number, from before the lead was restored.
+		another := err == nil && known.Kind == api.BoxVersion && b.UID != known.UID
+		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion && !another {
 			copies = append(copies, b.ID)
 			continue
 		}
@@ -228,7 +222,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			}
 			var stored *durable.Manifest
 			if ns != "" {
-				stored = s.backedUpIn(ctx, ns, b.UID)
+				stored = s.storedAs(ctx, b)
 			}
 			if ns != "" && stored == nil {
 				log.Printf("worker %s: adopting %s without its claimed environment %s: no snapshot of it there", w.id, b.ID, ns)
@@ -262,7 +256,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
 			continue
-		case err == nil && known.Kind != api.BoxWork:
+		case err == nil && known.Kind != api.BoxWork && !another:
 			// A default template stored elsewhere than the lead records (a lead
 			// restored from an older backup) is built again.
 			if known.Kind == api.BoxDefault && b.UID != known.UID {
@@ -282,7 +276,9 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			continue
 		}
 		why := "it was removed"
-		if err == nil {
+		if another {
+			why = "that template version is another build now"
+		} else if err == nil {
 			why = fmt.Sprintf("the box is on %s at a higher ownership number", known.Worker)
 		}
 		r, rerr := s.returned(ctx, w, b)
@@ -296,6 +292,11 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			continue
 		}
 		keep = append(keep, r)
+		if another {
+			if err := s.store.purgeVersion(b.UID, s.versionStore(known.Environment, b.UID)); err != nil {
+				log.Printf("worker %s: %s: %v", w.id, b.ID, err)
+			}
+		}
 		msg := fmt.Sprintf("%s had an older copy of %s (%s); it's kept asleep as %s", w.info.Name, b.ID, why, r.ID)
 		s.store.event(r.ID, "returned", msg)
 		s.notify("returned", r.ID, "Old copy kept", msg)

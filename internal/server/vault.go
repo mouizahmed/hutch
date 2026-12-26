@@ -175,8 +175,10 @@ func (s *Server) boxStore(environment, uid, owner string) *api.Store {
 	return &api.Store{Environment: ns, Prefix: s.environmentPrefix(ns) + "/boxes/" + uid, Owner: owner}
 }
 
-func (s *Server) versionStore(environment, class string, version int) *api.Store {
-	return &api.Store{Environment: environment, Prefix: fmt.Sprintf("%s/templates/%s/v%d", s.environmentPrefix(environment), class, version)}
+// versionStore is where a template version's build with this bucket ID is stored. Its
+// number isn't enough: a lead restored from an older backup uses it again.
+func (s *Server) versionStore(environment, uid string) *api.Store {
+	return &api.Store{Environment: environment, Prefix: s.environmentPrefix(environment) + "/templates/" + uid}
 }
 
 // environmentRecord writes an environment's ID, sealed, under its prefix, so garbage

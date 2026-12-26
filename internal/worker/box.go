@@ -108,8 +108,9 @@ func growDisk(path string, size int64) error {
 }
 
 // Rename gives a sleeping box a new id and bucket place; template versions are
-// frozen this way. archived takes a box without memory too.
-func (w *Worker) Rename(id, newID string, store *Store, archived bool) (*Box, error) {
+// frozen this way. archived takes a box without memory too, and meant, if any, says
+// whether a box is the one to rename.
+func (w *Worker) Rename(id, newID string, store *Store, archived bool, meant func(*Box) bool) (*Box, error) {
 	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
@@ -126,9 +127,16 @@ func (w *Worker) Rename(id, newID string, store *Store, archived bool) (*Box, er
 		}
 		defer unlock()
 	}
+	// Asked again by a lead that didn't hear that it was done.
+	if b, err := w.load(newID); err == nil && store != nil && b.Store != nil && b.Store.Prefix == store.Prefix {
+		return b, disk.SyncOne(filepath.Join(w.Root, "boxes"))
+	}
 	b, err := w.load(id)
 	if err != nil {
 		return nil, err
+	}
+	if meant != nil && !meant(b) {
+		return nil, rpc.Errorf(rpc.Conflict, "box %q was made or saved again since", id)
 	}
 	if b.State == Archived && !archived {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q has no saved memory, as after its VM died: wake it, then try again", id)

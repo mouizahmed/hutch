@@ -245,9 +245,9 @@ func TestCrashPoints(t *testing.T) {
 	}
 	removeBox(t, sleeper)
 
-	// Publishing version 2: as its box is about to be renamed, and renamed,
-	// before the lead records it.
-	for n, p := range []struct{ step, file string }{{"before-rename", ""}, {"renamed", "/box.json.renamed"}} {
+	// Publishing version 2: as its box is saved and about to be tried, as it's about
+	// to be renamed, and renamed, before the lead records it.
+	for n, p := range []struct{ step, path string }{{"tried", "-template/snapshots/1/rootfs.ext4"}, {"before-rename", "-v2"}, {"renamed", "-v2/box.json.renamed"}} {
 		t.Run("publish-"+p.step, func(t *testing.T) {
 			defer s.under(t)()
 			env := s.environment(fmt.Sprintf("publish%d", n), map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
@@ -257,11 +257,7 @@ func TestCrashPoints(t *testing.T) {
 			}
 			version := env.Slug + "-v2"
 			publish := func() error { _, err := s.cli("template", "snapshot", "--env", env.Slug); return err }
-			path := boxesDir + version + p.file
-			if p.file == "" {
-				path = boxesDir + version // the rename's destination
-			}
-			if err := killAt(t, path, publish); err != nil {
+			if err := killAt(t, boxesDir+env.Slug+p.path, publish); err != nil {
 				t.Fatal(err)
 			}
 			err := func() error {
@@ -281,9 +277,42 @@ func TestCrashPoints(t *testing.T) {
 				cleanupBox(t, box)
 				return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "environment": env.ID}, nil)
 			}()
+			if left := remote(t, "ls", boxesDir); err == nil && strings.Contains(left, "-try-") {
+				err = errorf("a trial is left: %s", left)
+			}
 			j.report(t, "publish/"+p.step, err)
 		})
 	}
+	// A version whose snapshot is damaged as it's written: no box can start from it.
+	t.Run("publish-broken", func(t *testing.T) {
+		defer s.under(t)()
+		env := s.environment("broken", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
+		env.mustPublish("")
+		if _, err := s.cli("template", "build", "--env", env.Slug); err != nil {
+			t.Fatal(err)
+		}
+		saved := boxesDir + env.Slug + "-template/snapshots/1"
+		remote(t, "systemd-run", "--collect", "sh", "-c", quoteRemote("until [ -e "+saved+" ]; do :; done; find "+saved+" -type f ! -name rootfs.ext4 -size +4k -exec truncate -s 4096 {} +"))
+		out, err := s.cli("template", "snapshot", "--env", env.Slug)
+		t.Logf("publishing a damaged snapshot: %v: %s", err, tail(out))
+		j.report(t, "publish/broken", func() error {
+			if err == nil || !strings.Contains(out, "doesn't start") {
+				return errorf("it was published, or failed for another reason: %v: %s", err, tail(out))
+			}
+			if left := remote(t, "ls", boxesDir); !strings.Contains(left, env.Slug+"-template") || strings.Contains(left, env.Slug+"-v2") || strings.Contains(left, "-try-") {
+				return errorf("its machine has %s", left)
+			}
+			box := env.Slug + "-after"
+			cleanupBox(t, box)
+			if err := s.v1("POST", "/v1/boxes", map[string]any{"id": box, "environment": env.ID}, nil); err != nil {
+				return errorf("no box starts from the version in use: %v", err)
+			}
+			if _, err := s.cli("template", "snapshot", "--env", env.Slug); err != nil {
+				return errorf("publishing again fails: %v", err)
+			}
+			return nil
+		}())
+	})
 	// Deleting: killed once its VM is stopped, as its folder is about to go.
 	box := "crash-delete-" + s.nonce
 	cleanupBox(t, box)

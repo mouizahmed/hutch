@@ -156,8 +156,8 @@ func TestDeleteWaitsForItsMachine(t *testing.T) {
 		}
 		return nil
 	})
+	eventually(t, "x is left", func() bool { _, err := d.s.store.box("x"); return rpc.KindOf(err) == rpc.NotFound })
 	waits(t, done)
-	gone(t, d.s, "x")
 	close(release)
 	if err := ends(t, done); err != nil {
 		t.Fatal(err)
@@ -395,9 +395,9 @@ func TestDeleteAVersionCopiedOnThreeMachines(t *testing.T) {
 		}
 		if err := errors.Join(
 			d.s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxAsleep, Class: "intel", Created: time.Now()}),
-			d.s.store.putMeta(id, boxMeta{environment: env, kind: api.BoxVersion}),
+			d.s.store.putMeta(id, boxMeta{environment: env, kind: api.BoxVersion, uid: fmt.Sprint("b-v", v)}),
 			d.s.store.addTemplate(api.Template{Environment: env, Version: v, Box: id, Created: time.Now()}),
-			d.down.Put(t.Context(), d.s.versionStore(env, "intel", v).Prefix+"/0000000001", []byte("x"), false),
+			d.down.Put(t.Context(), d.s.versionStore(env, fmt.Sprint("b-v", v)).Prefix+"/0000000001", []byte("x"), false),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -414,9 +414,9 @@ func TestDeleteAVersionCopiedOnThreeMachines(t *testing.T) {
 			}
 		}
 	}
-	v1 := onMachine("app-v1", env, "v1", "")
+	v1 := onMachine("app-v1", env, "b-v1", "")
 	m2, m3 := &fakeMachine{id: "w2"}, &fakeMachine{id: "w3"}
-	d.m.connect(t, d.s, []api.Box{v1, onMachine("app-v2", env, "v2", "")}, nil)
+	d.m.connect(t, d.s, []api.Box{v1, onMachine("app-v2", env, "b-v2", "")}, nil)
 	m2.connect(t, d.s, []api.Box{v1}, nil)
 
 	still, err := d.s.removeTemplateVersion(t.Context(), api.TemplateRmParams{Environment: env, Version: 1})
@@ -542,10 +542,12 @@ func (d *deleting) environment(boxes map[string]api.BoxKind) string {
 		uid := ""
 		if kind == api.BoxWork {
 			uid = "b-" + id
+		} else if kind == api.BoxVersion {
+			uid = "b-" + strings.TrimPrefix(id, "app-")
 		}
 		d.must(d.s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxAsleep, Class: "intel", Generation: 1, Created: time.Now()}),
 			d.s.store.putMeta(id, boxMeta{environment: env, kind: kind, uid: uid}))
-		if v, ok := strings.CutPrefix(id, "app-v"); ok {
+		if v, ok := strings.CutPrefix(id, "app-v"); ok && !strings.Contains(v, "-") {
 			n, err := strconv.Atoi(v)
 			d.must(err, d.s.store.addTemplate(api.Template{Environment: env, Version: n, Box: id, Created: time.Now()}))
 		}
@@ -620,7 +622,7 @@ func TestDeleteOnAMachineThatDoesNotAnswer(t *testing.T) {
 	removeLimit = 200 * time.Millisecond
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion, "app-v2": api.BoxVersion})
-	d.m.connect(t, d.s, []api.Box{d.x(), onMachine("app-v1", env, "v1", ""), onMachine("app-v2", env, "v2", "")}, rpc.Mux{api.BoxRm: never(t)})
+	d.m.connect(t, d.s, []api.Box{d.x(), onMachine("app-v1", env, "b-v1", ""), onMachine("app-v2", env, "b-v2", "")}, rpc.Mux{api.BoxRm: never(t)})
 	if said := d.rm("x"); !strings.Contains(said, "w1 hasn't removed its copy of x") {
 		t.Fatalf("the answer says %q", said)
 	}
@@ -671,9 +673,10 @@ func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 			env := d.environment(map[string]api.BoxKind{"y": api.BoxWork})
 			at := d.s.boxStore(env, "b-y", "")
 			var snapshot string
-			var tries atomic.Int32
+			var busy atomic.Bool
+			busy.Store(fails)
 			d.m.connect(t, d.s, []api.Box{onMachine("y", env, "b-y", "")}, rpc.Mux{api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-				if tries.Add(1) == 1 && fails {
+				if busy.Load() {
 					return nil, errors.New("busy")
 				}
 				time.Sleep(100 * time.Millisecond) // long enough for a purge that doesn't wait
@@ -683,6 +686,7 @@ func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 			if said := d.rm("y"); fails != strings.Contains(said, "go once w1 has removed its copy") {
 				t.Fatalf("the answer says %q", said)
 			}
+			busy.Store(false)
 			d.s.finishRemovals(t.Context())
 			if left := intentsLeft(t, d.s); len(left) != 0 || d.stored(snapshot) {
 				t.Fatalf("left %+v; the snapshot is stored: %v", left, d.stored(snapshot))
@@ -752,7 +756,7 @@ func TestEnvironmentDeleteWithABoxMadeMeanwhile(t *testing.T) {
 func TestCopyOfAVersionDeletedMeanwhile(t *testing.T) {
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
-	d.snapshot(d.s.versionStore(env, "intel", 1))
+	d.snapshot(d.s.versionStore(env, "b-v1"))
 	v, err := d.s.store.latestTemplate(env)
 	d.must(err)
 	asked, goOn := make(chan struct{}, 9), make(chan struct{})
@@ -787,7 +791,7 @@ func TestRemovedVersionIsRemembered(t *testing.T) {
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
 	d.must(d.s.store.deleteBox("app-v1", "removed"))
-	if !d.s.store.removed(onMachine("app-v1", env, "v1", "")) {
+	if !d.s.store.removed(onMachine("app-v1", env, "b-v1", "")) {
 		t.Fatal("it's a box the lead never had")
 	}
 }
@@ -849,16 +853,16 @@ func TestEnvironmentDeleteAndABoxOnItsWayIn(t *testing.T) {
 func TestVersionIsRecordedWithItsBox(t *testing.T) {
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-template": api.BoxTemplate})
-	d.must(d.s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}))
-	boom := errors.New("boom")
-	if err := d.s.store.putVersion("app-template", "snapshotted", "app-v1", boxMeta{environment: env, kind: api.BoxVersion}, func(execer) error { return boom }); !errors.Is(err, boom) {
+	in := intent{id: "p", kind: intentPublish, target: "app-template", worker: "w1", intentData: intentData{Environment: env, UID: "b-v1",
+		Publish: &publishing{Template: api.Template{Environment: env, Version: 1, Box: "app-v1"}}}}
+	_, err := d.s.store.exec(`CREATE TRIGGER boom BEFORE INSERT ON templates BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	d.must(err, d.s.store.putIntent(in))
+	if err := d.s.store.recordVersion(in, api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatal(err)
 	}
-	if b, err := d.s.store.box("app-v1"); err != nil || b.Kind != api.BoxWork {
-		t.Fatalf("%q, %v", b.Kind, err)
-	}
-	if _, err := d.s.store.box("app-template"); err != nil {
-		t.Fatal(err)
+	gone(t, d.s, "app-v1")
+	if _, err := d.s.store.box("app-template"); err != nil || len(intentsLeft(t, d.s)) != 1 {
+		t.Fatal(err, intentsLeft(t, d.s))
 	}
 }
 
