@@ -96,7 +96,7 @@ func (s *Server) moveGrants(box, profile string) (from, to string, err error) {
 	if creds, err = qualifyGrants(unqualifiedGrants(creds), to); err != nil {
 		return "", "", err
 	}
-	return from, to, s.store.setBoxCredentials(box, creds)
+	return from, to, s.store.switchBoxCredentials(box, creds)
 }
 
 // addGrant grants a box one more login, of the profile it's in, unless ctx's

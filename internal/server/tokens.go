@@ -267,7 +267,7 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if tok.Session {
 		sessInt = 1
 	}
-	write := s.secretExec
+	write := s.execOnDisk
 	if tok.Session {
 		write = s.exec
 	}
@@ -321,7 +321,7 @@ func (s *store) listAPITokens() ([]api.APIToken, error) {
 }
 
 func (s *store) deleteAPIToken(id string) error {
-	res, err := s.secretExec(`DELETE FROM api_tokens WHERE id = ?`, id)
+	res, err := s.execOnDisk(`DELETE FROM api_tokens WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -267,7 +268,8 @@ func TestOnDiskRestoresTheConnection(t *testing.T) {
 	}
 }
 
-// A secret is on disk before its write returns; other writes aren't flushed.
+// A secret, and a change that takes access away, is on disk before its write
+// returns; other writes aren't flushed.
 // strace says which: the test runs itself under it.
 func TestSecretWritesSync(t *testing.T) {
 	if dir := os.Getenv("HUTCH_SYNC_DIR"); dir != "" {
@@ -278,6 +280,9 @@ func TestSecretWritesSync(t *testing.T) {
 		mark := func(s string) { os.Open(filepath.Join(dir, "mark-"+s)) }
 		// The WAL's first sync is its own.
 		st.event("", "first", "")
+		if err := errors.Join(st.ensureWorker("w", "w"), st.putBox(api.Box{ID: "b", Worker: "w", Created: time.Now()})); err != nil {
+			t.Fatal(err)
+		}
 		write := func(name string, f func() error) {
 			mark(name)
 			if err := f(); err != nil {
@@ -301,12 +306,26 @@ func TestSecretWritesSync(t *testing.T) {
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
 		write("session", func() error { return st.createAPIToken(api.APIToken{ID: "s", Session: true}, "s") })
 		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
+		write("box-network", func() error { return st.setBoxNetwork("b", keys.EgressDeny, nil, "") })
+		write("box-logins", func() error { return st.switchBoxCredentials("b", nil) })
+		write("machine-removed", func() error { return st.setWorkerGone("w") })
+		write("config", func() error {
+			_, conflict, err := st.putConfig("machine", 0, "")
+			if conflict {
+				t.Fatal("a conflict in an empty database")
+			}
+			return err
+		})
 		write("plain-after", func() error { st.event("", "plain", ""); return nil })
 		mark("end")
 		return
 	}
+	skip := t.Skipf
+	if os.Getenv("CI") != "" {
+		skip = t.Fatalf
+	}
 	if _, err := exec.LookPath("strace"); err != nil {
-		t.Skip("no strace")
+		skip("needs strace")
 	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "strace")
@@ -314,7 +333,7 @@ func TestSecretWritesSync(t *testing.T) {
 	cmd.Env = append(os.Environ(), "HUTCH_SYNC_DIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "ptrace") || strings.Contains(string(out), "PTRACE") {
-			t.Skipf("strace isn't allowed: %s", out)
+			skip("strace isn't allowed: %s", out)
 		}
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -331,7 +350,8 @@ func TestSecretWritesSync(t *testing.T) {
 			synced[at] = true
 		}
 	}
-	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true, "plain-after": false} {
+	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
+		"box-network": true, "box-logins": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

@@ -81,7 +81,7 @@ func (s *store) tailnet() (*tailnetConfig, error) {
 }
 
 func (s *store) putTailnet(c tailnetConfig) error {
-	_, err := s.secretExec(`INSERT INTO tailnet (id, hostname, control_url, auth_key) VALUES (1, ?, ?, ?)
+	_, err := s.execOnDisk(`INSERT INTO tailnet (id, hostname, control_url, auth_key) VALUES (1, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET hostname = excluded.hostname, control_url = excluded.control_url, auth_key = excluded.auth_key`,
 		c.hostname, c.controlURL, c.authKey)
 	return err

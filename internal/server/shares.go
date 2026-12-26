@@ -299,7 +299,7 @@ func (s *store) listShares(box string, now time.Time) ([]api.PortShare, error) {
 
 // deleteShare revokes a box's share, and with it every grant it made.
 func (s *store) deleteShare(box, id string) error {
-	res, err := s.secretExec(`DELETE FROM port_shares WHERE id = ? AND box_id = ?`, id, box)
+	res, err := s.execOnDisk(`DELETE FROM port_shares WHERE id = ? AND box_id = ?`, id, box)
 	if err != nil {
 		return err
 	}

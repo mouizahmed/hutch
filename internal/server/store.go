@@ -414,8 +414,8 @@ func (s *store) inTx(write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// onDisk is for secrets that can't be had again by asking. Its commit syncs the
-// WAL, and with it every commit before.
+// onDisk is for secrets that can't be had again by asking, and for changes that
+// take access away. Its commit syncs the WAL, and with it every commit before.
 func (s *store) onDisk(write func(*sql.Tx) error) error {
 	ctx := context.Background()
 	// SQLite can't change the pragma inside a transaction, and it's the
@@ -440,7 +440,7 @@ func (s *store) onDisk(write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func (s *store) secretExec(query string, args ...any) (res sql.Result, err error) {
+func (s *store) execOnDisk(query string, args ...any) (res sql.Result, err error) {
 	err = s.onDisk(func(tx *sql.Tx) error {
 		res, err = tx.Exec(query, args...)
 		return err
@@ -621,7 +621,7 @@ func (s *store) setDraining(id string, on bool) error {
 }
 
 func (s *store) setWorkerGone(id string) error {
-	_, err := s.exec(`UPDATE workers SET gone = 1 WHERE id = ?`, id)
+	_, err := s.execOnDisk(`UPDATE workers SET gone = 1 WHERE id = ?`, id)
 	return err
 }
 
@@ -1119,28 +1119,25 @@ func configIn(q querier, name string) (api.ConfigDoc, error) {
 // putConfig writes a document if it is still at base; otherwise it returns the
 // current one and conflict.
 func (s *store) putConfig(name string, base int64, content string) (api.ConfigDoc, bool, error) {
-	tx, err := s.writeDB.Begin()
+	cur, next := api.ConfigDoc{Name: name}, api.ConfigDoc{Name: name, Version: base + 1, Content: content}
+	err := s.onDisk(func(tx *sql.Tx) error {
+		err := tx.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&cur.Version, &cur.Content)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if cur.Version != base {
+			return nil
+		}
+		_, err = tx.Exec(`INSERT INTO configs (name, version, content, updated) VALUES (?, ?, ?, ?)
+			ON CONFLICT(name) DO UPDATE SET version = excluded.version, content = excluded.content, updated = excluded.updated`,
+			name, next.Version, content, time.Now().UTC())
+		return err
+	})
 	if err != nil {
-		return api.ConfigDoc{}, false, err
-	}
-	defer tx.Rollback()
-	cur := api.ConfigDoc{Name: name}
-	err = tx.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&cur.Version, &cur.Content)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return cur, false, err
 	}
 	if cur.Version != base {
 		return cur, true, nil
-	}
-	next := api.ConfigDoc{Name: name, Version: base + 1, Content: content}
-	_, err = tx.Exec(`INSERT INTO configs (name, version, content, updated) VALUES (?, ?, ?, ?)
-		ON CONFLICT(name) DO UPDATE SET version = excluded.version, content = excluded.content, updated = excluded.updated`,
-		name, next.Version, content, time.Now().UTC())
-	if err != nil {
-		return cur, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return api.ConfigDoc{}, false, err
 	}
 	s.configGen.Add(1)
 	s.changed()
@@ -1871,7 +1868,7 @@ func (s *store) moveLayerParts(put map[string][]byte, del []string, more func(*s
 
 func (s *store) deleteLayerPart(part string) error {
 	if secretPart(part) {
-		_, err := s.secretExec(`DELETE FROM user_layer WHERE part = ?`, part)
+		_, err := s.execOnDisk(`DELETE FROM user_layer WHERE part = ?`, part)
 		return err
 	}
 	_, err := s.exec(`DELETE FROM user_layer WHERE part = ?`, part)
@@ -1901,8 +1898,16 @@ func (s *store) putLayerParts(parts map[string][]byte) error {
 }
 
 func (s *store) setBoxCredentials(box string, creds []string) error {
+	return grantBox(s.exec, box, creds)
+}
+
+func (s *store) switchBoxCredentials(box string, creds []string) error {
+	return grantBox(s.execOnDisk, box, creds)
+}
+
+func grantBox(exec func(string, ...any) (sql.Result, error), box string, creds []string) error {
 	data, _ := json.Marshal(creds)
-	_, err := s.exec(`INSERT INTO box_credentials (box_id, credentials) VALUES (?, ?)
+	_, err := exec(`INSERT INTO box_credentials (box_id, credentials) VALUES (?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET credentials = excluded.credentials`, box, string(data))
 	return err
 }
@@ -2142,7 +2147,7 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 	if inbound == "" {
 		inbound = api.InboundProxy
 	}
-	_, err = s.exec(
+	_, err = s.execOnDisk(
 		`INSERT INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET egress = excluded.egress, domains = excluded.domains, inbound = excluded.inbound`,
 		id, egress, string(domRaw), inbound,
