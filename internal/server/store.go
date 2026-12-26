@@ -437,8 +437,9 @@ func (s *store) inTx(write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// onDisk is for secrets that can't be had again by asking, and for removals and
-// changes that take access away. Its commit syncs the WAL, and with it every commit before.
+// onDisk is for secrets that can't be had again by asking, for removals and
+// changes that take access away, and for the end of a create, without which the
+// box can't be used. Its commit syncs the WAL, and with it every commit before.
 func (s *store) onDisk(write func(*sql.Tx) error) error {
 	ctx := context.Background()
 	// SQLite can't change the pragma inside a transaction, and it's the
@@ -837,7 +838,7 @@ func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
 // setCreating records how far box id's create is, "" when it has ended.
 func (s *store) setCreating(id, stage string) error {
 	if stage == "" {
-		_, err := s.exec(`DELETE FROM box_creating WHERE box_id = ?`, id)
+		_, err := s.execOnDisk(`DELETE FROM box_creating WHERE box_id = ?`, id)
 		return err
 	}
 	_, err := s.exec(`INSERT OR REPLACE INTO box_creating (box_id, stage) VALUES (?, ?)`, id, stage)
