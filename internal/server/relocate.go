@@ -243,6 +243,9 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				s.store.putMeta(b.ID, meta)
 				s.store.setOwner(b.ID, b.Owner)
 			}
+			if b.Creating != "" {
+				s.warnBox(b.ID, io.Discard, "the lead lost its record of creating this box, so its setup may not have finished, and it may be in no environment: delete it and create it again")
+			}
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
 			continue

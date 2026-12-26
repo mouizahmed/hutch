@@ -336,10 +336,15 @@ func (s *Server) settleCreate(ctx context.Context, in intent, w *workerConn, rep
 		if w == nil {
 			return false
 		}
-		// The create's own box is the one with its bucket ID; a Hutch box, which
-		// has none, is still marked as being created.
+		// The create's own box has its bucket ID; a Hutch box has none.
 		if reported != nil {
-			other = in.UID != "" && reported.UID != in.UID || in.UID == "" && reported.Creating == ""
+			// The machine's mark is cleared only once a create is recorded as
+			// ended, so a lead that lost that record to a power cut keeps the box.
+			if reported.Creating == "" && reported.UID == in.UID {
+				s.dropIntent(in.id)
+				return false
+			}
+			other = reported.UID != in.UID && (in.UID != "" || reported.Creating == "")
 		}
 		// Asked even when not reported: the machine may still be starting it,
 		// which removal waits for.

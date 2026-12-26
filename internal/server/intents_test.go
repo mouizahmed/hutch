@@ -156,7 +156,7 @@ func TestCutOffCreateIsRemoved(t *testing.T) {
 		"reported and recorded":              {uid: "b-1", recorded: true, reported: []api.Box{asleep("b-1", api.CreatingSetup)}},
 		"a Hutch box, still marked":          {recorded: true, reported: []api.Box{asleep("", api.CreatingSetup)}},
 		"another box under the name":         {uid: "b-1", reported: []api.Box{asleep("b-2", "")}, other: true},
-		"an unmarked box, with no bucket ID": {reported: []api.Box{asleep("", "")}, other: true},
+		"another box, still being made":      {uid: "b-1", reported: []api.Box{asleep("b-2", api.CreatingSetup)}, other: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, mem, store := cutOff(t, c.uid, c.recorded)
@@ -182,6 +182,35 @@ func TestCutOffCreateIsRemoved(t *testing.T) {
 				t.Fatalf("the name isn't free: %v", err)
 			}
 		})
+	}
+}
+
+// The machine no longer marks the box, so its create ended and the record of
+// that was lost: it's kept, with its place in the bucket.
+func TestEndedCreateWhoseRecordWasLostIsKept(t *testing.T) {
+	for _, uid := range []string{"b-1", ""} {
+		s, mem, store := cutOff(t, uid, true)
+		m := &fakeMachine{id: "w1"}
+		box := api.Box{ID: "x", State: api.BoxAsleep, UID: uid, Environment: uid, Created: time.Now()}
+		m.connect(t, s, []api.Box{box}, nil)
+		b, err := s.store.box("x")
+		if err != nil || b.Creating != "" || len(intentsLeft(t, s)) != 0 || len(m.removed()) != 0 {
+			t.Fatalf("box %+v, %v; intents %+v, removed %v", b, err, intentsLeft(t, s), m.removed())
+		}
+		if store != nil && objectsUnder(t, mem, store) != 1 {
+			t.Error("its place in the bucket was deleted")
+		}
+	}
+}
+
+// A box the lead has no record of at all, still marked, says what was lost.
+func TestAdoptedBoxStillBeingCreatedSaysSo(t *testing.T) {
+	s := newTestServer(t)
+	m := &fakeMachine{id: "w1"}
+	m.connect(t, s, []api.Box{{ID: "x", State: api.BoxAsleep, Creating: api.CreatingSetup, Created: time.Now()}}, nil)
+	b, err := s.store.box("x")
+	if err != nil || len(b.Warnings) != 1 || !strings.Contains(b.Warnings[0], "lost its record") {
+		t.Fatalf("%+v, %v", b, err)
 	}
 }
 
