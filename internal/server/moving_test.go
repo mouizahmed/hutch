@@ -81,6 +81,7 @@ func (f *movingFixture) record(claimed *api.Store) {
 	}
 	b, _ := f.s.store.box("x")
 	b.Worker = "w-dst"
+	f.s.live.Delete(in.id)
 	if err := f.s.store.recordMove(in, b); err != nil {
 		f.t.Fatal(err)
 	}
@@ -438,6 +439,44 @@ func TestDestinationReconnectsDuringRestore(t *testing.T) {
 				t.Fatalf("box %+v, calls %v, %d claims", b, f.calls, claimRows(t, f.s))
 			}
 		})
+	}
+}
+
+// A source that connects again while the move runs, or while it's recorded,
+// still loses its old copy.
+func TestSourceReconnectsDuringAMove(t *testing.T) {
+	f := newMovingFixture(t)
+	f.move()
+	<-f.restoring
+	old, err := f.s.worker("w-src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.machine("src")
+	old.sess.Close()
+	close(f.release)
+	if err := <-f.moved; err != nil {
+		t.Fatal(err)
+	}
+	if left := intentsLeft(t, f.s); !f.asked("src:"+api.BoxRm) || len(left) != 0 {
+		t.Fatalf("calls %v, intents %+v", f.calls, left)
+	}
+
+	// Recorded after the machine's list was settled, before it takes calls.
+	f = newMovingFixture(t)
+	claimed, err := f.s.claim(t.Context(), "x", f.store, "", 3, "w-dst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.record(claimed)
+	w, err := f.s.worker("w-src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.reported = []api.Box{{ID: "x", State: api.BoxAsleep, Generation: 3}}
+	f.s.settleLater(t.Context(), w)
+	if left := intentsLeft(t, f.s); !f.asked("src:"+api.BoxRm) || len(left) != 0 {
+		t.Fatalf("calls %v, intents %+v", f.calls, left)
 	}
 }
 

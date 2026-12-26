@@ -251,7 +251,18 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 // settleLater is for what settleConnected couldn't do: an operation still had it,
 // or something held its box. One that gave up in between saw no connection yet.
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
-	for _, in := range w.unsettled {
+	later := w.unsettled
+	// A move recorded while w was connecting left a copy here all the same.
+	moved, err := s.store.intents(intentDeleteCopy)
+	if err != nil {
+		log.Printf("intents: %v", err)
+	}
+	for _, in := range moved {
+		if in.worker == w.id && slices.ContainsFunc(w.reported, func(b api.Box) bool { return b.ID == in.target }) {
+			later = append(later, in)
+		}
+	}
+	for _, in := range later {
 		s.settleIntent(ctx, in, w, w.reported, true)
 	}
 }

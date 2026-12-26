@@ -137,6 +137,11 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err != nil {
 		return r, fmt.Errorf("restore on %s: %w (the box is still on %s)", w.info.Name, err, src.info.Name)
 	}
+	// Over the source's connection as it is now: one it made during the move is
+	// past settling what the move left.
+	if cur, err := s.worker(src.id); err == nil {
+		src = cur
+	}
 	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
 		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's removed when that machine reconnects)\n", src.info.Name, err)
 	} else if err := s.store.dropIntent(moveID(claimed)); err != nil {
