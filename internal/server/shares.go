@@ -227,7 +227,7 @@ func (s *Server) httpShareExchange(w http.ResponseWriter, r *http.Request) {
 		shareRefused(w, http.StatusInternalServerError, "could not open the share link")
 		return
 	}
-	s.store.touchShare(sh.ID, now)
+	s.store.touchShare(sh, now)
 	base := fmt.Sprintf("/%s/%d", url.PathEscape(sh.Box), sh.Port)
 	http.SetCookie(w, &http.Cookie{
 		Name:     shareCookieName,
@@ -256,7 +256,7 @@ func (s *Server) shareGranted(r *http.Request) (ok, had bool) {
 			continue
 		}
 		if sh.Box == r.PathValue("id") && strconv.Itoa(sh.Port) == r.PathValue("port") {
-			s.store.touchShare(sh.ID, now)
+			s.store.touchShare(sh, now)
 			return true, true
 		}
 	}
@@ -266,6 +266,9 @@ func (s *Server) shareGranted(r *http.Request) (ok, had bool) {
 // ── Store ───────────────────────────────────────────────────────────────────
 
 func (s *store) createShare(sh api.PortShare, hash string) error {
+	if _, err := s.exec(`DELETE FROM port_shares WHERE box_id = ? AND expires <= ?`, sh.Box, sh.Created); err != nil {
+		return err
+	}
 	_, err := s.exec(`INSERT INTO port_shares (id, box_id, port, hash, created, expires) VALUES (?, ?, ?, ?, ?, ?)`,
 		sh.ID, sh.Box, sh.Port, hash, sh.Created, sh.Expires)
 	return err
@@ -287,19 +290,16 @@ func scanShare(row rowScanner) (api.PortShare, error) {
 	return sh, nil
 }
 
-// listShares returns a box's live shares, forgetting its expired ones.
+// listShares returns a box's live shares.
 func (s *store) listShares(box string, now time.Time) ([]api.PortShare, error) {
-	if _, err := s.db.Exec(`DELETE FROM port_shares WHERE box_id = ? AND expires <= ?`, box, now); err != nil {
-		return nil, err
-	}
-	return queryAll(s.db, shareSelect+` WHERE s.box_id = ? ORDER BY s.created, s.id`, func(rows *sql.Rows) (api.PortShare, error) {
+	return queryAll(s.readDB, shareSelect+` WHERE s.box_id = ? AND s.expires > ? ORDER BY s.created, s.id`, func(rows *sql.Rows) (api.PortShare, error) {
 		return scanShare(rows)
-	}, box)
+	}, box, now)
 }
 
 // deleteShare revokes a box's share, and with it every grant it made.
 func (s *store) deleteShare(box, id string) error {
-	res, err := s.exec(`DELETE FROM port_shares WHERE id = ? AND box_id = ?`, id, box)
+	res, err := s.execOnDisk(`DELETE FROM port_shares WHERE id = ? AND box_id = ?`, id, box)
 	if err != nil {
 		return err
 	}
@@ -314,7 +314,7 @@ var errNoShare = errors.New("no live share")
 // shareByHash is the live share whose key has this hash. Keys are random, so
 // looking one up by its hash says nothing about any other.
 func (s *store) shareByHash(hash string, now time.Time) (api.PortShare, error) {
-	sh, err := scanShare(s.db.QueryRow(shareSelect+` WHERE s.hash = ? AND s.expires > ?`, hash, now))
+	sh, err := scanShare(s.readDB.QueryRow(shareSelect+` WHERE s.hash = ? AND s.expires > ?`, hash, now))
 	if errors.Is(err, sql.ErrNoRows) {
 		return sh, errNoShare
 	}
@@ -323,7 +323,7 @@ func (s *store) shareByHash(hash string, now time.Time) (api.PortShare, error) {
 
 // shareByGrant is the live share a grant with this hash belongs to.
 func (s *store) shareByGrant(hash string, now time.Time) (api.PortShare, error) {
-	sh, err := scanShare(s.db.QueryRow(shareSelect+` JOIN share_grants g ON g.share_id = s.id WHERE g.hash = ? AND s.expires > ?`, hash, now))
+	sh, err := scanShare(s.readDB.QueryRow(shareSelect+` JOIN share_grants g ON g.share_id = s.id WHERE g.hash = ? AND s.expires > ?`, hash, now))
 	if errors.Is(err, sql.ErrNoRows) {
 		return sh, errNoShare
 	}
@@ -333,7 +333,7 @@ func (s *store) shareByGrant(hash string, now time.Time) (api.PortShare, error) 
 // addShareGrant records a browser's grant for a share, keeping the share's
 // newest shareMaxGrants.
 func (s *store) addShareGrant(share, hash string, now time.Time) error {
-	tx, err := s.db.Begin()
+	tx, err := s.writeDB.Begin()
 	if err != nil {
 		return err
 	}
@@ -348,8 +348,12 @@ func (s *store) addShareGrant(share, hash string, now time.Time) error {
 	return tx.Commit()
 }
 
-// touchShare records that a share was used, at most once per shareTouchEvery.
-func (s *store) touchShare(id string, now time.Time) {
-	_, _ = s.db.Exec(`UPDATE port_shares SET last_used = ? WHERE id = ? AND (last_used IS NULL OR last_used <= ?)`,
-		now, id, now.Add(-shareTouchEvery))
+func (s *store) touchShare(sh api.PortShare, now time.Time) {
+	if sh.LastUsed != nil && now.Sub(*sh.LastUsed) < shareTouchEvery {
+		return
+	}
+	go func() {
+		_, _ = s.writeDB.Exec(`UPDATE port_shares SET last_used = ? WHERE id = ? AND (last_used IS NULL OR last_used <= ?)`,
+			now, sh.ID, now.Add(-shareTouchEvery))
+	}()
 }

@@ -58,7 +58,7 @@ func TestTailnetStateIsSealed(t *testing.T) {
 		t.Fatalf("read = %q, %v", got, err)
 	}
 	var raw []byte
-	if err := s.store.db.QueryRow(`SELECT value FROM tailnet_state WHERE key = '_machinekey'`).Scan(&raw); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT value FROM tailnet_state WHERE key = '_machinekey'`).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(raw, secret) {
@@ -131,7 +131,7 @@ func TestHTTPTailnetAdminOnly(t *testing.T) {
 		t.Fatalf("GET /v1/tailnet = %s", body)
 	}
 	var raw []byte
-	if err := s.store.db.QueryRow(`SELECT auth_key FROM tailnet`).Scan(&raw); err != nil || bytes.Contains(raw, []byte(key)) {
+	if err := s.store.readDB.QueryRow(`SELECT auth_key FROM tailnet`).Scan(&raw); err != nil || bytes.Contains(raw, []byte(key)) {
 		t.Fatalf("auth key stored in the clear (%v)", err)
 	}
 	resp = doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/tailnet", admin, nil)
@@ -295,7 +295,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	// A handover: the database and master key go to another machine, and this
 	// one's node stops. There the same node comes up under the same name.
 	copyDir := t.TempDir()
-	if _, err := s.store.db.ExecContext(ctx, `VACUUM INTO ?`, filepath.Join(copyDir, "hutch.db")); err != nil {
+	if _, err := s.store.writeDB.ExecContext(ctx, `VACUUM INTO ?`, filepath.Join(copyDir, "hutch.db")); err != nil {
 		t.Fatal(err)
 	}
 	mk, err := os.ReadFile(filepath.Join(s.cfg.Dir, "master.key"))
@@ -310,7 +310,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s2.stopTailnet(); s2.keyProxy.Shutdown(); s2.store.db.Close() })
+	t.Cleanup(func() { s2.stopTailnet(); s2.keyProxy.Shutdown(); s2.store.close() })
 	if err := s2.store.ensureWorker("w2", "vps2"); err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 		t.Fatalf("after leaving %+v", st)
 	}
 	var n int
-	if err := s2.store.db.QueryRow(`SELECT (SELECT COUNT(*) FROM tailnet) + (SELECT COUNT(*) FROM tailnet_state)`).Scan(&n); err != nil || n != 0 {
+	if err := s2.store.readDB.QueryRow(`SELECT (SELECT COUNT(*) FROM tailnet) + (SELECT COUNT(*) FROM tailnet_state)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("tailnet rows left: %d (%v)", n, err)
 	}
 	dctx, dcancel := context.WithTimeout(ctx, 3*time.Second)

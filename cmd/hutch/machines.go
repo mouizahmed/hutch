@@ -91,7 +91,7 @@ its own. Several machines need a bucket.`,
 			defer cancel()
 			for {
 				var ws []api.Worker
-				if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil {
+				if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil && ctx.Err() == nil {
 					return err
 				}
 				for _, w := range ws {

@@ -38,7 +38,7 @@ func stoppedClaim(t *testing.T) (s *Server, mem *bucket.Mem, store, claimed *api
 		t.Fatal(err)
 	}
 	// The stop: neither setOwner nor unclaim ever runs.
-	before.store.db.Close()
+	before.store.close()
 
 	if s, err = New(Config{Dir: dir}); err != nil {
 		t.Fatal(err)

@@ -245,10 +245,10 @@ func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error)
 		}
 	case ctx.Err() != nil:
 		o.info.State = api.OperationCanceled
-		o.info.Error = err.Error()
+		o.info.Error = rpc.Plain(err)
 	default:
 		o.info.State = api.OperationFailed
-		o.info.Error = err.Error()
+		o.info.Error = rpc.Plain(err)
 		log.Printf("operation %s (%s %s): failed (kind=%q): %v", o.info.ID, o.info.Kind, o.info.Box, rpc.KindOf(err), err)
 	}
 	info := o.info
@@ -440,7 +440,6 @@ func (s *Server) listOps(all bool, environment string) ([]api.Operation, error) 
 		}
 		environment = id
 	}
-	s.pruneOps()
 	ops, err := s.store.ops(all, environment)
 	if err != nil {
 		return nil, err
@@ -497,6 +496,13 @@ func (s *Server) pruneOps() {
 // to finish, and the rest are canceled and get opUnwind to stop. It returns when
 // none is running; the caller stops hutchd's other work after.
 func (s *Server) Drain(grace time.Duration) {
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), opUnwind)
+		defer cancel()
+		if err := errors.Join(s.keyProxy.Drain(ctx), s.saveMCPRefreshes(ctx)); err != nil {
+			log.Printf("stopping: refreshed logins may be lost: %v", err)
+		}
+	}()
 	r := s.ops
 	r.mu.Lock()
 	r.draining = true
@@ -535,7 +541,7 @@ func (s *store) putOp(o api.Operation) error {
 	if o.Ended != nil {
 		ended = o.Ended.UTC()
 	}
-	_, err := s.db.Exec(`INSERT INTO operations (id, kind, box, environment_id, state, started, ended, error, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.writeDB.Exec(`INSERT INTO operations (id, kind, box, environment_id, state, started, ended, error, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET state = excluded.state, ended = excluded.ended, error = excluded.error, result = excluded.result`,
 		o.ID, o.Kind, o.Box, o.Environment, o.State, o.Started.UTC(), ended, o.Error, string(o.Result))
 	return err
@@ -560,7 +566,8 @@ func scanOp(r interface{ Scan(...any) error }) (api.Operation, error) {
 }
 
 func (s *store) op(id string) (api.Operation, error) {
-	o, err := scanOp(s.db.QueryRow(`SELECT `+opColumns+` FROM operations WHERE id = ?`, id))
+	o, err := scanOp(s.readDB.QueryRow(`SELECT `+opColumns+` FROM operations WHERE id = ?
+		AND id NOT IN (SELECT id FROM operations WHERE `+forgottenOps+`)`, id, time.Now().Add(-opKeep).UTC(), opKeepEnvironment))
 	if errors.Is(err, sql.ErrNoRows) {
 		return o, rpc.Errorf(rpc.NotFound, "no operation %q", id)
 	}
@@ -570,9 +577,14 @@ func (s *store) op(id string) (api.Operation, error) {
 // ops lists operations, newest first: the running ones, or with all, every one
 // kept; of one environment, or "" for any.
 func (s *store) ops(all bool, environment string) ([]api.Operation, error) {
-	return queryAll(s.db, `SELECT `+opColumns+` FROM operations WHERE (? OR state = ?) AND (? = '' OR environment_id = ?) ORDER BY started DESC, id`,
-		func(r *sql.Rows) (api.Operation, error) { return scanOp(r) }, all, api.OperationRunning, environment, environment)
+	return queryAll(s.readDB, `SELECT `+opColumns+` FROM operations WHERE (? OR state = ?) AND (? = '' OR environment_id = ?)
+		AND id NOT IN (SELECT id FROM operations WHERE `+forgottenOps+`) ORDER BY started DESC, id`,
+		func(r *sql.Rows) (api.Operation, error) { return scanOp(r) }, all, api.OperationRunning, environment, environment,
+		time.Now().Add(-opKeep).UTC(), opKeepEnvironment)
 }
+
+const forgottenOps = `ended IS NOT NULL AND (environment_id = '' AND ended < ? OR id IN
+	(SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY environment_id ORDER BY started DESC) AS n FROM operations WHERE environment_id <> '') WHERE n > ?))`
 
 // putOpOutput saves an ended operation's output, sealed: a build may print secrets.
 func (s *store) putOpOutput(id string, chunks []opChunk) error {
@@ -581,14 +593,14 @@ func (s *store) putOpOutput(id string, chunks []opChunk) error {
 	if err := errors.Join(gob.NewEncoder(z).Encode(chunks), z.Close()); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE operations SET output = ? WHERE id = ?`, s.userKey.Seal("operation/"+id, buf.Bytes()), id)
+	_, err := s.writeDB.Exec(`UPDATE operations SET output = ? WHERE id = ?`, s.userKey.Seal("operation/"+id, buf.Bytes()), id)
 	return err
 }
 
 // opOutput is the output saved of an operation, nil for none.
 func (s *store) opOutput(id string) (chunks []opChunk, err error) {
 	var sealed []byte
-	if err := s.db.QueryRow(`SELECT output FROM operations WHERE id = ?`, id).Scan(&sealed); err != nil || len(sealed) == 0 {
+	if err := s.readDB.QueryRow(`SELECT output FROM operations WHERE id = ?`, id).Scan(&sealed); err != nil || len(sealed) == 0 {
 		return nil, err
 	}
 	data, err := s.userKey.Open("operation/"+id, sealed)
@@ -603,16 +615,14 @@ func (s *store) opOutput(id string) (chunks []opChunk, err error) {
 }
 
 func (s *store) pruneOps(before time.Time) error {
-	_, err := s.db.Exec(`DELETE FROM operations WHERE ended IS NOT NULL AND (environment_id = '' AND ended < ? OR id IN
-		(SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY environment_id ORDER BY started DESC) AS n FROM operations WHERE environment_id <> '') WHERE n > ?))`,
-		before.UTC(), opKeepEnvironment)
+	_, err := s.writeDB.Exec(`DELETE FROM operations WHERE `+forgottenOps, before.UTC(), opKeepEnvironment)
 	return err
 }
 
 // interruptOps marks every operation still running, which no hutchd is running,
 // interrupted.
 func (s *store) interruptOps(now time.Time) error {
-	_, err := s.db.Exec(`UPDATE operations SET state = ?, ended = ?, error = ? WHERE state = ?`,
+	_, err := s.writeDB.Exec(`UPDATE operations SET state = ?, ended = ?, error = ? WHERE state = ?`,
 		api.OperationInterrupted, now, opInterrupted, api.OperationRunning)
 	return err
 }

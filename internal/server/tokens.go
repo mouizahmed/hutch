@@ -232,7 +232,9 @@ func (s *Server) authenticateToken(secret string) (*api.APIToken, error) {
 	if tok.Expires != nil && now.After(*tok.Expires) {
 		return nil, errTokenExpired
 	}
-	s.store.touchAPIToken(tok.ID, now)
+	if tok.LastUsed == nil || now.Sub(*tok.LastUsed) >= shareTouchEvery {
+		go s.store.touchAPIToken(tok.ID, now)
+	}
 	return tok, nil
 }
 
@@ -265,7 +267,11 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if tok.Session {
 		sessInt = 1
 	}
-	_, err = s.exec(
+	write := s.execOnDisk
+	if tok.Session {
+		write = s.exec
+	}
+	_, err = write(
 		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, environment, profiles, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Environment, profiles, tok.Created.UTC(), expires, sessInt,
 	)
@@ -308,14 +314,14 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 }
 
 func (s *store) listAPITokens() ([]api.APIToken, error) {
-	return queryAll(s.db, `SELECT id, name, scopes, boxes, environment, profiles, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
+	return queryAll(s.readDB, `SELECT id, name, scopes, boxes, environment, profiles, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
 		func(rows *sql.Rows) (api.APIToken, error) {
 			return scanAPIToken(rows)
 		})
 }
 
 func (s *store) deleteAPIToken(id string) error {
-	res, err := s.exec(`DELETE FROM api_tokens WHERE id = ?`, id)
+	res, err := s.execOnDisk(`DELETE FROM api_tokens WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -326,7 +332,7 @@ func (s *store) deleteAPIToken(id string) error {
 }
 
 func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
-	tok, err := scanAPIToken(s.db.QueryRow(
+	tok, err := scanAPIToken(s.readDB.QueryRow(
 		`SELECT id, name, scopes, boxes, environment, profiles, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -342,7 +348,7 @@ func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 // to include profile now.
 func (s *store) tokenAllowsProfile(id, profile string) (bool, error) {
 	var raw string
-	err := s.db.QueryRow(`SELECT profiles FROM api_tokens WHERE id = ?`, id).Scan(&raw)
+	err := s.readDB.QueryRow(`SELECT profiles FROM api_tokens WHERE id = ?`, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -355,5 +361,5 @@ func (s *store) tokenAllowsProfile(id, profile string) (bool, error) {
 }
 
 func (s *store) touchAPIToken(id string, at time.Time) {
-	_, _ = s.db.Exec(`UPDATE api_tokens SET last_used = ? WHERE id = ?`, at.UTC(), id)
+	_, _ = s.writeDB.Exec(`UPDATE api_tokens SET last_used = ? WHERE id = ?`, at.UTC(), id)
 }

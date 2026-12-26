@@ -42,6 +42,7 @@ type Agent struct {
 	mux     rpc.Mux
 	streams rpc.Streams
 	server  atomic.Pointer[yamux.Session]
+	keys    *keys.Proxy
 	// fenced says why this machine was fenced: its boxes stay asleep and its CLI
 	// refuses until it joins a lead again.
 	fenced atomic.Pointer[string]
@@ -64,7 +65,7 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 	u := newUploader(w)
 	m := newMonitor(w, u)
 	u.onUpload = m.kick
-	a := &Agent{w: w, m: m, dir: dir}
+	a := &Agent{w: w, m: m, dir: dir, keys: kp}
 	kp.Lead = leadKeys{a}
 	kp.RefreshInjected = leadKeys{a}.RefreshInjected
 	u.lead = leadKeys{a}.call
@@ -89,6 +90,16 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 		}
 	}
 	return a
+}
+
+// Drain waits for the login refreshes under way to be stored, for a stop: their
+// providers have ended the old tokens.
+func (a *Agent) Drain() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := a.keys.Drain(ctx); err != nil {
+		log.Printf("stopping: refreshed logins may be lost: %v", err)
+	}
 }
 
 // Serve serves the lead's calls over conn until it closes. Boxes keep running.

@@ -167,7 +167,7 @@ func TestSetAsideKeepsTheLinkCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.store.db.Close()
+	s.store.close()
 	if err := SetAside(dir); err != nil {
 		t.Fatal(err)
 	}

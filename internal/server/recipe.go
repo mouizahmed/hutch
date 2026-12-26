@@ -61,9 +61,7 @@ func recipeDigest(files map[string][]byte) string {
 func contentDigest(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
 
 // loadRecipe reads a revision of an environment's recipe, the newest for 0.
-func loadRecipe(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, environment string, revision int) (recipe, error) {
+func loadRecipe(q querier, environment string, revision int) (recipe, error) {
 	r := recipe{files: map[string][]byte{}}
 	var names string
 	err := q.QueryRow(`SELECT revision, digest, files FROM recipe_revisions WHERE environment_id = ? AND (revision = ? OR ? = 0) ORDER BY revision DESC LIMIT 1`,
@@ -92,7 +90,7 @@ func loadRecipe(q interface {
 }
 
 func (s *store) recipe(environment string, revision int) (recipe, error) {
-	return loadRecipe(s.db, environment, revision)
+	return loadRecipe(s.readDB, environment, revision)
 }
 
 // editRecipe saves what edit makes of an environment's recipe as a new revision
@@ -156,7 +154,7 @@ type recipeRevision struct {
 
 // recipeRevisions lists the revisions of an environment's recipe, newest first.
 func (s *store) recipeRevisions(environment string) ([]recipeRevision, error) {
-	return queryAll(s.db, `SELECT revision, note, files, created FROM recipe_revisions WHERE environment_id = ? ORDER BY revision DESC`,
+	return queryAll(s.readDB, `SELECT revision, note, files, created FROM recipe_revisions WHERE environment_id = ? ORDER BY revision DESC`,
 		func(rows *sql.Rows) (recipeRevision, error) {
 			var r recipeRevision
 			var names string

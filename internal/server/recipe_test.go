@@ -360,7 +360,7 @@ func TestEnvironmentHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range kept {
-		if _, err := s.store.db.Exec(`UPDATE operations SET started = ?, ended = ? WHERE id = ?`, o.Started.AddDate(0, 0, -3), o.Ended.AddDate(0, 0, -3), o.ID); err != nil {
+		if _, err := s.store.writeDB.Exec(`UPDATE operations SET started = ?, ended = ? WHERE id = ?`, o.Started.AddDate(0, 0, -3), o.Ended.AddDate(0, 0, -3), o.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -374,7 +374,7 @@ func TestEnvironmentHistory(t *testing.T) {
 		t.Fatalf("events = %v", events)
 	}
 	var stored []byte
-	if err := s.store.db.QueryRow(`SELECT output FROM operations WHERE id = ?`, newest).Scan(&stored); err != nil || len(stored) == 0 || bytes.Contains(stored, []byte("secret-in-a-log")) {
+	if err := s.store.readDB.QueryRow(`SELECT output FROM operations WHERE id = ?`, newest).Scan(&stored); err != nil || len(stored) == 0 || bytes.Contains(stored, []byte("secret-in-a-log")) {
 		t.Fatalf("stored = %q, %v", stored, err)
 	}
 	if err := s.store.deleteEnvironment(e.ID); err != nil {

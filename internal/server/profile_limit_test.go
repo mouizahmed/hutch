@@ -503,16 +503,16 @@ func TestTokensFromBeforeProfileLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.db.Exec(`ALTER TABLE api_tokens DROP COLUMN profiles`); err != nil {
+	if _, err := s.store.writeDB.Exec(`ALTER TABLE api_tokens DROP COLUMN profiles`); err != nil {
 		t.Fatal(err)
 	}
 	s.keyProxy.Shutdown()
-	s.store.db.Close()
+	s.store.close()
 
 	if s, err = New(Config{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	defer s.store.db.Close()
+	defer s.store.close()
 	defer s.keyProxy.Shutdown()
 	got, err := s.authenticateToken(tok.Secret)
 	if err != nil || got.Profiles != nil {

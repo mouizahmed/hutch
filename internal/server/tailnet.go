@@ -73,7 +73,7 @@ type tailnetConfig struct {
 
 func (s *store) tailnet() (*tailnetConfig, error) {
 	var c tailnetConfig
-	err := s.db.QueryRow(`SELECT hostname, control_url, auth_key FROM tailnet WHERE id = 1`).Scan(&c.hostname, &c.controlURL, &c.authKey)
+	err := s.readDB.QueryRow(`SELECT hostname, control_url, auth_key FROM tailnet WHERE id = 1`).Scan(&c.hostname, &c.controlURL, &c.authKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -81,7 +81,7 @@ func (s *store) tailnet() (*tailnetConfig, error) {
 }
 
 func (s *store) putTailnet(c tailnetConfig) error {
-	_, err := s.exec(`INSERT INTO tailnet (id, hostname, control_url, auth_key) VALUES (1, ?, ?, ?)
+	_, err := s.execOnDisk(`INSERT INTO tailnet (id, hostname, control_url, auth_key) VALUES (1, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET hostname = excluded.hostname, control_url = excluded.control_url, auth_key = excluded.auth_key`,
 		c.hostname, c.controlURL, c.authKey)
 	return err
@@ -89,22 +89,17 @@ func (s *store) putTailnet(c tailnetConfig) error {
 
 // deleteTailnet forgets the node: its row and its state.
 func (s *store) deleteTailnet() error {
-	tx, err := s.db.Begin()
-	if err != nil {
+	err := s.onDisk(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM tailnet`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM tailnet_state`)
 		return err
+	})
+	if err == nil {
+		s.changed()
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM tailnet`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM tailnet_state`); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.changed()
-	return nil
+	return err
 }
 
 // tailnetStore is the node's ipn.StateStore: its keys and preferences, each
@@ -113,7 +108,7 @@ type tailnetStore struct{ st *store }
 
 func (t tailnetStore) ReadState(id ipn.StateKey) ([]byte, error) {
 	var sealed []byte
-	err := t.st.db.QueryRow(`SELECT value FROM tailnet_state WHERE key = ?`, string(id)).Scan(&sealed)
+	err := t.st.readDB.QueryRow(`SELECT value FROM tailnet_state WHERE key = ?`, string(id)).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ipn.ErrStateNotExist
 	}
@@ -124,13 +119,15 @@ func (t tailnetStore) ReadState(id ipn.StateKey) ([]byte, error) {
 }
 
 func (t tailnetStore) WriteState(id ipn.StateKey, bs []byte) error {
-	if bs == nil {
-		_, err := t.st.db.Exec(`DELETE FROM tailnet_state WHERE key = ?`, string(id))
+	return t.st.onDisk(func(tx *sql.Tx) error {
+		if bs == nil {
+			_, err := tx.Exec(`DELETE FROM tailnet_state WHERE key = ?`, string(id))
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO tailnet_state (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(id), t.st.userKey.Seal("tailnet/"+string(id), bs))
 		return err
-	}
-	_, err := t.st.db.Exec(`INSERT INTO tailnet_state (key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(id), t.st.userKey.Seal("tailnet/"+string(id), bs))
-	return err
+	})
 }
 
 // tailnetHostname is the name a new node takes: hutch-<machine>, as a DNS label.
