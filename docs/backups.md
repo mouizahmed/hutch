@@ -64,6 +64,8 @@ hutch machine restore <new-ssh-host>
 
 The new machine must be fresh. Restore asks for the passphrase, installs Hutch, restores the lead's newest backup, and makes the new machine yours. Boxes come back from their newest snapshots the first time you use each one, so the restore itself is quick. Work since a box's last checkpoint is lost, and so are changes since the last state backup, at most `backup.interval`.
 
+If you put a machine's disk back to an earlier state, its boxes can reuse snapshot numbers the bucket already has, and `hutch doctor` warns about the boxes whose new work isn't being backed up. Run `hutch fork <box>` for each: the copy has its own snapshot numbers, so once it's backed up you can remove the original.
+
 ## A lost worker
 
 When a worker stays unreachable for `machines.lost_notify_after` (5 minutes), you're notified. Hutch never moves its boxes on its own, since an unreachable machine might still be running them. When you know it's gone:
