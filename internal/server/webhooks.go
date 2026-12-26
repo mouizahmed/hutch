@@ -211,8 +211,15 @@ func (s *Server) webhookLoop(ctx context.Context) {
 				}
 				handle(e)
 			case <-s.webhooksChanged:
-				s.events.unsubscribe(ch)
-				break follow
+				now, err := s.store.webhooks()
+				if err != nil {
+					log.Printf("webhooks: %v", err)
+					continue
+				}
+				if hooks = now; len(hooks) == 0 {
+					s.events.unsubscribe(ch)
+					break follow
+				}
 			case <-ctx.Done():
 				s.events.unsubscribe(ch)
 				return
