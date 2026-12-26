@@ -1482,29 +1482,21 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, stopLimit, rpc.Errorf(rpc.Conflict, "it had %s to, so %s isn't deleted: delete it once that has ended", stopLimit, environment.Slug))
 	defer cancel()
-	still, err := s.removeEnvironment(ctx, environment)
-	if err == nil {
-		go s.sweepImages()
-	}
-	return api.RmResult{Pending: still}, err
-}
-
-func (s *Server) removeEnvironment(ctx context.Context, environment api.Environment) (still string, err error) {
 	release, err := s.live.stop(ctx, environment.ID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer release()
 	// Only now: a publish that ends takes it, to prune.
 	unlock, err := s.templateRemoval.lockContext(ctx, environment.ID)
 	if err != nil {
-		return "", fmt.Errorf("the removal of a version hasn't ended: %w", context.Cause(ctx))
+		return nil, fmt.Errorf("the removal of a version hasn't ended: %w", context.Cause(ctx))
 	}
 	defer unlock()
 	for {
 		boxes, err := s.boxesToGo(environment)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		still, err := s.removeBoxes(ctx, boxes, func(tx *sql.Tx) ([]intent, error) {
 			left, err := s.undoBuilds(tx, environment.ID)
@@ -1514,9 +1506,13 @@ func (s *Server) removeEnvironment(ctx context.Context, environment api.Environm
 			return append(left, intent{kind: intentPurge, target: environment.Slug, intentData: intentData{Environment: environment.ID, Prefix: s.environmentPrefix(environment.ID)}}),
 				deleteEnvironmentIn(tx, environment.ID)
 		})
-		// A machine that connected settled a publish, or brought a box back.
+		if err == nil {
+			go s.sweepImages()
+			return api.RmResult{Pending: still}, nil
+		}
+		// A machine that connected may have settled a publish, or brought a box back.
 		if !errors.Is(err, errBoxesChanged) && rpc.KindOf(err) != rpc.NotFound || ctx.Err() != nil {
-			return still, err
+			return nil, err
 		}
 	}
 }

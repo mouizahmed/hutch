@@ -167,5 +167,29 @@ func TestDeletesFinish(t *testing.T) {
 		}
 		j.report(t, away.name+"/freed", err)
 	}
+
+	// An environment that's busy, with a version on the second machine, which is off.
+	_, before, _ := state()
+	busy := s.environment("away", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
+	busy.mustPublish("")
+	uploaded(busy.Slug + "-v1")
+	cleanupBox(t, "far-"+busy.Slug)
+	s.must("POST", "/v1/boxes", map[string]any{"id": "far-" + busy.Slug, "environment": busy.ID, "worker": second.Name}, nil)
+	removeBox(t, "far-"+busy.Slug)
+	hutchd(host, "stop")
+	working := s.work(busy, "build")
+	time.Sleep(5 * time.Second)
+	var r struct{ Pending string }
+	err = s.v1("DELETE", "/v1/environments/"+busy.ID, nil, &r)
+	t.Logf("deleted: %v, pending %q; the build: %v", err, r.Pending, <-working)
+	if err == nil && !strings.Contains(r.Pending, "second is offline") {
+		err = errorf("the answer says %q", r.Pending)
+	}
+	j.report(t, "environment/answered", err)
+	hutchd(host, "start")
+	if err = s.finishDelete(busy, true); err == nil {
+		waitFor(t, 2*time.Minute, "the bucket as it was", func() bool { _, n, _ := state(); return n == before })
+	}
+	j.report(t, "environment/freed", err)
 	j.finish(t)
 }

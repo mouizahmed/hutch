@@ -51,6 +51,12 @@ func (c *crashes) check(cut, victim string) []violation {
 	}
 
 	var found []violation
+	for _, e := range c.leaving {
+		if err := c.finishDelete(e, false); err != nil {
+			found = append(found, violation{"environment", errorf("deleting %s: %v", e.Slug, err)})
+		}
+	}
+	c.leaving = nil
 	again := false // something was repaired, which the next cut must not undo
 	forget := func(name string) {
 		delete(c.boxes, name)

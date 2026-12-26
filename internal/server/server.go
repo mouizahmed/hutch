@@ -256,7 +256,7 @@ func New(cfg Config) (*Server, error) {
 	if err := st.interruptOps(time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
+	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, live: underWay{work: map[string]*work{}, deleting: map[string]bool{}}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute}
 	s.whoIsFn, s.ownAddrsFn = s.lookupWhoIs, s.ownAddrs
 	s.keyProxy = keys.NewProxy()

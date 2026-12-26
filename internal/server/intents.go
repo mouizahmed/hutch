@@ -271,9 +271,6 @@ func (u *underWay) begin(ctx context.Context, id, what, environment string) (con
 		return ctx, rpc.Errorf(rpc.Conflict, "%s is under way already", what)
 	}
 	ctx, stop := context.WithCancelCause(ctx)
-	if u.work == nil {
-		u.work = map[string]*work{}
-	}
 	u.work[id] = &work{what, environment, stop, make(chan struct{})}
 	return ctx, nil
 }
@@ -313,9 +310,6 @@ func (u *underWay) stop(ctx context.Context, environment string) (release func()
 	if u.deleting[environment] {
 		u.mu.Unlock()
 		return nil, errEnvironmentGoing
-	}
-	if u.deleting == nil {
-		u.deleting = map[string]bool{}
 	}
 	u.deleting[environment] = true
 	var stopping []*work
