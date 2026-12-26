@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +205,12 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	st := waitTailnet(t, s, api.TailnetRunning)
 	if !strings.HasPrefix(st.DNSName, "hutch-homelab.") || len(st.IPs) == 0 || st.URL != "http://"+net.JoinHostPort(st.DNSName, "7420")+"/" {
 		t.Fatalf("running = %+v", st)
+	}
+
+	for viaNode, want := range map[bool]string{false: "127.0.0.1", true: st.IPs[0]} {
+		if own, err := s.ownAddrs(ctx, viaNode); err != nil || !slices.Contains(own, netip.MustParseAddr(want)) {
+			t.Fatalf("own addresses (through the node: %v) = %v, %v; want %s in them", viaNode, own, err, want)
+		}
 	}
 
 	peer := &tsnet.Server{Dir: t.TempDir(), ControlURL: controlURL, Hostname: "phone", Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard, UserLogf: logger.Discard}
