@@ -50,9 +50,12 @@ esac
 
 [[ ! -e $dir ]] || { echo "$name is there already: delete it first" >&2; exit 1; }
 if [[ -x ~/.cache/azure-credit.sh ]]; then ~/.cache/azure-credit.sh; fi
-run=${3:-$(gh run list --workflow runtime.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')}
-artifact=$(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts?name=runtime-files" --jq '.artifacts[0].id')
-[[ $artifact =~ ^[0-9]+$ ]] || { echo "run $run has no runtime-files" >&2; exit 1; }
+# A run on main whose code had passed in its pull request builds no files.
+for run in ${3:-$(gh run list --workflow runtime.yml --branch main --status success --limit 20 --json databaseId --jq '.[].databaseId')}; do
+  artifact=$(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts?name=runtime-files" --jq '.artifacts[0] | select(.expired | not) | .id // empty')
+  [[ -z $artifact ]] || break
+done
+[[ -n ${artifact:-} ]] || { echo "no run with runtime-files" >&2; exit 1; }
 
 # The timer is there before anything that costs.
 systemd-run --user --quiet --unit="$timer" --on-active="${HUTCH_TEST_HOURS:-3}h" "$(command -v az)" group delete -n "$group" --yes

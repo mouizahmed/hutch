@@ -49,6 +49,9 @@ type crashBox struct {
 type save struct {
 	state int
 	at    time.Time
+	// disk is a resize's or an archive's: without memory, and on disk when answered.
+	disk bool
+	cold bool // no memory in it to compare
 }
 
 type step struct {
@@ -73,18 +76,19 @@ type crashes struct {
 	env     *testEnv
 	stamp   int
 
-	mu       sync.Mutex
-	round    string
-	boxes    map[string]*crashBox
-	gone     map[string]time.Time // boxes whose delete was answered, and when
-	versions map[int]time.Time
-	secrets  []string // the secret files the environment has
-	setting  []string // what the user's settings may say
-	cutAt    time.Time
-	cutOn    string                   // the machine
-	synced   time.Time                // what was answered before is on the disk
-	usual    map[string]time.Duration // how long each operation takes
-	outlived []violation
+	mu        sync.Mutex
+	round     string
+	boxes     map[string]*crashBox
+	gone      map[string]time.Time // boxes whose delete was answered, and when
+	versions  map[int]time.Time
+	secrets   []string // the secret files the environment has
+	setting   []string // what the user's settings may say
+	cutAt     time.Time
+	cutOn     string                   // the machine
+	synced    time.Time                // what was answered before is on the disk
+	settledAt time.Time                // and so are the snapshots from before this
+	usual     map[string]time.Duration // how long each operation takes
+	outlived  []violation
 }
 
 func (c *crashes) say(format string, args ...any) {
@@ -260,8 +264,13 @@ func (c *crashes) run(rng *rand.Rand) {
 	}
 	aim := steps[rng.IntN(len(steps))]
 	// With older changes on the disk, a cut takes only what the round did.
-	if sync := rng.IntN(8) > 0; cut == "power" && sync {
-		c.sync()
+	if p := rng.IntN(8); cut == "power" && p > 0 {
+		if err := c.settle(); err != nil {
+			c.judge([]violation{{"unsettled", err}})
+		}
+		if p > 4 {
+			c.sync()
+		}
 	}
 	// What has the most to lose by it.
 	at := map[bool]string{true: "delete", false: "wake"}[cut == "power"]
@@ -355,6 +364,34 @@ func (c *crashes) slow(child, verb string, skip int, seconds float64) {
 		if _, err := onHost(host, fmt.Sprintf("%s; echo %.1f %s >%s.%d", script, seconds, verb, child, skip)); err != nil {
 			c.t.Fatal(err)
 		}
+	}
+}
+
+// settle waits until every box's snapshot is on disk, by the machines' word.
+func (c *crashes) settle() error {
+	deadline := time.Now().Add(settleLimit)
+	for {
+		at := time.Now()
+		var left []string
+		for _, host := range c.hosts() {
+			f, err := findOn(host)
+			if err != nil {
+				return err
+			}
+			for name, b := range f.Boxes {
+				if len(b.Unsynced) > 0 {
+					left = append(left, fmt.Sprintf("%s %q", name, b.Unsynced))
+				}
+			}
+		}
+		if len(left) == 0 {
+			c.settledAt = at
+			return nil
+		}
+		if at.After(deadline) {
+			return errorf("%s after the last cut, snapshots aren't on disk: %q", settleLimit, left)
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 
@@ -567,7 +604,7 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 	st := step{op: op, box: name, begin: func() { b.touched = time.Now() }}
 	var at int
 	saved := func() {
-		b.saves = append(b.saves, save{at, time.Now()})
+		b.saves = append(b.saves, save{state: at, at: time.Now(), cold: !b.held})
 		if b.held {
 			b.cold = false
 		}
@@ -603,10 +640,13 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 		mem := 1024 + 1536 - b.mem[len(b.mem)-1]
 		st.op = fmt.Sprintf("resize to %d MiB", mem)
 		st.run = c.post(path+"/resize", map[string]any{"mem_mib": mem})
-		st.begin = func() { b.touched, b.cold, b.held, b.mem = time.Now(), true, false, append(b.mem, mem) }
-		st.done = func() { b.mem, b.up = []int{mem}, false }
+		st.begin = func() { at, b.touched, b.cold, b.held, b.mem = b.wrote, time.Now(), true, false, append(b.mem, mem) }
+		st.done = func() {
+			b.mem, b.up = []int{mem}, false
+			b.saves = append(b.saves, save{state: at, at: time.Now(), disk: true})
+		}
 	case "archive":
-		st.begin = func() { b.touched, b.cold, b.held = time.Now(), true, false }
+		st.begin = func() { at, b.touched, b.cold, b.held = b.wrote, time.Now(), true, false }
 		st.run = func() error {
 			if err := c.v1("POST", path+"/sleep", nil, nil); err != nil {
 				return err
@@ -614,7 +654,10 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 			_, err := onHost(c.hostOf(name), "hutchd box archive "+name)
 			return err
 		}
-		st.done = func() { b.up = false }
+		st.done = func() {
+			b.up = false
+			b.saves = append(b.saves, save{state: at, at: time.Now(), disk: true})
+		}
 	case "delete":
 		if rng.IntN(2) == 0 {
 			st.op, path = "forced delete", path+"?force=true"

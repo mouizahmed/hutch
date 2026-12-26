@@ -52,31 +52,6 @@ func (c *crashes) check(cut, victim string) []violation {
 		delete(c.boxes, name)
 		delete(c.gone, name)
 	}
-	if power {
-		cleared, err := c.clearUnreadable(&found, cutAt)
-		if err != nil {
-			return append(found, violation{"start", err})
-		}
-		for _, name := range cleared {
-			forget(name)
-			// New boxes start from the newest version: there must be another.
-			if n, ok := strings.CutPrefix(name, c.env.Slug+"-v"); ok {
-				if _, err := c.env.publish(""); err != nil {
-					return append(found, violation{"start", err})
-				}
-				newest, err := c.newestVersion(c.env.ID)
-				if err != nil {
-					return append(found, violation{"records", err})
-				}
-				// The lead may have lost it too, and used the number again.
-				if newest != atoi(n) {
-					c.removeVersion(&found, atoi(n))
-				}
-			}
-			again = true
-		}
-	}
-
 	boxes, machines, err := c.settled()
 	if err != nil {
 		return append(found, violation{"strays", err})
@@ -156,7 +131,7 @@ func (c *crashes) check(cut, victim string) []violation {
 		case returned && c.boxes[old] != nil && c.boxes[old].made.IsZero():
 			found = append(found, violation{"kill/create-left", errorf("%s was left by a create of %s that was cut off", id, old)})
 			c.clear(&found, id)
-		case returned && deleted && lately(at):
+		case returned && (deleted && lately(at) || c.boxes[old] != nil && lately(c.boxes[old].made)):
 			c.clear(&found, id)
 		case deleted:
 			found = append(found, violation{"came-back", errorf("%s was answered as deleted, and is there as %s, %s", old, id, b.State)})
@@ -172,7 +147,9 @@ func (c *crashes) check(cut, victim string) []violation {
 	for _, name := range c.names(func(*crashBox) bool { return true }) {
 		b, box := c.boxes[name], listed[name]
 		if box.ID == "" {
-			if !b.leaving && !b.made.IsZero() && !lately(b.made) {
+			// Its machine has it, and the lead may have lost why it was made.
+			_, returned := listed[name+"-returned"]
+			if !b.leaving && !b.made.IsZero() && !(returned && lately(b.made)) {
 				found = append(found, violation{"missing", errorf("%s was answered as made, and isn't there", name)})
 			}
 			forget(name)
@@ -213,27 +190,28 @@ func (c *crashes) check(cut, victim string) []violation {
 // that is right; for one that is to be removed, what is wrong with it, if
 // anything is.
 func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*found, cutAt time.Time, power, killed bool) *violation {
-	i := slices.Index(c.hosts(), c.cutOn)
-	unplugged := power && machines[i].Boxes[name].Record != nil
+	on := slices.IndexFunc(machines, func(m *found) bool { return m.Boxes[name].Record != nil })
+	unplugged := power && on >= 0 && c.hosts()[on] == c.cutOn
 	died := unplugged || killed
-	low, kept := b.wrote, true
+	low, coldToo := b.wrote, b.cold
 	if died {
-		low, kept = 0, false
+		low, coldToo = 0, true
 		for _, s := range b.saves {
-			if !unplugged || cutAt.Sub(s.at) >= powerLoss || s.at.Before(c.synced) {
-				low, kept = s.state, true
+			if !unplugged || s.disk || s.at.Before(c.settledAt) {
+				low, coldToo = s.state, b.cold
 			}
+			coldToo = coldToo || s.disk || s.cold
 		}
 	}
-	// A power cut can tear what was saved just before it (HUTCH-393).
 	wrong := func(cell, format string, args ...any) *violation {
-		if unplugged && cutAt.Sub(b.touched) < 2*powerLoss {
-			cell = "power/snapshot"
-		}
 		return &violation{cell, errorf("%s: %s", name, fmt.Sprintf(format, args...))}
 	}
 	if box.State == api.BoxFailed {
-		if died && !kept {
+		if r := machines[max(on, 0)].Boxes[name].Record; r != nil && r.Problem != "" {
+			return wrong("records", "%s", r.Problem)
+		}
+		// With a save, even one not on disk yet, a box keeps its files.
+		if died && len(b.saves) == 0 {
 			c.say("%s was never saved, and is lost with its VM", name)
 			return &violation{}
 		}
@@ -266,7 +244,7 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	if !got.fits(b.states[low:], cold) {
 		return wrong("contents", "it holds %s (cold: %v), not one of its states from %d on: %v", got, cold, low, b.states[low:])
 	}
-	if cold && !b.cold && !(unplugged && !kept) {
+	if cold && !coldToo {
 		return wrong("memory", "its processes are gone, though its memory was saved")
 	}
 	// Its machine's word for the policy, now that it runs.
@@ -281,7 +259,8 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	c.say("%s holds %s", name, map[bool]string{true: "what it did, without its memory", false: "what it did"}[cold])
 	b.leaving, b.up, b.held, b.mem, b.egress = false, true, true, []int{box.MemMiB}, []string{network.Egress}
 	if died {
-		b.states, b.wrote, b.saves = []held{got}, 0, []save{{0, b.touched}}
+		b.cold = cold
+		b.states, b.wrote, b.saves = []held{got}, 0, []save{{at: b.touched, cold: cold}}
 		if b.made.IsZero() || unplugged {
 			b.made = b.touched
 		}
@@ -460,33 +439,6 @@ func (c *crashes) removeVersion(found *[]violation, n int) {
 	delete(c.versions, n)
 }
 
-// clearUnreadable removes the folders whose record a power cut emptied, which
-// Hutch doesn't, and returns the boxes they were.
-func (c *crashes) clearUnreadable(out *[]violation, cutAt time.Time) ([]string, error) {
-	var cleared []string
-	for _, host := range c.hosts() {
-		f, err := findOn(host)
-		if err != nil {
-			return nil, err
-		}
-		for name, b := range f.Boxes {
-			if b.Record != nil || strings.HasPrefix(name, ".") || strings.Contains(b.Bad, "FileNotFound") {
-				continue
-			}
-			cell := "power/record"
-			if known := c.boxes[name]; known != nil && cutAt.Sub(known.touched) >= 2*powerLoss {
-				cell = "records"
-			}
-			*out = append(*out, violation{cell, errorf("the record of %s can't be read: %s", name, b.Bad)})
-			cleared = append(cleared, name)
-			if _, err := onHost(host, "rm -rf "+boxesDir+name+" "+boxesDir+"."+name+".lock "+jailsDir+worker.JailID(name)+"; "+uncount+"systemctl restart hutchd"); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return cleared, c.online()
-}
-
 // known shows each listed bug in the way that always meets it, so that one that
 // is fixed is noticed.
 func (c *crashes) known() {
@@ -566,29 +518,7 @@ func (c *crashes) known() {
 		show([]string{"bucket/left"}, c.check("none", ""))
 	}
 
-	// Something else synced makes the disk keep that a file is there, and not
-	// yet what is in it.
-	c.round = "known, power:"
-	var names []string
-	for _, what := range []string{"record", "snapshot"} {
-		name := "rc-" + c.nonce + "-" + what
-		names = append(names, name)
-		b := &crashBox{made: time.Now(), mem: []int{1024}, egress: []string{netOpen}, states: []held{make(held, 2*heldBlocks)}}
-		c.boxes[name] = b
-		c.must("POST", "/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}, nil)
-		// Firecracker syncs a box's first snapshot itself, not one with only
-		// what changed since.
-		for i := range 2 {
-			c.must("POST", "/v1/boxes/"+name+"/wake", nil, nil)
-			if err := writeHeld(name, i+1, []int{i}); err != nil {
-				c.t.Fatal(err)
-			}
-			b.states, b.wrote = append(b.states, b.states[i].write(i+1, []int{i})), i+1
-			if i == 0 {
-				c.must("POST", "/v1/boxes/"+name+"/sleep", nil, nil)
-			}
-		}
-	}
+	c.round = "known, version:"
 	c.env.mustPublish("")
 	newest, err := c.newestVersion(c.env.ID)
 	if err != nil {
@@ -596,22 +526,13 @@ func (c *crashes) known() {
 	}
 	c.versions[newest] = time.Now()
 	c.sync()
-	for _, name := range names {
-		c.must("POST", "/v1/boxes/"+name+"/sleep", nil, nil)
-		c.boxes[name].saves, c.boxes[name].touched = []save{{2, time.Now()}}, time.Now()
-	}
 	c.must("DELETE", "/v1/environments/"+c.env.ID+"/templates/1?force=true", nil, nil)
 	delete(c.versions, 1)
-	remotePython(c.t, "import os,sys\nfor f in sys.argv[1:]: os.fsync(os.open(f,os.O_RDWR|os.O_CREAT))\nos.remove(sys.argv[2])", boxesDir+names[1]+"/box.json", "/var/lib/hutch/synced")
 	c.cut("power", c.hosts()[0], "", "", 0)
-	cells, found := []string{"power/record", "power/snapshot", "version-left"}, c.check("power", "")
+	cells := []string{"version-left"}
 	if os.Getenv("HUTCH_TEST_BUCKET") != "" {
-		// Uploads sync files too, so these may not show here.
-		for _, cell := range cells {
-			c.j.seen["random/"+cell] = "not shown"
-		}
-		cells = nil
+		// What the bucket's deletes sync may put this on disk too.
+		c.j.seen["random/version-left"], cells = "not shown", nil
 	}
-	show(cells, found)
-	c.stamp = 2
+	show(cells, c.check("power", ""))
 }

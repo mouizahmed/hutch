@@ -123,6 +123,7 @@ type found struct {
 		Record    *worker.Box
 		Bad       string   // why the record can't be read
 		Snapshots []string // their folders
+		Unsynced  []string // those not on disk yet
 	}
 	Locks   []string
 	Running map[string][]int // by box's folder or jail: its VM or sandbox
@@ -147,7 +148,9 @@ def ls(d):
 def dirs(d): return [n for n in ls(d) if os.path.isdir(d+'/'+n)]
 boxes={}
 for n in dirs(root+'boxes'):
-    b={'snapshots':ls(root+'boxes/'+n+'/snapshots')}
+    s=root+'boxes/'+n+'/snapshots'
+    b={'snapshots':ls(s)}
+    b['unsynced']=[g for g in b['snapshots'] if os.path.exists(s+'/'+g+'/unsynced')]
     try: b['record']=json.load(open(root+'boxes/'+n+'/box.json'))
     except Exception as e: b['bad']=repr(e)
     boxes[n]=b
@@ -254,12 +257,18 @@ func (f *found) strays() error {
 		if b.Record == nil {
 			return errorf("folder %s has no record that can be read: %s", name, b.Bad)
 		}
-		want := []string{}
+		newest := ""
 		if b.Record.Generation > 0 {
-			want = append(want, fmt.Sprint(b.Record.Generation))
+			newest = fmt.Sprint(b.Record.Generation)
 		}
-		if whole := slices.DeleteFunc(slices.Clone(b.Snapshots), func(s string) bool { return strings.HasPrefix(s, ".") }); !slices.Equal(whole, want) {
-			return errorf("%s is at snapshot %d, and its folder has %q", name, b.Record.Generation, b.Snapshots)
+		for _, snapshot := range b.Snapshots {
+			// The one before stays until the newest is on disk.
+			if older := atoi(snapshot) < b.Record.Generation && slices.Contains(b.Unsynced, newest); snapshot != newest && !older && !strings.HasPrefix(snapshot, ".") {
+				return errorf("%s is at snapshot %d, and its folder has %q, of which %q aren't on disk", name, b.Record.Generation, b.Snapshots, b.Unsynced)
+			}
+		}
+		if newest != "" && !slices.Contains(b.Snapshots, newest) {
+			return errorf("%s is at snapshot %s, and its folder has %q", name, newest, b.Snapshots)
 		}
 		pids := f.Running[name]
 		if len(pids) == 0 {

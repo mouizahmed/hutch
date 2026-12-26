@@ -26,9 +26,6 @@ var knownBugs = []knownBug{
 		crash/publish/renamed`},
 	{ticket: "HUTCH-382", cells: `
 		random/kill/create-left`},
-	{ticket: "HUTCH-393", cells: `
-		random/power/record
-		random/power/snapshot`},
 	{ticket: "HUTCH-395", cells: `
 		random/version-left
 		random/bucket/left`},
