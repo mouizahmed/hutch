@@ -257,6 +257,16 @@ func TestDrainWaitsForRunningOperations(t *testing.T) {
 }
 
 // Past its grace a stop cancels what is left, and waits for it to unwind.
+func TestDrainLeavesACleanup(t *testing.T) {
+	s := newOpsServer(t)
+	holdOp(t, s, api.OpGC, "", make(chan struct{}))
+	start := time.Now()
+	s.Drain(time.Minute)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("a stop waited %s for a cleanup", took)
+	}
+}
+
 func TestDrainCancelsAfterGrace(t *testing.T) {
 	s := newOpsServer(t)
 	op := holdOp(t, s, api.OpMove, "b1", make(chan struct{}))
