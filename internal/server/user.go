@@ -499,7 +499,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 			continue
 		}
 		step(stdout, "install %s", a.Name)
-		if err := s.runStep(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
+		if err := s.runInstall(ctx, w, box, a, stdout, stderr); err != nil {
 			return fmt.Errorf("install %s: %w", a.Name, err)
 		}
 	}
@@ -521,6 +521,41 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 		}
 	}
 	return nil
+}
+
+// installWaits are the waits before an agent's install is tried again: its
+// maker's site may answer with an error once.
+var installWaits = []time.Duration{5 * time.Second, 20 * time.Second}
+
+// runInstall runs a's install command, again after each wait while it exits
+// non-zero. The tries share one stepStall, so a hung one isn't tried again.
+func (s *Server) runInstall(ctx context.Context, w *workerConn, box string, a *agents.Adapter, stdout, stderr io.Writer) error {
+	e := api.ExecParams{ID: box, Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}
+	return bounded(ctx, stepStall, stdout, stderr, func(ctx context.Context, out, errOut io.Writer) error {
+		for try := 0; ; try++ {
+			tail := &tailBuffer{max: 400}
+			// An error means the command didn't run to its end: cancelled, or
+			// the box is gone.
+			code, err := s.exec(ctx, w, e, nil, io.MultiWriter(out, tail), io.MultiWriter(errOut, tail))
+			if err != nil || code == 0 {
+				return err
+			}
+			why := fmt.Sprintf("exit %d", code)
+			if lines := strings.FieldsFunc(tail.String(), func(r rune) bool { return r == '\n' || r == '\r' }); len(lines) > 0 {
+				why += ": " + lines[len(lines)-1]
+			}
+			if try == len(installWaits) {
+				return errors.New(why)
+			}
+			// Not to out: our own words aren't the install's progress.
+			step(stdout, "install %s failed (%s): trying again", a.Name, why)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(installWaits[try]):
+			}
+		}
+	})
 }
 
 // pushLogin writes adapter's login in profile into every running box granted it.

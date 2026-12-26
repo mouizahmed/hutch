@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -407,4 +408,141 @@ func TestOperationWaitsForTheDefaultTemplate(t *testing.T) {
 	}
 	close(goOn)
 	<-op.done
+}
+
+const curlFailed = "curl: (22) The requested URL returned error: 500"
+
+// installServer is a lead set to install Claude alone, on one machine whose
+// install command does what try says; every other command works.
+func installServer(t *testing.T, try func(ctx context.Context, n int32, out *rpc.Out) (any, error)) (*Server, *workerConn, *atomic.Int32) {
+	t.Helper()
+	before := installWaits
+	installWaits = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { installWaits = before })
+	claude := agents.Builtin()["claude"]
+	tries := &atomic.Int32{}
+	s := newTestServer(t)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
+		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, Created: time.Now().UTC()}, nil
+		}),
+		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+			switch p.Argv[len(p.Argv)-1] {
+			case claude.Install:
+				return try(ctx, tries.Add(1), out)
+			case "command -v claude":
+				return rpc.ExitCode(1), nil // the image lacks it
+			}
+			return rpc.ExitCode(0), nil
+		}),
+	}, nil)
+	if _, _, err := s.store.putConfig("user", 0, "version = 1\nagents = [\"claude\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, w, tries
+}
+
+func fails(out *rpc.Out) (any, error) {
+	_, stderr := out.Writers()
+	io.WriteString(stderr, "Downloading\n"+curlFailed+"\n")
+	return rpc.ExitCode(22), nil
+}
+
+func TestAgentInstallThatFailsOnceIsTriedAgain(t *testing.T) {
+	s, w, tries := installServer(t, func(_ context.Context, n int32, out *rpc.Out) (any, error) {
+		if n == 1 {
+			return fails(out)
+		}
+		return rpc.ExitCode(0), nil
+	})
+	b := result(t, ensure(t.Context(), s, w))
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	if want := "install claude failed (exit 22: " + curlFailed + "): trying again"; !strings.Contains(b.out, want) {
+		t.Errorf("the output lacks %q:\n%s", want, b.out)
+	}
+	if box, err := s.store.box(defaultTemplateID(w)); err != nil || box.State != api.BoxAsleep || tries.Load() != 2 {
+		t.Errorf("template %v (%v) after %d tries, want it saved after 2", box.State, err, tries.Load())
+	}
+}
+
+func TestAgentInstallThatKeepsFailingGivesUp(t *testing.T) {
+	s, w, tries := installServer(t, func(_ context.Context, _ int32, out *rpc.Out) (any, error) { return fails(out) })
+	err := result(t, ensure(t.Context(), s, w)).err
+	if want := "install claude: exit 22: " + curlFailed; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the build: %v, want %q", err, want)
+	}
+	if n := tries.Load(); n != 3 {
+		t.Errorf("%d tries, want 3", n)
+	}
+}
+
+// The tries of an install share the step's limit on silence.
+func TestAgentInstallTriesShareTheStepsLimit(t *testing.T) {
+	defer func(before time.Duration) { stepStall = before }(stepStall)
+	stepStall = time.Second
+	hang := func(ctx context.Context, d time.Duration) (any, error) {
+		select {
+		case <-time.After(d):
+			return rpc.ExitCode(28), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		hangs time.Duration
+		tries int32
+	}{
+		{"hangs for good", time.Hour, 1},
+		{"each try hangs, then fails", 600 * time.Millisecond, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, w, tries := installServer(t, func(ctx context.Context, _ int32, _ *rpc.Out) (any, error) { return hang(ctx, c.hangs) })
+			err := result(t, ensure(t.Context(), s, w)).err
+			if err == nil || !strings.Contains(err.Error(), "install claude: no progress for 1s") {
+				t.Errorf("the build: %v, want the step stalled", err)
+			}
+			if n := tries.Load(); n != c.tries {
+				t.Errorf("%d tries, want %d", n, c.tries)
+			}
+		})
+	}
+}
+
+func TestAgentInstallCancelledOrGoneIsNotTriedAgain(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		s, w, tries := installServer(t, func(_ context.Context, _ int32, out *rpc.Out) (any, error) {
+			if gone {
+				return nil, rpc.Errorf(rpc.NotFound, "no box b")
+			}
+			return fails(out)
+		})
+		installWaits = []time.Duration{time.Hour}
+		if err := s.store.putBox(api.Box{ID: "b", Worker: "w1", State: api.BoxRunning, Created: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		// Cancelled during the wait, once it has said it will try again.
+		out := writerFunc(func(p []byte) (int, error) {
+			if strings.Contains(string(p), "trying again") {
+				cancel()
+			}
+			return len(p), nil
+		})
+		done := background(func() error {
+			return s.runInstall(ctx, w, "b", agents.Builtin()["claude"], out, out)
+		})
+		err := ends(t, done)
+		if gone && rpc.KindOf(err) != rpc.NotFound || !gone && !errors.Is(err, context.Canceled) || tries.Load() != 1 {
+			t.Errorf("gone %t: %v after %d tries", gone, err, tries.Load())
+		}
+		cancel()
+	}
 }
