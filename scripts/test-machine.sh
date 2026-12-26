@@ -27,8 +27,10 @@ case $what in
   install)
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/mouizahmed/hutch/internal/version.Version=$(git describe --always --dirty)" \
       -o "$dir/bin/" ./cmd/hutch ./cmd/hutchd
+    # With a new database: the one there may be of another build.
     tar -C "$dir/bin" -cz hutch hutchd | "${ssh[@]}" "tar -xz -C /mnt/work/dist/runtime && sudo install /mnt/work/dist/runtime/hutchd /usr/local/bin/hutchd.new &&
-      sudo mv /usr/local/bin/hutchd.new /usr/local/bin/hutchd && sudo systemctl restart hutchd && hutchd version"
+      sudo mv /usr/local/bin/hutchd.new /usr/local/bin/hutchd && sudo systemctl stop hutchd &&
+      sudo sh -c 'rm -f /var/lib/hutch/state/hutch.db*' && sudo systemctl start hutchd && hutchd version"
     exit ;;
   test)
     [[ $# -ge 3 ]] || usage
