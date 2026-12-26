@@ -127,6 +127,8 @@ hutch template build       # run the recipe in a fresh VM and verify it
 hutch template snapshot    # freeze the build as the next template version
 ```
 
+Before a version is put in use, Hutch starts a box from it and removes the box again. If that box doesn't start, nothing is published: new boxes keep coming from the version before, and the build stays in the template box.
+
 Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build. `hutch template snapshot` publishes a finished build in the template box as it is, so it refuses them then.
 
 A build runs, in order: the image, the checkout, the agents' CLIs, [submodules](#new-boxes-start-on-the-latest-code), the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`. If there was no template box before and the build stops before the checkout (a ref that isn't on the remote, a repository it can't clone), it leaves none.

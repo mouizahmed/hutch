@@ -30,6 +30,8 @@ type fakeMachine struct {
 	rms   []string
 	has   []api.Box
 	fails atomic.Bool // box.rm fails
+	onRm  func(call, box, when string)
+	lost  bool // it loses its next connection before it's taken in
 	close func()
 }
 
@@ -67,6 +69,10 @@ func (m *fakeMachine) connect(t *testing.T, s *Server, boxes []api.Box, mux rpc.
 			if m.fails.Load() {
 				return nil, errors.New("busy")
 			}
+			if m.onRm != nil {
+				m.onRm("rm", p.ID, "before")
+				defer m.onRm("rm", p.ID, "after")
+			}
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			i := slices.IndexFunc(m.has, func(b api.Box) bool { return b.ID == p.ID })
@@ -88,6 +94,9 @@ func (m *fakeMachine) connect(t *testing.T, s *Server, boxes []api.Box, mux rpc.
 	var before *workerConn
 	before, _ = s.worker(m.id)
 	go s.AttachWorker(ctx, m.id, m.id, left)
+	if m.lost {
+		return
+	}
 	eventually(t, m.id+" didn't connect", func() bool {
 		w, err := s.worker(m.id)
 		return err == nil && w != before

@@ -21,10 +21,6 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-296", cells: `
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},
-	{ticket: "HUTCH-326", cells: `
-		crash/publish/renamed`},
-	{ticket: "HUTCH-396", cells: `
-		random/kill/publish-left`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

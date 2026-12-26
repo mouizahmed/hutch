@@ -296,7 +296,7 @@ func TestCopyUploadWhenSourceGoesMeanwhile(t *testing.T) {
 func TestRenamedBoxUploadsAfterItsOldPlaceIsCollected(t *testing.T) {
 	c := newCopies(t, "env")
 	old := ManifestName(c.place("a", "env"), 1)
-	if _, err := c.w.Rename("a", "v1", c.place("v1", "env"), false); err != nil {
+	if _, err := c.w.Rename("a", "v1", c.place("v1", "env"), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	c.disks["v1"] = c.disks["a"]
@@ -310,4 +310,35 @@ func TestRenamedBoxUploadsAfterItsOldPlaceIsCollected(t *testing.T) {
 	}
 	c.upload("v1")
 	c.restores("v1")
+}
+
+// A rename or a restore whose answer was lost is asked for again, and does nothing;
+// one that would take another box's name is refused.
+func TestRenameAndRestoreAskedForAgain(t *testing.T) {
+	c := newCopies(t, "env")
+	at := c.place("v1", "env")
+	if _, err := c.w.Rename("a", "v1", at, false, func(b *Box) bool { return b.Generation == 7 }); rpc.KindOf(err) != rpc.Conflict {
+		t.Fatalf("renamed another build than the one meant: %v", err)
+	}
+	for range 2 {
+		if b, err := c.w.Rename("a", "v1", at, false, nil); err != nil || b.ID != "v1" || b.Store.Prefix != at.Prefix {
+			t.Fatalf("%+v, %v", b, err)
+		}
+	}
+	if _, err := c.w.Rename("a", "v1", c.place("v1-other", "env"), false, nil); err == nil {
+		t.Fatal("took another box for the renamed one")
+	}
+	c.upload("v1")
+	other := &Worker{Root: t.TempDir(), FCVersion: c.w.FCVersion, vendor: c.w.vendor}
+	if err := os.MkdirAll(filepath.Join(other.Root, "boxes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := other.Restore(t.Context(), "v1", at, 1, c.st, c.key("v1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := other.Restore(t.Context(), "v1", c.place("v1-other", "env"), 1, c.st, c.key("v1")); rpc.KindOf(err) != rpc.Conflict {
+		t.Fatalf("took another box for the restored one: %v", err)
+	}
 }

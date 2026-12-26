@@ -252,7 +252,7 @@ func TestBoxBeingCreated(t *testing.T) {
 			refused("copy", call(s.boxFork, api.ForkParams{ID: "other", Source: "work"}))
 			_, err := s.applyBoxNetwork(t.Context(), b, keys.EgressDeny, nil, api.InboundProxy)
 			refused("network", err)
-			_, err = s.publishVersion(t.Context(), nil, api.Environment{}, "work", api.TemplateParams{}, 0, io.Discard)
+			_, err = s.publishVersion(t.Context(), nil, api.Environment{}, "work", api.TemplateParams{}, publishing{}, 0, io.Discard)
 			refused("publish", err)
 			_, err = s.awake(t.Context(), "work")
 			if stage == api.CreatingSetup {

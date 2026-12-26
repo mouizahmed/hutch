@@ -104,6 +104,19 @@ func (s *Server) purgeOf(box string, at *api.Store) intent {
 	return intent{kind: intentPurge, target: box, intentData: intentData{Environment: at.Environment, Prefix: prefix}}
 }
 
+// purgeVersion leaves what the bucket has at a place of a version's build to be
+// deleted, unless the lead has a box there.
+func (s *store) purgeVersion(uid string, at *api.Store) error {
+	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) {
+		var used bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM box_meta WHERE uid = ?)`, uid).Scan(&used); err != nil || used || uid == "" {
+			return nil, err
+		}
+		return []intent{{kind: intentPurge, target: uid, intentData: intentData{Environment: at.Environment, Prefix: at.Prefix}}}, nil
+	})
+	return err
+}
+
 // removeBox deletes a box, for a caller with nobody to tell what's still to be freed.
 func (s *Server) removeBox(ctx context.Context, id string) error {
 	_, err := s.removeBoxes(ctx, []string{id}, nil)
@@ -137,6 +150,11 @@ func (s *Server) removeBoxes(ctx context.Context, ids []string, also func(*sql.T
 				return nil, err
 			}
 			left = append(left, copies...)
+			if in, publishing, err := publishOf(tx, b.ID); err != nil {
+				return nil, err
+			} else if publishing {
+				left = append(left, in.unpublished()...)
+			}
 			if stores[i] != nil {
 				left = append(left, s.purgeOf(b.ID, stores[i]))
 			}
@@ -248,6 +266,13 @@ func (s *Server) finishOne(ctx context.Context, in intent, conn *workerConn) err
 	if _, found, err := s.store.intent(in.id); err != nil || !found {
 		return err
 	}
+	if in.kind == intentPublish {
+		w, err := s.worker(in.worker)
+		if err == nil {
+			_, err = s.finishPublish(ctx, w, in)
+		}
+		return err
+	}
 	if in.kind == intentPurge {
 		if in.Prefix == s.environmentPrefix(in.Environment) && userEnvironment(in.Environment) != "" {
 			if err := os.RemoveAll(s.mirrorDir(in.Environment)); err != nil {
@@ -308,17 +333,17 @@ func (s *Server) clearName(ctx context.Context, w *workerConn, id string) error 
 	return nil
 }
 
-// finishRemovals tries again what is left of deletes, but for machines that are
-// away.
+// finishRemovals tries again what is left of deletes, and of publishes, but for
+// machines that are away.
 func (s *Server) finishRemovals(ctx context.Context) {
-	left, err := s.store.intents(intentRemove, intentPurge)
+	left, err := s.store.intents(intentRemove, intentPurge, intentPublish)
 	if err != nil {
 		log.Printf("intents: %v", err)
 		return
 	}
 	left = slices.DeleteFunc(left, func(in intent) bool {
 		_, err := s.worker(in.worker)
-		return in.kind == intentRemove && err != nil
+		return in.kind != intentPurge && err != nil
 	})
 	if len(left) == 0 || !s.gate.enter() {
 		return

@@ -76,6 +76,8 @@ table=must('dmsetup','table','hutch-cut').split()
 size,dev=table[1],table[3]
 def switch(t):
     must('dmsetup','suspend','--nolockfs','hutch-cut'); must('dmsetup','reload','hutch-cut','--table',t); must('dmsetup','resume','hutch-cut')
+# Without power it answers nobody: not that what the disk drops is written.
+run('systemctl','kill','--kill-whom=all','--signal=STOP','hutchd')
 switch(f'0 {size} flakey {dev} 0 0 3600 1 drop_writes')
 run('systemctl','kill','--kill-whom=all','--signal=KILL','hutchd')
 run('systemctl','stop','hutchd')

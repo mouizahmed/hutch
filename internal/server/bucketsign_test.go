@@ -251,13 +251,13 @@ func TestBucketPut(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "p-v1", Worker: "w-a", State: api.BoxAsleep, Class: "c", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("p-v1", boxMeta{environment: "p", kind: api.BoxVersion}); err != nil {
+	if err := s.store.putMeta("p-v1", boxMeta{environment: "p", kind: api.BoxVersion, uid: "b-v1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.addTemplate(api.Template{Environment: "p", Version: 1, Box: "p-v1", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	version := s.versionStore("p", "c", 1)
+	version := s.versionStore("p", "b-v1")
 	vname := durable.ManifestName(version.Prefix, "", 1)
 	put := func(files map[string]*durable.File) error {
 		return s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "p-v1", Store: *version, Key: vname, Data: manifest(k, vname, files)})

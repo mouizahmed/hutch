@@ -37,7 +37,7 @@ func TestSyncOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		do("settle", func() error { w.Settle(); return nil })
-		do("rename", func() error { _, err := w.Rename("b", "v", nil, false); return err })
+		do("rename", func() error { _, err := w.Rename("b", "v", nil, false, nil); return err })
 		do("remove", func() error { return w.Remove("v") })
 		mark("end")
 		return
