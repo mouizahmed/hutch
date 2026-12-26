@@ -540,7 +540,7 @@ cat -- "$p"`
 	rm := &cobra.Command{
 		Use:     "rm <box>",
 		Short:   "Delete a box and its snapshots",
-		Long:    "Delete a box and its snapshots. A box with uncommitted files or unpushed commits\nis refused unless you confirm or pass --force; branches it pushed stay on origin. --force also doesn't wait for a sleep, wake\nor save of the box under way: it is cut short.",
+		Long:    "Delete a box and its snapshots. A box with uncommitted files or unpushed commits\nis refused unless you confirm or pass --force; branches it pushed stay on origin. With --force, a\nsleep, wake or save of the box under way is cut short, not waited for.",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {

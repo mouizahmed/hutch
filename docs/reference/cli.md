@@ -274,7 +274,7 @@ hutch resize <box> [flags]
 
 ### hutch rm
 
-Delete a box and its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm or pass `--force`; branches it pushed stay on origin. `--force` also doesn't wait for a sleep, wake or save of the box under way: it is cut short.
+Delete a box and its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm or pass `--force`; branches it pushed stay on origin. With `--force`, a sleep, wake or save of the box under way is cut short, not waited for.
 
 ```text
 hutch rm <box> [flags]

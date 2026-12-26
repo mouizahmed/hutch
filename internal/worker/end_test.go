@@ -18,7 +18,7 @@ import (
 type hungRuntime struct {
 	boxRuntime
 	w      *Worker
-	stuck  string
+	stuck  string        // the IDs of the stuck boxes begin with it
 	in     chan struct{} // the stuck call has begun
 	killed chan struct{}
 	once   sync.Once
@@ -65,7 +65,7 @@ func newHung(t *testing.T, state State, boxes ...string) (*Worker, *hungRuntime)
 }
 
 func (r *hungRuntime) hang(ctx context.Context, b *Box) error {
-	if b.ID != r.stuck {
+	if !strings.HasPrefix(b.ID, r.stuck) {
 		return nil
 	}
 	r.in <- struct{}{}
@@ -77,7 +77,7 @@ func (r *hungRuntime) hang(ctx context.Context, b *Box) error {
 func (r *hungRuntime) owns(*Box) bool { return true }
 func (r *hungRuntime) stop(*Box)      {}
 func (r *hungRuntime) kill(b *Box) {
-	if b.ID == r.stuck {
+	if strings.HasPrefix(b.ID, r.stuck) {
 		r.once.Do(func() { close(r.killed) })
 	}
 }
@@ -188,24 +188,26 @@ func TestNothingStartsOnABoxBeingEnded(t *testing.T) {
 
 // A fence saves the healthy boxes beside one that doesn't answer, force-stops
 // that one at the deadline, and says so.
-func TestFenceWithAHungBox(t *testing.T) {
-	wait := fenceWait
-	fenceWait = time.Second
-	t.Cleanup(func() { fenceWait = wait })
-	ids := []string{"a", "b", "c", "d", "e", "f"}
-	w, _ := newHung(t, Running, ids...)
+func TestFenceWithHungBoxes(t *testing.T) {
+	turn, wait := fenceTurn, fenceWait
+	fenceTurn, fenceWait = 50*time.Millisecond, time.Second
+	t.Cleanup(func() { fenceTurn, fenceWait = turn, wait })
+	ids := []string{"hung1", "hung2", "hung3", "hung4", "hung5", "a", "b", "c", "d", "e"}
+	w, r := newHung(t, Running, ids...)
+	r.stuck = "hung"
 	var err error
 	within(t, "the fence", func() { err = w.Fence(t.Context()) })
-	if err == nil || !strings.Contains(err.Error(), "box a: sleep failed (force-stopped)") || strings.Contains(err.Error(), "box b") {
-		t.Fatal(err)
-	}
 	for _, id := range ids {
-		b, err := w.Get(id)
-		if err != nil {
-			t.Fatal(err)
+		b, gerr := w.Get(id)
+		if gerr != nil {
+			t.Fatal(gerr)
 		}
-		if want := map[bool]int{true: 1, false: 2}[id == "a"]; b.State != Asleep || b.Generation != want {
+		hung := strings.HasPrefix(id, "hung")
+		if want := map[bool]int{true: 1, false: 2}[hung]; b.State != Asleep || b.Generation != want {
 			t.Errorf("%s: %s at snapshot %d", id, b.State, b.Generation)
+		}
+		if named := err != nil && strings.Contains(err.Error(), "box "+id+": sleep failed (force-stopped)"); named != hung {
+			t.Errorf("%s: named in %v: %v", id, err, named)
 		}
 	}
 }

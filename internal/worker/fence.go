@@ -11,15 +11,15 @@ import (
 	"time"
 )
 
-// A fence sleeps fenceAtOnce boxes at a time, and force-stops those not asleep
-// after fenceWait, which is as long as a stopping hutchd drains for.
-var fenceWait = 5 * time.Minute
+// A fence sleeps fenceAtOnce boxes at a time, starting another when one takes
+// longer than fenceTurn, and force-stops those not asleep after fenceWait.
+var fenceTurn, fenceWait = 20 * time.Second, 5 * time.Minute
 
 const fenceAtOnce = 4
 
-// Fence puts every running box to sleep, force-stopping one that cannot be put to
-// sleep cleanly, or in time, so it cannot keep running elsewhere's copy. The
-// error names every box force-stopped, or still running.
+// Fence puts every running box to sleep, force-stopping one that can't be, or
+// not in time: another machine may run it now. The error names every box
+// force-stopped, or still running.
 func (w *Worker) Fence(ctx context.Context) error {
 	boxes, err := w.List()
 	if err != nil {
@@ -40,7 +40,9 @@ func (w *Worker) Fence(ctx context.Context) error {
 		wg.Go(func() {
 			select {
 			case turns <- struct{}{}:
-				defer func() { <-turns }()
+				next := sync.OnceFunc(func() { <-turns })
+				defer next()
+				defer time.AfterFunc(fenceTurn, next).Stop()
 			case <-ctx.Done():
 			}
 			if err := w.fence(ctx, b.ID); err != nil {
