@@ -255,7 +255,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return res, nil
 		}),
 		api.ImageSweep: rpc.Typed(func(ctx context.Context, keep []string, _ *rpc.Out) (any, error) {
-			return nil, images.Sweep(ctx, keep)
+			return images.Sweep(ctx, keep)
 		}),
 		api.WorkerHello: rpc.Typed(func(ctx context.Context, p api.LinkHello, _ *rpc.Out) (any, error) {
 			if dir != "" {

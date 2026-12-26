@@ -541,7 +541,7 @@ export function EnvironmentDetailPage({
       {deleting && (
         <DeleteEnvironmentModal
           environment={environment}
-          boxes={boxes.length}
+          boxes={boxes.filter((b) => b.creating !== "setup").length}
           onClose={() => setDeleting(false)}
           onDeleted={() => {
             onNotify(`Deleted ${environment.slug}`);
@@ -607,7 +607,7 @@ function DeleteEnvironmentModal({ environment, boxes, onClose, onDeleted }: { en
   return (
     <DeleteModal name={slug} footerHint={`DELETE ${environmentURL(id)}`} onDelete={() => api.deleteEnvironment(id)} onDeleted={onDeleted} onClose={onClose}>
       Deletes its template box, template versions, secrets, and history, and every revision of its recipe, which isn&apos;t kept anywhere else. Its repositories
-      aren&apos;t touched.
+      aren&apos;t touched. Builds, and boxes still being set up, are stopped.
     </DeleteModal>
   );
 }

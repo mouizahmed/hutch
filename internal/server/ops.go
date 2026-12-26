@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -127,7 +128,12 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 	ctx, cancel := context.WithCancel(r.ctx)
 	o := &operation{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}),
 		info: api.Operation{ID: newOpID(), Kind: kind, Box: box, Environment: s.templateWorkOf(kind, box), State: api.OperationRunning, Started: time.Now().UTC()}}
-	if err := s.store.putOp(o.info); err != nil {
+	ctx, err := s.live.begin(ctx, o.info.ID, fmt.Sprintf("operation %s (%s)", o.info.ID, kind), o.info.Environment)
+	if err == nil {
+		err = s.store.putOp(o.info)
+	}
+	if err != nil {
+		s.live.end(o.info.ID)
 		cancel()
 		s.gate.leave()
 		r.mu.Unlock()
@@ -148,8 +154,9 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 		}
 		defer s.gate.leave()
 		defer cancel()
+		defer s.live.end(o.info.ID)
 		res, err := fn(context.WithValue(ctx, opKey{}, o), out)
-		s.finishOp(o, ctx, res, err)
+		s.finishOp(o, ctx, res, stopped(ctx, err))
 	}()
 	return o, nil
 }

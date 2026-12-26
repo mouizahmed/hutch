@@ -1095,9 +1095,11 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 			return nil, err
 		}
 	}
-	s.live.Store(in.id, true)
+	if _, err := s.live.begin(ctx, in.id, "the move of "+box, ""); err != nil {
+		return nil, err
+	}
 	if err := s.store.putIntent(in); err != nil {
-		s.live.Delete(in.id)
+		s.live.end(in.id)
 		return nil, err
 	}
 	if err := st.PutManifest(ctx, k, durable.ManifestName(store.Prefix, next, gen), m); err != nil && !errors.Is(err, bucket.ErrExists) {
@@ -1120,7 +1122,7 @@ func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, 
 		s.abandonMove(ctx, claimed)
 		return b, err
 	}
-	defer s.live.Delete(moveID(claimed))
+	defer s.live.end(moveID(claimed))
 	b.Worker, b.Environment, b.Creating = w.id, userEnvironment(b.Environment), ""
 	in, found, err := s.store.intent(moveID(claimed))
 	if err == nil && !found {

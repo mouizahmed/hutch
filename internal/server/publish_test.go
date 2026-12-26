@@ -87,7 +87,10 @@ func (m *publisher) join(t *testing.T, s *Server) {
 		}
 	}
 	mux := rpc.Mux{
-		api.ImageBuild: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return api.Image{Name: "img"}, nil },
+		api.ImageBuild: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			m.at("image", "", "before")
+			return api.Image{Name: "img"}, nil
+		},
 		api.BoxBoot: call("boot", func(raw json.RawMessage) (string, func() (any, error)) {
 			var p api.BootParams
 			json.Unmarshal(raw, &p)
@@ -100,7 +103,10 @@ func (m *publisher) join(t *testing.T, s *Server) {
 			var p api.IDParams
 			json.Unmarshal(raw, &p)
 			return p.ID, func() (any, error) {
-				b, _ := m.named(p.ID)
+				b, ok := m.named(p.ID)
+				if !ok {
+					return nil, rpc.Errorf(rpc.NotFound, "no box %q", p.ID)
+				}
 				if b.State == api.BoxAsleep {
 					return b, nil
 				}
@@ -115,7 +121,11 @@ func (m *publisher) join(t *testing.T, s *Server) {
 				if m.bad {
 					return nil, errors.New("the guest doesn't answer")
 				}
-				return m.set(p.ID, api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now(), Creating: api.CreatingSetup}), nil
+				b := api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now(), Creating: api.CreatingSetup}
+				if p.Store != nil {
+					b.UID, b.Environment = path.Base(p.Store.Prefix), p.Store.Environment
+				}
+				return m.set(p.ID, b), nil
 			}
 		}),
 		api.BoxRename: call("rename", func(raw json.RawMessage) (string, func() (any, error)) {
@@ -145,6 +155,8 @@ func (m *publisher) join(t *testing.T, s *Server) {
 		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			if strings.Contains(p.ID, "-try-") {
 				m.at("exec", p.ID, "before")
+			} else {
+				m.at("run", p.ID, "before")
 			}
 			if slices.Contains(p.Argv, guestproto.InitStatusPath) {
 				return rpc.ExitCode(0), out.Stdout([]byte("[]"))
@@ -697,8 +709,8 @@ func TestClassBuildCutOffWithItsMachine(t *testing.T) {
 	}
 }
 
-// An environment deleted while a version of it is renamed is refused, or leaves
-// nothing: the next delete does, and the environment's name is free.
+// An environment deleted while a version of it is published leaves nothing, and its
+// name is free.
 func TestEnvironmentDeletedDuringAPublish(t *testing.T) {
 	for kind, p := range publishes {
 		for _, step := range []string{"exec before", "rename before", "rename after"} {
@@ -717,16 +729,10 @@ func TestEnvironmentDeletedDuringAPublish(t *testing.T) {
 				}
 				w, err := d.s.worker("w1")
 				d.must(err)
-				// A refresh makes a box, which a delete calls off.
-				if err := p.run(d, w, e); err != nil && kind != "a refresh" {
-					t.Fatal(err)
+				if err := p.run(d, w, e); (err != nil) != (step == "exec before" || kind == "a refresh") {
+					t.Errorf("the publish: %v", err)
 				}
-				if err := ends(t, deleted); rpc.KindOf(err) == rpc.Conflict {
-					d.whole(m, p.build, p.version)
-					d.must(remove())
-				} else if err != nil || kind != "a refresh" {
-					t.Fatalf("the delete: %v", err)
-				}
+				d.must(ends(t, deleted))
 				d.allGone(d.m)
 				_, err = d.s.store.addEnvironment(api.Environment{Slug: "app"}, true)
 				d.must(err)

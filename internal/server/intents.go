@@ -1,17 +1,22 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"path"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -242,6 +247,110 @@ func (in intent) unpublished() []intent {
 	}
 }
 
+// underWay is the work this process does, by the ID of its intent, or of its own
+// before it has one and where it has none.
+type underWay struct {
+	mu       sync.Mutex
+	work     map[string]*work
+	deleting map[string]bool // the environments being deleted, where nothing starts
+}
+
+type work struct {
+	what, environment string
+	stop              context.CancelCauseFunc // nil once it goes on to its end
+	stopped           bool
+	ended             chan struct{}
+}
+
+var errEnvironmentGoing = rpc.Errorf(rpc.Conflict, "its environment is being deleted")
+
+// begin records work until end. The context it returns also ends when a delete of
+// environment ("" for none) stops the work, which stopped says.
+func (u *underWay) begin(ctx context.Context, id, what, environment string) (context.Context, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.deleting[environment] {
+		return ctx, errEnvironmentGoing
+	} else if u.work[id] != nil {
+		return ctx, rpc.Errorf(rpc.Conflict, "%s is under way already", what)
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	u.work[id] = &work{what: what, environment: environment, stop: stop, ended: make(chan struct{})}
+	return ctx, nil
+}
+
+func (u *underWay) end(id string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if w := u.work[id]; w != nil {
+		close(w.ended)
+		delete(u.work, id)
+	}
+}
+
+func (u *underWay) has(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.work[id] != nil
+}
+
+// keep has work go on to its end, unless it was stopped.
+func (u *underWay) keep(id string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if w := u.work[id]; w != nil {
+		if w.stopped {
+			return errEnvironmentGoing
+		}
+		w.stop = nil
+	}
+	return nil
+}
+
+// stop refuses new work in environment until release, stops what there is, and
+// waits for its end.
+func (u *underWay) stop(ctx context.Context, environment string) (release func(), err error) {
+	u.mu.Lock()
+	if u.deleting[environment] {
+		u.mu.Unlock()
+		return nil, errEnvironmentGoing
+	}
+	u.deleting[environment] = true
+	var stopping []*work
+	for _, w := range u.work {
+		if w.environment == environment {
+			stopping = append(stopping, w)
+			if w.stop != nil {
+				w.stopped = true
+				w.stop(errEnvironmentGoing)
+			}
+		}
+	}
+	u.mu.Unlock()
+	release = func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		delete(u.deleting, environment)
+	}
+	for _, w := range stopping {
+		select {
+		case <-w.ended:
+		case <-ctx.Done():
+			release()
+			return nil, fmt.Errorf("%s hasn't stopped: %w", w.what, context.Cause(ctx))
+		}
+	}
+	return release, nil
+}
+
+// stopped is err, or why ctx was ended where a delete of the environment did it.
+func stopped(ctx context.Context, err error) error {
+	if err != nil && errors.Is(context.Cause(ctx), errEnvironmentGoing) {
+		return errEnvironmentGoing
+	}
+	return err
+}
+
 func (s *Server) warnCutOff() {
 	cut, err := s.store.intents(intentOnCreate)
 	if err != nil {
@@ -271,10 +380,80 @@ func (s *Server) settleLost(ctx context.Context) {
 		if lost, err := s.workerLost(in.worker); err != nil || !lost {
 			continue
 		}
-		if _, live := s.live.Load(in.id); !live {
-			s.giveUp(ctx, in)
+		if s.live.has(in.id) {
+			continue
 		}
+		if in.kind == intentCreate && in.UID != "" {
+			if kept, err := s.keepEnded(ctx, in); err != nil {
+				log.Printf("%s, being created on a machine that's lost: it's looked at again in a minute: %v", in.target, err)
+				continue
+			} else if kept {
+				continue
+			}
+		}
+		s.giveUp(ctx, in)
 	}
+}
+
+// keepEnded keeps the box of create in, whose machine is lost, if the bucket has a
+// snapshot of it from after its create: the lead lost its record of that. It's
+// then asleep there, as any box of a lost machine.
+func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
+	at := s.boxStore(in.Environment, in.UID, "")
+	owner, gen, err := s.latestSnapshot(ctx, at)
+	if errors.Is(err, errNoSnapshot) || errors.Is(err, errNoBucket) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	st, err := s.bucketStore()
+	if err != nil {
+		return false, err
+	}
+	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, owner, gen))
+	if err != nil {
+		return false, err
+	} else if m.Box == nil {
+		return false, fmt.Errorf("its snapshot %d doesn't say what box it is of", gen)
+	} else if m.Box.Creating {
+		return false, nil
+	}
+	_, err = s.store.decide(func(tx *sql.Tx) ([]intent, error) {
+		res, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
+		if err != nil {
+			return nil, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return nil, err
+		}
+		b, err := boxIn(tx, in.target)
+		if rpc.KindOf(err) == rpc.NotFound {
+			b = api.Box{ID: in.target, Image: m.Box.Image, Created: m.Created}
+		} else if err != nil {
+			return nil, err
+		}
+		b.State, b.VCPUs, b.MemMiB, b.Class, b.Generation, b.Uploaded = api.BoxAsleep, m.Box.VCPUs, m.Box.MemMiB, m.Box.Class, gen, gen
+		// Its machine's reports, which outrank this, are over.
+		if _, err := tx.Exec(`UPDATE boxes SET rev = 0 WHERE id = ?`, b.ID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, in.worker, time.Now().UTC())...); err != nil {
+			return nil, err
+		}
+		if b.UID == "" {
+			if err := putMetaIn(tx, b.ID, boxMeta{environment: in.Environment, uid: in.UID, shared: m.Shared}); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, b.ID); err != nil {
+			return nil, err
+		}
+		return nil, writeBoxNetwork(tx, "INSERT OR IGNORE", b.ID, cmp.Or(m.Box.Egress, keys.EgressOpen), m.Box.Domains, m.Box.Allow, api.InboundProxy)
+	})
+	if err == nil {
+		s.warnBox(in.target, io.Discard, "the lead lost its record of the end of this box's create, so the box may lack its logins, and its branch may not be shown")
+	}
+	return err == nil, err
 }
 
 // settlePublishes finishes the publishes that were cut off on machine w, which has
@@ -325,7 +504,7 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 		if in.worker != w.id {
 			continue
 		}
-		_, live := s.live.Load(in.id)
+		live := s.live.has(in.id)
 		if in.kind == intentBuild {
 			if !live {
 				s.undo(in)
@@ -378,7 +557,7 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 // still ran, or something held the box.
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
 	for _, in := range w.unsettled {
-		if _, live := s.live.Load(in.id); !live {
+		if !s.live.has(in.id) {
 			s.settleMove(ctx, in, w, w.reported, true)
 		}
 	}
@@ -441,7 +620,7 @@ func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes
 // giveUp undoes what in began and carries out what that leaves to do.
 func (s *Server) giveUp(ctx context.Context, in intent) {
 	s.carryOut(ctx, s.undo(in), nil)
-	s.live.Delete(in.id)
+	s.live.end(in.id)
 }
 
 // undo gives up a create or a move, unless it was settled meanwhile: in its place
@@ -454,17 +633,18 @@ func (s *Server) undo(in intent) []intent {
 	return left
 }
 
-// undoBuilds undoes the builds in an environment being deleted that were cut off. It
-// refuses the delete for a create that still runs, and for one of a work box, which
-// its machine, when it's back, may say had ended.
-func (s *Server) undoBuilds(tx *sql.Tx, environment string) (left []intent, err error) {
-	begun, err := queryAll(tx, intentSelect+` WHERE kind = ? AND json_extract(payload, '$.Environment') = ?`,
+// beingMade is the creates begun in environment and not ended.
+func beingMade(q querier, environment string) ([]intent, error) {
+	return queryAll(q, intentSelect+` WHERE kind = ? AND json_extract(payload, '$.Environment') = ?`,
 		func(rows *sql.Rows) (intent, error) { return scanIntent(rows) }, intentCreate, environment)
+}
+
+// undoBuilds undoes the builds in an environment being deleted that were cut off.
+func (s *Server) undoBuilds(tx *sql.Tx, environment string) (left []intent, err error) {
+	begun, err := beingMade(tx, environment)
 	for _, in := range begun {
-		if _, live := s.live.Load(in.id); live {
-			return nil, rpc.Errorf(rpc.Conflict, "%s is being made in it: try again when that has ended", in.target)
-		} else if in.UID != "" {
-			return nil, rpc.Errorf(rpc.Conflict, "%s was being made in it on %s when hutchd stopped: try again once that machine is back", in.target, s.workerName(in.worker))
+		if in.UID != "" {
+			return nil, errBoxesChanged
 		}
 		undone, err := s.undoIn(tx, in)
 		if err != nil {
@@ -503,7 +683,7 @@ func (s *Server) undoIn(tx *sql.Tx, in intent) ([]intent, error) {
 	if err := markRemoved(tx, removedKey(in.UID, in.target)); err != nil {
 		return nil, err
 	}
-	copied := intent{kind: intentRemove, target: in.target, worker: in.worker, intentData: intentData{UID: in.UID, Creating: in.kind == intentCreate && in.UID == ""}}
+	copied := intent{kind: intentRemove, target: in.target, worker: in.worker, intentData: intentData{UID: in.UID, Creating: in.kind == intentCreate}}
 	store := s.boxStore(in.Environment, in.UID, "")
 	if in.UID == "" || store == nil {
 		return []intent{copied}, nil

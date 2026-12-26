@@ -495,8 +495,10 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 		}
 	}
 	in := intent{id: "build " + buildID, kind: intentBuild, target: buildID, worker: w.id}
-	s.live.Store(in.id, true)
-	defer s.live.Delete(in.id)
+	if ctx, err = s.live.begin(ctx, in.id, "the build of "+buildID, v.Environment); err != nil {
+		return err
+	}
+	defer s.live.end(in.id)
 	if err := s.store.putIntent(in); err != nil {
 		return err
 	}

@@ -80,6 +80,7 @@ type crashes struct {
 	settledAt time.Time                // and so are the snapshots from before this
 	usual     map[string]time.Duration // how long each operation takes
 	outlived  []violation
+	leaving   []*testEnv             // environments whose delete was begun while they were busy
 	forgotten func(name string) bool // whether the lead may have lost what it knew of a box with the power
 }
 
@@ -469,10 +470,10 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, power bool) (step, 
 	}
 	any := c.names(func(b *crashBox) bool { return true })
 	any = slices.DeleteFunc(any, func(n string) bool { return busy[n] })
-	weights := map[string]int{"make": 3, "secret": 1, "setting": 1, "publish": 1, "brief": 2}
+	weights := map[string]int{"make": 3, "secret": 1, "setting": 1, "publish": 1, "brief": 2, "environment": 2}
 	if len(any) > 0 {
 		weights = map[string]int{"make": 1, "copy": 4, "sleep": 5, "wake": 12, "save": 5, "write": 8, "resize": 2, "archive": 2, "delete": 4,
-			"network": 1, "hutchd box": 4, "publish": 1, "brief": 2, "secret": 1, "setting": 1}
+			"network": 1, "hutchd box": 4, "publish": 1, "brief": 2, "secret": 1, "setting": 1, "environment": 5}
 		if power {
 			weights["delete"], weights["network"] = 10, 3
 		}
@@ -511,6 +512,12 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, power bool) (step, 
 	case "publish":
 		busy[op] = true
 		return c.publish(), true
+	case "environment":
+		if busy[op] {
+			return step{}, false
+		}
+		busy[op] = true
+		return c.environment(rng), true
 	}
 	if len(any) == 0 {
 		return step{}, false
@@ -724,6 +731,36 @@ func (c *crashes) publish() step {
 		n, err = c.newestVersion(c.env.ID)
 		return err
 	}, done: func() { c.versions[n] = time.Now() }}
+}
+
+// environment deletes one of its own while a build or a box is made in it. check
+// finds what's left (finishDelete).
+func (c *crashes) environment(rng *rand.Rand) step {
+	c.stamp++
+	e := &testEnv{s: c.suite, Slug: fmt.Sprintf("busy%d-%s", c.stamp, c.nonce)}
+	busy := time.Duration(rng.IntN(9000)) * time.Millisecond
+	kind := []string{"build", "snapshot", "doctor"}[rng.IntN(3)]
+	return step{op: "delete an environment", box: fmt.Sprintf("%s, %s into a %s", e.Slug, busy, kind), begin: func() {}, run: func() error {
+		var created struct {
+			Environment api.Environment `json:"environment"`
+		}
+		if err := c.v1("POST", "/v1/environments", map[string]any{"slug": e.Slug, "recipe": map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"}}, &created); err != nil {
+			return err
+		}
+		e.ID = created.Environment.ID
+		// Lost with the power, it would leave nothing to look at.
+		if _, err := onHost(c.hosts()[0], "sync"); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		c.leaving = append(c.leaving, e)
+		c.mu.Unlock()
+		working := c.work(e, kind)
+		time.Sleep(busy)
+		err := c.v1("DELETE", "/v1/environments/"+e.ID, nil, nil)
+		<-working
+		return err
+	}, done: func() {}}
 }
 
 func (c *crashes) workers() []api.Worker {

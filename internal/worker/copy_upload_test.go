@@ -342,3 +342,26 @@ func TestRenameAndRestoreAskedForAgain(t *testing.T) {
 		t.Fatalf("took another box for the restored one: %v", err)
 	}
 }
+
+// A snapshot says whether its box's create had ended: the lead goes by that for one
+// whose machine is lost.
+func TestUploadSaysTheBoxIsBeingCreated(t *testing.T) {
+	c := newCopies(t, "env_a")
+	for _, creating := range []bool{true, false} {
+		b, err := c.w.load("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		was := c.w.genDir("a", b.Generation)
+		b.Generation++
+		b.Creating = creating
+		if err := errors.Join(os.Rename(was, c.w.genDir("a", b.Generation)), c.w.save(b)); err != nil {
+			t.Fatal(err)
+		}
+		c.upload("a")
+		m, err := c.st.GetManifest(t.Context(), c.key("a"), ManifestName(b.Store, b.Generation))
+		if err != nil || m.Box.Creating != creating {
+			t.Fatalf("creating %v: %+v, %v", creating, m, err)
+		}
+	}
+}

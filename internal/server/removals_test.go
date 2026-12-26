@@ -559,7 +559,7 @@ func (d *deleting) environment(boxes map[string]api.BoxKind) string {
 func (d *deleting) snapshot(at *api.Store) (name string) {
 	d.t.Helper()
 	name = durable.ManifestName(at.Prefix, at.Owner, 1)
-	d.must((&durable.Store{Bucket: d.down}).PutManifest(d.t.Context(), d.s.master.EnvironmentKey(at.Environment), name, &durable.Manifest{Created: time.Now()}))
+	d.must((&durable.Store{Bucket: d.down}).PutManifest(d.t.Context(), d.s.master.EnvironmentKey(at.Environment), name, &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Image: "img", VCPUs: 2, MemMiB: 2048, Class: "intel", Egress: keys.EgressDeny}}))
 	return name
 }
 
@@ -806,39 +806,13 @@ func TestNewBoxUnderARemovedName(t *testing.T) {
 	}
 }
 
-// An environment's delete and a box on its way in never miss each other: while the
-// box is being made, and has no row, the delete is refused, and once it's decided
-// nothing is made or recorded there.
-func TestEnvironmentDeleteAndABoxOnItsWayIn(t *testing.T) {
+// Nothing is made or recorded in an environment once its delete is decided.
+func TestNothingEntersADeletedEnvironment(t *testing.T) {
 	d := newDeleting(t)
-	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
-	d.must(d.s.store.setBoxCredentials("app-v1", []string{}), d.s.store.addTemplateBuild(env, 1, "intel", "app-v1"))
-	rm := func() error {
-		_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
-		return err
-	}
-	var during error
-	d.m.connect(t, d.s, []api.Box{d.x(), onMachine("app-v1", env, "v1", "")}, rpc.Mux{
-		api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
-			during = rm()
-			return api.Box{ID: p.ID, State: api.BoxAsleep, Class: "intel", Created: time.Now()}, nil
-		}),
-	})
-	_, err := d.s.forkEnvironment(t.Context(), api.ForkParams{ID: "y", Environment: env, Credentials: []string{}}, api.Box{}, io.Discard, io.Discard)
+	env := d.environment(nil)
+	_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
 	d.must(err)
-	if rpc.KindOf(during) != rpc.Conflict || !strings.Contains(during.Error(), "y is being made in it") {
-		t.Fatalf("the delete, as y was being made: %v", during)
-	}
-
-	// Cut off on a machine that's away, which may say that it had ended.
-	d.rm("y")
-	in := intent{id: "cut", kind: intentCreate, target: "z", worker: "w2", intentData: intentData{Environment: env, UID: "b-z"}}
-	d.must(d.s.store.putCreate(in, true))
-	if err := rm(); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "z was being made in it on w2") {
-		t.Fatalf("the delete, with z cut off: %v", err)
-	}
-	d.must(d.s.store.dropIntent("cut"), rm())
-
+	in := intent{id: "late", kind: intentCreate, target: "z", worker: "w1", intentData: intentData{Environment: env, UID: "b-z"}}
 	if err := d.s.store.putCreate(in, true); !errors.Is(err, errEnvironmentGone) {
 		t.Errorf("a create after the delete: %v", err)
 	}

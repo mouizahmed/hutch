@@ -17,6 +17,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
+const doctorBox = "doctor-"
+
 type boundedBuffer struct {
 	bytes.Buffer
 	limit int
@@ -131,7 +133,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		if _, err := rand.Read(nonce); err != nil {
 			return nil, err
 		}
-		id := "doctor-" + hex.EncodeToString(nonce)
+		id := doctorBox + hex.EncodeToString(nonce)
 		// Never replace an existing box even if an identifier collides.
 		if _, err := s.store.box(id); err == nil {
 			return nil, fmt.Errorf("diagnostic identifier collision")

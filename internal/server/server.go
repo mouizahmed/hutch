@@ -84,7 +84,7 @@ type Server struct {
 	// sent to its worker, so an older one never follows a newer one.
 	networks  keyedMutex // box ID
 	mirrors   keyedMutex // mirror directory, held while one is fetched and read
-	live      sync.Map   // intent ID → true, while an operation of this process runs it
+	live      underWay   // what this process is doing (intents.go)
 	finishing keyedMutex // "<box>@<worker>", held while a removal is carried out
 	copying   keyedMutex // "<version>@<worker>", held while a template copies there
 	building  keyedMutex // box ID of a template build, held while it's made and published (lockBuild)
@@ -92,7 +92,6 @@ type Server struct {
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
 	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered
 	environmentEdit keyedMutex     // environment ID, held while its settings or repositories are changed
-	refreshing      sync.Map       // environment ID → true while a stale template version is refreshed
 	templateForks   map[string]int // version box ID → in-flight forks; guarded by mu
 
 	// pending is memory held on each worker for boxes being placed, and starting
@@ -257,7 +256,7 @@ func New(cfg Config) (*Server, error) {
 	if err := st.interruptOps(time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
+	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, live: underWay{work: map[string]*work{}, deleting: map[string]bool{}}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute}
 	s.whoIsFn, s.ownAddrsFn = s.lookupWhoIs, s.ownAddrs
 	s.keyProxy = keys.NewProxy()
@@ -354,6 +353,10 @@ func (s *Server) Run(ctx context.Context) error {
 		return time.Minute
 	})
 	go s.recur(ctx, nil, time.Minute, func() time.Duration {
+		if s.gate.enter() {
+			s.settleLost(ctx)
+			s.gate.leave()
+		}
 		s.finishRemovals(ctx)
 		return time.Minute
 	})

@@ -165,7 +165,13 @@ type newBox struct {
 // makeBox makes n. The box it returns is as its worker reported it, with the
 // branch and base it was put on. A box that isn't kept is removed when any step
 // fails.
-func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Writer) (api.Box, *workerConn, error) {
+func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Writer) (_ api.Box, _ *workerConn, err error) {
+	n.intent.id = "create " + randomHex(8)
+	if ctx, err = s.live.begin(ctx, n.intent.id, "the create of "+n.ID, n.env.ID); err != nil {
+		return api.Box{}, nil, err
+	}
+	defer s.live.end(n.intent.id)
+	defer func(ctx context.Context) { err = stopped(ctx, err) }(ctx)
 	if err := s.settle(ctx, n); err != nil {
 		return api.Box{}, nil, err
 	}
@@ -255,7 +261,12 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if n.row.keep {
 		// On disk before its machine's mark goes: that is all that tells a build the
 		// lead lost its record of from a box to keep.
-		if err := errors.Join(s.store.putMeta(n.ID, n.meta), s.store.dropIntentOnDisk(n.intent.id)); err != nil {
+		err = s.store.putMeta(n.ID, n.meta)
+		if err == nil {
+			err = s.store.dropIntentOnDisk(n.intent.id)
+		}
+		if err != nil {
+			s.giveUp(context.WithoutCancel(ctx), n.intent)
 			return b, w, fmt.Errorf("record that %s has started: %w", n.ID, err)
 		}
 		s.tellCreated(context.WithoutCancel(ctx), n.ID)
@@ -266,7 +277,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if n.row.disk == diskImage || n.row.disk == diskDefault {
 		method = api.BoxBoot
 	}
-	if err := s.finish(cctx, b.ID, method, setup); err != nil {
+	if err := s.finish(cctx, b.ID, method, func() error { return cmp.Or(setup(), s.live.keep(n.intent.id)) }); err != nil {
 		// A delete that called the create off removes the box itself.
 		if deletedWhileCreating(cctx, b.ID) == nil {
 			s.giveUp(context.WithoutCancel(ctx), n.intent)
@@ -283,6 +294,8 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	} else {
 		s.created(context.WithoutCancel(ctx), n)
 	}
+	// Someone's from here on: a delete of its environment is refused for it.
+	s.live.end(n.intent.id)
 	if n.row.onCreate {
 		s.onCreate(cctx, w, n, b.ID, stdout, stderr)
 	}
@@ -361,13 +374,11 @@ func (s *Server) beginCreate(ctx context.Context, n *newBox, w *workerConn) (hct
 		uid = "b-" + randomHex(8)
 		n.meta.uid = uid
 	}
-	n.intent = intent{id: "create " + randomHex(8), kind: intentCreate, target: n.ID, worker: w.id,
+	n.intent = intent{id: n.intent.id, kind: intentCreate, target: n.ID, worker: w.id,
 		intentData: intentData{Environment: n.env.ID, UID: uid}}
-	s.live.Store(n.intent.id, true)
 	done = func() {
 		stop()
 		release()
-		s.live.Delete(n.intent.id)
 	}
 	if !n.row.own {
 		// One of Hutch's cut off on a machine that is away doesn't keep this one waiting.
@@ -389,8 +400,12 @@ func (s *Server) beginCreate(ctx context.Context, n *newBox, w *workerConn) (hct
 	return hctx, cctx, done, nil
 }
 
+// created is on disk before anyone has the box: with its intent back after a power
+// cut, it would be one to remove.
 func (s *Server) created(ctx context.Context, n *newBox) {
-	s.dropIntent(n.intent.id)
+	if err := s.store.dropIntentOnDisk(n.intent.id); err != nil {
+		log.Printf("intents: %v", err)
+	}
 	s.tellCreated(ctx, n.ID)
 }
 

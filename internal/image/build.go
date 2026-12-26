@@ -119,29 +119,29 @@ func (b *Builder) Get(name string) (Info, error) {
 	return info, json.Unmarshal(data, &info)
 }
 
-// Sweep removes lead-built images outside keep, unless a build is under way: the
-// lead asks again when that ends.
-func (b *Builder) Sweep(ctx context.Context, keep []string) error {
+// Sweep removes lead-built images outside keep, unless a build is under way, busy,
+// maybe one the lead has called off.
+func (b *Builder) Sweep(ctx context.Context, keep []string) (busy bool, err error) {
 	lock, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer lock.Close()
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
-		return nil
+		return true, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	dir := filepath.Join(b.Root, "images")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -153,23 +153,23 @@ func (b *Builder) Sweep(ctx context.Context, keep []string) error {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		trash := filepath.Join(dir, "..remove-"+name)
 		if err := os.RemoveAll(trash); err != nil {
-			return err
+			return false, err
 		}
 		if err := os.Rename(b.Dir(name), trash); err != nil {
-			return err
+			return false, err
 		}
 		if err := disk.SyncOne(dir); err != nil {
-			return err
+			return false, err
 		}
 		if err := os.RemoveAll(trash); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // BuildDefaultDiagnostic leaves the machine's default image and OCI layout alone.
