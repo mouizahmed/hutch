@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"io"
-	"log"
-	"slices"
 	"sync"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -81,78 +79,19 @@ func (s *Server) startMove(ctx context.Context, id string, out io.Writer) (hctx,
 	}), nil
 }
 
-// abandonClaim gives up a claim whose restore on worker dest failed. The
+// abandonMove gives up a move whose restore on worker dest failed. The
 // destination may have the box all the same (the answer was lost): its copy is
-// removed over its connection as it is now, or, without one, the claim is kept
+// removed over its connection as it is now, or, without one, the intent is kept
 // for its next connection to settle.
-func (s *Server) abandonClaim(ctx context.Context, dest, box string, claimed *api.Store, gen int, cause error) {
+func (s *Server) abandonMove(ctx context.Context, dest, box string, claimed *api.Store, gen int, cause error) {
 	// Conflict: what the destination has under that name was there before.
 	if rpc.KindOf(cause) != rpc.Conflict {
 		// Given up before looking for a connection: one made after this sees it.
-		s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
+		s.live.Delete(moveID(claimed))
 		w, err := s.worker(dest)
 		if err != nil || !s.removeCopy(ctx, w, box) {
 			return
 		}
 	}
 	s.unclaim(ctx, claimed, gen)
-}
-
-// settleCopy deals with w's copy of b when a move left it there, and reports
-// whether it is left out of what w has:
-//   - the destination's copy of a move still running is the move's to decide;
-//   - a move that stopped before it was recorded is cancelled: the destination's
-//     copy goes and the box stays on its source. With the source lost, the
-//     destination's copy is the box, and the source's goes if it comes back;
-//   - the source's copy of a move that was recorded goes.
-func (s *Server) settleCopy(ctx context.Context, w *workerConn, b api.Box) bool {
-	claims, err := s.store.claims("")
-	if err != nil {
-		log.Printf("claims: %v", err)
-		return false
-	}
-	i := slices.IndexFunc(claims, func(c claimRow) bool { return c.box == b.ID && c.worker == w.id && c.owner == b.Owner })
-	known, err := s.store.box(b.ID)
-	if i >= 0 && (err != nil || known.Worker != w.id) { // else its restore is recorded: it's the box
-		if _, live := s.claiming.Load(claims[i].key()); live {
-			return true
-		}
-	}
-	if !b.State.Sleeping() {
-		return false
-	}
-	if (err != nil || known.Worker != w.id) && s.store.movedCopy(b.ID, w.id, b.Owner, b.Generation) {
-		if !s.removeCopy(ctx, w, b.ID) {
-			return false
-		}
-		if err := s.store.dropMovedCopy(b.ID, b.Owner, b.Generation); err != nil {
-			log.Printf("moves: %v", err)
-		}
-		return true
-	}
-	if i < 0 || err != nil || known.Worker == w.id || known.Owner == b.Owner || claims[i].gen != b.Generation {
-		return false
-	}
-	if lost, err := s.workerLost(known.Worker); err == nil && lost {
-		if err := s.store.putMovedCopy(b.ID, known.Worker, known.Owner, b.Generation); err != nil {
-			log.Printf("moves: %v", err)
-		}
-		return false
-	}
-	// A copy that can't be removed keeps its claim, so it's tried again.
-	if s.removeCopy(ctx, w, b.ID) {
-		s.unclaim(ctx, &api.Store{Prefix: claims[i].prefix, Owner: claims[i].owner}, claims[i].gen)
-	}
-	return true
-}
-
-// removeCopy removes a copy of box that a move left on w. The worker does it
-// once any restore of the box there has ended.
-func (s *Server) removeCopy(ctx context.Context, w *workerConn, box string) bool {
-	if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: box}, nil); err != nil {
-		log.Printf("worker %s: remove the copy of %s a move left: %v", w.id, box, err)
-		return false
-	}
-	log.Printf("worker %s: removed the copy of %s a move left", w.id, box)
-	return true
 }

@@ -141,7 +141,7 @@ func TestForkEnvironmentBox(t *testing.T) {
 			return rpc.ExitCode(0), nil
 		},
 	}, nil)
-	if _, err := s.store.addEnvironment(api.Environment{ID: "p1", Slug: "p1", Repos: []api.EnvironmentRepo{{Repo: "github.com/me/p1", Path: api.RootPath}}}); err != nil {
+	if _, err := s.store.addEnvironment(api.Environment{ID: "p1", Slug: "p1", Repos: []api.EnvironmentRepo{{Repo: "github.com/me/p1", Path: api.RootPath}}}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putBox(api.Box{ID: "src", Worker: "w1", State: "asleep", Created: time.Now()}); err != nil {

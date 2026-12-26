@@ -156,6 +156,8 @@ type newBox struct {
 	skipped []string
 	// settings are what applySettings read them from.
 	settings *config.Config
+	// intent is its create's, until that ends; none for a box Hutch keeps.
+	intent intent
 	// then is what only this row does, after the setup every box gets.
 	then func(ctx context.Context, w *workerConn, b api.Box) error
 }
@@ -197,12 +199,12 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err != nil {
 		return api.Box{}, nil, err
 	}
-	ctx, cctx, created, err := s.beginCreate(ctx, n)
+	ctx, cctx, done, err := s.beginCreate(ctx, n, w)
 	if err != nil {
 		release()
 		return api.Box{}, nil, err
 	}
-	defer created()
+	defer done()
 	var b api.Box
 	err = bounded(ctx, bootLimit, io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) (err error) {
 		b, err = s.startBox(ctx, w, n)
@@ -217,6 +219,14 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		n.releaseSource()
 	}
 	if err != nil {
+		switch {
+		case n.row.keep:
+		case rpc.Answered(err):
+			s.dropIntent(n.intent.id)
+		default:
+			// No answer doesn't mean there's no box.
+			s.abandonCreate(context.WithoutCancel(ctx), n.intent)
+		}
 		return b, w, err
 	}
 	// A version's snapshot with an older guest than this machine's, or other
@@ -245,12 +255,21 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		method = api.BoxBoot
 	}
 	if err := s.finish(cctx, b.ID, method, setup); err != nil {
+		// A delete that called the create off removes the box itself.
+		if deletedWhileCreating(cctx, b.ID) == nil {
+			s.abandonCreate(context.WithoutCancel(ctx), n.intent)
+		}
 		return api.Box{}, w, err
 	}
 	if n.row.onCreate || n.row.agents == agentsImage {
-		if err := s.setStage(b.ID, api.CreatingOnCreate); err != nil {
-			return api.Box{}, w, err
+		n.intent.kind, n.intent.Script = intentOnCreate, n.row.onCreate
+		if err := s.store.updateIntent(n.intent); err != nil {
+			s.abandonCreate(context.WithoutCancel(ctx), n.intent)
+			return api.Box{}, w, fmt.Errorf("record that %s is set up: %w", b.ID, err)
 		}
+		defer s.created(context.WithoutCancel(ctx), n)
+	} else {
+		s.created(context.WithoutCancel(ctx), n)
 	}
 	if n.row.onCreate {
 		s.onCreate(cctx, w, n, b.ID, stdout, stderr)
@@ -310,10 +329,10 @@ func (n *newBox) releaseSource() {
 	}
 }
 
-// beginCreate holds n's box until created, and marks it as being created unless
-// it's one Hutch keeps to look into (row.keep). hctx carries the hold; cctx
-// also ends when a delete calls the create off.
-func (s *Server) beginCreate(ctx context.Context, n *newBox) (hctx, cctx context.Context, created func(), err error) {
+// beginCreate holds n's box until done, and, unless it's one Hutch keeps to look
+// into (row.keep), records that it's being created on w, which takes its name.
+// hctx carries the hold; cctx also ends when a delete calls the create off.
+func (s *Server) beginCreate(ctx context.Context, n *newBox, w *workerConn) (hctx, cctx context.Context, done func(), err error) {
 	hctx, release, busy := s.tryHold(ctx, n.ID, holdOpen, "being created")
 	if busy == "being created" {
 		return nil, nil, nil, rpc.Errorf(rpc.Conflict, "box %q already exists", n.ID)
@@ -323,32 +342,53 @@ func (s *Server) beginCreate(ctx context.Context, n *newBox) (hctx, cctx context
 	if !n.row.keep {
 		s.markCreating(hctx, n.ID)
 	}
-	cctx, done := s.callable(hctx, n.ID, true)
-	created = func() {
-		if !n.row.keep {
-			s.tellCreated(context.WithoutCancel(hctx), n.ID)
-			if err := s.setStage(n.ID, ""); err != nil {
-				log.Print(err)
-			}
-		}
-		done()
-		release()
+	cctx, stop := s.callable(hctx, n.ID, true)
+	var uid string
+	if n.row.own {
+		uid = "b-" + randomHex(8)
+		n.meta.uid = uid
 	}
 	if !n.row.keep {
-		if err := s.setStage(n.ID, api.CreatingSetup); err != nil {
+		n.intent = intent{id: "create " + randomHex(8), kind: intentCreate, target: n.ID, worker: w.id,
+			intentData: intentData{Environment: n.env.ID, UID: uid}}
+		s.live.Store(n.intent.id, true)
+	}
+	done = func() {
+		stop()
+		release()
+		s.live.Delete(n.intent.id)
+	}
+	if !n.row.keep {
+		if err := s.store.putCreate(n.intent, n.row.own); err != nil {
 			done()
-			release()
 			return nil, nil, nil, err
 		}
 	}
-	return hctx, cctx, created, nil
+	return hctx, cctx, done, nil
 }
 
-func (s *Server) setStage(id, stage string) error {
-	if err := s.store.setCreating(id, stage); err != nil {
-		return fmt.Errorf("record that %s is being created: %w", id, err)
+func (s *Server) created(ctx context.Context, n *newBox) {
+	s.dropIntent(n.intent.id)
+	s.tellCreated(ctx, n.ID)
+}
+
+// abandonCreate removes what a create that failed may have left on its machine,
+// over its connection as it is now, or else leaves its intent for the next one.
+func (s *Server) abandonCreate(ctx context.Context, in intent) {
+	// Given up before looking for a connection: one made after this sees it.
+	s.live.Delete(in.id)
+	var boxes []api.Box
+	w, err := s.worker(in.worker)
+	if err == nil {
+		boxes = w.reported
 	}
-	return nil
+	s.settleIntent(ctx, in, w, boxes, false)
+}
+
+func (s *Server) dropIntent(id string) {
+	if err := s.store.dropIntent(id); err != nil {
+		log.Printf("intents: %v", err)
+	}
 }
 
 // tellCreated lets the box's machine put it to sleep when idle, and save it now
@@ -554,11 +594,8 @@ func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Bo
 	}
 	// A version that has never run can start with this machine's guest.
 	p.FreshGuest = n.row.disk == diskVersion
-	var uid string
 	if n.row.own {
-		uid = "b-" + randomHex(8)
-		p.Store = s.boxStore(n.env.ID, uid, "")
-		n.meta.uid = uid
+		p.Store = s.boxStore(n.env.ID, n.meta.uid, "")
 		s.hostEnvironment(ctx, w, p.Store.Environment)
 		// A box outside an environment made from the default template, or from
 		// one that was, shares its chunks.
@@ -606,7 +643,7 @@ func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Bo
 	if rpc.KindOf(err) != "" && p.Store != nil {
 		s.forgetNamespace(ctx, p.Store)
 	}
-	if method == api.BoxBoot && n.row.name != defaultTemplateBuild.name {
+	if method == api.BoxBoot && n.row.name != defaultTemplateBuild.name && rpc.Answered(err) {
 		return b, s.bootFailed(w, boot, err)
 	}
 	return b, err

@@ -56,8 +56,21 @@ func errorFrame(err error) Frame {
 
 // Err is the error a received error frame carries.
 func (f Frame) Err() error {
+	err := errors.New(f.Error)
 	if f.Code != "" {
-		return &Error{Kind: f.Code, err: errors.New(f.Error)}
+		err = &Error{Kind: f.Code, err: err}
 	}
-	return errors.New(f.Error)
+	return answer{err}
+}
+
+// answer is an error the other side sent.
+type answer struct{ error }
+
+func (a answer) Unwrap() error { return a.error }
+
+// Answered reports whether err came from the other side, so the call reached it
+// and failed there, and not from a connection lost or a caller that gave up.
+func Answered(err error) bool {
+	var a answer
+	return errors.As(err, &a)
 }

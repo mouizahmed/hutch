@@ -25,7 +25,7 @@ func TestEveryBodyRefusesAnUnknownField(t *testing.T) {
 	}
 	// What the path names has to be there for a handler to get to the body.
 	serveWorkerWithStreams(t, s, "w1", api.Worker{}, rpc.Mux{}, nil)
-	environment, err := s.store.addEnvironment(api.Environment{Slug: "app"})
+	environment, err := s.store.addEnvironment(api.Environment{Slug: "app"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
