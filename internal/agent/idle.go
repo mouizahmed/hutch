@@ -204,7 +204,7 @@ func (m *monitor) recordDeath(id string) {
 	b, death, err := m.w.RecordDeath(id)
 	m.dying.Delete(id)
 	if err != nil {
-		log.Printf("%s's VM died, and its disk isn't saved yet: %v", id, err)
+		log.Printf("%s's VM died: %v", id, err)
 		return
 	}
 	log.Printf("%s's VM died (%s); it has snapshot %d (%s), its disk as it was left: %v%s", id, death.How, b.Generation, b.State, death.Kept, death.Last)
