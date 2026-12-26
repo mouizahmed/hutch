@@ -346,8 +346,8 @@ func TestProcessIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-		// Start returns a moment before the new arguments can be read.
-		for len(cmdline(cmd.Process.Pid)) < 2 {
+		// Until it runs its own program, a new process shows its parent's arguments.
+		for !slices.Contains(cmdline(cmd.Process.Pid), args[len(args)-1]) {
 			time.Sleep(time.Millisecond)
 		}
 		return cmd.Process.Pid

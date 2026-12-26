@@ -146,6 +146,7 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 		if tail := fileTail(filepath.Join(jail, jailLog), 2048); tail != "" {
 			err = fmt.Errorf("%w; firecracker.log: %s", err, tail)
 		}
+		cmd.Process.Kill()
 		m.kill()
 		return nil, err
 	}
