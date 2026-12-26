@@ -183,12 +183,12 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 		if err != nil {
 			return err
 		}
-		return done(w.Boot(ctx, id, *image, *cpus, *mem, 0, worker.Idle{}, nil, nil))
+		return done(w.Boot(ctx, id, *image, *cpus, *mem, 0, worker.Idle{}, nil, nil, false))
 	case "fork":
 		if len(rest) != 2 {
 			return fmt.Errorf("usage: hutchd box fork <src> <id>")
 		}
-		return done(w.Fork(ctx, rest[0], rest[1], worker.Idle{}, nil, nil, false))
+		return done(w.Fork(ctx, rest[0], rest[1], worker.Idle{}, nil, nil, false, false))
 	case "sleep":
 		id, err := oneArg(flag.NewFlagSet("sleep", flag.ExitOnError), rest, "box sleep <id>")
 		if err != nil {
@@ -410,9 +410,12 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 	// The lead's own worker runs here too, so it keeps running until the drain ends.
 	drain := func() { s.Drain(drainGrace) }
 	drainOnStop.Store(&drain)
+	// Recovered before the lead says hello: the pipe between them is never
+	// reopened, so a hello that times out leaves this machine offline.
+	local := agent.Start(ctx, w, *name, "")
 	a, b := net.Pipe()
 	go func() {
-		if err := agent.Start(ctx, w, *name, "").Serve(ctx, a); err != nil && ctx.Err() == nil {
+		if err := local.Serve(ctx, a); err != nil && ctx.Err() == nil {
 			log.Printf("worker: %v", err)
 		}
 	}()

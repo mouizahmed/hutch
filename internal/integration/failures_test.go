@@ -51,15 +51,15 @@ func TestCheckpointRecovery(t *testing.T) {
 	if port(t, id) != "2" {
 		t.Fatal("counter did not advance after its checkpoint")
 	}
-	remotePython(t, `import http.client,json,pathlib,socket,subprocess,sys
+	remotePython(t, `import hashlib,http.client,json,pathlib,socket,subprocess,sys
 name=sys.argv[1]
 root=pathlib.Path('/var/lib/hutch')
 box=json.loads((root/'boxes'/name/'box.json').read_text())
-partial=root/'boxes'/name/'snapshots'/str(box['generation']+1)
+partial=root/'boxes'/name/'snapshots'/('.%d.tmp'%(box['generation']+1))
 partial.mkdir(exist_ok=True)
 (partial/('pages.img' if box.get('gvisor') else 'mem')).write_bytes(b'incomplete checkpoint')
 if box.get('gvisor'):
- cmd=[str(root/'gvisor'/box['gvisor']/'runsc'),'--root','/run/hutch/runsc','--overlay2=none','--net-raw','--allow-suid','--allow-connected-on-save','--host-settings=ignore','pause',box.get('runsc_id') or name]
+ cmd=[str(root/'gvisor'/box['gvisor']/'runsc'),'--root','/run/hutch/runsc','--overlay2=none','--net-raw','--allow-suid','--allow-connected-on-save','--host-settings=ignore','pause','H'+hashlib.sha256(name.encode()).hexdigest()]
  subprocess.run(cmd,check=True)
 else:
  c=http.client.HTTPConnection('localhost')
@@ -143,6 +143,30 @@ print(json.dumps({'counter':counter}))`, id, box.ReachIP)
 		t.Fatal("checkpoint retry did not preserve process memory")
 	}
 	t.Log("full-disk checkpoint failure resumed the box, retained the prior snapshot, and recovered after space was freed")
+
+	// A wake killed while mounting the box's disk leaves it mounted, and the next
+	// wake replaces the file under it: the box must not run on the old one.
+	if os.Getenv("HUTCH_TEST_BACKEND") == "gvisor" {
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		dir := "/var/lib/hutch/boxes/" + id
+		remote(t, "mount", "-o", "loop,noatime", dir+"/rootfs.ext4", dir+"/root")
+		inBox(t, id, "printf kept > /workspace/after-cut-wake")
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		if got := inBox(t, id, "cat /workspace/after-cut-wake"); got != "kept" {
+			t.Fatalf("a write after a cut wake came back as %q", got)
+		}
+	}
+
+	// One VM that no longer answers holds up neither hutchd's start nor its own removal.
+	remotePython(t, `import json,os,pathlib,signal,sys
+os.kill(json.loads(pathlib.Path('/var/lib/hutch/boxes',sys.argv[1],'box.json').read_text())['pid'],signal.SIGSTOP)`, id)
+	remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+	daemonReady(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	if err := call(ctx, api.BoxRm, api.RmParams{ID: id, Force: true}, nil); err != nil {
+		t.Fatalf("remove a box whose VM is stuck: %v", err)
+	}
 }
 
 func TestUpgrade(t *testing.T) {
@@ -291,6 +315,8 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 		{name: "before the disk is copied", file: "/rootfs.ext4", calls: "openat", action: "signal=KILL"},
 		{name: "full disk", file: "/mem", calls: "openat", action: "error=ENOSPC"},
 		{name: "sleeping", file: "/vmstate", calls: "renameat,renameat2", action: "signal=KILL", sleeping: true},
+		// The snapshot is complete and the VM stopped: the box sleeps with it (HUTCH-375).
+		{name: "slept, not recorded", file: "../console.in", calls: "unlinkat", action: "signal=KILL", sleeping: true},
 	}
 	for i, step := range steps {
 		stamp := 10 * (i + 1)
@@ -303,7 +329,10 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 		if err := json.Unmarshal([]byte(remote(t, "cat", boxDir+"/box.json")), &record); err != nil {
 			t.Fatal(err)
 		}
-		path := fmt.Sprintf("%s/snapshots/%d%s", boxDir, record.Generation+1, step.file)
+		path := fmt.Sprintf("%s/snapshots/.%d.tmp%s", boxDir, record.Generation+1, step.file)
+		if rest, ok := strings.CutPrefix(step.file, "../"); ok {
+			path = boxDir + "/" + rest
+		}
 		strace := []string{"strace", "-f", "-qq", "-o", "/dev/null", "-P", path, "-e", "trace=" + step.calls, "-e", "inject=" + step.calls + ":" + step.action}
 		if step.sleeping {
 			pid := remote(t, "systemctl", "show", "-p", "MainPID", "--value", "hutchd")

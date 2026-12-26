@@ -21,6 +21,7 @@ type diskRuntime struct {
 
 func (r *diskRuntime) pause(context.Context, *Box) error { r.pauses++; return r.pauseErr }
 func (r *diskRuntime) resume(context.Context, *Box)      { r.resumes++ }
+func (r *diskRuntime) owns(b *Box) bool                  { return processAlive(b.PID) }
 
 // A box frozen for a full disk refuses guest operations with an error that says
 // why, runs again on resume, and is never frozen twice (HUTCH-186).

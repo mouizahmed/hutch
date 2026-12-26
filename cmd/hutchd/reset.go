@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"flag"
@@ -44,7 +45,9 @@ func reset(root, socket string, args []string) error {
 	}
 	// Use the installed runtime named in each box's metadata, without requiring
 	// the currently preferred runtime or reconfiguring the host network.
-	w := &worker.Worker{Root: root}
+	w := worker.ForReset(root)
+	// Clears what a stopped hutchd left, mounted disks and networks included.
+	w.Recover(context.Background())
 	entries, err := os.ReadDir(filepath.Join(root, "boxes"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

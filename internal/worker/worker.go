@@ -48,9 +48,14 @@ type Worker struct {
 	vendor string
 	// fake replaces the runtime a box would use, in tests.
 	fake boxRuntime
+	// netns is where the machine's network namespaces are named; empty leaves
+	// them alone.
+	netns string
 
 	// diskPaused is the boxes PauseForDisk froze, by id.
 	diskPaused sync.Map
+	// recovering is the cancel of each recovery under way, by box id.
+	recovering sync.Map
 	// exits is how the VMs this hutchd started ended, by process ID (deathOf).
 	exits sync.Map
 
@@ -113,10 +118,6 @@ type Box struct {
 	// GVisorFeatures bounds the CPU features exposed to this snapshot. A shared
 	// vendor/runtime class alone cannot establish cross-machine compatibility.
 	GVisorFeatures []string `json:"gvisor_features,omitempty"`
-	// RunscID is the internal OCI ID. New sandboxes use fixed-length uppercase
-	// IDs, so runsc's abbreviation lookup cannot confuse human box-name prefixes.
-	// Empty identifies older running sandboxes that still use the box name.
-	RunscID string `json:"runsc_id,omitempty"`
 	// Token is what hutchd presents to a gVisor box's hutch-guest. It lives in the
 	// box's memory, so it goes wherever the box goes: forks, the bucket, a new machine.
 	Token string `json:"token,omitempty"`
@@ -162,12 +163,16 @@ type Idle struct {
 	CPUThreshold float64       `json:"cpu_threshold,omitempty"`
 }
 
+// ForReset is a worker to clear root with: it needs no box runtime but those of the
+// boxes there, and changes nothing else on the host.
+func ForReset(root string) *Worker { return &Worker{Root: root, netns: netnsDir} }
+
 func New(root, fcVersion string) (*Worker, error) {
 	vendor, err := firecracker.CPUVendor()
 	if err != nil {
 		return nil, err
 	}
-	w := &Worker{Root: root, FCVersion: fcVersion, vendor: vendor}
+	w := &Worker{Root: root, FCVersion: fcVersion, vendor: vendor, netns: netnsDir}
 	if NoBoxes(root) {
 		// A machine that only coordinates has no box runtime to find.
 		w.FCVersion = ""
@@ -268,15 +273,20 @@ func (w *Worker) load(id string) (*Box, error) {
 	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
-	b, err := os.ReadFile(filepath.Join(w.boxDir(id), "box.json"))
+	b, err := readRecord(filepath.Join(w.boxDir(id), "box.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, rpc.Errorf(rpc.NotFound, "no box %q", id)
 	}
+	return b, err
+}
+
+func readRecord(path string) (*Box, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var box Box
-	return &box, json.Unmarshal(b, &box)
+	return &box, json.Unmarshal(data, &box)
 }
 
 // stamp raises Rev for a record about to be written, past that of a box removed
@@ -284,17 +294,22 @@ func (w *Worker) load(id string) (*Box, error) {
 func (b *Box) stamp() { b.Rev = max(b.Rev+1, time.Now().UnixNano()) }
 
 func (w *Worker) save(b *Box) error {
+	tmp := filepath.Join(w.boxDir(b.ID), "box.json.tmp")
+	if err := writeRecord(tmp, b); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(w.boxDir(b.ID), "box.json"))
+}
+
+// writeRecord writes b's record at path, under a name a rename then makes it.
+func writeRecord(path string, b *Box) error {
 	b.stamp()
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(w.boxDir(b.ID), "box.json.tmp")
 	// The record holds the token to the box: no other user of the machine reads it.
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(w.boxDir(b.ID), "box.json"))
+	return os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 // lock serializes operations on one box (or on slot allocation, with id "").
@@ -371,15 +386,9 @@ func (w *Worker) newNetwork(id string, allow []string, egress keys.EgressPolicy)
 		return 0, err
 	}
 	defer unlock()
-	boxes, err := w.List()
+	used, err := w.heldSlots()
 	if err != nil {
 		return 0, err
-	}
-	used := map[int]bool{}
-	for _, b := range boxes {
-		if b.Slot != 0 {
-			used[b.Slot] = true
-		}
 	}
 	for s := 1; s <= maxSlot; s++ {
 		if !used[s] {
@@ -399,6 +408,22 @@ func (w *Worker) newNetwork(id string, allow []string, egress keys.EgressPolicy)
 		}
 	}
 	return 0, errors.New("no free network slots")
+}
+
+// heldSlots is the slots that boxes' records name, those of boxes being deleted
+// included: their networks are still being torn down.
+func (w *Worker) heldSlots() (map[int]bool, error) {
+	entries, err := os.ReadDir(filepath.Join(w.Root, "boxes"))
+	if err != nil {
+		return nil, err
+	}
+	held := map[int]bool{}
+	for _, e := range entries {
+		if b, err := readRecord(filepath.Join(w.Root, "boxes", e.Name(), "box.json")); err == nil && b.Slot != 0 {
+			held[b.Slot] = true
+		}
+	}
+	return held, nil
 }
 
 // teardown removes a slot's network and the box's proxy in it.

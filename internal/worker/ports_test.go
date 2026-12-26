@@ -126,3 +126,39 @@ func TestPortConnectionsLiveThroughASave(t *testing.T) {
 		}
 	})
 }
+
+// Deleting a box ends the connections to it, one never saved or stopped before
+// included: its folder is gone before they look.
+func TestDeleteEndsConnections(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	if err := os.MkdirAll(w.boxDir("b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &Box{ID: "b", Token: "t"}
+	// Its start; no guest answers here.
+	if err := w.guestRestore(t.Context(), b, time.Millisecond); err == nil {
+		t.Fatal("a guest answered")
+	}
+	b.State = Running
+	if err := w.save(b); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]*guestproto.Client{"port": w.portGuest(b), "guest": w.guest(b)} {
+		addr, _ := portGuestStandIn(t, func() {})
+		c.Addr = addr
+		conn, err := c.DialPort(t.Context(), 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		defer func() {
+			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("%s: still open after the box was deleted: %v", name, err)
+			}
+		}()
+	}
+	if err := w.Remove("b"); err != nil {
+		t.Fatal(err)
+	}
+}

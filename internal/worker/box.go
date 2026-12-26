@@ -30,7 +30,7 @@ import (
 
 // Boot creates a box from an image and cold boots it. The image's disk is grown to
 // diskBytes when that is larger.
-func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, diskBytes int64, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
+func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, diskBytes int64, idle Idle, allow []string, store *Store, creating bool, egress ...keys.EgressPolicy) (*Box, error) {
 	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
@@ -45,30 +45,17 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 		return nil, err
 	}
 	defer unlock()
-	// An interrupted disk copy or resize can leave a directory before the
-	// first box record is saved. No boot can still own it under this lock.
-	if _, err := w.load(id); rpc.KindOf(err) == rpc.NotFound {
-		// One killed mid-start left its sandbox, with the disk mounted.
-		if mounted(w.mountDir(id)) {
-			w.killSandbox(&Box{ID: id, GVisor: w.GVisor, RunscID: sandboxID(id)})
-		}
-		if err := os.RemoveAll(w.boxDir(id)); err != nil {
-			return nil, err
-		}
-	} else if err != nil {
+	if err := w.free(id); err != nil {
 		return nil, err
 	}
 	if err := os.Mkdir(w.boxDir(id), 0o755); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)
-		}
 		return nil, err
 	}
 	var eg keys.EgressPolicy
 	if len(egress) > 0 {
 		eg = egress[0]
 	}
-	b := &Box{ID: id, Image: image, VCPUs: vcpus, MemMiB: memMiB, FCVersion: w.FCVersion, GVisor: w.GVisor, Class: w.Class(), Created: time.Now().UTC(), Idle: idle, Allow: allow, Egress: eg.Mode, Domains: eg.Domains, Store: store}
+	b := &Box{ID: id, Image: image, VCPUs: vcpus, MemMiB: memMiB, FCVersion: w.FCVersion, GVisor: w.GVisor, Class: w.Class(), Created: time.Now().UTC(), Idle: idle, Allow: allow, Egress: eg.Mode, Domains: eg.Domains, Store: store, Creating: creating}
 	rootfs := filepath.Join(w.boxDir(id), "rootfs.ext4")
 	if err := clone(filepath.Join(w.imageDir(image), "rootfs.ext4"), rootfs); err != nil {
 		os.RemoveAll(w.boxDir(id))
@@ -152,20 +139,24 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if b.State != Asleep {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep to rename it", id)
 	}
-	if _, err := os.Stat(w.boxDir(newID)); err == nil {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", newID)
+	if err := w.free(newID); err != nil {
+		return nil, err
 	}
 	// The reference's chunks are kept by manifests at the old place, which may go.
 	if err := os.RemoveAll(w.refDir(id)); err != nil {
 		return nil, err
 	}
+	b.ID, b.Store, b.Uploaded, b.RefFrom = newID, store, 0, ""
+	b.Creating = false
+	// The new record waits beside the old: the folder's rename is what renames
+	// the box, and Recover puts the record in place if this stops before it can.
+	if err := writeRecord(filepath.Join(w.boxDir(id), renamedRecord), b); err != nil {
+		return nil, err
+	}
 	if err := os.Rename(w.boxDir(id), w.boxDir(newID)); err != nil {
 		return nil, err
 	}
-	b.ID, b.Store, b.Uploaded, b.RefFrom = newID, store, 0, ""
-	b.Creating = false
-	b.RunscID = "" // A renamed template needs its own OCI ID when restored.
-	if err := w.save(b); err != nil {
+	if err := w.finishRename(newID); err != nil {
 		return nil, err
 	}
 	os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
@@ -206,7 +197,7 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 // until the new box writes to it. With freshGuest, a snapshot whose guest is
 // older than this machine's is not restored: the fork cold boots its disk with
 // the machine's guest, which loses nothing in a box that has never run.
-func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, freshGuest bool, egress ...keys.EgressPolicy) (*Box, error) {
+func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, freshGuest, creating bool, egress ...keys.EgressPolicy) (*Box, error) {
 	if !names.Valid(srcID) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
 	}
@@ -236,16 +227,19 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		}
 	}
 	defer unlockID()
-	if err := os.Mkdir(w.boxDir(id), 0o755); err != nil {
+	err = w.free(id)
+	if err == nil {
+		err = os.Mkdir(w.boxDir(id), 0o755)
+	}
+	if err != nil {
 		unlockSrc()
-		if errors.Is(err, os.ErrExist) {
-			return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)
-		}
 		return nil, err
 	}
-	cold := false
+	cold, stale := false, false
 	b, err := w.copyFromSnapshot(srcID, id, store, func(src *Box) bool {
-		cold = freshGuest && src.GuestProto < guestproto.Version
+		stale = freshGuest && src.GuestProto < guestproto.Version
+		// One woken from an archive and not saved since has only its disk saved.
+		cold = stale || !hasMemory(w.genDir(srcID, src.Generation))
 		return !cold
 	})
 	unlockSrc()
@@ -254,13 +248,15 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		if idle != (Idle{}) {
 			b.Idle = idle
 		}
-		b.Allow, b.Store = allow, store
+		b.Allow, b.Store, b.Creating = allow, store, creating
 		if len(egress) > 0 {
 			b.Egress, b.Domains = egress[0].Mode, egress[0].Domains
 		}
 		if cold {
-			log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
-			b.StaleGuest = true
+			if stale {
+				log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
+			}
+			b.StaleGuest = stale
 			err = w.coldStart(ctx, b)
 		} else {
 			err = w.runtime(b).startFork(ctx, b)
@@ -441,6 +437,7 @@ func (w *Worker) start(ctx context.Context, b *Box, links map[string]string, boo
 func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	w.disconnect(b.ID)
 	c := w.guest(b)
 	// The record isn't saved yet, and this start has the address to itself.
 	c.Check = nil
@@ -633,20 +630,6 @@ func (w *Worker) syncGuest(ctx context.Context, b *Box) {
 	w.guest(b).Exec(ctx, guestproto.Exec{Argv: []string{"sync"}, User: "root"}, io.Discard, io.Discard)
 }
 
-// Recover resumes running boxes whose VMs a hutchd stopped mid-snapshot left paused.
-func (w *Worker) Recover(ctx context.Context) {
-	boxes, err := w.List()
-	if err != nil {
-		return
-	}
-	for _, b := range boxes {
-		if !w.Alive(b) {
-			continue
-		}
-		w.runtime(b).resume(ctx, b)
-	}
-}
-
 func (w *Worker) running(b *Box) *vm {
 	return &vm{w: w, box: b, slot: slot(b.Slot), jail: w.jailRoot(b.ID), api: firecracker.NewClient(filepath.Join(w.jailRoot(b.ID), jailAPI))}
 }
@@ -658,8 +641,10 @@ func (w *Worker) running(b *Box) *vm {
 // cleanup to remove the previous generation.
 func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func(), err error) {
 	prev := b.Generation
-	gen := w.genDir(b.ID, prev+1)
-	os.RemoveAll(gen) // left by a snapshot hutchd didn't finish
+	gen, commit, err := w.stage(b.ID, prev+1)
+	if err != nil {
+		return nil, err
+	}
 	// Firecracker forgets which pages were written once it has saved them, so from
 	// here until the new generation is recorded, the record names no base for a
 	// diff: after a failure or a hutchd killed partway, the next snapshot is full.
@@ -686,9 +671,6 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	if err != nil {
 		return fail(err)
 	}
-	if err := os.MkdirAll(gen, 0o755); err != nil {
-		return fail(err)
-	}
 	mem := filepath.Join(gen, "mem")
 	if b.BaseMem != "" {
 		if err := clone(b.BaseMem, mem); err != nil {
@@ -712,6 +694,9 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
 		return fail(err)
 	}
+	if err := commit(); err != nil {
+		return fail(err)
+	}
 	b.Generation, b.Checkpointed, b.Fresh = prev+1, time.Now().UTC(), false
 	return func() {
 		if prev > 0 {
@@ -724,6 +709,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 // slot, and rolls it back to its last snapshot (asleep/archived) or marks it failed
 // if none exists.
 func (w *Worker) ForceStop(id string) error {
+	w.stopRecovering(id)
 	unlock, err := w.lock(id)
 	if err != nil {
 		return err
@@ -740,32 +726,41 @@ func (w *Worker) ForceStop(id string) error {
 	return w.rollBackStopped(b)
 }
 
-// Remove deletes a box, once its upload in flight, if any, has stopped.
+// Remove deletes a box, once its upload in flight, if any, has stopped. The box
+// is gone, and its name free, once its folder is renamed out of the way.
 func (w *Worker) Remove(id string) error {
 	defer w.stopUploads(id)()
+	w.stopRecovering(id)
 	unlock, err := w.lock(id)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	lockFile := filepath.Join(w.Root, "boxes", "."+id+".lock")
 	b, err := w.load(id)
-	if err != nil {
-		if _, serr := os.Stat(w.boxDir(id)); errors.Is(serr, os.ErrNotExist) {
-			return nil // already gone, as after a failed start
+	if rpc.KindOf(err) == rpc.NotFound {
+		// Already gone, as after a failed start.
+		if err := w.free(id); err != nil {
+			return err
 		}
+		os.Remove(lockFile)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	w.disconnect(id)
+	trash := filepath.Join(w.Root, "boxes", fmt.Sprintf("%s%d-%s", trashPrefix, time.Now().UnixNano(), id))
+	if err := os.Rename(w.boxDir(id), trash); err != nil {
 		return err
 	}
 	w.stop(b)
-	if err := w.runtime(b).beforeRemove(id); err != nil {
-		return err
-	}
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))
 	}
-	if err := os.RemoveAll(w.boxDir(id)); err != nil {
-		return err
+	if err := removeDir(trash); err != nil {
+		log.Printf("%s: removed, but its files stay until hutchd restarts: %v", id, err)
 	}
-	os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
+	os.Remove(lockFile)
 	return nil
 }
 
@@ -939,7 +934,9 @@ func (w *Worker) ThreadOp(ctx context.Context, id string, op guestproto.ThreadOp
 }
 
 // Alive reports whether a running box's Firecracker or sandbox process still exists.
-func (w *Worker) Alive(b *Box) bool { return b.State == Running && b.PID > 0 && processAlive(b.PID) }
+func (w *Worker) Alive(b *Box) bool {
+	return b.State == Running && b.PID > 0 && w.runtime(b).owns(b)
+}
 
 func (b *Box) ReachIP() string {
 	if b.Slot == 0 {
