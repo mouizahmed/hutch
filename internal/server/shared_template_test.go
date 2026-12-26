@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -179,7 +180,7 @@ func TestUnusedDefaultTemplatesAreCollected(t *testing.T) {
 		if err := (&durable.Store{Bucket: fake}).PutManifest(ctx, s.master.EnvironmentKey(store.Environment), name, &durable.Manifest{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.collectGarbage(ctx, true); err != nil {
+		if _, err := s.collectGarbage(ctx, true, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := fake.Head(ctx, name); err != nil {

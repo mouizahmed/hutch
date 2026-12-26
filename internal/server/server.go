@@ -69,6 +69,7 @@ type Server struct {
 	backedUp   int64
 	started    time.Time // when this hutchd started, which no backup can predate
 	gcMu       sync.Mutex
+	startWait  time.Duration // the longest a loop's first run waits (recur)
 	holdsMu    sync.Mutex
 	holds      map[string]*boxHold // boxes held or waited for, by ID (hold.go)
 	defaultMu  sync.Mutex          // guards defaultBuilds
@@ -248,7 +249,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
-		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
+		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change, expiresAt time.Time) error {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes, ExpiresAt: expiresAt})

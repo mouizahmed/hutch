@@ -38,11 +38,13 @@ A box's snapshots are sealed with its environment's key; a box outside an enviro
 
 ### Garbage collection
 
-Every `gc.interval` (24 hours), the machine deletes old snapshots and the chunks nothing uses any more. Chunks younger than `gc.grace` (24 hours) are never deleted, so a sweep can't race an upload. To run it now:
+Every `gc.interval` (24 hours), the machine deletes old snapshots and the chunks nothing uses any more. Chunks younger than `gc.grace` (24 hours) are never deleted, so a sweep can't race an upload. A cleanup that's due also runs a few minutes after `hutchd` starts, so a machine that restarts often still gets one, and `hutch doctor` warns after three intervals without a finished one. To run it now:
 
 ```sh
 hutch machine gc
 ```
+
+It says how far it's got and shows in `hutch operations`. Ctrl-C stops following it, not the cleanup; `hutch operations cancel <id>` stops it, and says how much it had deleted.
 
 Only the lead holds the bucket's key. Other machines read and write through URLs the lead signs for them, one object at a time, and only for the boxes they run: they can add chunks and their boxes' snapshots, and send a box's newest snapshot again after an interrupted upload, but never change an older one or a template version, or delete anything. Machines that ran an older Hutch kept the key on disk; upgrading removes it, but a copy taken before then still works until you replace the key. Create a new key at your provider, give it to the machine with `hutch machine bucket --key`, then revoke the old one. Do the same whenever a key may have leaked. The lead itself can still delete everything, so turn on your provider's object versioning or retention if you need to recover from a compromised lead.
 

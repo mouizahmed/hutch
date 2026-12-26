@@ -98,7 +98,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.GitHubMain:         rpc.Typed(s.githubMain),
 		api.ConfigPut:          s.configPut,
 		api.ServerInit:         s.serverInit,
-		api.ServerGC:           s.serverGC,
+		api.ServerGC:           s.asOp(api.OpGC, nil, s.serverGC),
 		api.BoxMove:            s.asOp(api.OpMove, boxIDParam, s.boxMove),
 		api.BoxProfile:         rpc.Typed(s.setBoxProfile),
 		api.BoxResize:          s.asOp(api.OpResize, boxIDParam, s.boxResize),
