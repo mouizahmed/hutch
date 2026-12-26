@@ -238,6 +238,49 @@ func TestCutOffCreateOnAMachineThatIsAway(t *testing.T) {
 	}
 }
 
+// Looking for what a lost machine left mustn't hold the box of any other: its
+// machine, connecting at that moment, would take it in half made.
+func TestSettleLostHoldsNoOtherBox(t *testing.T) {
+	s := newTestServer(t)
+	if err := errors.Join(s.store.ensureWorker("w1", "m1"), s.store.putCreate(intent{id: "c", kind: intentCreate, target: "b", worker: "w1"}, true)); err != nil {
+		t.Fatal(err)
+	}
+	_, release, _ := s.tryHold(t.Context(), "b", holdOpen, "being used")
+	defer release()
+	done := background(func() error { s.settleLost(t.Context()); return nil })
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("it waits for a box whose machine isn't lost")
+	}
+}
+
+// errorThat runs as an error is put into words, which is just before it's recorded.
+type errorThat func()
+
+func (f errorThat) Error() string { f(); return "no such box" }
+
+// A box removed while its network policy fails to be set stays removed.
+func TestUnsyncedNetworkOfARemovedBox(t *testing.T) {
+	s := newTestServer(t)
+	s.store.ensureWorker("w1", "m1")
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1"}, rpc.Mux{
+		api.BoxSleep: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, errors.New("no such box") },
+	}, nil)
+	w, err := s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := api.Box{ID: "b", Worker: "w1", State: api.BoxRunning, Created: time.Now().UTC()}
+	if err := s.store.putBox(b); err != nil {
+		t.Fatal(err)
+	}
+	s.sleepUnsynced(t.Context(), w, b, errorThat(func() { s.store.deleteBox("b", "removed") }))
+	if !s.store.removed("b") {
+		t.Fatal("the removal isn't the box's last event, so its machine's next report brings it back")
+	}
+}
+
 // A removal that fails leaves the intent for the next connection, and the box
 // isn't adopted meanwhile, from the machine's list or its reports.
 func TestCutOffCreateIsTriedAgain(t *testing.T) {

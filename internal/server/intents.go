@@ -213,6 +213,10 @@ func (s *Server) settleLost(ctx context.Context) {
 		return
 	}
 	for _, in := range left {
+		// A create waits for its machine, which may be connecting now.
+		if lost, err := s.workerLost(in.worker); in.kind == intentCreate && (err != nil || !lost) {
+			continue
+		}
 		s.settleIntent(ctx, in, nil, nil, true)
 	}
 }
