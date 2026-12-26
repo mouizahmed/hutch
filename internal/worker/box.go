@@ -662,7 +662,8 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
 		b.BaseMem, b.Fresh = "", false // as the record already says
-		if rerr := m.api.Resume(ctx); rerr != nil {
+		// ctx may be why it failed: a lead that went away mid-save.
+		if rerr := m.api.Resume(context.WithoutCancel(ctx)); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
 		w.saved(b.ID)
