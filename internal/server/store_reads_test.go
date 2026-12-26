@@ -254,6 +254,7 @@ func TestSecretWritesSync(t *testing.T) {
 			return err
 		})
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
+		write("session", func() error { return st.createAPIToken(api.APIToken{ID: "s", Session: true}, "s") })
 		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
 		write("plain-after", func() error { st.event("", "plain", ""); return nil })
 		mark("end")
@@ -285,7 +286,7 @@ func TestSecretWritesSync(t *testing.T) {
 			synced[at] = true
 		}
 	}
-	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "environment-removed": true, "plain-after": false} {
+	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

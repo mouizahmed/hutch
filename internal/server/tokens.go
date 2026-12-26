@@ -267,7 +267,11 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if tok.Session {
 		sessInt = 1
 	}
-	_, err = s.secretExec(
+	write := s.secretExec
+	if tok.Session {
+		write = s.exec
+	}
+	_, err = write(
 		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, environment, profiles, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Environment, profiles, tok.Created.UTC(), expires, sessInt,
 	)
