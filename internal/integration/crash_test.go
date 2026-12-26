@@ -60,7 +60,11 @@ func TestCrashPoints(t *testing.T) {
 	cleanupBox(t, source)
 	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
 
-	// whole is whether the box that is listed is a finished one.
+	saysCutOff := func(b api.Box) bool {
+		return slices.ContainsFunc(b.Warnings, func(w string) bool { return strings.Contains(w, "on-create.sh") })
+	}
+	// whole is whether the box that is listed is a finished one, or says that
+	// its on-create.sh isn't.
 	whole := func(box string, onCreate bool) error {
 		b, err := s.box(box)
 		if err != nil {
@@ -73,8 +77,8 @@ func TestCrashPoints(t *testing.T) {
 			return errorf("kept without its environment or branch: environment %q, branch %q", b.Environment, b.Branch)
 		}
 		script := `cd /workspace; [ "$(git branch --show-current)" = "hutch/` + box + `" ] || echo "on branch $(git branch --show-current)"; [ -e .env.local ] || echo "no secret file"`
-		if onCreate {
-			script += `; [ "$(tail -n 1 "$HOME/oncreate.log")" = ran ] && [ "$(wc -l < "$HOME/oncreate.log")" -ge 2 ] || echo "on-create.sh didn't finish"`
+		if onCreate && !saysCutOff(b) {
+			script += `; [ "$(tail -n 1 "$HOME/oncreate.log")" = ran ] && [ "$(wc -l < "$HOME/oncreate.log")" -ge 2 ] || echo "on-create.sh didn't finish, and no warning says so"`
 		}
 		out, err := sh(box, script)
 		if err == nil && out != "" {
@@ -161,7 +165,7 @@ func TestCrashPoints(t *testing.T) {
 					if err != nil {
 						return errorf("a box that was set up is gone: %v", err)
 					}
-					if b.Creating != "" || !slices.ContainsFunc(b.Warnings, func(w string) bool { return strings.Contains(w, "on-create.sh") }) {
+					if b.Creating != "" || !saysCutOff(b) {
 						return errorf("creating %q, warnings %q", b.Creating, b.Warnings)
 					}
 					return whole(box, false)
