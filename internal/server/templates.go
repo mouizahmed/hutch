@@ -786,7 +786,7 @@ func (s *Server) tryBuild(ctx context.Context, w *workerConn, environment api.En
 		return err
 	})
 	if err == nil || ctx.Err() != nil {
-		return err
+		return cmp.Or(err, context.Cause(ctx))
 	}
 	// So the next publish builds again, rather than take this build as it is.
 	_, uerr := s.store.exec(`UPDATE box_meta SET verified = 0 WHERE box_id = ?`, build.ID)

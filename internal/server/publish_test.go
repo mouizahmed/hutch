@@ -724,7 +724,14 @@ func TestEnvironmentDeletedDuringAPublish(t *testing.T) {
 				deleted := make(chan error, 1)
 				m.at = func(call, _, when string) {
 					if call+" "+when == step {
-						once.Do(func() { go func() { deleted <- remove() }(); time.Sleep(100 * time.Millisecond) })
+						once.Do(func() {
+							go func() { deleted <- remove() }()
+							eventually(t, "nothing is stopped", func() bool {
+								d.s.live.mu.Lock()
+								defer d.s.live.mu.Unlock()
+								return d.s.live.deleting[e.ID]
+							})
+						})
 					}
 				}
 				w, err := d.s.worker("w1")
