@@ -22,7 +22,6 @@ var knownBugs = []knownBug{
 		refusals/snapshot-number-fork
 		refusals/snapshot-number-restore`},
 	{ticket: "HUTCH-326", cells: `
-		crash/create/setting-up
 		crash/publish/renamed`},
 }
 
