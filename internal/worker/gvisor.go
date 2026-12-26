@@ -141,8 +141,23 @@ func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
 }
 
 func (w *Worker) runscContext(ctx context.Context, v string, args ...string) ([]byte, error) {
+	return w.runscWithLock(ctx, nil, v, args...)
+}
+
+func (w *Worker) runscBox(ctx context.Context, b *Box, args ...string) error {
+	lock, err := lockMount(w.boxDir(b.ID))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	_, err = w.runscWithLock(ctx, []*os.File{lock}, b.GVisor, append(args, sandboxID(b.ID))...)
+	return err
+}
+
+func (w *Worker) runscWithLock(ctx context.Context, files []*os.File, v string, args ...string) ([]byte, error) {
 	full := append(append([]string{}, runscFlags...), args...)
 	cmd := exec.CommandContext(ctx, filepath.Join(w.Root, "gvisor", v, "runsc"), full...)
+	cmd.ExtraFiles = files
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -160,8 +175,8 @@ func (w *Worker) runscContext(ctx context.Context, v string, args ...string) ([]
 	return out, nil
 }
 
-// lockMount locks box folder dir for mounting or unmounting its disk. The command
-// that does it holds the lock too, so one that outlives its hutchd is waited for.
+// lockMount locks the box folder. Commands that inherit it can finish before
+// recovery touches the folder, even if they outlive hutchd.
 func lockMount(dir string) (*os.File, error) {
 	f, err := os.Open(dir)
 	if err != nil {
@@ -433,11 +448,11 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 		b.GVisorFeatures = nil
 	}
 	w.syncGuest(ctx, b)
-	if _, err := w.runsc(b.GVisor, "pause", sandboxID(b.ID)); err != nil {
+	if err := w.runscBox(context.Background(), b, "pause"); err != nil {
 		return err
 	}
 	resume := func(err error) error {
-		w.runsc(b.GVisor, "resume", sandboxID(b.ID))
+		w.runscBox(context.Background(), b, "resume")
 		return err
 	}
 	if err := w.syncDisk(b.ID); err != nil {
@@ -451,7 +466,7 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 	}
 	// Left running even to sleep: otherwise a checkpoint that fails partway,
 	// on a full disk say, takes the sandbox with it.
-	_, err := w.runsc(b.GVisor, "checkpoint", "--leave-running", "--image-path", gen, sandboxID(b.ID))
+	err := w.runscBox(context.Background(), b, "checkpoint", "--leave-running", "--image-path", gen)
 	w.leaveSaveCgroup(b)
 	if err != nil {
 		return resume(err)
@@ -460,8 +475,7 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 		return resume(err)
 	}
 	if leaveRunning {
-		_, err := w.runsc(b.GVisor, "resume", sandboxID(b.ID))
-		return err
+		return w.runscBox(context.Background(), b, "resume")
 	}
 	return nil
 }
@@ -482,7 +496,7 @@ func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool)
 	if err != nil {
 		os.RemoveAll(gen)
 		if !leaveRunning {
-			w.runsc(b.GVisor, "resume", sandboxID(b.ID))
+			w.runscBox(context.Background(), b, "resume")
 		}
 		return err
 	}
