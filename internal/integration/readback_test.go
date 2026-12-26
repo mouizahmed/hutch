@@ -272,6 +272,10 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 		b.states = append(b.states, got)
 		b.wrote++
 	}
+	if cold && len(b.saves) > 0 {
+		// A resize or an archive was done, answered or not.
+		b.saves = append(b.saves, save{state: b.wrote, at: b.touched, disk: true})
+	}
 	return nil
 }
 
