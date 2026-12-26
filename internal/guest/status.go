@@ -39,10 +39,10 @@ func status(p guestproto.StatusParams) guestproto.Status {
 // files only, and at most 500 new ones.
 //
 // It reads through a copy of the index in the directory $1, named after the
-// index it was taken from, so it never locks or rewrites the repository's own and still
-// doesn't reread unchanged files every time. Only update-index writes the copy:
-// a status allowed to lock would also rewrite a submodule's index, as git drops
-// GIT_INDEX_FILE there.
+// index it was taken from, so it never locks or rewrites the repository's own
+// and still doesn't reread unchanged files every time. Only update-index writes
+// the copy: a status allowed to lock would also rewrite a submodule's index, as
+// git drops GIT_INDEX_FILE there.
 const gitStatusScript = boxgit.ReadOnlyShell + `git rev-parse --git-dir >/dev/null 2>&1 || exit 3
 index=$(git rev-parse --git-path index)
 if key=$(stat -c '%i %s %y' "$index" 2>/dev/null | tr -c '0-9\n' -) && [ -n "$key" ]; then
