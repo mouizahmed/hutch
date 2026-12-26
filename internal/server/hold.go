@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,11 +44,19 @@ var (
 )
 
 type boxHold struct {
-	refs, readers, writers int // writers are those waiting to own it
-	forced                 int // forced deletes waiting: no owner waits for a machine
+	refs, readers, writers int            // writers are those waiting to own it
+	forced                 int            // forced deletes waiting: nobody waits for a machine
+	machineWaits           []*machineWait // what a forced delete ends
 	owner                  *holding
 	doing                  string
 	changed                chan struct{} // closed and replaced when anything above changes
+}
+
+// machineWait is a wait for a held box's machine, of its owner or, when that is
+// nil, of a copy of it.
+type machineWait struct {
+	owner  *holding
+	cancel context.CancelCauseFunc
 }
 
 type holding struct {
@@ -60,11 +69,10 @@ type holding struct {
 }
 
 // calloff ends the part of a holder's work that others needn't wait out: a
-// create's setup, for a delete, a wait for room, for a sleep too, or a wait for
-// its machine, for a forced delete.
+// create's setup, for a delete, or a wait for room, for a sleep too.
 type calloff struct {
-	cancel         context.CancelCauseFunc
-	create, forced bool
+	cancel context.CancelCauseFunc
+	create bool
 }
 
 type heldKey string
@@ -244,22 +252,25 @@ func (s *Server) holdBox(ctx context.Context, id string, why error, kind holdKin
 	s.movesMu.Unlock()
 	removal, slept, forced := errors.Is(why, errRemoved), errors.Is(why, errSlept), errors.Is(why, errForced)
 	s.holdsMu.Lock()
-	if e := s.holds[id]; e != nil && e.owner != nil {
-		if forced {
-			// Those that hold it before this delete does wait no longer either.
-			e.refs++
-			e.forced++
-			defer func() {
-				s.holdsMu.Lock()
-				defer s.holdsMu.Unlock()
-				e.forced--
-				s.drop(id, e)
-			}()
+	if forced {
+		e := s.entry(id)
+		e.doing = cmp.Or(e.doing, doing)
+		e.forced++
+		for _, m := range e.machineWaits {
+			m.cancel(why)
 		}
+		defer func() {
+			s.holdsMu.Lock()
+			defer s.holdsMu.Unlock()
+			e.forced--
+			s.drop(id, e)
+		}()
+	}
+	if e := s.holds[id]; e != nil && e.owner != nil {
 		h := e.owner
 		h.removed = h.removed || removal
 		for _, c := range h.calloff {
-			if c.forced && forced || !c.forced && (removal || slept && !c.create) {
+			if removal || slept && !c.create {
 				c.cancel(why)
 			}
 		}
@@ -290,20 +301,27 @@ func (s *Server) callable(ctx context.Context, id string, create bool) (_ contex
 }
 
 // overtakable returns a context that a forced delete of box id ends, for what
-// its holder, which ctx is, waits for from the box's machine.
+// is waited for from the box's machine while the box is held.
 func (s *Server) overtakable(ctx context.Context, id string) (_ context.Context, done func()) {
 	h := s.held(ctx, id)
-	if h == nil {
+	s.holdsMu.Lock()
+	defer s.holdsMu.Unlock()
+	e := s.holds[id]
+	if e == nil {
 		return ctx, func() {}
 	}
 	cctx, cancel := context.WithCancelCause(ctx)
-	s.holdsMu.Lock()
-	h.calloff = append(h.calloff, calloff{cancel: cancel, forced: true})
-	if e := s.holds[id]; e != nil && e.forced > 0 {
+	m := &machineWait{h, cancel}
+	e.machineWaits = append(e.machineWaits, m)
+	if e.forced > 0 {
 		cancel(errForced)
 	}
-	s.holdsMu.Unlock()
-	return cctx, func() { cancel(nil) }
+	return cctx, func() {
+		cancel(nil)
+		s.holdsMu.Lock()
+		defer s.holdsMu.Unlock()
+		e.machineWaits = slices.DeleteFunc(e.machineWaits, func(o *machineWait) bool { return o == m })
+	}
 }
 
 // commit ends the waits of id's holder that could be called off: what follows is
@@ -311,7 +329,10 @@ func (s *Server) overtakable(ctx context.Context, id string) (_ context.Context,
 func (s *Server) commit(ctx context.Context, id string) error {
 	if h := s.held(ctx, id); h != nil {
 		s.holdsMu.Lock()
-		h.calloff = slices.DeleteFunc(h.calloff, func(c calloff) bool { return !c.create && !c.forced })
+		h.calloff = slices.DeleteFunc(h.calloff, func(c calloff) bool { return !c.create })
+		if e := s.holds[id]; e != nil {
+			e.machineWaits = slices.DeleteFunc(e.machineWaits, func(m *machineWait) bool { return m.owner == h })
+		}
 		s.holdsMu.Unlock()
 	}
 	return context.Cause(ctx)

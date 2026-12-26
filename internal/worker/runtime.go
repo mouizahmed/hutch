@@ -206,7 +206,7 @@ func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 	if err != nil || !leaveRunning {
 		return cleanup, err
 	}
-	if err := m.api.Resume(context.WithoutCancel(ctx)); err != nil {
+	if err := m.resume(ctx); err != nil {
 		return nil, fmt.Errorf("resume after checkpoint: %w", err)
 	}
 	r.w.saved(b.ID)

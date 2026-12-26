@@ -14,7 +14,7 @@ import (
 // that ending the box (Remove, ForceStop) never waits for a VM that doesn't
 // answer.
 
-type operation struct{ cancel context.CancelFunc }
+type operation struct{ cancel context.CancelCauseFunc }
 
 var errEnding = errors.New("it is being removed or force-stopped")
 
@@ -40,7 +40,7 @@ func (w *Worker) begin(ctx context.Context, id string) (context.Context, func(),
 	if w.ending[id] > 0 {
 		return nil, nil, rpc.Errorf(rpc.Conflict, "box %q: %w", id, errEnding)
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	if w.ops == nil {
 		w.ops = map[string]map[*operation]bool{}
 	}
@@ -50,7 +50,7 @@ func (w *Worker) begin(ctx context.Context, id string) (context.Context, func(),
 	op := &operation{cancel}
 	w.ops[id][op] = true
 	return ctx, func() {
-		cancel()
+		cancel(nil)
 		w.opsMu.Lock()
 		defer w.opsMu.Unlock()
 		if delete(w.ops[id], op); len(w.ops[id]) == 0 {
@@ -68,7 +68,7 @@ func (w *Worker) end(id string) (release func(), err error) {
 	}
 	w.ending[id]++
 	for op := range w.ops[id] {
-		op.cancel()
+		op.cancel(errEnding)
 	}
 	w.opsMu.Unlock()
 	allow := func() {

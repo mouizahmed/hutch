@@ -211,3 +211,24 @@ func TestFenceWithHungBoxes(t *testing.T) {
 		}
 	}
 }
+
+// Boxes removed while an upgrade saves them all don't fail it.
+func TestCheckpointAllSkipsABoxBeingRemoved(t *testing.T) {
+	w, r := newHung(t, Running, "hung", "a", "b")
+	saved := make(chan error, 1)
+	go func() { saved <- w.CheckpointRunning(t.Context()) }()
+	<-r.in
+	if err := w.Remove("hung"); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the save of the others", func() {
+		if err := <-saved; err != nil {
+			t.Error(err)
+		}
+	})
+	for _, id := range []string{"a", "b"} {
+		if b, err := w.Get(id); err != nil || b.Generation != 2 {
+			t.Errorf("%s: %+v, %v", id, b, err)
+		}
+	}
+}

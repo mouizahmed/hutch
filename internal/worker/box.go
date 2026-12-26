@@ -525,11 +525,15 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	defer unlock()
-	return w.checkpointLocked(ctx, id)
+	b, err := w.checkpointLocked(ctx, id)
+	if err != nil && errors.Is(context.Cause(ctx), errEnding) {
+		err = fmt.Errorf("%w: %w", errEnding, err)
+	}
+	return b, err
 }
 
 // CheckpointRunning checkpoints every alive running box on this worker,
-// skipping any box that went to sleep since it was listed.
+// skipping any that sleeps or is being removed by then.
 func (w *Worker) CheckpointRunning(ctx context.Context) error {
 	boxes, err := w.List()
 	if err != nil {
@@ -674,7 +678,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
 		b.BaseMem, b.Fresh = "", false // as the record already says
 		// Called off or not, the VM runs on, as after a hutchd killed here.
-		if rerr := m.api.Resume(context.WithoutCancel(ctx)); rerr != nil {
+		if rerr := m.resume(ctx); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
 		w.saved(b.ID)

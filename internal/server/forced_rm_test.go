@@ -79,3 +79,46 @@ func TestForcedDeleteCallsOffAHungMachine(t *testing.T) {
 		})
 	}
 }
+
+// A forced delete also overtakes a copy that waits for the machine, which only
+// shares the box, and what was waiting for the box before it.
+func TestForcedDeleteOvertakesACopyAndTheQueue(t *testing.T) {
+	for range 20 { // whichever of the two gets the box first
+		s := newTestServer(t)
+		cctx, release, err := s.share(t.Context(), "x", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copying, done := s.overtakable(cctx, "x")
+		asks := func(ctx context.Context) error {
+			ctx, release, err := s.holdBox(ctx, "x", errSlept, holdOpen, "being put to sleep", nil)
+			if err != nil {
+				return err
+			}
+			defer release()
+			ctx, done := s.overtakable(ctx, "x")
+			defer done()
+			<-ctx.Done() // the machine never answers
+			return context.Cause(ctx)
+		}
+		ctx, giveUp := context.WithCancel(t.Context())
+		queued := background(func() error { return asks(ctx) })
+		waits(t, queued)
+		forced := background(func() error {
+			_, release, err := s.holdBox(t.Context(), "x", errForced, holdRemove, "being deleted", nil)
+			release()
+			giveUp() // it had the box first
+			return err
+		})
+		if err := ends(t, background(func() error { <-copying.Done(); return context.Cause(copying) })); !errors.Is(err, errForced) {
+			t.Fatalf("the copy: %v", err)
+		}
+		done()
+		release()
+		if err := ends(t, forced); err != nil {
+			t.Fatal(err)
+		}
+		ends(t, queued)
+		holdsNothing(t, s)
+	}
+}
