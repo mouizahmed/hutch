@@ -434,7 +434,7 @@ func (s *Server) httpGC(w http.ResponseWriter, r *http.Request, _ *api.APIToken)
 		writeJSONError(w, http.StatusBadRequest, "dry_run is required")
 		return
 	}
-	res, err := s.collectGarbage(r.Context(), *req.DryRun)
+	res, err := s.collectGarbage(r.Context(), *req.DryRun, io.Discard)
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -108,9 +108,8 @@ func newOpID() string {
 // at once. It is refused while hutchd is stopping.
 func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 	r := s.ops
-	// A stop waits for the creates that need a default template, not for its
-	// build by itself: one that nobody waits for is started again later.
-	waitedFor := kind != api.OpDefaultTemplate
+	// A stop doesn't wait for what is started again later by itself.
+	waitedFor := kind != api.OpDefaultTemplate && kind != api.OpGC
 	r.mu.Lock()
 	if r.draining && waitedFor {
 		r.mu.Unlock()

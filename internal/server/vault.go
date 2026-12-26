@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/url"
 	"os"
@@ -279,31 +280,28 @@ func (s *Server) connectedWorkers() []*workerConn {
 // database changed.
 func (s *Server) backupLoop(ctx context.Context) {
 	last := int64(-1)
-	for {
-		interval := time.Minute
+	interval := func() time.Duration {
 		if cfg, err := s.settings(); err == nil {
-			interval = cfg.Duration("backup.interval")
+			return cfg.Duration("backup.interval")
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(interval):
-		case <-s.backupNow:
-		}
+		return time.Minute
+	}
+	s.recur(ctx, s.backupNow, interval(), func() time.Duration {
 		if s.vault.Load() == nil {
-			continue
+			return interval()
 		}
 		n, err := s.store.changes()
 		if err != nil || n == last {
-			continue
+			return interval()
 		}
 		if err := s.backup(ctx); err != nil {
 			log.Printf("backup: %v", err)
 			s.store.event("", "backup", "failed: "+err.Error())
-			continue
+		} else {
+			last = n
 		}
-		last = n
-	}
+		return interval()
+	})
 }
 
 // backup writes a consistent copy of the database and the server's CA to the bucket.
@@ -668,42 +666,66 @@ func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams, _ *rpc.Ou
 	return nil, nil
 }
 
-func (s *Server) gcLoop(ctx context.Context) {
+// recur runs run again after the wait it returns. The first wait is at most
+// s.startWait, after the boxes a start wakes: a longer one would start over at
+// every restart, and on a machine restarted often never end.
+func (s *Server) recur(ctx context.Context, wake <-chan struct{}, wait time.Duration, run func() time.Duration) {
+	wait = min(wait, s.startWait)
 	for {
-		interval := 24 * time.Hour
-		if cfg, err := s.settings(); err == nil {
-			interval = cfg.Duration("gc.interval")
-		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(wait):
+		case <-wake:
 		}
-		if s.vault.Load() == nil {
-			continue
-		}
-		if r, err := s.gc(ctx); err != nil {
-			log.Printf("gc: %v", err)
-			s.store.event("", "gc", "failed: "+err.Error())
-		} else {
-			log.Printf("gc: %d manifests (%d pruned), deleted %d of %d chunks (%d MB)", r.Manifests, r.Pruned, r.Deleted, r.Chunks, r.Bytes>>20)
-		}
+		wait = run()
 	}
 }
 
-func (s *Server) serverGC(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return s.gc(ctx)
+func (s *Server) gcLoop(ctx context.Context) {
+	s.recur(ctx, nil, s.startWait, func() time.Duration { return s.gcIfDue(ctx) })
+}
+
+// gcIfDue cleans up if the last finished cleanup is gc.interval old, and returns
+// when to look again.
+func (s *Server) gcIfDue(ctx context.Context) time.Duration {
+	cfg, err := s.settings()
+	if err != nil || s.vault.Load() == nil {
+		return s.startWait
+	}
+	last, err := s.store.lastGC()
+	if err != nil || time.Since(last.finished) < cfg.Duration("gc.interval") {
+		return s.startWait
+	}
+	r, err := s.gc(ctx)
+	if err != nil {
+		log.Printf("gc: %v", err)
+		s.store.event("", "gc", "failed: "+err.Error())
+		return time.Hour
+	}
+	log.Printf("gc: %d manifests (%d pruned), deleted %d of %d chunks (%d MB)", r.Manifests, r.Pruned, r.Deleted, r.Chunks, r.Bytes>>20)
+	return s.startWait
+}
+
+func (s *Server) serverGC(ctx context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
+	w, _ := out.Writers()
+	return s.collectGarbage(ctx, false, w)
 }
 
 // gc applies box snapshot retention, then deletes the chunks nothing uses.
 func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
-	return s.collectGarbage(ctx, false)
+	return s.collectGarbage(ctx, false, io.Discard)
 }
 
-func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult, error) {
+func (s *Server) collectGarbage(ctx context.Context, dryRun bool, out io.Writer) (r api.GCResult, err error) {
 	s.gcMu.Lock()
 	defer s.gcMu.Unlock()
-	var r api.GCResult
+	// A canceled run is left unrecorded: it's still due.
+	defer func() {
+		if !dryRun && ctx.Err() == nil {
+			s.store.gcEnded(err)
+		}
+	}()
 	if dryRun {
 		if lead := s.superseded.Load(); lead != nil {
 			return r, notLead(lead)
@@ -719,6 +741,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 	if err != nil {
 		return r, err
 	}
+	fmt.Fprintln(out, "Reading the bucket...")
 	pruned, err := pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints")), dryRun)
 	skipped := make(map[string]bool, len(pruned))
 	for _, obj := range pruned {
@@ -778,7 +801,9 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		s.chunks.start()
 		defer s.chunks.stop()
 	}
-	gs, err := st.GCWith(ctx, keyFor, cfg.Duration("gc.grace"), s.chunks.condemn, dryRun)
+	gs, err := st.GCWith(ctx, keyFor, cfg.Duration("gc.grace"), s.chunks.condemn, dryRun, func(st durable.GCStats, unused int) {
+		fmt.Fprintf(out, "Deleted %d of %d unused chunks (%d MB)\n", st.Deleted, unused, st.Bytes>>20)
+	})
 	r.Manifests, r.Chunks, r.Deleted, r.Bytes = gs.Manifests, gs.Chunks, gs.Deleted, gs.Bytes
 	return r, err
 }

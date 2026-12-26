@@ -339,51 +339,51 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 // archiveLoop archives boxes asleep for longer than archive_after: their memory is
 // dropped and their disk kept.
 func (s *Server) archiveLoop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Hour):
+	s.recur(ctx, nil, time.Hour, func() time.Duration {
+		s.archiveIdle(ctx)
+		return time.Hour
+	})
+}
+
+func (s *Server) archiveIdle(ctx context.Context) {
+	cfg, err := s.settings()
+	if err != nil {
+		return
+	}
+	after := cfg.Duration("archive_after")
+	since, err := s.store.statesSince()
+	if err != nil {
+		log.Printf("archive: statesSince: %v", err)
+		return
+	}
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return
+	}
+	for _, b := range boxes {
+		if b.State != api.BoxAsleep || b.Kind != "" || time.Since(since[b.ID]) < after {
+			continue
 		}
-		cfg, err := s.settings()
+		w, err := s.worker(b.Worker)
 		if err != nil {
 			continue
 		}
-		after := cfg.Duration("archive_after")
-		since, err := s.store.statesSince()
-		if err != nil {
-			log.Printf("archive: statesSince: %v", err)
+		// A box something has is left for the next round.
+		hctx, release, busy := s.tryHold(ctx, b.ID, holdOpen, "being archived")
+		if busy != "" {
 			continue
 		}
-		boxes, err := s.store.boxes()
-		if err != nil {
-			continue
-		}
-		for _, b := range boxes {
-			if b.State != api.BoxAsleep || b.Kind != "" || time.Since(since[b.ID]) < after {
-				continue
-			}
-			w, err := s.worker(b.Worker)
-			if err != nil {
-				continue
-			}
-			// A box something has is left for the next round.
-			hctx, release, busy := s.tryHold(ctx, b.ID, holdOpen, "being archived")
-			if busy != "" {
-				continue
-			}
-			if cur, cerr := s.store.box(b.ID); cerr != nil || cur.State != api.BoxAsleep {
-				release()
-				continue
-			}
-			_, err = s.callForBox(hctx, w, api.BoxArchive, api.IDParams{ID: b.ID})
+		if cur, cerr := s.store.box(b.ID); cerr != nil || cur.State != api.BoxAsleep {
 			release()
-			if err != nil {
-				log.Printf("archive %s: %v", b.ID, err)
-				continue
-			}
-			s.store.event(b.ID, "archived", fmt.Sprintf("asleep for %s; memory dropped, disk kept", after))
+			continue
 		}
+		_, err = s.callForBox(hctx, w, api.BoxArchive, api.IDParams{ID: b.ID})
+		release()
+		if err != nil {
+			log.Printf("archive %s: %v", b.ID, err)
+			continue
+		}
+		s.store.event(b.ID, "archived", fmt.Sprintf("asleep for %s; memory dropped, disk kept", after))
 	}
 }
 

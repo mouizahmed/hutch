@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -316,6 +317,15 @@ CREATE TABLE IF NOT EXISTS push_devices (
 	last_at    TIMESTAMP,
 	last_error TEXT NOT NULL DEFAULT ''
 );
+-- The bucket cleanup: when one last finished, and why the latest run failed.
+-- since is when this database was made.
+CREATE TABLE IF NOT EXISTS gc (
+	id       INTEGER PRIMARY KEY CHECK (id = 1),
+	since    TIMESTAMP NOT NULL,
+	finished TIMESTAMP,
+	error    TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO gc (id, since) VALUES (1, CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_environment_id ON box_meta(environment_id);
@@ -419,7 +429,33 @@ func openStore(path string, userKey durable.Key) (*store, error) {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
-	return &store{db: db, path: path, userKey: userKey}, nil
+	st := &store{db: db, path: path, userKey: userKey}
+	// The count of inserts starts over with each start, which may never reach it.
+	st.pruneEvents(maxEvents)
+	return st, nil
+}
+
+type gcRecord struct {
+	since, finished time.Time
+	error           string
+}
+
+func (s *store) lastGC() (gcRecord, error) {
+	var r gcRecord
+	var finished sql.NullTime
+	err := s.db.QueryRow(`SELECT since, finished, error FROM gc`).Scan(&r.since, &finished, &r.error)
+	r.finished = finished.Time
+	return r, err
+}
+
+func (s *store) gcEnded(failed error) {
+	query, arg := `UPDATE gc SET finished = ?, error = ''`, any(time.Now().UTC())
+	if failed != nil {
+		query, arg = `UPDATE gc SET error = ?`, failed.Error()
+	}
+	if _, err := s.exec(query, arg); err != nil {
+		log.Printf("gc: record: %v", err)
+	}
 }
 
 // changes counts the rows the server has changed since it started, but for

@@ -130,7 +130,7 @@ func setupCommands() []*cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var r api.GCResult
-			if err := rpc.Call(ctx, sess, api.ServerGC, struct{}{}, &r); err != nil {
+			if err := callOperation(ctx, sess, api.ServerGC, struct{}{}, &r, os.Stderr, os.Stderr); err != nil {
 				return err
 			}
 			fmt.Printf("%d manifests (%d old snapshots pruned); deleted %d of %d chunks (%d MB)\n", r.Manifests, r.Pruned, r.Deleted, r.Chunks, r.Bytes>>20)

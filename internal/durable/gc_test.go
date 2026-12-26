@@ -2,8 +2,13 @@ package durable
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
@@ -146,4 +151,82 @@ func TestGCKeyForErrorCancelsInFlight(t *testing.T) {
 	default:
 		t.Fatal("GC returned while manifest-read goroutine was still running")
 	}
+}
+
+type slowDeletes struct {
+	bucket.Bucket
+	mu        sync.Mutex
+	now, most int
+	ok        int // deletes that succeed before the rest fail
+	onDelete  func()
+}
+
+func (b *slowDeletes) DeleteIfMatch(ctx context.Context, key, etag string) error {
+	b.mu.Lock()
+	b.now++
+	b.most = max(b.most, b.now)
+	fail := b.ok <= 0
+	b.ok--
+	if b.onDelete != nil {
+		b.onDelete()
+		b.onDelete = nil
+	}
+	b.mu.Unlock()
+	time.Sleep(time.Second)
+	b.mu.Lock()
+	b.now--
+	b.mu.Unlock()
+	if fail {
+		return errors.New("slow down")
+	}
+	return b.Bucket.DeleteIfMatch(ctx, key, etag)
+}
+
+func orphans(t *testing.T, n int) *bucket.Mem {
+	t.Helper()
+	mem := bucket.NewMem()
+	mem.Now = func() time.Time { return time.Now().Add(-48 * time.Hour) }
+	for i := range n {
+		if err := mem.Put(t.Context(), fmt.Sprintf("chunks/%04d", i), []byte("x"), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.Now = nil
+	return mem
+}
+
+func noManifests(context.Context, bucket.Object) (Key, bool, error) { return Key{}, false, nil }
+
+func TestGCDeletesManyAtOnceAndSparesARewrittenChunk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := orphans(t, 100)
+		b := &slowDeletes{Bucket: mem, ok: 1000, onDelete: func() {
+			if err := mem.Put(context.Background(), "chunks/0099", []byte("again"), false); err != nil {
+				t.Error(err)
+			}
+		}}
+		st, err := (&Store{Bucket: b}).GCWith(t.Context(), noManifests, time.Hour, nil, false, nil)
+		if err != nil || st.Deleted != 99 || b.most != deletes {
+			t.Fatalf("deleted %d, %d at once, %v", st.Deleted, b.most, err)
+		}
+		if _, err := mem.Get(t.Context(), "chunks/0099"); err != nil {
+			t.Fatalf("a chunk rewritten since it was listed: %v", err)
+		}
+	})
+}
+
+func TestGCSaysWhatItDeleted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &slowDeletes{Bucket: orphans(t, 1500), ok: 1201} // one more for the probe of the endpoint
+		var seen []int
+		_, err := (&Store{Bucket: b}).GCWith(t.Context(), noManifests, time.Hour, nil, false, func(st GCStats, unused int) {
+			seen = append(seen, st.Deleted, unused)
+		})
+		if err == nil || !strings.Contains(err.Error(), "after deleting 1200 of 1500 unused chunks") {
+			t.Fatal(err)
+		}
+		if !slices.Equal(seen, []int{0, 1500, 1000, 1500}) {
+			t.Fatalf("progress: %v", seen)
+		}
+	})
 }

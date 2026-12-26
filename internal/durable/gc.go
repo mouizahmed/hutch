@@ -21,6 +21,10 @@ type GCStats struct {
 	Bytes     int64
 }
 
+// deletes is how many chunks a sweep deletes at once: each is a request of its
+// own, so the round trip to the provider is what limits it.
+const deletes = 32
+
 // ManifestKey says whether a bucket object is a manifest and returns the key that
 // opens it.
 type ManifestKey func(ctx context.Context, name string) (Key, bool, error)
@@ -33,14 +37,15 @@ type ManifestKey func(ctx context.Context, name string) (Key, bool, error)
 func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration) (GCStats, error) {
 	return s.GCWith(ctx, func(ctx context.Context, obj bucket.Object) (Key, bool, error) {
 		return keyFor(ctx, obj.Key)
-	}, grace, nil, false)
+	}, grace, nil, false, nil)
 }
 
 // GCWith is GC that, before deleting, passes the chunks it would delete to
 // condemn and deletes only those it returns: the lead spares the chunks of
 // manifests it wrote for workers while the sweep ran, which the sweep didn't read.
 // With dryRun it counts eligible chunks without probing or changing the bucket.
-func (s *Store) GCWith(ctx context.Context, keyFor func(context.Context, bucket.Object) (Key, bool, error), grace time.Duration, condemn func(ids []string) []string, dryRun bool) (GCStats, error) {
+// progress, if set, gets what's deleted so far out of how many.
+func (s *Store) GCWith(ctx context.Context, keyFor func(context.Context, bucket.Object) (Key, bool, error), grace time.Duration, condemn func(ids []string) []string, dryRun bool, progress func(st GCStats, unused int)) (GCStats, error) {
 	var st GCStats
 	if !dryRun {
 		if err := bucket.CheckConditionalDelete(ctx, s.Bucket); err != nil {
@@ -112,8 +117,11 @@ func (s *Store) GCWith(ctx context.Context, keyFor func(context.Context, bucket.
 		}
 		doomed = slices.DeleteFunc(doomed, func(o bucket.Object) bool { return !allowed[strings.TrimPrefix(o.Key, "chunks/")] })
 	}
+	if progress != nil {
+		progress(st, len(doomed))
+	}
 	g, gctx = errgroup.WithContext(ctx)
-	g.SetLimit(parallel)
+	g.SetLimit(deletes)
 	for _, o := range doomed {
 		g.Go(func() error {
 			err := s.Bucket.DeleteIfMatch(gctx, o.Key, o.ETag)
@@ -126,9 +134,15 @@ func (s *Store) GCWith(ctx context.Context, keyFor func(context.Context, bucket.
 			mu.Lock()
 			st.Deleted++
 			st.Bytes += o.Size
+			if progress != nil && st.Deleted%1000 == 0 {
+				progress(st, len(doomed))
+			}
 			mu.Unlock()
 			return nil
 		})
 	}
-	return st, g.Wait()
+	if err := g.Wait(); err != nil {
+		return st, fmt.Errorf("gc: stopped after deleting %d of %d unused chunks (%d MB): %w", st.Deleted, len(doomed), st.Bytes>>20, err)
+	}
+	return st, nil
 }
