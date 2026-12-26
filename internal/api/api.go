@@ -1537,6 +1537,8 @@ type Crash struct {
 	State BoxState  `json:"state"`
 	Since time.Time `json:"since"`
 	How   string    `json:"how"` // how its VM ended, in a few words
+	// Slept: it was asleep, and its last snapshot was lost to a power cut.
+	Slept bool `json:"slept,omitempty"`
 }
 
 type BoxReport struct {

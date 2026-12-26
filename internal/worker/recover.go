@@ -11,8 +11,9 @@ package worker
 //	restore     boxes/.restore-<id>, renamed to boxes/<id>
 //	delete      boxes/<id> renamed to boxes/.trash-<n>-<id>
 //
-// What a hutchd killed partway leaves, Recover finishes or clears. Nothing here
-// is synced to disk: it holds for hutchd stopping, not for the machine losing power.
+// What a hutchd killed partway leaves, or a machine that lost power, Recover
+// finishes or clears. Records are on disk before their rename; a save's snapshot
+// gets there later (settle.go).
 
 import (
 	"context"
@@ -143,13 +144,20 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 		log.Printf("%s: clearing what a create cut short left", id)
 		w.discard(w.boxDir(id), id)
 		return removeDir(w.boxDir(id))
+	} else if errors.Is(err, errUnreadable) {
+		w.discard(w.boxDir(id), id)
+		return w.save(&Box{ID: id, State: Failed, Created: time.Now().UTC(), Problem: fmt.Sprintf(
+			"%v, so it can't start; its files are kept in %s on its machine: copy what you need, then remove it (hutch rm %s)", err, w.boxDir(id), id)})
 	} else if err != nil {
 		return fmt.Errorf("kept as it is: %w", err)
 	}
-	for _, f := range []string{"upload", "rootfs.ext4.reset", "box.json.tmp"} {
+	for _, f := range []string{"upload", "rootfs.ext4.reset", "box.json.tmp", renamedRecord + ".tmp"} {
 		if err := os.RemoveAll(filepath.Join(w.boxDir(id), f)); err != nil {
 			return err
 		}
+	}
+	if err := w.dropUnsynced(b); err != nil {
+		return err
 	}
 	switch {
 	case b.State != Running:
@@ -187,13 +195,17 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 func (w *Worker) tidy(b *Box) error {
 	asleep := b.State == Asleep || b.State == Archived
 	var drop []string
-	snapshots := filepath.Join(w.boxDir(b.ID), "snapshots")
+	snapshots := w.snapshots(b.ID)
 	entries, err := os.ReadDir(snapshots)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	settled := !w.unsynced(b.ID, b.Generation)
+	if !settled {
+		w.settle(b)
+	}
 	for _, e := range entries {
-		if n, err := strconv.Atoi(e.Name()); err != nil || n < b.Generation || n > b.Generation && asleep {
+		if n, err := strconv.Atoi(e.Name()); err != nil || n < b.Generation && settled || n > b.Generation && asleep {
 			drop = append(drop, filepath.Join(snapshots, e.Name()))
 		}
 	}
@@ -212,14 +224,10 @@ func (w *Worker) tidy(b *Box) error {
 
 // newest is the highest generation of box id that was completely written.
 func (w *Worker) newest(id string) int {
-	entries, _ := os.ReadDir(filepath.Join(w.boxDir(id), "snapshots"))
-	newest := 0
-	for _, e := range entries {
-		if n, err := strconv.Atoi(e.Name()); err == nil {
-			newest = max(newest, n)
-		}
+	if gens := generations(w.snapshots(id)); len(gens) > 0 {
+		return gens[len(gens)-1]
 	}
-	return newest
+	return 0
 }
 
 // adopt makes a running box's record name the newest snapshot, when that was
@@ -229,10 +237,7 @@ func (w *Worker) adopt(b *Box) bool {
 	if n <= b.Generation {
 		return false
 	}
-	b.Generation, b.BaseMem, b.Fresh = n, "", false
-	if fi, err := os.Stat(w.genDir(b.ID, n)); err == nil {
-		b.Checkpointed = fi.ModTime().UTC()
-	}
+	b.Generation, b.BaseMem, b.Fresh, b.Checkpointed = n, "", false, w.savedAt(b.ID, n)
 	if b.GVisor != "" {
 		if features, err := w.gvisorCPUFeatures(b.GVisor); err == nil {
 			b.GVisorFeatures = union(b.GVisorFeatures, features)
@@ -246,7 +251,7 @@ func (w *Worker) adopt(b *Box) bool {
 // stage makes an empty directory to write generation gen of box id in. Only
 // commit makes it a snapshot.
 func (w *Worker) stage(id string, gen int) (dir string, commit func() error, err error) {
-	dir = filepath.Join(w.boxDir(id), "snapshots", fmt.Sprintf(".%d.tmp", gen))
+	dir = filepath.Join(w.snapshots(id), fmt.Sprintf(".%d.tmp", gen))
 	if err := os.RemoveAll(dir); err != nil {
 		return "", nil, err
 	}

@@ -30,12 +30,13 @@ import (
 
 const schema = `
 CREATE TABLE IF NOT EXISTS workers (
-	id        TEXT PRIMARY KEY,
-	name      TEXT NOT NULL,
-	class     TEXT NOT NULL DEFAULT '',
-	version   TEXT NOT NULL DEFAULT '',
-	created   TIMESTAMP NOT NULL,
-	last_seen TIMESTAMP NOT NULL
+	id            TEXT PRIMARY KEY,
+	name          TEXT NOT NULL,
+	class         TEXT NOT NULL DEFAULT '',
+	version       TEXT NOT NULL DEFAULT '',
+	created       TIMESTAMP NOT NULL,
+	last_seen     TIMESTAMP NOT NULL,
+	lost_notified INTEGER NOT NULL DEFAULT 0
 );
 -- The worker link's CA (its key sealed) and the address workers dial.
 CREATE TABLE IF NOT EXISTS link (
@@ -633,9 +634,23 @@ func (s *store) setWorkerGone(id string) error {
 
 // workerSeen records a worker's capacity as of its connection, and when it was last seen.
 func (s *store) workerSeen(id string, w api.Worker) error {
-	_, err := s.exec(`UPDATE workers SET class = ?, version = ?, cpus = ?, mem_mib = ?, arch = ?, disk_bytes = ?, last_seen = ? WHERE id = ?`,
+	_, err := s.exec(`UPDATE workers SET class = ?, version = ?, cpus = ?, mem_mib = ?, arch = ?, disk_bytes = ?, last_seen = ?, lost_notified = 0 WHERE id = ?`,
 		w.Class, w.Version, w.CPUs, w.MemMiB, w.Arch, w.Disk.Total, time.Now().UTC(), id)
 	return err
+}
+
+func (s *store) setLostNotified(id string) error {
+	_, err := s.exec(`UPDATE workers SET lost_notified = 1 WHERE id = ?`, id)
+	return err
+}
+
+func (s *store) unnotifiedLostWorkers() ([]api.Worker, error) {
+	return queryAll(s.readDB, `SELECT id, name, last_seen FROM workers WHERE linked = 1 AND gone = 0 AND lost_notified = 0`,
+		func(rows *sql.Rows) (api.Worker, error) {
+			var w api.Worker
+			err := rows.Scan(&w.ID, &w.Name, &w.LastSeen)
+			return w, err
+		})
 }
 
 // workerReported records that a machine was heard from, so that one gone while

@@ -48,7 +48,7 @@ func TestSaveGivenUpOnResumesTheVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &vm{w: w, box: b, jail: dir, api: firecracker.NewClient(sock)}
-	if _, err := w.snapshotGen(ctx, b, m); err == nil {
+	if err := w.snapshotGen(ctx, b, m); err == nil {
 		t.Fatal("the save worked")
 	}
 	if n := patches.Load(); n != 2 {

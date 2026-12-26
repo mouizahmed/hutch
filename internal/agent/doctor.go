@@ -70,6 +70,12 @@ func doctor(w *worker.Worker) []api.Check {
 	} else {
 		add("Firecracker", len(classes) > 0, strings.Join(classes, ", "), "install a Firecracker release under "+filepath.Join(w.Root, "firecracker"))
 	}
+	boxes, _ := w.List()
+	for _, b := range boxes {
+		if b.Problem != "" {
+			add("box "+b.ID, false, b.Problem, "hutch rm "+b.ID+", once you've copied what you need")
+		}
+	}
 	return out
 }
 

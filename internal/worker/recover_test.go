@@ -84,6 +84,9 @@ func TestRecoverCutSteps(t *testing.T) {
 	gen := func(n, disk string) map[string]string {
 		return map[string]string{"b/snapshots/" + n + "/rootfs.ext4": disk, "b/snapshots/" + n + "/mem": "m"}
 	}
+	mark := func(n, mount string) map[string]string {
+		return map[string]string{"b/snapshots/" + n + "/" + unsyncedMark: mount}
+	}
 	const ran = "b/rootfs.ext4=live\nb/snapshots/\n"
 	for _, c := range []struct {
 		name    string
@@ -131,12 +134,35 @@ func TestRecoverCutSteps(t *testing.T) {
 		{name: "restore: staged", files: []map[string]string{{".restore-b/box.json": `{"id":"b"}`, ".restore-b/rootfs.ext4": "half"}}},
 		{name: "delete: renamed away", record: running(1), at: ".trash-7-b", files: []map[string]string{{".trash-7-b/rootfs.ext4": "live"}}},
 		{name: "delete: half removed", files: []map[string]string{{".trash-7-b/snapshots/1/mem": "m"}}},
-		{name: "rename: record staged", record: asleep(1), note: &Box{ID: "v", State: Asleep, Generation: 1},
-			want: "b/\n" + `b/box.json["b","asleep",1]`},
+		{name: "rename: record staged", record: asleep(1), note: &Box{ID: "v", State: Asleep, Generation: 1}, files: []map[string]string{gen("1", "one")},
+			want: "b/\n" + `b/box.json["b","asleep",1]` + "\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
 		{name: "rename: folder renamed", record: asleep(1), at: "v", note: &Box{ID: "v", State: Asleep, Generation: 1},
-			want: "v/\n" + `v/box.json["v","asleep",1]`},
-		{name: "a record it can't read is kept", files: []map[string]string{{"b/box.json": "broken", "b/rootfs.ext4": "work", "b/snapshots/.2.tmp/mem": "m"}},
-			want: "b/\nb/box.json\nb/rootfs.ext4=work\nb/snapshots/\nb/snapshots/.2.tmp/\nb/snapshots/.2.tmp/mem"},
+			files: []map[string]string{{"v/snapshots/1/rootfs.ext4": "one", "v/snapshots/1/mem": "m"}},
+			want:  "v/\n" + `v/box.json["v","asleep",1]` + "\nv/snapshots/\nv/snapshots/1/\nv/snapshots/1/mem\nv/snapshots/1/rootfs.ext4=one"},
+		{name: "a box whose record can't be read keeps its files", files: []map[string]string{{"b/box.json": "", "b/rootfs.ext4": "work"}, gen("2", "two")},
+			want: "b/\n" + `b/box.json["b","failed",0]` + "\nb/rootfs.ext4=work\nb/snapshots/\nb/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
+		{name: "power cut: sleeping, last snapshot not on disk", record: asleep(2),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
+			want:  "b/\n" + `b/box.json["b","asleep",1]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+		{name: "power cut: the last two not on disk, the mark empty", record: asleep(3),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", ""), gen("3", "three"), mark("3", "")},
+			want:  "b/\n" + `b/box.json["b","asleep",1]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+		{name: "power cut: the lost snapshot was uploaded", record: &Box{ID: "b", State: Asleep, Generation: 2, Uploaded: 2},
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
+			want:  "b/\n" + `b/box.json["b","asleep",3]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/3/\nb/snapshots/3/mem\nb/snapshots/3/rootfs.ext4=one"},
+		{name: "power cut: no snapshot on disk but the disk's", record: asleep(1),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), mark("1", "another")},
+			want:  "b/\n" + `b/box.json["b","archived",1]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/rootfs.ext4=one"},
+		// Left for the monitor, as above.
+		{name: "power cut: running, last snapshot not on disk", record: running(2),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
+			want:  "b/\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+		{name: "power cut: committed, not recorded, not on disk", record: running(1),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
+			want:  "b/\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+		{name: "hutchd stopped while a snapshot was on its way to disk", record: asleep(2),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "this")},
+			want:  "b/\n" + `b/box.json["b","asleep",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
 		{name: "a failed box keeps every snapshot", record: &Box{ID: "b", State: Failed, Generation: 1},
 			files: []map[string]string{gen("2", "two")},
 			want:  "b/\n" + `b/box.json["b","failed",1]` + "\nb/snapshots/\nb/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
@@ -154,8 +180,15 @@ func TestRecoverCutSteps(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			mount, err := w.mount()
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, files := range c.files {
 				for name, data := range files {
+					if data == "this" {
+						data = mount
+					}
 					put(name, data)
 				}
 			}
@@ -182,6 +215,7 @@ func TestRecoverCutSteps(t *testing.T) {
 			w.Recover(t.Context())
 			// Again, as after being killed while recovering.
 			w.Recover(t.Context())
+			w.Settle()
 			if got := tree(t, boxes); got != c.want {
 				t.Fatalf("left:\n%s\n\nwant:\n%s", got, c.want)
 			}
@@ -328,11 +362,10 @@ func TestRecoverNetworks(t *testing.T) {
 	if err := os.WriteFile(unread, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w.Recover(t.Context())
+	w.sweepSlots("")
 	if len(k.closed) != 0 {
 		t.Fatalf("torn down with an unreadable record: %v", k.closed)
 	}
-	os.Remove(unread)
 	w.Recover(t.Context())
 	if want := []string{slot(straySlot).netns()}; !slices.Equal(k.closed, want) {
 		t.Fatalf("torn down %v, want %v", k.closed, want)

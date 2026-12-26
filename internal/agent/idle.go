@@ -4,7 +4,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -37,6 +40,9 @@ type boxActivity struct {
 	// When this worker started watching the box; earlier output, like a wake's
 	// redraw, isn't work.
 	since time.Time
+	// The activity last saved, and until when a box a restart found running
+	// stays awake: whether it's busy takes a few checks to tell.
+	saved, sleepAfter time.Time
 	// The thread states the server has.
 	reported []api.ThreadState
 	// Terminals attached at the last check, and until when output is a redraw:
@@ -148,13 +154,46 @@ func (m *monitor) run(ctx context.Context, server *atomic.Pointer[yamux.Session]
 	}
 }
 
-func (m *monitor) activity(id string, now time.Time) *boxActivity {
+// activityStep is how far behind a box's saved activity may be.
+const activityStep = time.Minute
+
+func (m *monitor) activityPath(id string) string {
+	return filepath.Join(m.w.Root, "boxes", id, "activity")
+}
+
+// saveActivity keeps when b was last active as a file's time, for a hutchd that
+// starts while b runs.
+func (m *monitor) saveActivity(b *worker.Box, a *boxActivity) {
+	if a.lastActive.Sub(a.saved) <= activityStep {
+		return
+	}
+	path := m.activityPath(b.ID)
+	err := os.Chtimes(path, a.lastActive, a.lastActive)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.WriteFile(path, nil, 0o600); err == nil {
+			err = os.Chtimes(path, a.lastActive, a.lastActive)
+		}
+	}
+	if err == nil {
+		a.saved = a.lastActive
+	}
+}
+
+func (m *monitor) activity(b *worker.Box, now time.Time) *boxActivity {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	a := m.seen[id]
+	a := m.seen[b.ID]
 	if a == nil {
 		a = &boxActivity{lastActive: now, since: now}
-		m.seen[id] = a
+		// One from before b's last start, or from a clock since set back, says nothing.
+		if fi, err := os.Stat(m.activityPath(b.ID)); err == nil && fi.ModTime().UnixNano() >= b.Started && !fi.ModTime().After(now) {
+			a.saved = fi.ModTime()
+			if last := a.saved.Add(activityStep); last.Before(now) {
+				a.lastActive = last
+			}
+			a.sleepAfter = now.Add(3 * m.settings.Load().IdleInterval)
+		}
+		m.seen[b.ID] = a
 	}
 	return a
 }
@@ -254,6 +293,7 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	report.Uploading = len(due(boxes, nil, time.Now()))
 	if sess := server.Load(); sess != nil {
 		report.WokeCold = m.w.TakeColdWakes()
+		report.Crashed = append(report.Crashed, m.w.TakeLostSaves()...)
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := rpc.Call(rctx, sess, api.WorkerReport, report, nil); err != nil {
 			log.Printf("idle: report: %v", err)
@@ -341,7 +381,7 @@ func (m *monitor) checkThreads(ctx context.Context, server *atomic.Pointer[yamux
 		}
 		b := b
 		g.Go(func() error {
-			a := m.activity(b.ID, now)
+			a := m.activity(b, now)
 			sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			st, err := m.w.GuestThreads(sctx, b.ID)
 			cancel()
@@ -409,7 +449,7 @@ func (m *monitor) policy(b *worker.Box) worker.Idle {
 func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, bool) {
 	now := time.Now()
 	policy := m.policy(b)
-	a := m.activity(b.ID, now)
+	a := m.activity(b, now)
 	r := api.BoxReport{Box: toAPI(m.w, b)}
 	a.memMiB, r.PeakMiB = m.measure(b, a)
 	r.MemMiB = a.memMiB
@@ -445,5 +485,6 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	r.Threads = m.threadStates(a, st, now)
 	a.reported = r.Threads
 	r.LastActive = a.lastActive
-	return r, !b.Creating && now.Sub(a.lastActive) >= policy.Timeout
+	m.saveActivity(b, a)
+	return r, !b.Creating && !now.Before(a.sleepAfter) && now.Sub(a.lastActive) >= policy.Timeout
 }
