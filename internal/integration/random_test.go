@@ -625,7 +625,10 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 		}
 		st.done = func() { b.wrote, b.up, b.held = i, true, true }
 	case "resize":
-		mem := 1024 + 1536 - b.mem[len(b.mem)-1]
+		mem := 1536
+		if b.mem[len(b.mem)-1] == mem {
+			mem = 1024
+		}
 		st.op = fmt.Sprintf("resize to %d MiB", mem)
 		st.run = c.post(path+"/resize", map[string]any{"mem_mib": mem})
 		st.begin = func() { b.touched, b.cold, b.held, b.mem = time.Now(), true, false, append(b.mem, mem) }
