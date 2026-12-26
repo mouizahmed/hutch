@@ -22,9 +22,17 @@ import (
 // output, standard error, and exit code.
 type Run func(ctx context.Context, argv, env []string) (stdout, stderr []byte, code int, err error)
 
-// readEnv keeps reads from writing the index (refreshing its stat data) and
-// from running anything the repository configures.
-var readEnv = []string{"GIT_OPTIONAL_LOCKS=0", "GIT_EXTERNAL_DIFF=", "GIT_PAGER=cat", "LC_ALL=C"}
+// readOnly is the environment with which Git only reads. diff pays no heed to
+// GIT_OPTIONAL_LOCKS: without the setting, it locks and rewrites the index when
+// a file was touched and not changed.
+const readOnly = "GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.autoRefreshIndex GIT_CONFIG_VALUE_0=false"
+
+// ReadOnlyShell is that environment as a script's first line.
+const ReadOnlyShell = "export " + readOnly + "\n"
+
+// readEnv keeps reads from writing the index and from running anything the
+// repository configures.
+var readEnv = append(strings.Fields(readOnly), "GIT_EXTERNAL_DIFF=", "GIT_PAGER=cat", "LC_ALL=C")
 
 // literal makes every path a name, never a pattern: a file called *.go is that
 // file alone.

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
@@ -30,15 +31,10 @@ func status(p guestproto.StatusParams) guestproto.Status {
 	return st
 }
 
-// gitStatus reads /workspace's repository, or nil when it has none.
-func gitStatus() *guestproto.GitStatus {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	// The work's lines count from the parent of the first commit no remote has
-	// (the empty tree when there is none), so pushed work stops counting. Text
-	// files only, and at most 500 new ones.
-	out, err := asDev(ctx, "/workspace", "sh", "-c", `export GIT_OPTIONAL_LOCKS=0
-git rev-parse --git-dir >/dev/null 2>&1 || exit 3
+// The work's lines count from the parent of the first commit no remote has
+// (the empty tree when there is none), so pushed work stops counting. Text
+// files only, and at most 500 new ones.
+const gitStatusScript = boxgit.ReadOnlyShell + `git rev-parse --git-dir >/dev/null 2>&1 || exit 3
 git symbolic-ref --short -q HEAD || echo
 git status --porcelain | wc -l
 git rev-list --count HEAD --not --remotes 2>/dev/null || echo 0
@@ -48,7 +44,13 @@ if [ -n "$first" ]; then base=$(git rev-parse -q --verify "$first^" || git hash-
 git rev-parse -q --verify HEAD >/dev/null || base=$(git hash-object -t tree /dev/null)
 { git diff --numstat "$base" 2>/dev/null
   git ls-files -z -o --exclude-standard | head -z -n 500 | xargs -0 -r grep -IHc '' -- 2>/dev/null | sed 's/.*:\([0-9]*\)$/\1\t0/'
-} | awk '$1 != "-" { a += $1; d += $2 } END { print a + 0, d + 0 }'`)
+} | awk '$1 != "-" { a += $1; d += $2 } END { print a + 0, d + 0 }'`
+
+// gitStatus reads /workspace's repository, or nil when it has none.
+func gitStatus() *guestproto.GitStatus {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := asDev(ctx, "/workspace", "sh", "-c", gitStatusScript)
 	if err != nil {
 		return nil
 	}

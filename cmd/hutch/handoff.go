@@ -221,7 +221,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		verb = "resumed your session"
 	}
 	fmt.Fprintf(out, "\n✓ %s/%d %s %s in %s\n  hutch attach %s/%d\n", b.ID, t.N, t.Agent, verb, time.Since(start).Round(100*time.Millisecond), b.ID, t.N)
-	if dirty, _ := git(repo.Root, "status", "--porcelain"); dirty != "" {
+	if dirty, _ := git(repo.Root, "--no-optional-locks", "status", "--porcelain"); dirty != "" {
 		msg := "hutch cloud " + b.ID
 		if _, err := git(repo.Root, "stash", "push", "-q", "-u", "-m", msg); err != nil {
 			fmt.Fprintf(out, "Couldn't stash your local changes (%v); the box has them too.\n", err)
@@ -286,7 +286,7 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		}
 	}
 
-	if dirty, err := git(repo.Root, "status", "--porcelain"); err != nil {
+	if dirty, err := git(repo.Root, "--no-optional-locks", "status", "--porcelain"); err != nil {
 		return res, err
 	} else if dirty != "" {
 		return res, fmt.Errorf("%s has uncommitted changes; commit or stash them first, so the box's branch can come in", repo.Root)
@@ -425,10 +425,10 @@ func gitDelta(root string, p *api.ForkParams, out io.Writer) error {
 			return err
 		}
 	}
-	if d.Staged, err = gitRaw(root, "diff", "--cached", "--binary"); err != nil {
+	if d.Staged, err = gitRaw(root, "-c", "diff.autoRefreshIndex=false", "diff", "--cached", "--binary"); err != nil {
 		return err
 	}
-	if d.Unstaged, err = gitRaw(root, "diff", "--binary"); err != nil {
+	if d.Unstaged, err = gitRaw(root, "-c", "diff.autoRefreshIndex=false", "diff", "--binary"); err != nil {
 		return err
 	}
 	list, err := gitRaw(root, "ls-files", "-o", "--exclude-standard", "-z")
