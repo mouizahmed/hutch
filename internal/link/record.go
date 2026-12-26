@@ -118,10 +118,7 @@ func (d Dir) SaveBucketURLs(u *bucket.URLs) error {
 	if err := disk.Write(d.path("bucket-urls.json"), data, 0o600); err != nil {
 		return err
 	}
-	if err := os.Remove(d.path("bucket.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return disk.Remove(d.path("bucket.json"))
 }
 
 // Follow reads the lead record and, when it names a higher term than this

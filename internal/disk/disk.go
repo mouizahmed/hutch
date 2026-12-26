@@ -1,8 +1,10 @@
 // Package disk makes changes to files that a power cut neither undoes nor leaves
-// half done.
+// half done. Each of its syncs also puts on disk every change of names made
+// before it: XFS writes those in order.
 package disk
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,6 +28,16 @@ func Rename(from, to string) error {
 		return err
 	}
 	return SyncOne(filepath.Dir(to))
+}
+
+// Remove removes a file that may not be there.
+func Remove(path string) error {
+	if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return SyncOne(filepath.Dir(path))
 }
 
 // Sync puts a file, or a folder and all in it, on disk.

@@ -565,6 +565,12 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 // recoverCrash tells you a box's VM died and wakes it from the snapshot it was
 // rolled back to, so its agents carry on from there.
 func (s *Server) recoverCrash(workerID string, c api.Crash) {
+	if c.State == api.BoxFailed {
+		msg := fmt.Sprintf("%s's VM died on %s (%s) before it had any snapshot; it can't be recovered (its pushed commits are on origin)", c.Box, workerID, c.How)
+		s.store.event(c.Box, "crashed", msg)
+		s.notify("crashed", c.Box, "Box lost", msg)
+		return
+	}
 	if c.Slept {
 		msg := fmt.Sprintf("%s went back to its snapshot of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
 		if c.State == api.BoxArchived {
@@ -572,12 +578,6 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 		}
 		s.store.event(c.Box, "crashed", msg)
 		s.notify("crashed", c.Box, "Box rolled back", msg)
-		return
-	}
-	if c.State == api.BoxFailed {
-		msg := fmt.Sprintf("%s's VM died on %s (%s) before it had any snapshot; it can't be recovered (its pushed commits are on origin)", c.Box, workerID, c.How)
-		s.store.event(c.Box, "crashed", msg)
-		s.notify("crashed", c.Box, "Box lost", msg)
 		return
 	}
 	msg := fmt.Sprintf("%s's VM died on %s (%s); rolled back to its snapshot of %s (%s ago) and waking it",

@@ -144,7 +144,9 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 					return err
 				}
 			}
-			os.Remove(filepath.Join(root, "fenced"))
+			if err := disk.Remove(filepath.Join(root, "fenced")); err != nil {
+				return err
+			}
 		}
 		fmt.Printf("restored the backup from %s\n", at.Local().Format(time.DateTime))
 		return nil
@@ -461,7 +463,7 @@ func join(ctx context.Context, root string, args []string) error {
 		return err
 	}
 	// The lead it joins decides about its boxes from now on.
-	if err := os.Remove(filepath.Join(root, "fenced")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := disk.Remove(filepath.Join(root, "fenced")); err != nil {
 		return err
 	}
 	fmt.Printf("joined %s as %s\n", *lead, id)
