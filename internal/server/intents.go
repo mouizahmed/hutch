@@ -683,7 +683,7 @@ func (s *Server) undoIn(tx *sql.Tx, in intent) ([]intent, error) {
 	if err := markRemoved(tx, removedKey(in.UID, in.target)); err != nil {
 		return nil, err
 	}
-	copied := intent{kind: intentRemove, target: in.target, worker: in.worker, intentData: intentData{UID: in.UID, Creating: in.kind == intentCreate && in.UID == ""}}
+	copied := intent{kind: intentRemove, target: in.target, worker: in.worker, intentData: intentData{UID: in.UID, Creating: in.kind == intentCreate}}
 	store := s.boxStore(in.Environment, in.UID, "")
 	if in.UID == "" || store == nil {
 		return []intent{copied}, nil

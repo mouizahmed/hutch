@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -500,6 +501,25 @@ func TestCutOffCreateOnALostMachine(t *testing.T) {
 				}
 			})
 		}
+		t.Run(name+", never saved, and its machine is added again", func(t *testing.T) {
+			d, env, _ := cut(t)
+			d.s.settleLost(t.Context())
+			m := &fakeMachine{id: "w9"}
+			m.connect(t, d.s, []api.Box{onMachine("y", env, "b-y", "")}, rpc.Mux{api.BoxRename: renames})
+			if b, err := d.s.store.box("y-returned"); err != nil || b.Environment != env || slices.Contains(m.removed(), "y") {
+				t.Fatalf("y, which had ended: %+v, %v; removed %v", b, err, m.removed())
+			}
+			half := onMachine("y", env, "b-y", "")
+			half.Creating = api.CreatingSetup
+			d, _, _ = cut(t)
+			d.s.settleLost(t.Context())
+			m = &fakeMachine{id: "w9"}
+			m.connect(t, d.s, []api.Box{half}, rpc.Mux{api.BoxRename: renames})
+			if !slices.Contains(m.removed(), "y") {
+				t.Fatal("y, half made, is left")
+			}
+			gone(t, d.s, "y-returned")
+		})
 		t.Run(name+", the bucket away", func(t *testing.T) {
 			d, env, at := cut(t)
 			snapshot := d.snapshot(at)
