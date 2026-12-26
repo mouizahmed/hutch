@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,7 @@ func TestTailscaleIdentityAuth(t *testing.T) {
 		"100.64.0.4": tsPeer("impostor", "alice@example.com", "tag:ci"),
 	}}
 	s.whoIsFn = fw.whoIs
+	s.ownAddrsFn = func(context.Context, bool) ([]netip.Addr, error) { return nil, nil }
 	admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +199,58 @@ func TestTailscaleIdentityAuth(t *testing.T) {
 	// Emptying the allowlist turns Tailscale sign-in off again.
 	setTailscaleAllow(t, s, `[]`)
 	check([]tc{{"off again: allowed user with no token", req{method: "GET", path: "/v1/session", from: alice}, 401, "unauthorized"}})
+}
+
+// TestTailscaleOwnMachine: a request from the lead's own machine isn't signed
+// in as the machine's owner, since any process there can send one.
+func TestTailscaleOwnMachine(t *testing.T) {
+	s := newTestServer(t)
+	const lead, laptop, stranger = "100.64.0.1", "100.64.0.2", "100.64.0.3"
+	s.whoIsFn = (&fakeWhoIs{peers: map[string]*apitype.WhoIsResponse{
+		lead:     tsPeer("lead", "alice@example.com"),
+		laptop:   tsPeer("laptop", "alice@example.com"),
+		stranger: tsPeer("lead-of-bob", "bob@example.com"),
+	}}).whoIs
+	own, ownErr := []netip.Addr{netip.MustParseAddr(lead), netip.MustParseAddr(stranger)}, error(nil)
+	s.ownAddrsFn = func(context.Context, bool) ([]netip.Addr, error) { return own, ownErr }
+	if _, err := s.store.addTestEnvironment("github.com/acme/alpha", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := s.createToken(api.TokenCreateParams{Name: "scoped", Scopes: []string{"boxes:read"}, Environment: "github.com/acme/alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setTailscaleAllow(t, s, `["alice@example.com"]`)
+	h := s.HTTPHandler()
+	check := func(what, from, path, token string, want int) {
+		t.Helper()
+		for _, viaNode := range []bool{false, true} {
+			r := httptest.NewRequest("GET", "http://100.64.0.1:7420"+path, nil)
+			r.RemoteAddr = from + ":40000"
+			r = r.WithContext(context.WithValue(r.Context(), viaTailnetKey{}, viaNode))
+			if token != "" {
+				r.Header.Set("Authorization", "Bearer "+token)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != want {
+				t.Errorf("%s (through the node: %v): GET %s = %d %s, want %d", what, viaNode, path, w.Code, strings.TrimSpace(w.Body.String()), want)
+			}
+		}
+	}
+	for range 2 { // the second time from the cache
+		check("the lead", lead, "/v1/environments", "", 401)
+		check("the lead", lead, "/v1/config", "", 401)
+		check("the lead with a token", lead, "/v1/environments", scoped.Secret, 200)
+		check("the lead with a token", lead, "/v1/config", scoped.Secret, 403)
+		check("the owner's laptop", laptop, "/v1/config", "", 200)
+	}
+	check("the lead of someone not allowed", stranger, "/v1/environments", scoped.Secret, 403)
+
+	s.whoIsCache, ownErr = nil, errors.New("tailscaled didn't answer")
+	check("laptop, own addresses unknown", laptop, "/v1/config", "", 401)
+	ownErr = nil
+	check("laptop, own addresses known again", laptop, "/v1/config", "", 200)
 }
 
 func TestTailscaleCallerIsABrowserForWakes(t *testing.T) {
