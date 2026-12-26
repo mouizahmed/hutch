@@ -162,6 +162,22 @@ func TestWebhookDeliveriesSignedAndFiltered(t *testing.T) {
 	}
 }
 
+// An event that comes as another webhook is added or removed still goes out.
+func TestWebhookChangesLoseNoEvent(t *testing.T) {
+	s := newTestServer(t)
+	hook, hits := webhookReceiver(t, func(int) int { return http.StatusOK })
+	if _, err := s.addWebhook(api.WebhookAddParams{URL: hook.URL}); err != nil {
+		t.Fatal(err)
+	}
+	startWebhooks(t, s)
+	const events = 50
+	for range events {
+		s.webhooksAltered()
+		s.events.send(api.Event{Type: api.EventAlert, Thread: &api.Thread{Box: "b", N: 1, Agent: "claude", State: api.ThreadExited}})
+	}
+	waitFor(t, "every event", func() bool { return len(hits()) >= events })
+}
+
 // A failing endpoint is tried again until it takes the delivery; one that
 // never does is given up on, with the failure recorded.
 func TestWebhookRetries(t *testing.T) {
