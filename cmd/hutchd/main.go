@@ -28,6 +28,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/agent"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/client"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/image"
 	"github.com/mouizahmed/hutch/internal/link"
@@ -139,7 +140,7 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 			if ld := filepath.Join(root, "link"); link.Dir(ld).Enrolled() {
 				aside := filepath.Join(root, "state", "worker-link")
 				os.RemoveAll(aside)
-				if err := os.Rename(ld, aside); err != nil {
+				if err := disk.Rename(ld, aside); err != nil {
 					return err
 				}
 			}
@@ -159,6 +160,7 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 	if err != nil {
 		return err
 	}
+	defer w.WaitSettled()
 	cmd, rest := args[1], args[2:]
 	start := time.Now()
 	done := func(b *worker.Box, err error) error {
@@ -452,10 +454,10 @@ func join(ctx context.Context, root string, args []string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.Rename(dir+".new", dir); err != nil {
+	if err := disk.Rename(dir+".new", dir); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(root, "worker-id"), []byte(id+"\n"), 0o600); err != nil {
+	if err := disk.Write(filepath.Join(root, "worker-id"), []byte(id+"\n"), 0o600); err != nil {
 		return err
 	}
 	// The lead it joins decides about its boxes from now on.
@@ -475,7 +477,7 @@ func workerID(root string) (string, error) {
 	b := make([]byte, 6)
 	rand.Read(b)
 	id := "w-" + hex.EncodeToString(b)
-	return id, os.WriteFile(path, []byte(id+"\n"), 0o600)
+	return id, disk.Write(path, []byte(id+"\n"), 0o600)
 }
 
 // fence stops this machine acting on its own, as another takes its boxes: it
@@ -498,7 +500,7 @@ func fence(root string, args []string) error {
 }
 
 func writeFenced(root, why string) error {
-	return os.WriteFile(filepath.Join(root, "fenced"), []byte(why+"\n"), 0o600)
+	return disk.Write(filepath.Join(root, "fenced"), []byte(why+"\n"), 0o600)
 }
 
 // restart restarts hutchd from within it: systemd stops this process, and the

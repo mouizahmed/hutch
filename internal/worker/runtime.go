@@ -32,8 +32,8 @@ type boxRuntime interface {
 	// wake starts b from its snapshot generation gen.
 	wake(ctx context.Context, b *Box, gen string) error
 	// snapshot writes b's next generation. Without leaveRunning, b is left
-	// paused for its caller to stop. The caller saves b, then calls cleanup.
-	snapshot(ctx context.Context, b *Box, leaveRunning bool) (cleanup func(), err error)
+	// paused for its caller to stop. The caller saves b, then calls settle.
+	snapshot(ctx context.Context, b *Box, leaveRunning bool) error
 	// resume runs b again after a pause a stopped hutchd left behind.
 	resume(ctx context.Context, b *Box)
 	// pause freezes b's guest, so it writes nothing more to its disk.
@@ -200,19 +200,18 @@ func (r microVM) restore(ctx context.Context, b *Box, state string) error {
 	}, func(m *vm) error { return m.restore(ctx) }, restoreGuestTimeout)
 }
 
-func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {
+func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) error {
 	m := r.w.running(b)
-	cleanup, err := r.w.snapshotGen(ctx, b, m)
-	if err != nil || !leaveRunning {
-		return cleanup, err
+	if err := r.w.snapshotGen(ctx, b, m); err != nil || !leaveRunning {
+		return err
 	}
 	if err := m.resume(ctx); err != nil {
-		return nil, fmt.Errorf("resume after checkpoint: %w", err)
+		return fmt.Errorf("resume after checkpoint: %w", err)
 	}
 	r.w.saved(b.ID)
 	// The next diff is relative to this snapshot.
 	b.BaseMem = filepath.Join(r.w.genDir(b.ID, b.Generation), "mem")
-	return cleanup, nil
+	return nil
 }
 
 func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume(ctx) }
@@ -320,7 +319,7 @@ func (r sandbox) wake(ctx context.Context, b *Box, gen string) error {
 	return r.w.startSandbox(ctx, b, gen, restoreGuestTimeout)
 }
 
-func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {
+func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) error {
 	return r.w.snapshotSandbox(ctx, b, leaveRunning)
 }
 

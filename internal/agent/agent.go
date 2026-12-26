@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/image"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -93,12 +95,17 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 }
 
 // Drain waits for the login refreshes under way to be stored, for a stop: their
-// providers have ended the old tokens.
+// providers have ended the old tokens. As the machine stops, it also waits for
+// snapshots to reach the disk.
 func (a *Agent) Drain() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := a.keys.Drain(ctx); err != nil {
 		log.Printf("stopping: refreshed logins may be lost: %v", err)
+	}
+	// Going down with the machine: the next start can't tell this from a power cut.
+	if state, _ := exec.Command("systemctl", "is-system-running").Output(); strings.TrimSpace(string(state)) == "stopping" {
+		a.w.WaitSettled()
 	}
 }
 
@@ -176,6 +183,9 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 		Egress: b.Egress, Domains: b.Domains, Allow: b.Allow}
 	if b.Creating {
 		ab.Creating = api.CreatingSetup
+	}
+	if b.Problem != "" {
+		ab.Warnings = []string{b.Problem}
 	}
 	if b.Store != nil {
 		ab.Owner, ab.Environment, ab.UID = b.Store.Owner, b.Store.Environment, path.Base(b.Store.Prefix)
@@ -649,13 +659,13 @@ func (a *Agent) takeLead(_ context.Context, params json.RawMessage, _ *rpc.Out) 
 	}
 	bucket, _ := json.MarshalIndent(p.Bucket, "", "  ")
 	for name, data := range map[string][]byte{"hutch.db": p.DB, "master.key": p.Master, "bucket.json": bucket} {
-		if err := os.WriteFile(filepath.Join(state, name), data, 0o600); err != nil {
+		if err := disk.Write(filepath.Join(state, name), data, 0o600); err != nil {
 			return nil, err
 		}
 	}
 	aside := filepath.Join(state, "worker-link")
 	os.RemoveAll(aside)
-	if err := os.Rename(string(a.dir), aside); err != nil {
+	if err := disk.Rename(string(a.dir), aside); err != nil {
 		return nil, err
 	}
 	os.Remove(filepath.Join(a.w.Root, "fenced"))

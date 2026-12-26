@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/names"
@@ -62,9 +63,14 @@ type Worker struct {
 	// exits is how the VMs this hutchd started ended, by process ID (deathOf).
 	exits sync.Map
 
-	// coldWakes are refused-snapshot fallbacks waiting for the agent's next report.
-	coldWakeMu sync.Mutex
-	coldWakes  []api.ColdWake
+	// reportMu guards what waits for the agent's next report: coldWakes are
+	// refused-snapshot fallbacks, and lostSaves what TakeLostSaves returns.
+	reportMu  sync.Mutex
+	coldWakes []api.ColdWake
+	lostSaves []api.Crash
+
+	// settling is the snapshots on their way to disk.
+	settling sync.WaitGroup
 
 	// uploadMu guards uploads, the uploads in flight by box, and removing, the
 	// boxes being removed, which start none.
@@ -145,6 +151,9 @@ type Box struct {
 	// Creating, until the lead says the box's create has ended: it isn't put to
 	// sleep for being idle, or saved now and then.
 	Creating bool `json:"creating,omitempty"`
+	// Problem is why a box failed whose record couldn't be read, and what can be
+	// done.
+	Problem string `json:"problem,omitempty"`
 	// Rev orders what this machine says about the box (stamp).
 	Rev int64 `json:"rev,omitempty"`
 }
@@ -263,7 +272,7 @@ func JailID(id string) string {
 	return fmt.Sprintf("J%s-%X", id[:14], sum[:8])
 }
 func (w *Worker) genDir(id string, gen int) string {
-	return filepath.Join(w.boxDir(id), "snapshots", fmt.Sprint(gen))
+	return filepath.Join(w.snapshots(id), fmt.Sprint(gen))
 }
 
 func (w *Worker) ConsolePath(id string) string   { return filepath.Join(w.boxDir(id), "console.log") }
@@ -289,22 +298,22 @@ func readRecord(path string) (*Box, error) {
 		return nil, err
 	}
 	var box Box
-	return &box, json.Unmarshal(data, &box)
+	if err := json.Unmarshal(data, &box); err != nil {
+		return nil, fmt.Errorf("%w: %w", errUnreadable, err)
+	}
+	return &box, nil
 }
+
+var errUnreadable = errors.New("its record can't be read")
 
 // stamp raises Rev for a record about to be written, past that of a box removed
 // under the same name too, so the lead can drop what was said before it.
 func (b *Box) stamp() { b.Rev = max(b.Rev+1, time.Now().UnixNano()) }
 
 func (w *Worker) save(b *Box) error {
-	tmp := filepath.Join(w.boxDir(b.ID), "box.json.tmp")
-	if err := writeRecord(tmp, b); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(w.boxDir(b.ID), "box.json"))
+	return writeRecord(filepath.Join(w.boxDir(b.ID), "box.json"), b)
 }
 
-// writeRecord writes b's record at path, under a name a rename then makes it.
 func writeRecord(path string, b *Box) error {
 	b.stamp()
 	data, err := json.MarshalIndent(b, "", "  ")
@@ -312,7 +321,7 @@ func writeRecord(path string, b *Box) error {
 		return err
 	}
 	// The record holds the token to the box: no other user of the machine reads it.
-	return os.WriteFile(path, append(data, '\n'), 0o600)
+	return disk.Write(path, append(data, '\n'), 0o600)
 }
 
 // lock serializes operations on one box (or on slot allocation, with id "").

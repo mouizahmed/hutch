@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/pki"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -114,28 +115,6 @@ func Enroll(ctx context.Context, d Dir, lead, token, name string) (string, error
 
 var termMu sync.Mutex
 
-func writeAtomic(dir, name string, data []byte) error {
-	f, err := os.CreateTemp(dir, "."+name+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
 // Write records an enrollment: the worker's key and certificate, the CA, its
 // name, and the lead's address, which goes last: it marks the enrollment complete.
 func Write(d Dir, keyPEM, cert, ca []byte, name, lead string) error {
@@ -146,7 +125,7 @@ func Write(d Dir, keyPEM, cert, ca []byte, name, lead string) error {
 		name string
 		data []byte
 	}{{"key.pem", keyPEM}, {"cert.pem", cert}, {"ca.pem", ca}, {"name", []byte(name + "\n")}, {"lead", []byte(lead + "\n")}} {
-		if err := writeAtomic(string(d), f.name, f.data); err != nil {
+		if err := disk.Write(d.path(f.name), f.data, 0o600); err != nil {
 			return err
 		}
 	}
@@ -155,11 +134,7 @@ func Write(d Dir, keyPEM, cert, ca []byte, name, lead string) error {
 
 // SetLead points the worker at another lead's address.
 func (d Dir) SetLead(addr string) error {
-	tmp := d.path("lead.tmp")
-	if err := os.WriteFile(tmp, []byte(addr+"\n"), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, d.path("lead"))
+	return disk.Write(d.path("lead"), []byte(addr+"\n"), 0o600)
 }
 
 // Dial connects to the lead with the worker's certificate.
@@ -202,7 +177,7 @@ func CheckTerm(d Dir, term int64) error {
 	if term == seen {
 		return nil
 	}
-	return writeAtomic(string(d), "term", []byte(strconv.FormatInt(term, 10)+"\n"))
+	return disk.Write(d.path("term"), []byte(strconv.FormatInt(term, 10)+"\n"), 0o600)
 }
 
 // Dialable reports whether other machines could dial host as a lead's address:

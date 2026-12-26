@@ -267,7 +267,7 @@ func testFailedSnapshot(t *testing.T, start Box) {
 
 	m := w.running(b)
 	ctx := context.Background()
-	if _, err := w.snapshotGen(ctx, b, m); err == nil {
+	if err := w.snapshotGen(ctx, b, m); err == nil {
 		t.Fatal("expected snapshotGen to fail on a missing file")
 	}
 	if b.BaseMem != "" || b.Fresh {
@@ -573,8 +573,8 @@ type failedSave struct{ boxRuntime }
 
 func (failedSave) owns(b *Box) bool { return processAlive(b.PID) }
 
-func (failedSave) snapshot(context.Context, *Box, bool) (func(), error) {
-	return nil, errors.New("checkpoint failed")
+func (failedSave) snapshot(context.Context, *Box, bool) error {
+	return errors.New("checkpoint failed")
 }
 
 // A save that fails says when the box goes back to, only if the box died with it

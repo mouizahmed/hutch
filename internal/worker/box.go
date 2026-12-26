@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -142,6 +143,10 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if err := w.free(newID); err != nil {
 		return nil, err
 	}
+	// Boxes are made from it from now on.
+	if err := w.settle(b)(); err != nil {
+		return nil, err
+	}
 	// The reference's chunks are kept by manifests at the old place, which may go.
 	if err := os.RemoveAll(w.refDir(id)); err != nil {
 		return nil, err
@@ -157,6 +162,9 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 		return nil, err
 	}
 	if err := w.finishRename(newID); err != nil {
+		return nil, err
+	}
+	if err := disk.SyncOne(filepath.Join(w.Root, "boxes")); err != nil {
 		return nil, err
 	}
 	os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
@@ -184,6 +192,10 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 	}
 	if b.Store != nil {
 		return nil, fmt.Errorf("box %q is already stored at %s", id, b.Store.Prefix)
+	}
+	// A default template is ready once it has a store.
+	if err := w.settle(b)(); err != nil {
+		return nil, err
 	}
 	b.Store, b.Uploaded = store, 0
 	if err := w.save(b); err != nil {
@@ -390,9 +402,9 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 		}
 		cold, coldErr := w.coldWake(ctx, b)
 		if coldErr == nil {
-			w.coldWakeMu.Lock()
+			w.reportMu.Lock()
 			w.coldWakes = append(w.coldWakes, api.ColdWake{Box: id, Reason: err.Error()})
-			w.coldWakeMu.Unlock()
+			w.reportMu.Unlock()
 		}
 		return cold, coldErr
 	}
@@ -401,8 +413,8 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 
 // TakeColdWakes drains the refused-snapshot wakes since the previous report.
 func (w *Worker) TakeColdWakes() []api.ColdWake {
-	w.coldWakeMu.Lock()
-	defer w.coldWakeMu.Unlock()
+	w.reportMu.Lock()
+	defer w.reportMu.Unlock()
 	events := w.coldWakes
 	w.coldWakes = nil
 	return events
@@ -501,8 +513,7 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	cleanup, err := w.runtime(b).snapshot(ctx, b, false)
-	if err != nil {
+	if err := w.runtime(b).snapshot(ctx, b, false); err != nil {
 		return nil, w.saveError(b, err)
 	}
 	w.stop(b)
@@ -511,7 +522,7 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	if err := w.save(b); err != nil {
 		return nil, err
 	}
-	cleanup()
+	w.settle(b)
 	os.Remove(filepath.Join(w.boxDir(id), "base.mem"))
 	os.Remove(filepath.Join(w.boxDir(id), "base.vmstate"))
 	os.RemoveAll(filepath.Join(w.boxDir(id), "base"))
@@ -576,14 +587,13 @@ func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) 
 	} else if err != nil {
 		return nil, err
 	}
-	cleanup, err := w.runtime(b).snapshot(ctx, b, true)
-	if err != nil {
+	if err := w.runtime(b).snapshot(ctx, b, true); err != nil {
 		return nil, w.saveError(b, err)
 	}
 	if err := w.save(b); err != nil {
 		return nil, err
 	}
-	cleanup()
+	w.settle(b)
 	return b, nil
 }
 
@@ -652,13 +662,11 @@ func (w *Worker) running(b *Box) *vm {
 // snapshotGen pauses a running box and writes its next generation: the memory file
 // is the previous one with the diff applied, and the disk is reflinked while the VM
 // is paused, so both match. The VM stays paused. On failure (a full disk, say) what
-// was written is dropped and the VM resumed. The caller saves the box, then calls
-// cleanup to remove the previous generation.
-func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func(), err error) {
-	prev := b.Generation
-	gen, commit, err := w.stage(b.ID, prev+1)
+// was written is dropped and the VM resumed.
+func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
+	gen, commit, err := w.stage(b.ID, b.Generation+1)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// Firecracker forgets which pages were written once it has saved them, so from
 	// here until the new generation is recorded, the record names no base for a
@@ -667,22 +675,22 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 		unbased := *b
 		unbased.BaseMem, unbased.Fresh = "", false
 		if err := w.save(&unbased); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	w.syncGuest(ctx, b)
 	state, diff, err := m.snapshot(ctx)
-	fail := func(err error) (func(), error) {
+	fail := func(err error) error {
 		os.RemoveAll(gen)
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
 		b.BaseMem, b.Fresh = "", false // as the record already says
 		// Called off or not, the VM runs on, as after a hutchd killed here.
 		if rerr := m.resume(ctx); rerr != nil {
-			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
+			return fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
 		w.saved(b.ID)
-		return nil, err
+		return err
 	}
 	if err != nil {
 		return fail(err)
@@ -710,15 +718,14 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
 		return fail(err)
 	}
+	if err := w.markUnsynced(gen); err != nil {
+		return fail(err)
+	}
 	if err := commit(); err != nil {
 		return fail(err)
 	}
-	b.Generation, b.Checkpointed, b.Fresh = prev+1, time.Now().UTC(), false
-	return func() {
-		if prev > 0 {
-			os.RemoveAll(w.genDir(b.ID, prev))
-		}
-	}, nil
+	b.Generation, b.Checkpointed, b.Fresh = b.Generation+1, time.Now().UTC(), false
+	return nil
 }
 
 // ForceStop unconditionally stops a box's VM or sandbox, tears down its network
@@ -769,6 +776,9 @@ func (w *Worker) Remove(id string) error {
 	w.stop(b)
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))
+	}
+	if err := disk.SyncOne(filepath.Dir(trash)); err != nil {
+		return err
 	}
 	if err := removeDir(trash); err != nil {
 		log.Printf("%s: removed, but its files stay until hutchd restarts: %v", id, err)
