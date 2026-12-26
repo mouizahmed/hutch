@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -84,10 +85,30 @@ func TestDoctorWarnsWhenBoxIsBehindBucket(t *testing.T) {
 		!strings.Contains(got[0].Fix, "hutch fork <box>") {
 		t.Errorf("box warnings = %+v, want only a backup warning for on-lead and rolled-back with a fork fix", got)
 	}
+	s.vault.Store(&vault{bucket: listedBucket{Bucket: mem, onList: func() {
+		// Saved while doctor asks the bucket: not gone back.
+		if err := s.store.putBox(api.Box{ID: "on-lead", Worker: "lead", State: api.BoxAsleep, Generation: 4, Uploaded: 4, VCPUs: 2, MemMiB: 4096, Created: time.Now()}); err != nil {
+			t.Error(err)
+		}
+	}}})
+	if got := warnings(); len(got) != 1 || strings.Contains(got[0].Detail, "on-lead") || !strings.Contains(got[0].Detail, "rolled-back") {
+		t.Errorf("box warnings after a save meanwhile = %+v, want only rolled-back", got)
+	}
 	s.vault.Store(nil)
 	if got := warnings(); len(got) != 0 {
 		t.Errorf("box warnings without a bucket = %+v, want none", got)
 	}
+}
+
+// listedBucket runs onList before each listing.
+type listedBucket struct {
+	bucket.Bucket
+	onList func()
+}
+
+func (b listedBucket) List(ctx context.Context, prefix string) ([]bucket.Object, error) {
+	b.onList()
+	return b.Bucket.List(ctx, prefix)
 }
 
 func TestBackupWarning(t *testing.T) {

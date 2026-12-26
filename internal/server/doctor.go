@@ -259,21 +259,23 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		if err != nil {
 			continue // this box has no store yet
 		}
-		owner, gen, ok, err := s.store.anchor(st.Prefix)
+		owner, newest, ok, err := s.store.anchor(st.Prefix)
 		if err != nil {
 			return nil, fmt.Errorf("read backup record for %s: %w", b.ID, err)
 		}
-		rolledBack := ok && owner == st.Owner && gen > b.Generation
-		if !rolledBack && b.Worker == local {
+		if !ok || owner != st.Owner {
+			newest = 0
+		}
+		if newest <= b.Generation && b.Worker == local {
 			// A rollback of the lead's disk also rolls back its backup records.
-			gen, err := s.storedGeneration(ctx, st)
-			if err != nil {
-				check("boxes", "backup "+b.ID, err, "", "check the bucket")
-			} else {
-				rolledBack = gen > b.Generation
+			if newest, err = s.storedGeneration(ctx, st); err != nil {
+				check("boxes", "backup", err, "", "check the bucket")
+				v = nil // it won't answer for the others either
+				continue
 			}
 		}
-		if rolledBack {
+		// Asked again: it may have been saved since the boxes were listed.
+		if now, err := s.store.box(b.ID); err == nil && newest > now.Generation {
 			behind = append(behind, b.ID)
 		}
 	}
