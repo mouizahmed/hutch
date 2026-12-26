@@ -167,7 +167,7 @@ func waitTailnet(t *testing.T, s *Server, state string) api.TailnetStatus {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.State == state && (state != api.TailnetRunning || st.DNSName != "") {
+		if st.State == state && (state != api.TailnetRunning || st.DNSName != "" && strings.HasPrefix(st.URL, "https://")) {
 			return st
 		}
 		if time.Now().After(deadline) {
@@ -203,7 +203,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 		t.Fatalf("up = %+v", st)
 	}
 	st := waitTailnet(t, s, api.TailnetRunning)
-	if !strings.HasPrefix(st.DNSName, "hutch-homelab.") || len(st.IPs) == 0 || st.URL != "http://"+net.JoinHostPort(st.DNSName, "7420")+"/" {
+	if !strings.HasPrefix(st.DNSName, "hutch-homelab.") || len(st.IPs) == 0 || st.URL != "https://"+st.DNSName+"/" {
 		t.Fatalf("running = %+v", st)
 	}
 

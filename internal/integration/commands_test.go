@@ -112,17 +112,14 @@ func TestCommands(t *testing.T) {
 		inBox(t, id, "head -c 104857600 /dev/urandom > /tmp/big")
 		want := inBox(t, id, "sha256sum /tmp/big | cut -c1-64")
 		sum := sha256.New()
-		// Paced, so that the saves land while it prints.
-		done := start(t, id, sum, `for i in $(seq 0 99); do dd if=/tmp/big bs=1M skip=$i count=1 status=none; sleep 0.1; done`)
+		// Paced, so that the saves land while it prints, and not over before the last.
+		done := start(t, id, sum, `for i in $(seq 0 99); do dd if=/tmp/big bs=1M skip=$i count=1 status=none; sleep 0.1
+until [ $i -lt 99 ] || [ -e /tmp/saved ]; do sleep 0.1; done; done`)
 		for range 3 {
 			time.Sleep(2 * time.Second)
 			save()
 		}
-		select {
-		case r := <-done:
-			t.Fatalf("it ended before the third save: %+v", r)
-		default:
-		}
+		inBox(t, id, "touch /tmp/saved")
 		r := <-done
 		if got := fmt.Sprintf("%x", sum.Sum(nil)); r.err != nil || r.code != 0 || got != want {
 			t.Fatalf("code=%d err=%v sha256 %s, want %s", r.code, r.err, got, want)

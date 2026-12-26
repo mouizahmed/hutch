@@ -36,13 +36,25 @@ func testPeer(t *testing.T, mux rpc.Mux, streams rpc.Streams) *yamux.Session {
 	return client
 }
 
+type interruptOnWrite context.CancelFunc
+
+func (interrupt interruptOnWrite) Write(p []byte) (int, error) {
+	interrupt()
+	return len(p), nil
+}
+
 // Ctrl-C while following stops following: the error names the operation, and
 // the operation isn't canceled.
 func TestCtrlCStopsFollowingAnOperation(t *testing.T) {
 	var canceled atomic.Bool
 	sess := operationsPeer(t, rpc.Mux{
 		api.BoxMove: func(ctx context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
-			_ = out.Operation("op-7")
+			if err := out.Operation("op-7"); err != nil {
+				return nil, err
+			}
+			if err := out.Stdout([]byte("moving\n")); err != nil {
+				return nil, err
+			}
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
@@ -51,9 +63,10 @@ func TestCtrlCStopsFollowingAnOperation(t *testing.T) {
 			return api.Operation{}, nil
 		},
 	})
+	// The follower handles the operation ID before it passes the next frame to stdout.
 	ctx, interrupt := context.WithCancel(t.Context())
-	go func() { time.Sleep(50 * time.Millisecond); interrupt() }()
-	err := callOperation(ctx, sess, api.BoxMove, api.MoveParams{ID: "b"}, nil, io.Discard, io.Discard)
+	defer interrupt()
+	err := callOperation(ctx, sess, api.BoxMove, api.MoveParams{ID: "b"}, nil, interruptOnWrite(interrupt), io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "hutch operations op-7") {
 		t.Fatalf("error = %v, want how to check op-7", err)
 	}
@@ -63,8 +76,8 @@ func TestCtrlCStopsFollowingAnOperation(t *testing.T) {
 
 	// A throwaway box's creation isn't wanted once its caller is gone.
 	ctx, interrupt = context.WithCancel(t.Context())
-	go func() { time.Sleep(50 * time.Millisecond); interrupt() }()
-	if err := callOperationOrCancel(ctx, sess, api.BoxMove, api.MoveParams{ID: "b"}, nil, io.Discard, io.Discard); err == nil {
+	defer interrupt()
+	if err := callOperationOrCancel(ctx, sess, api.BoxMove, api.MoveParams{ID: "b"}, nil, interruptOnWrite(interrupt), io.Discard); err == nil {
 		t.Fatal("no error after Ctrl-C")
 	}
 	if !canceled.Load() {

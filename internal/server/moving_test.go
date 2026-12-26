@@ -32,10 +32,7 @@ type movingFixture struct {
 
 func newMovingFixture(t *testing.T) *movingFixture {
 	t.Helper()
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newTestServer(t)
 	f := &movingFixture{t: t, s: s, mem: bucket.NewMem(), restoring: make(chan struct{}, 1), release: make(chan struct{}), moved: make(chan error, 1)}
 	s.vault.Store(&vault{bucket: f.mem})
 	f.machine("src")
@@ -55,8 +52,15 @@ func (f *movingFixture) machine(name string) {
 			f.calls = append(f.calls, name+":"+method)
 			f.mu.Unlock()
 			if method == api.BoxRestore {
+				done := make(chan struct{})
+				f.t.Cleanup(func() { <-done })
+				defer close(done)
 				f.restoring <- struct{}{}
-				<-f.release
+				select {
+				case <-f.release:
+				case <-f.t.Context().Done():
+					return nil, f.t.Context().Err()
+				}
 			}
 			gen, uploaded := 3, 3
 			if b, err := s.store.box(p.ID); err == nil {
