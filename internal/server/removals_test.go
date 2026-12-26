@@ -20,6 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -934,5 +935,59 @@ func TestNamesOfACutOffBuild(t *testing.T) {
 			d.must(err)
 			done()
 		})
+	}
+}
+
+// lostWithNewerWork is x brought back on w2 after w1 was lost, and w1's copy.
+func lostWithNewerWork(t *testing.T) (*deleting, api.Box) {
+	t.Helper()
+	d := newDeleting(t)
+	there := d.x()
+	there.Worker, there.Owner = "w2", "1.5"
+	d.must(d.s.store.setWorkerGone("w1"), d.s.store.putBox(there), d.s.store.setOwner("x", "1.5"),
+		d.s.store.recordBoxNetwork("x", keys.EgressDeny, nil, nil, api.InboundProxy))
+	return d, d.x()
+}
+
+// A lead killed once a machine has set its old copy aside has all it needs to run
+// that copy, which may hold the only newer work.
+func TestLeadKilledAsACopyIsSetAside(t *testing.T) {
+	d, old := lostWithNewerWork(t)
+	(&fakeMachine{id: "w9"}).connect(t, d.s, []api.Box{old}, rpc.Mux{api.BoxRename: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+		egress, _, _ := d.s.store.boxNetwork("x-returned")
+		meta, err := d.s.store.meta("x-returned")
+		if b, berr := d.s.store.box("x-returned"); berr != nil || b.Worker != "w9" || err != nil || meta.uid == "" || egress != keys.EgressDeny {
+			t.Errorf("as it's renamed: %+v, %v; %+v, %v; egress %q", b, berr, meta, err, egress)
+		}
+		return nil, errors.New("the lead is killed")
+	}})
+}
+
+// A copy deleted while its machine sets it aside stays deleted, on the machine too.
+func TestCopyDeletedAsItIsSetAside(t *testing.T) {
+	d, old := lostWithNewerWork(t)
+	m := &fakeMachine{id: "w9"}
+	deleted := make(chan error, 1)
+	m.connect(t, d.s, []api.Box{old}, rpc.Mux{api.BoxRename: func(ctx context.Context, raw json.RawMessage, o *rpc.Out) (any, error) {
+		go func() {
+			_, err := d.s.boxRm(context.WithoutCancel(ctx), mustJSON(api.RmParams{ID: "x-returned", Force: true}), rpc.NewOutWriters(io.Discard, io.Discard))
+			deleted <- err
+		}()
+		select {
+		case err := <-deleted:
+			t.Errorf("deleted before its machine had it under that name: %v", err)
+			deleted <- err
+		case <-time.After(100 * time.Millisecond):
+		}
+		b, err := renames(ctx, raw, o)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.has = []api.Box{b.(api.Box)}
+		return b, err
+	}})
+	d.must(<-deleted)
+	d.s.finishRemovals(t.Context())
+	if b, err := d.s.store.box("x-returned"); rpc.KindOf(err) != rpc.NotFound || !slices.Contains(m.removed(), "x-returned") {
+		t.Fatalf("left %+v, %v; removed on its machine: %v", b, err, m.removed())
 	}
 }

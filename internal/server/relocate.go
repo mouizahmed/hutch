@@ -1,7 +1,9 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -315,17 +318,20 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		}
 		name = names.Fit(b.ID, fmt.Sprintf("-returned-%d", i), names.Max)
 	}
+	// A delete of it waits until its machine has it under that name.
+	ctx, release, busy := s.tryHold(ctx, name, holdOpen, "being kept as an old copy")
+	if busy != "" {
+		return b, rpc.Errorf(rpc.Conflict, "%s is %s", name, busy)
+	}
+	defer release()
 	// Recorded before it gets its place in the bucket, which its environment's delete
 	// would empty. If the rename fails, it isn't among those kept.
 	nb, uid := b, "b-"+randomHex(8)
 	nb.ID, nb.Worker, nb.State = name, w.id, api.BoxAsleep
-	if err := s.store.putBox(nb); err != nil {
-		return b, err
-	}
-	err := s.store.putMeta(name, boxMeta{environment: b.Environment, uid: uid})
+	err := s.putReturned(nb, b.ID, boxMeta{environment: b.Environment, uid: uid})
 	if errors.Is(err, errEnvironmentGone) {
 		b.Environment = ""
-		err = s.store.putMeta(name, boxMeta{uid: uid})
+		err = s.putReturned(nb, b.ID, boxMeta{uid: uid})
 	}
 	if err != nil {
 		return b, err
@@ -336,20 +342,28 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		return b, err
 	}
 	nb.Worker, nb.Environment = w.id, userEnvironment(nb.Environment)
-	if err := s.store.putBox(nb); err != nil {
-		return nb, err
+	return nb, s.store.putBox(nb)
+}
+
+// putReturned records b, a copy of box of, with all it needs to be used, at once.
+// It's the same box's copy, so what the lead holds for the box is its too. A removed
+// box's record went with it: then its machine's word counts, as for one adopted.
+func (s *Server) putReturned(b api.Box, of string, m boxMeta) error {
+	egress, domains, inbound := s.store.boxNetwork(of)
+	allow := s.store.boxAllow(of)
+	if egress == "" {
+		egress, domains, allow = cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow
 	}
-	// It's the same box's copy, so what the lead holds for the box is its too.
-	// A removed box's record went with it: then it's adopted as the worker has it.
-	if egress, domains, inbound := s.store.boxNetwork(b.ID); egress != "" {
-		err = s.store.recordBoxNetwork(name, egress, domains, s.store.boxAllow(b.ID), inbound)
-	} else {
-		err = s.store.adoptBoxNetwork(nb)
-	}
-	if err != nil {
-		return nb, err
-	}
-	return nb, nil
+	_, err := s.store.decide(func(tx *sql.Tx) ([]intent, error) {
+		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...); err != nil {
+			return nil, err
+		}
+		if err := putMetaIn(tx, b.ID, m); err != nil {
+			return nil, err
+		}
+		return nil, writeBoxNetwork(tx, "INSERT OR REPLACE", b.ID, egress, domains, allow, inbound)
+	})
+	return err
 }
 
 // archiveLoop archives boxes asleep for longer than archive_after: their memory is
