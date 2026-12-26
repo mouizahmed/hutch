@@ -17,7 +17,7 @@ func TestClean(t *testing.T) {
 	b := &Builder{Root: t.TempDir()}
 	for _, f := range []string{"buildkit/build.lock", "tmp/build-x-1/tree/f", "tmp/other",
 		"images/built/rootfs.ext4", "images/built/image.json", "images/built/rootfs.ext4.tmp", "images/built/oci.tmp/index.json",
-		"images/first-cut/rootfs.ext4"} {
+		"images/first-cut/rootfs.ext4", "images/..remove-interrupted/image.json"} {
 		path := filepath.Join(b.Root, f)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -27,7 +27,7 @@ func TestClean(t *testing.T) {
 		}
 	}
 	left := func() (out []string) {
-		for _, f := range []string{"tmp/build-x-1", "tmp/other", "images/built/rootfs.ext4", "images/built/rootfs.ext4.tmp", "images/built/oci.tmp", "images/first-cut"} {
+		for _, f := range []string{"tmp/build-x-1", "tmp/other", "images/built/rootfs.ext4", "images/built/rootfs.ext4.tmp", "images/built/oci.tmp", "images/first-cut", "images/..remove-interrupted"} {
 			if _, err := os.Stat(filepath.Join(b.Root, f)); err == nil {
 				out = append(out, f)
 			}
@@ -35,6 +35,9 @@ func TestClean(t *testing.T) {
 		return out
 	}
 	all := left()
+	if _, err := b.Get("..remove-interrupted"); err == nil {
+		t.Fatal("interrupted removal can be read as an image")
+	}
 	running, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
 	if err != nil {
 		t.Fatal(err)

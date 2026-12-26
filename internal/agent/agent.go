@@ -232,7 +232,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			if err != nil || !p.Reuse || p.NoCache || info.Layer != images.LayerID() {
 				stdout, _ := out.Writers()
 				// Each build keeps its own settings while other environments build concurrently.
-				builder := &image.Builder{Root: images.Root, CacheBytes: p.CacheBytes}
+				builder := &image.Builder{Root: images.Root, CacheBytes: p.CacheBytes, Managed: true}
 				opts := image.Options{Pins: p.Pins, NoCache: p.NoCache}
 				switch {
 				case p.Ref != "":
@@ -254,8 +254,8 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			}
 			return res, nil
 		}),
-		api.ImageRemoveDiagnostic: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
-			return nil, images.RemoveDiagnostic(p.ID)
+		api.ImageSweep: rpc.Typed(func(ctx context.Context, keep []string, _ *rpc.Out) (any, error) {
+			return nil, images.Sweep(ctx, keep)
 		}),
 		api.WorkerHello: rpc.Typed(func(ctx context.Context, p api.LinkHello, _ *rpc.Out) (any, error) {
 			if dir != "" {

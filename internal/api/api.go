@@ -107,8 +107,8 @@ const (
 	GitHubRm     = "github.rm"
 	GitHubMain   = "github.main"
 
-	ImageBuild            = "image.build"             // hutchd only
-	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
+	ImageBuild = "image.build" // hutchd only
+	ImageSweep = "image.sweep" // hutchd only; keep the named images
 
 	TemplateList       = "template.list"
 	TemplateRm         = "template.rm"

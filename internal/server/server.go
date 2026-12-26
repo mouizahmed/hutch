@@ -69,6 +69,8 @@ type Server struct {
 	lastUpload time.Time
 	backedUp   int64
 	started    time.Time // when this hutchd started, which no backup can predate
+	imageMu    sync.Mutex
+	imagePins  map[string]int
 	gcMu       sync.Mutex
 	startWait  time.Duration // the longest a loop's first run waits (recur)
 	holdsMu    sync.Mutex
@@ -570,6 +572,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	log.Printf("worker %s (%s) connected: %s, %d boxes", id, info.Name, info.Class, len(info.Boxes))
 	// After w is registered: a change made from now on reaches it itself.
 	go s.syncNetworks(ctx, w, info.Boxes)
+	go s.sweepImages(w)
 	go s.pruneAll(ctx)
 	go s.settleLater(ctx, w)
 	go s.pushMissedGitHub(ctx, id)

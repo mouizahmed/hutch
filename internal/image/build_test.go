@@ -21,6 +21,8 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestTransientProvenanceError(t *testing.T) {
@@ -41,33 +43,78 @@ func TestTransientProvenanceError(t *testing.T) {
 	}
 }
 
-func TestDiagnosticImageCleanup(t *testing.T) {
+func TestSweepImages(t *testing.T) {
 	b := &Builder{Root: t.TempDir()}
-	for _, name := range []string{Default, "project-image", "doctor-../base", "../doctor-escape", "doctor-/../../base"} {
-		if err := b.RemoveDiagnostic(name); err == nil {
-			t.Fatalf("cleanup accepted %q", name)
-		}
-	}
-	name := "doctor-0123456789abcdef"
-	if err := os.MkdirAll(b.Dir(name), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(b.Root, "buildkit"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.Dir(name), "rootfs.ext4"), []byte("fixture"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(b.Root, "buildkit", "build.lock"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.RemoveDiagnostic(name); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(b.Dir(name)); !os.IsNotExist(err) {
-		t.Fatalf("diagnostic image remains: %v", err)
-	}
-	if err := b.RemoveDiagnostic(name); err != nil {
-		t.Fatalf("cleanup is not idempotent: %v", err)
+	for _, tc := range []struct {
+		name     string
+		metadata string
+		want     bool
+	}{
+		{Default, `{"managed":true}`, true},
+		{"manual", `{}`, true},
+		{"current", `{"managed":true}`, true},
+		{"obsolete", `{"managed":true}`, false},
+		{"doctor-trial", `{"managed":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.MkdirAll(b.Dir(tc.name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(b.Dir(tc.name), "image.json"), []byte(tc.metadata), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Sweep(t.Context(), []string{"current"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.Get(tc.name); (err == nil) != tc.want {
+				t.Fatalf("Get(%q) after sweep = %v, want present = %t", tc.name, err, tc.want)
+			}
+		})
 	}
 }
 
 // S20: an image name is one directory under images/, and a reference is one
 // FROM line.
+// A sweep doesn't wait for a build, which can take minutes and holds up the lead.
+func TestSweepDuringABuild(t *testing.T) {
+	b := &Builder{Root: t.TempDir()}
+	for path, data := range map[string]string{
+		filepath.Join(b.Root, "buildkit", "build.lock"): "",
+		filepath.Join(b.Dir("old"), "image.json"):       `{"name":"old","managed":true}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(int(build.Fd()), unix.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	for _, building := range []bool{true, false} {
+		if !building {
+			build.Close()
+		}
+		if err := b.Sweep(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Get("old"); (err == nil) != building {
+			t.Fatalf("building %v: %v", building, err)
+		}
+	}
+}
+
 func TestImageNames(t *testing.T) {
 	b := &Builder{Root: t.TempDir()}
 	for _, n := range []string{"", "..", "../etc", "a/b", ".hidden", "-x", "a b", "a\nRUN x", strings.Repeat("a", 129)} {

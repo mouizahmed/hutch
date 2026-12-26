@@ -47,6 +47,8 @@ Machine-layer keys set with `--machine` apply to every machine; `--on` overrides
 
 A box that is moving can still be used. Until the destination starts restoring it, `wake`, `sleep`, `rm` (and a `--ttl` running out) cancel the move, and the box stays where it was; anything that wakes it, like a shell, does the same. After that they wait for the move to finish. A resize, a copy and a drain wait for it, and a second move is refused.
 
+When a machine connects, or an environment is built, published, or removed, Hutch reclaims storage from images it built for environments that no longer need them.
+
 ## Memory
 
 On a Firecracker machine, by default, every awake box reserves its full size, so a machine runs only as many boxes as fit in its memory, less `machine.memory_margin` for the machine itself. Boxes that don't fit queue until one sleeps. A gVisor box takes memory only as it uses it, so a gVisor machine admits boxes by their use, counting a starting box as `machine.sandbox_start` (1 GB) until its use shows, and always handles memory pressure as below.

@@ -195,6 +195,12 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	case codeNone, codeSources, codeClone, codeCloneBranch, codeTemplate:
 	}
 
+	if n.row.disk == diskImage {
+		if n.recipe != nil {
+			n.image = cmp.Or(n.imageID, templateImageName(n.env.Slug, *n.recipe))
+		}
+		defer s.pinImage(n.image)()
+	}
 	w, release, err := s.placeBox(ctx, n, stdout, stderr)
 	if err != nil {
 		return api.Box{}, nil, err
@@ -573,7 +579,7 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 	case n.row.disk == diskDefault:
 		n.Source, err = s.ensureDefaultTemplate(ctx, w, stdout)
 	case n.recipe != nil:
-		if n.image, n.from, err = s.buildImage(ctx, w, n.env, *n.recipe, stdout, n.imageID); err == nil {
+		if n.image, n.from, err = s.buildImage(ctx, w, n.image, *n.recipe, stdout, n.imageID != ""); err == nil {
 			step(stdout, "boot %s (%d vCPU, %d MiB)", n.ID, n.VCPUs, n.MemMiB)
 		}
 	}
