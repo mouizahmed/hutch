@@ -49,7 +49,7 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.store.db.Close() })
+	t.Cleanup(func() { s.store.close() })
 	now := time.Now().UTC()
 	boxes := []api.Box{
 		{ID: "box-a", Worker: "w1", Environment: "github.com/acme/alpha", Kind: api.BoxWork, State: api.BoxRunning, Generation: 1, VCPUs: 2, MemMiB: 2048, Created: now},
@@ -295,7 +295,7 @@ func TestShareRevokeEndsLinkAndGrants(t *testing.T) {
 		t.Fatalf("revoke twice = %d, want 404", status)
 	}
 	var n int
-	_ = e.s.store.db.QueryRow(`SELECT count(*) FROM share_grants WHERE share_id = ?`, res.Share.ID).Scan(&n)
+	_ = e.s.store.readDB.QueryRow(`SELECT count(*) FROM share_grants WHERE share_id = ?`, res.Share.ID).Scan(&n)
 	if n != 0 {
 		t.Fatalf("%d grants left after revoke", n)
 	}
@@ -319,7 +319,7 @@ func TestShareExpiry(t *testing.T) {
 		t.Fatalf("open = %d", status)
 	}
 	// Move its expiry into the past, as the clock passing it would.
-	if _, err := e.s.store.db.Exec(`UPDATE port_shares SET expires = ? WHERE id = ?`, time.Now().UTC().Add(-time.Second), res.Share.ID); err != nil {
+	if _, err := e.s.store.writeDB.Exec(`UPDATE port_shares SET expires = ? WHERE id = ?`, time.Now().UTC().Add(-time.Second), res.Share.ID); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := get(t, b, e.preview.URL+"/box-a/3000/"); status != http.StatusUnauthorized {
@@ -372,7 +372,7 @@ func TestShareSurvivesRestartAndWakesBox(t *testing.T) {
 	}
 	e.api.Close()
 	e.preview.Close()
-	e.s.store.db.Close()
+	e.s.store.close()
 
 	e2 := newShareEnv(t, dir)
 	asleep, _ := e2.s.store.box("box-a")
@@ -418,8 +418,8 @@ func TestShareRemovedWithBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	var shares, grants int
-	_ = e.s.store.db.QueryRow(`SELECT count(*) FROM port_shares`).Scan(&shares)
-	_ = e.s.store.db.QueryRow(`SELECT count(*) FROM share_grants`).Scan(&grants)
+	_ = e.s.store.readDB.QueryRow(`SELECT count(*) FROM port_shares`).Scan(&shares)
+	_ = e.s.store.readDB.QueryRow(`SELECT count(*) FROM share_grants`).Scan(&grants)
 	if shares != 0 || grants != 0 {
 		t.Fatalf("after removing the box: %d shares, %d grants", shares, grants)
 	}
@@ -485,7 +485,7 @@ func TestShareGrantsAreBounded(t *testing.T) {
 		}
 	}
 	var n int
-	_ = e.s.store.db.QueryRow(`SELECT count(*) FROM share_grants WHERE share_id = ?`, sh.ID).Scan(&n)
+	_ = e.s.store.readDB.QueryRow(`SELECT count(*) FROM share_grants WHERE share_id = ?`, sh.ID).Scan(&n)
 	if n != shareMaxGrants {
 		t.Fatalf("%d grants kept, want %d", n, shareMaxGrants)
 	}

@@ -188,6 +188,9 @@ func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout i
 	fmt.Fprintf(stdout, "Waiting for login refreshes under way to be stored...\n")
 	dctx, cancel := context.WithTimeout(ctx, cfg.Duration("keys.refresh_timeout"))
 	err = s.keyProxy.Drain(dctx)
+	if err == nil {
+		err = s.saveMCPRefreshes(dctx)
+	}
 	cancel()
 	if err != nil {
 		return fmt.Errorf("handover called off, nothing changed: %w", err)

@@ -141,12 +141,12 @@ func TestLateReports(t *testing.T) {
 		l := newOrderLead(t)
 		l.answer("a", said("x", asleep, 2, 20))
 		dir := l.s.cfg.Dir
-		l.s.store.db.Close()
+		l.s.store.close()
 		s, err := New(Config{Dir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.keyProxy.Shutdown(); s.store.db.Close() })
+		t.Cleanup(func() { s.keyProxy.Shutdown(); s.store.close() })
 		l.s = s
 		l.report("a", said("x", running, 2, 10))
 		l.want("x", "a", asleep)
@@ -223,7 +223,7 @@ func TestLateReports(t *testing.T) {
 
 func (l orderLead) rev(id string) (rev int64) {
 	l.t.Helper()
-	if err := l.s.store.db.QueryRow(`SELECT rev FROM boxes WHERE id = ?`, id).Scan(&rev); err != nil {
+	if err := l.s.store.readDB.QueryRow(`SELECT rev FROM boxes WHERE id = ?`, id).Scan(&rev); err != nil {
 		l.t.Fatal(err)
 	}
 	return rev
@@ -308,7 +308,7 @@ func TestReportWithNothingNew(t *testing.T) {
 // Requests don't wait for a backup, nor it for them (HUTCH-381).
 func TestBackupHasItsOwnConnection(t *testing.T) {
 	st := newOrderLead(t).s.store
-	tx, err := st.db.Begin() // the store's only connection
+	tx, err := st.writeDB.Begin() // the store's only connection
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestBackupHasItsOwnConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer backup.db.Close()
+	defer backup.close()
 	if ws, err := backup.workers(); err != nil || len(ws) != 2 {
 		t.Fatalf("the copy holds %d machines, want 2: %v", len(ws), err)
 	}

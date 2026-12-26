@@ -38,7 +38,7 @@ func leadOn(t *testing.T, b bucket.Bucket, from *Server, local string) *Server {
 
 func mustSealed(t *testing.T, s *Server) []byte {
 	var sealed []byte
-	if err := s.store.db.QueryRow(`SELECT ca_key FROM link WHERE id = 1`).Scan(&sealed); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT ca_key FROM link WHERE id = 1`).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	return sealed

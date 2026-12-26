@@ -1012,19 +1012,11 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	if st.view == l.Name && st.answer.Body != nil && time.Since(st.at) < reuse && st.refresh == current {
 		return st.answer, nil
 	}
-	p.mu.Lock()
-	if p.draining {
-		p.mu.Unlock()
-		return RefreshAnswer{}, errors.New("the lead is handing over; try again in a minute")
+	done, err := p.Refreshing()
+	if err != nil {
+		return RefreshAnswer{}, err
 	}
-	p.busy++
-	p.mu.Unlock()
-	queued := false
-	defer func() {
-		if !queued {
-			p.done()
-		}
-	}()
+	defer done()
 	// Only the refresh token becomes real, as sent (JSON or form-encoded).
 	swaps := map[string]string{}
 	for _, ph := range sec.Placeholders {
@@ -1078,11 +1070,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	expiresAt, hasExpiry := responseExpiry(m)
 	changes := Placeholdered(m, l)
 	if len(changes) > 0 || hasExpiry {
-		p.mu.Lock()
-		p.addPending(l, changes)
-		p.mu.Unlock()
-		p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
-		queued = true
+		p.keep(ctx, st, l, changes, expiresAt)
 	}
 	log.Printf("keys proxy: refreshed %s's login for %s", l.Name, box)
 	data, _ = json.Marshal(m)
@@ -1142,14 +1130,11 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	if !ok || sec.Real == "" {
 		return time.Time{}, fmt.Errorf("login %q has no refresh_token", loginName)
 	}
-	p.mu.Lock()
-	if p.draining {
-		p.mu.Unlock()
-		return time.Time{}, errors.New("the lead is handing over")
+	done, err := p.Refreshing()
+	if err != nil {
+		return time.Time{}, err
 	}
-	p.busy++
-	p.mu.Unlock()
-	defer p.done()
+	defer done()
 
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
@@ -1201,18 +1186,7 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	expiresAt, hasExpiry := responseExpiry(m)
 	changes := Placeholdered(m, l)
 	if len(changes) > 0 || hasExpiry {
-		p.mu.Lock()
-		p.addPending(l, changes)
-		p.mu.Unlock()
-		if p.Refreshed != nil {
-			if err := p.Refreshed(rctx, l.refreshStoreName(), changes, expiresAt); err != nil {
-				// Fall back to ordered retry queue so the rotated token is never lost.
-				p.mu.Lock()
-				p.busy++
-				p.mu.Unlock()
-				p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
-			}
-		}
+		p.keep(rctx, st, l, changes, expiresAt)
 	}
 	st.at, st.refresh, st.view, st.answer = time.Now(), sec.Real, l.Name, RefreshAnswer{}
 	for _, c := range changes {
@@ -1235,6 +1209,29 @@ func responseExpiry(m map[string]any) (time.Time, bool) {
 		return time.Time{}, true
 	}
 	return time.Now().UTC().Add(time.Duration(secs) * time.Second), true
+}
+
+// keep saves a refresh before its tokens are used. The provider has ended the
+// old one, so a refresh that can't be saved is used all the same.
+func (p *Proxy) keep(ctx context.Context, st *refreshState, l Login, changes []Change, expiresAt time.Time) {
+	st.storeMu.Lock()
+	saved := len(st.queue) == 0
+	st.storeMu.Unlock()
+	if saved && p.Refreshed != nil {
+		if err := p.Refreshed(ctx, l.refreshStoreName(), changes, expiresAt); err != nil {
+			log.Printf("keys proxy: store %s's refresh: %v", l.Name, err)
+			saved = false
+		}
+	}
+	p.mu.Lock()
+	p.addPending(l, changes)
+	if !saved {
+		p.busy++
+	}
+	p.mu.Unlock()
+	if !saved {
+		p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
+	}
 }
 
 // queueStore preserves refresh order while allowing the box to use the new
@@ -1542,6 +1539,17 @@ func (p *Proxy) done() {
 	p.mu.Lock()
 	p.busy--
 	p.mu.Unlock()
+}
+
+// Refreshing counts a refresh that Drain waits for until done, or refuses it.
+func (p *Proxy) Refreshing() (done func(), err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.draining {
+		return nil, errors.New("hutchd is stopping or handing over the lead; try again in a minute")
+	}
+	p.busy++
+	return p.done, nil
 }
 
 // Drain refuses new refreshes and waits until those under way are stored: the

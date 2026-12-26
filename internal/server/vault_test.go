@@ -44,10 +44,10 @@ func TestRestoreRetriesAfterChunkReadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := created.ensureWorker("w-saved", "saved"); err != nil {
-		created.db.Close()
+		created.close()
 		t.Fatal(err)
 	}
-	if err := created.db.Close(); err != nil {
+	if err := created.close(); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(source)
@@ -100,9 +100,9 @@ func TestRestoreRetriesAfterChunkReadFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer recovered.db.Close()
+	defer recovered.close()
 	var gone int
-	if err := recovered.db.QueryRow(`SELECT gone FROM workers WHERE id = 'w-saved'`).Scan(&gone); err != nil || gone != 1 {
+	if err := recovered.readDB.QueryRow(`SELECT gone FROM workers WHERE id = 'w-saved'`).Scan(&gone); err != nil || gone != 1 {
 		t.Fatalf("restored data or recovery changes missing: gone=%d, %v", gone, err)
 	}
 	if got, err := os.ReadFile(marker); err != nil || string(got) != "keep" {

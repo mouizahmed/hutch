@@ -39,7 +39,7 @@ type linkState struct {
 func (s *store) link() (*linkState, error) {
 	var certPEM, sealed []byte
 	var l linkState
-	err := s.db.QueryRow(`SELECT ca_cert, ca_key, address, term FROM link WHERE id = 1`).Scan(&certPEM, &sealed, &l.address, &l.term)
+	err := s.readDB.QueryRow(`SELECT ca_cert, ca_key, address, term FROM link WHERE id = 1`).Scan(&certPEM, &sealed, &l.address, &l.term)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -68,7 +68,7 @@ func (s *store) ensureLink(address string) (*linkState, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.exec(`INSERT INTO link (id, ca_cert, ca_key, address, term) VALUES (1, ?, ?, ?, 1)`,
+		if _, err := s.execOnDisk(`INSERT OR IGNORE INTO link (id, ca_cert, ca_key, address, term) VALUES (1, ?, ?, ?, 1)`,
 			ca.PEM, s.userKey.Seal("link/ca-key", keyPEM), address); err != nil {
 			return nil, err
 		}
@@ -94,7 +94,7 @@ func (s *store) addToken(secret string, expires time.Time, ssh string) error {
 // worker, before it expires.
 func (s *store) useToken(secret string) (string, error) {
 	var ssh string
-	err := s.db.QueryRow(`UPDATE link_tokens SET used = ? WHERE hash = ? AND used IS NULL AND expires > ? RETURNING ssh`,
+	err := s.writeDB.QueryRow(`UPDATE link_tokens SET used = ? WHERE hash = ? AND used IS NULL AND expires > ? RETURNING ssh`,
 		time.Now().UTC(), hashSecret(secret), time.Now().UTC()).Scan(&ssh)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errors.New("invalid, expired, or already used token: run hutch machine add again")
@@ -107,17 +107,21 @@ func (s *store) useToken(secret string) (string, error) {
 
 // enrollWorker records a new linked worker, refusing a name another machine has.
 func (s *store) enrollWorker(id, name, ssh string) error {
-	if err := s.nameFree(name); err != nil {
+	now := time.Now().UTC()
+	res, err := s.exec(`INSERT INTO workers (id, name, created, last_seen, linked, ssh)
+		SELECT ?1, ?2, ?3, ?3, 1, ?4 WHERE NOT EXISTS (SELECT 1 FROM workers WHERE name = ?2 AND gone = 0)`, id, name, now, ssh)
+	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
-	_, err := s.exec(`INSERT INTO workers (id, name, created, last_seen, linked, ssh) VALUES (?, ?, ?, ?, 1, ?)`, id, name, now, now, ssh)
-	return err
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nameTaken(name)
+	}
+	return nil
 }
 
 // linkedWorker is an enrolled worker's name; ok is false once it was removed.
 func (s *store) linkedWorker(id string) (name string, ok bool) {
-	err := s.db.QueryRow(`SELECT name FROM workers WHERE id = ? AND linked = 1 AND gone = 0`, id).Scan(&name)
+	err := s.readDB.QueryRow(`SELECT name FROM workers WHERE id = ? AND linked = 1 AND gone = 0`, id).Scan(&name)
 	return name, err == nil
 }
 
@@ -125,7 +129,7 @@ func (s *store) linkedWorker(id string) (name string, ok bool) {
 // one is about to enroll.
 func (s *store) wantLink() (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM workers WHERE linked = 1 AND gone = 0)
+	err := s.readDB.QueryRow(`SELECT (SELECT count(*) FROM workers WHERE linked = 1 AND gone = 0)
 		+ (SELECT count(*) FROM link_tokens WHERE used IS NULL AND expires > ?)`, time.Now().UTC()).Scan(&n)
 	return n > 0, err
 }
@@ -382,11 +386,15 @@ func (s *Server) linkYamux() *yamux.Config {
 // nameFree refuses a name another current machine has.
 func (s *store) nameFree(name string) error {
 	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM workers WHERE name = ? AND gone = 0`, name).Scan(&n); err != nil {
+	if err := s.readDB.QueryRow(`SELECT count(*) FROM workers WHERE name = ? AND gone = 0`, name).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
-		return fmt.Errorf("a machine named %s is already added: choose another with --name", name)
+		return nameTaken(name)
 	}
 	return nil
+}
+
+func nameTaken(name string) error {
+	return fmt.Errorf("a machine named %s is already added: choose another with --name", name)
 }

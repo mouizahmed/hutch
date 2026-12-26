@@ -362,7 +362,7 @@ func TestRefreshWaitsForRoom(t *testing.T) {
 		t.Fatal("the refresh gave up instead of waiting")
 	}
 	var queued int
-	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "app-v1-refresh").Scan(&queued)
+	_ = s.store.readDB.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "app-v1-refresh").Scan(&queued)
 	if queued != 0 {
 		t.Errorf("the refresh sent %d queued events", queued)
 	}
@@ -421,7 +421,7 @@ func TestRefreshYieldsToQueuedBox(t *testing.T) {
 	waitForVersions(t, s, 2)
 	waitRefreshed(t, s)
 	var queued int
-	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "app-v1-refresh").Scan(&queued)
+	_ = s.store.readDB.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "app-v1-refresh").Scan(&queued)
 	if queued != 0 {
 		t.Errorf("the refresh sent %d queued events", queued)
 	}
@@ -496,7 +496,7 @@ func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
 	}
 
 	for _, old := range []string{"", "other"} { // built before this was recorded, or with other agents
-		if _, err := s.store.db.Exec(`UPDATE templates SET agents = ? WHERE environment_id = ? AND version = 1`, old, refreshEnvironment); err != nil {
+		if _, err := s.store.writeDB.Exec(`UPDATE templates SET agents = ? WHERE environment_id = ? AND version = 1`, old, refreshEnvironment); err != nil {
 			t.Fatal(err)
 		}
 		rw.mu.Lock()
@@ -530,7 +530,7 @@ func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
 		}
 		// Reset to v1 as newest for the next round.
 		for _, v := range versions[:len(versions)-1] {
-			s.store.db.Exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, refreshEnvironment, v.Version)
+			s.store.writeDB.Exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, refreshEnvironment, v.Version)
 		}
 	}
 }

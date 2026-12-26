@@ -65,7 +65,7 @@ func restarted(t *testing.T, dir string, b bucket.Bucket, uptime time.Duration, 
 			t.Fatal(err)
 		}
 		s.keyProxy.Shutdown()
-		s.store.db.Close()
+		s.store.close()
 		close(s.events.kick) // ends s.publish, which the bubble would wait for
 	}
 	return last
@@ -200,9 +200,9 @@ func TestOldEventsArePrunedAtAStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer again.db.Close()
+	defer again.close()
 	var n int
-	if err := again.db.QueryRow(`SELECT count(*) FROM events`).Scan(&n); err != nil || n != maxEvents {
+	if err := again.readDB.QueryRow(`SELECT count(*) FROM events`).Scan(&n); err != nil || n != maxEvents {
 		t.Fatal(n, err)
 	}
 }

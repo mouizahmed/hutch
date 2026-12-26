@@ -46,6 +46,11 @@ func (k *keyedMutex) lockContext(ctx context.Context, key string) (unlock func()
 	}
 	select {
 	case e.mu <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-e.mu
+			drop()
+			return nil, err
+		}
 	case <-ctx.Done():
 		drop()
 		return nil, ctx.Err()

@@ -275,7 +275,7 @@ func TestBoxBeingCreated(t *testing.T) {
 				t.Fatalf("after: %v", err)
 			}
 			var marks int
-			if err := s.store.db.QueryRow(`SELECT count(*) FROM box_creating`).Scan(&marks); err != nil || marks != 0 {
+			if err := s.store.readDB.QueryRow(`SELECT count(*) FROM box_creating`).Scan(&marks); err != nil || marks != 0 {
 				t.Fatalf("%d creating marks left, %v", marks, err)
 			}
 			holdsNothing(t, s)

@@ -270,7 +270,7 @@ func TestCopyRefused(t *testing.T) {
 	}
 	fork("app-v1", "is a template")
 	fork("bare", "no recorded network policy")
-	if _, err := e.s.store.db.Exec(`CREATE TRIGGER no_network BEFORE INSERT ON box_network BEGIN SELECT RAISE(ABORT, 'database full'); END`); err != nil {
+	if _, err := e.s.store.writeDB.Exec(`CREATE TRIGGER no_network BEFORE INSERT ON box_network BEGIN SELECT RAISE(ABORT, 'database full'); END`); err != nil {
 		t.Fatal(err)
 	}
 	fork("src", "database full")

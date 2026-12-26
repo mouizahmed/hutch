@@ -38,7 +38,7 @@ func main() {
 	case errors.As(err, &code):
 		os.Exit(int(code))
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "hutch:", err)
+		fmt.Fprintln(os.Stderr, "hutch:", rpc.Plain(err))
 		os.Exit(1)
 	}
 }
@@ -185,11 +185,11 @@ func connectTargetWith(ctx context.Context, target string, fresh bool) (*yamux.S
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, checkInTimeout)
 	defer cancel()
 	if err := checkVersion(ctx, sess, target); err != nil {
 		sess.Close()
-		return nil, err
+		return nil, checkInError(ctx, target, err)
 	}
 	if leadDown {
 		return sess, nil
@@ -199,9 +199,22 @@ func connectTargetWith(ctx context.Context, target string, fresh bool) (*yamux.S
 		if msg := client.SSHError(); msg != "" && strings.Contains(err.Error(), "EOF") {
 			return nil, fmt.Errorf("%s: %s", target, msg)
 		}
-		return nil, err
+		return nil, checkInError(ctx, target, err)
 	}
 	return sess, nil
+}
+
+const checkInTimeout = 30 * time.Second
+
+func checkInError(ctx context.Context, target string, err error) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	name, where := target, "on "+target
+	if target == "" {
+		name, where = "this computer's hutchd", "here"
+	}
+	return fmt.Errorf("%s took more than %d seconds to answer: it may be busy, or its disk slow; try again, and if it goes on, look at journalctl -u hutchd %s", name, int(checkInTimeout.Seconds()), where)
 }
 
 // selfPath is this binary as run, not resolved: package managers link it to

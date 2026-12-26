@@ -143,7 +143,7 @@ func idempotent[T any](s *Server, tok *api.APIToken, op, key string, req any, do
 // idempotencyKey returns the request fingerprint and result kept for a key
 // used within idempotencyTTL.
 func (s *store) idempotencyKey(token, op, key string) (fingerprint, result string, ok bool, err error) {
-	err = s.db.QueryRow(`SELECT fingerprint, result FROM idempotency_keys
+	err = s.readDB.QueryRow(`SELECT fingerprint, result FROM idempotency_keys
 		WHERE token = ? AND op = ? AND key = ? AND created >= ?`,
 		token, op, key, time.Now().UTC().Add(-idempotencyTTL)).Scan(&fingerprint, &result)
 	if errors.Is(err, sql.ErrNoRows) {

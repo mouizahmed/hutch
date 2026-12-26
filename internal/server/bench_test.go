@@ -15,8 +15,8 @@ func BenchmarkStoreRemoved10kEvents(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer st.db.Close()
-	tx, err := st.db.Begin()
+	defer st.close()
+	tx, err := st.writeDB.Begin()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func BenchmarkStoreSyncWorkerBoxes50(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	if err := st.ensureWorker("w1", "worker-1"); err != nil {
 		b.Fatal(err)
 	}

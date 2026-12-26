@@ -321,7 +321,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		status = http.StatusServiceUnavailable
 	case "":
 	}
-	writeJSONErrorCode(w, status, string(kind), err.Error())
+	writeJSONErrorCode(w, status, string(kind), rpc.Plain(err))
 }
 
 // decodeBody reads a request's JSON body into a T. An empty body is the zero T

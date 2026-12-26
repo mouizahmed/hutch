@@ -190,7 +190,7 @@ func TestExecEnvAndStdinReachTheCommandAndAreNeverLogged(t *testing.T) {
 		t.Fatalf("detached command = %s", raw)
 	}
 
-	rows, err := s.store.db.Query(`SELECT kind || ' ' || message FROM events`)
+	rows, err := s.store.readDB.Query(`SELECT kind || ' ' || message FROM events`)
 	if err != nil {
 		t.Fatal(err)
 	}

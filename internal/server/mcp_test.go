@@ -45,7 +45,7 @@ func TestMCPRotationAndTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	a := agents.Builtin()["claude"]
 	old := "hutch_old_synthetic_token_1234567890"
@@ -98,7 +98,7 @@ func TestOAuthClientSecretGrantAndBodySemantics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	a := agents.Builtin()["codex"]
 	const secret = "synthetic-confidential-client-secret"
@@ -136,7 +136,7 @@ func TestMCPSyncCutShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st, workers: map[string]*workerConn{}, keyProxy: keys.NewProxy()}
 	a := agents.Builtin()["claude"]
 	file := func(v string) []guestproto.File {
@@ -170,7 +170,7 @@ func TestMCPShortSecretsSealed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	a := agents.Builtin()["claude"]
 	secret := guestproto.File{Path: a.MCP.File, Data: []byte(`{"mcpServers":{"api":{"headers":{"Authorization":"Bearer abc123","X-Key":"k 1"}}}}`)}
@@ -205,7 +205,7 @@ func TestOpenCodeMCPFilesKeepTheirOwnHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	a := agents.Builtin()["opencode"]
 	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {
@@ -250,7 +250,7 @@ func TestSyncedMCPHeadersAndHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	s := &Server{store: st}
 	a := agents.Builtin()["claude"]
 	const real = "hutch_synced_brave_key_123456"

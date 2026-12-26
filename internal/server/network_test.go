@@ -438,7 +438,7 @@ func TestNewBoxNetworkIsRecorded(t *testing.T) {
 	create(api.BoxBoot, "plain", api.BootParams{ID: "plain"}, keys.EgressOpen)
 	create(api.BoxFork, "copy", api.ForkParams{ID: "copy"}, keys.EgressAllowlist, "go.dev")
 
-	if _, err := n.s.store.db.Exec(`CREATE TRIGGER no_network BEFORE INSERT ON box_network BEGIN SELECT RAISE(ABORT, 'database full'); END`); err != nil {
+	if _, err := n.s.store.writeDB.Exec(`CREATE TRIGGER no_network BEFORE INSERT ON box_network BEGIN SELECT RAISE(ABORT, 'database full'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.s.callForBox(t.Context(), w, api.BoxBoot, api.BootParams{ID: "lost", Egress: keys.EgressDeny}); err == nil || !strings.Contains(err.Error(), "database full") {
@@ -539,7 +539,7 @@ func TestMoveNetworkPolicyRefused(t *testing.T) {
 			t.Fatalf("%s: woken without its policy: %q", state, got)
 		}
 		var events int
-		if err := s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = 'x' AND kind = 'moved'`).Scan(&events); err != nil || events != 1 {
+		if err := s.store.readDB.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = 'x' AND kind = 'moved'`).Scan(&events); err != nil || events != 1 {
 			t.Fatalf("%s: %d moved events, %v", state, events, err)
 		}
 	}
