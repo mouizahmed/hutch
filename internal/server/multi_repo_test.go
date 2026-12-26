@@ -866,6 +866,34 @@ func TestFirstPublishBuildsOnce(t *testing.T) {
 	}
 }
 
+func TestHTTPBuildReplacesFailedTemplate(t *testing.T) {
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{api.RootPath: "app"})
+	id := templateBoxID(e)
+	if err := v.s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxFailed, Created: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.s.store.putMeta(id, boxMeta{environment: e.ID, kind: api.BoxTemplate}); err != nil {
+		t.Fatal(err)
+	}
+	const route = "/v1/environments/app/"
+	if code, body := v.publish(route+"template-snapshot", map[string]any{}); code != http.StatusConflict || !strings.Contains(body, "hutch template build --env app") {
+		t.Errorf("publish failed template = %d %s, want rebuild instructions", code, body)
+	}
+	resp := doHTTPJSON(t, http.MethodPost, v.url+route+"template-build", v.token, map[string]any{})
+	var built opDoneHTTPResponse
+	if err := json.Unmarshal(wantStatus(t, resp, http.StatusOK, "rebuild"), &built); err != nil {
+		t.Fatal(err)
+	}
+	want := gitIn(t, v.origin("app"), "rev-parse", "main")
+	if built.Box == nil || built.Box.ID != id || built.Box.State != api.BoxRunning || built.Commit != want {
+		t.Fatalf("build = %+v, want running %s at %s", built, id, want)
+	}
+	if got := gitIn(t, v.ws(id), "rev-parse", "HEAD"); got != want {
+		t.Fatalf("template HEAD = %s, want %s", got, want)
+	}
+}
+
 // A first publish that stops before its checkout leaves nothing to clean up.
 func TestFirstPublishStoppedEarly(t *testing.T) {
 	v := newRepoVM(t, "app", "lib")

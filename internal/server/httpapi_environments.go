@@ -1087,6 +1087,10 @@ func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
+	if b, err := s.store.box(templateBoxID(environment)); err == nil && b.State == api.BoxFailed {
+		writeJSONError(w, http.StatusConflict, fmt.Sprintf("template box %q is failed: build it again with hutch template build --env %s", b.ID, environment.Slug))
+		return
+	}
 	// A verified build in the template box is published as it is, whatever
 	// size or image was asked for.
 	if field := req.override(); field != "" {
@@ -1391,10 +1395,10 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 }
 
 // templateBuildParams is what a build into the environment's template box takes.
-// A box already there has the commits fetched in it, for a snapshot to compare
-// with what it holds. With none, the build resolves the refs from its own clone.
+// A usable template box has the commits fetched in it, for a snapshot to compare
+// with what it holds. With no usable box, the build resolves refs from its own clone.
 func (s *Server) templateBuildParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
-	if _, err := s.store.box(templateBoxID(environment)); err == nil {
+	if b, err := s.store.box(templateBoxID(environment)); err == nil && b.State != api.BoxFailed {
 		return s.resolveWebTemplateParams(ctx, environment, req, out)
 	}
 	p, err := s.baseWebTemplateParams(environment, req)
