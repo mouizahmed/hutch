@@ -1546,7 +1546,7 @@ func (p *Proxy) Refreshing() (done func(), err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.draining {
-		return nil, errors.New("the lead is handing over; try again in a minute")
+		return nil, errors.New("hutchd is stopping or handing over the lead; try again in a minute")
 	}
 	p.busy++
 	return p.done, nil

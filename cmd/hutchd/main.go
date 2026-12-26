@@ -79,8 +79,8 @@ func main() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
-		// The lead drains its operations first, with the machine still running
-		// under them; a second signal stops at once.
+		// Drained first, with the machine still running; a second signal stops at
+		// once.
 		if drain := drainOnStop.Load(); drain != nil {
 			drained := make(chan struct{})
 			go func() {
@@ -102,8 +102,8 @@ func main() {
 	}
 }
 
-// drainOnStop is set by a lead: what it does on the first SIGINT or SIGTERM
-// before stopping, which is to wait for its running operations.
+// drainOnStop is what hutchd waits for on the first SIGINT or SIGTERM before
+// stopping: login refreshes, and a lead's running operations.
 var drainOnStop atomic.Pointer[func()]
 
 // drainGrace is how long a stopping lead waits for running operations before it cancels them.
@@ -374,6 +374,8 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 		log.Printf("hutchd %s on %s, data in %s: a worker of another machine's lead", version.String(), ld.Name(), root)
 		a := agent.Start(ctx, w, ld.Name(), ld)
 		a.Restart = restart
+		drain := a.Drain
+		drainOnStop.Store(&drain)
 		if ferr == nil {
 			log.Printf("fenced: %s; it dials no lead until hutch machine add", why)
 			if err := a.Fence(ctx, why); err != nil {
@@ -413,6 +415,8 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 	// Recovered before the lead says hello: the pipe between them is never
 	// reopened, so a hello that times out leaves this machine offline.
 	local := agent.Start(ctx, w, *name, "")
+	drainBoth := func() { s.Drain(drainGrace); local.Drain() }
+	drainOnStop.Store(&drainBoth)
 	a, b := net.Pipe()
 	go func() {
 		if err := local.Serve(ctx, a); err != nil && ctx.Err() == nil {

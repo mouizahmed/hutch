@@ -499,8 +499,8 @@ func (s *Server) Drain(grace time.Duration) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), opUnwind)
 		defer cancel()
-		if err := s.saveMCPRefreshes(ctx); err != nil {
-			log.Printf("stopping: refreshed MCP sign-ins are lost: %v", err)
+		if err := errors.Join(s.keyProxy.Drain(ctx), s.saveMCPRefreshes(ctx)); err != nil {
+			log.Printf("stopping: refreshed logins may be lost: %v", err)
 		}
 	}()
 	r := s.ops

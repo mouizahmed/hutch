@@ -233,6 +233,90 @@ func TestMCPRefreshKeepsTheNewestToken(t *testing.T) {
 				f.Fatalf("revoked at the provider: %v; still waiting: %d", f.p.ended, len(f.s.mcpUnsaved))
 			}
 		},
+		"signed out while it's at the provider": func(f *mcpFixture) {
+			f.held("work", func() { f.must(f.s.logoutMCPOAuth(f.Context(), "work", "x")) })
+			if !slices.Contains(f.p.ended, "rt-1") {
+				f.Fatalf("the new token still works; revoked %v", f.p.ended)
+			}
+		},
+		"signed out with the client still in use": func(f *mcpFixture) {
+			f.profile("home")
+			f.signIn("home", "rt-home")
+			f.held("work", func() { f.must(f.s.logoutMCPOAuth(f.Context(), "work", "x")) })
+			if slices.Contains(f.p.ended, "rt-1") {
+				f.Fatal("revoked a token of a client that another sign-in has")
+			}
+		},
+		"stopped while it's at the provider": func(f *mcpFixture) {
+			drained := make(chan struct{})
+			f.held("work", func() {
+				go func() { f.s.Drain(time.Second); close(drained) }()
+				select {
+				case <-drained:
+					f.Error("stopped before the refresh was stored")
+				case <-time.After(200 * time.Millisecond):
+				}
+			})
+			<-drained
+			f.stored("work", "rt-1")
+		},
+		"held by two sign-ins": func(f *mcpFixture) {
+			f.profile("home")
+			f.signIn("home", "rt-0")
+			f.refresh("work", "at-1")
+			f.stored("work", "rt-1")
+			f.stored("home", "rt-1")
+			f.p.live = "ended"
+			_, _ = f.s.refreshMCPOAuth(f.Context(), "work:mcp/x")
+			if !f.revoked("work") || !f.revoked("home") {
+				f.Fatalf("refused, marked: work %v, home %v", f.revoked("work"), f.revoked("home"))
+			}
+		},
+		"held by another provider's sign-in": func(f *mcpFixture) {
+			other := newRotating(f.T)
+			mine := f.p
+			f.profile("home")
+			f.p = other
+			f.signIn("home", "rt-0")
+			f.p = mine
+			f.refresh("work", "at-1")
+			f.stored("work", "rt-1")
+			f.stored("home", "rt-0")
+		},
+		"asked for by a caller that has left": func(f *mcpFixture) {
+			ctx, cancel := context.WithCancel(f.Context())
+			cancel()
+			for range 20 {
+				_, _ = f.s.refreshMCPOAuth(ctx, "work:mcp/x")
+			}
+			if f.p.n != 0 {
+				f.Fatalf("%d of 20 went to the provider", f.p.n)
+			}
+		},
+		"another's provider is slow": func(f *mcpFixture) {
+			slow := f.p
+			f.p = newRotating(f.T)
+			f.p.live = "rt-home"
+			f.profile("home")
+			f.signIn("home", "rt-home")
+			slow.expires = 1
+			f.refuseWrites(true)
+			f.refresh("work", "at-1")
+			f.refresh("home", "at-1")
+			time.Sleep(1100 * time.Millisecond)
+			f.refuseWrites(false)
+			<-slow.at
+			f.p = slow
+			f.held("work", func() {
+				ctx, cancel := context.WithTimeout(f.Context(), 200*time.Millisecond)
+				defer cancel()
+				if err := f.s.saveMCPRefreshes(ctx); err == nil {
+					f.Error("the slow one was saved")
+				}
+				f.stored("home", "rt-1")
+			})
+			f.stored("work", "rt-2")
+		},
 		"refused": func(f *mcpFixture) {
 			f.p.live = "ended"
 			if _, err := f.s.refreshMCPOAuth(f.Context(), "work:mcp/x"); err == nil || !f.revoked("work") {

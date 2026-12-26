@@ -114,8 +114,8 @@ type Server struct {
 	// loginWrites is held while a box's login files are written, and envWrites
 	// its environment: whoever writes last has read its latest profile.
 	loginWrites, envWrites keyedMutex // box ID
-	mcpRefreshLocks        keyedMutex // by the refresh token a sign-in holds
-	// mcpUnsaved are refreshes the database couldn't take, by the refresh token
+	mcpRefreshLocks        keyedMutex // by mcpOAuthRecord.grantKey
+	// mcpUnsaved are refreshes the database couldn't take, by the grantKey of what
 	// each replaces. keysMu guards it.
 	mcpUnsaved   map[string]*mcpRefresh
 	githubMissed sync.Map // box ID -> true
