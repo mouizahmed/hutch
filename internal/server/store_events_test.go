@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -381,5 +382,30 @@ func TestStorePutBoxSetsAndPreservesStateSince(t *testing.T) {
 	}
 	if !since3[b.ID].After(since1[b.ID]) {
 		t.Fatalf("state-changing putBox did not advance state_since: got %v, initial %v", since3[b.ID], since1[b.ID])
+	}
+}
+
+// What a box did just before its removal, recorded after it, doesn't bring the
+// box back with its machine's next report.
+func TestLateEventLeavesARemovedBoxRemoved(t *testing.T) {
+	st := newTestServer(t).store
+	b := api.Box{ID: "b", Worker: "w", State: api.BoxAsleep, Created: time.Now()}
+	if err := errors.Join(st.ensureWorker("w", "w"), st.putBox(b)); err != nil {
+		t.Fatal(err)
+	}
+	st.lateEvent("b", api.BoxPTY, "before")
+	if err := st.deleteBox("b", ""); err != nil {
+		t.Fatal(err)
+	}
+	st.lateEvent("b", api.BoxPTY, "after")
+	if _, err := st.putReport("w", []api.BoxReport{{Box: b}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := st.box("b"); err == nil {
+		t.Fatalf("a removed box is back: %+v", b)
+	}
+	var kinds string
+	if err := st.readDB.QueryRow(`SELECT group_concat(message) FROM events WHERE kind = ?`, api.BoxPTY).Scan(&kinds); err != nil || kinds != "before" {
+		t.Fatalf("recorded %q, %v", kinds, err)
 	}
 }

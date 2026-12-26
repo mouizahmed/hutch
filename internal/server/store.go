@@ -1043,6 +1043,15 @@ func (s *store) event(boxID, kind, msg string) {
 	}
 }
 
+// lateEvent records an event of a box unless the box is gone by now: a removal
+// has to stay its last (removed).
+func (s *store) lateEvent(box, kind, msg string) {
+	if _, err := s.exec(`INSERT INTO events (ts, box_id, kind, message) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM boxes WHERE id = ?2)`,
+		time.Now().UTC(), box, kind, msg); err == nil {
+		s.maybePruneEvents()
+	}
+}
+
 // execer is what changes rows: writeDB, or a transaction.
 type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
