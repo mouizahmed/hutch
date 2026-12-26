@@ -64,6 +64,12 @@ func (c *crashes) check(cut, victim string) []violation {
 			}
 		}
 	}
+	for name, host := range c.unlisted(boxes, machines) {
+		found = append(found, violation{"kill/create-left", errorf("%s is on its machine, never saved, and the lead doesn't list it", name)})
+		if _, err := onHost(host, "hutchd box rm "+name); err != nil {
+			return append(found, violation{"delete", err})
+		}
+	}
 	if err := c.inBucket(&found, machines); err != nil {
 		return append(found, violation{"start", err})
 	}
@@ -366,8 +372,8 @@ func (c *crashes) settled() ([]api.Box, []*found, error) {
 	deadline := time.Now().Add(settleLimit)
 	for {
 		boxes, machines, err := c.look()
-		// A save under way looks the same, but not for this long.
-		saving := slices.ContainsFunc(machines, func(m *found) bool {
+		// A save or a report under way looks the same, but not for this long.
+		saving := len(c.unlisted(boxes, machines)) > 0 || slices.ContainsFunc(machines, func(m *found) bool {
 			return slices.ContainsFunc(m.leftovers(), func(l leftover) bool { return strings.HasPrefix(l.cell, "save-") })
 		})
 		if err == nil && (!saving || time.Now().After(deadline.Add(10*time.Second-settleLimit))) {
@@ -378,6 +384,23 @@ func (c *crashes) settled() ([]api.Box, []*found, error) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// unsaved is a box that a power cut may take: its create had no answer, or it
+// was never saved.
+func (b *crashBox) unsaved() bool { return b != nil && (b.made.IsZero() || len(b.saves) == 0) }
+
+// unlisted is the unsaved boxes that only their machine knows of, and where they are.
+func (c *crashes) unlisted(boxes []api.Box, machines []*found) map[string]string {
+	out := map[string]string{}
+	for i, m := range machines {
+		for name := range m.Boxes {
+			if c.boxes[name].unsaved() && !slices.ContainsFunc(boxes, func(l api.Box) bool { return l.ID == name }) {
+				out[name] = c.hosts()[i]
+			}
+		}
+	}
+	return out
 }
 
 func (c *crashes) look() ([]api.Box, []*found, error) {
@@ -419,6 +442,9 @@ func (c *crashes) look() ([]api.Box, []*found, error) {
 	for name := range on {
 		if strings.HasPrefix(name, "hutch-default-") {
 			continue // which the lead doesn't list
+		}
+		if c.boxes[name].unsaved() {
+			continue // see unlisted
 		}
 		return nil, nil, errorf("a machine has a box %s, and the lead doesn't", name)
 	}
