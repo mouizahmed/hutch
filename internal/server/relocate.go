@@ -310,7 +310,7 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		name = names.Fit(b.ID, fmt.Sprintf("-returned-%d", i), names.Max)
 	}
 	uid := "b-" + randomHex(8)
-	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, "")}
+	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, ""), Archived: true}
 	var nb api.Box
 	if err := rpc.Call(ctx, w.sess, api.BoxRename, p, &nb); err != nil {
 		return b, err

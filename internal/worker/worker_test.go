@@ -176,6 +176,9 @@ func TestForceStopNoSnapshotMarksFailed(t *testing.T) {
 	if err := w.ForceStop("b1"); err != nil {
 		t.Fatalf("ForceStop: %v", err)
 	}
+	if _, _, err := w.RecordDeath("b1"); err != nil {
+		t.Fatal(err)
+	}
 	got, err := w.Get("b1")
 	if err != nil {
 		t.Fatal(err)

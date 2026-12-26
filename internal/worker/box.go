@@ -108,8 +108,8 @@ func growDisk(path string, size int64) error {
 }
 
 // Rename gives a sleeping box a new id and bucket place; template versions are
-// frozen this way.
-func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
+// frozen this way. archived takes a box without memory too.
+func (w *Worker) Rename(id, newID string, store *Store, archived bool) (*Box, error) {
 	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
@@ -131,7 +131,9 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b.State != Asleep && b.State != Archived {
+	if b.State == Archived && !archived {
+		return nil, rpc.Errorf(rpc.Conflict, "box %q has no saved memory, as after its VM died: wake it, then try again", id)
+	} else if b.State != Asleep && b.State != Archived {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep to rename it", id)
 	}
 	if err := w.free(newID); err != nil {
@@ -516,11 +518,15 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	// Before its VM ends, so that a box recorded as running whose VM is gone died,
 	// and its disk may be newer than any snapshot.
 	b.State, b.BaseMem = Asleep, ""
-	err = w.save(b)
-	w.stop(b)
-	if err != nil {
-		return nil, err
+	if err := w.save(b); err != nil {
+		// Unless it was written after all, the box runs on.
+		if r, lerr := w.load(id); lerr != nil || r.State == Running {
+			w.runtime(b).resume(context.WithoutCancel(ctx), b)
+			w.saved(id)
+			return nil, err
+		}
 	}
+	w.stop(b)
 	w.teardown(slot(b.Slot))
 	b.Slot = 0
 	if err := w.save(b); err != nil {
@@ -728,8 +734,8 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 	return nil
 }
 
-// ForceStop unconditionally stops a box's VM or sandbox. It is then archived, with
-// its disk as it was left (keepDisk), now or, if that fails, by the monitor.
+// ForceStop unconditionally stops a box's VM or sandbox. The monitor then records
+// it like any that died.
 func (w *Worker) ForceStop(id string) error {
 	release, err := w.end(id)
 	if err != nil {
@@ -740,13 +746,7 @@ func (w *Worker) ForceStop(id string) error {
 	if err != nil {
 		return err
 	}
-	if b.State != Running && b.PID == 0 && b.Slot == 0 {
-		return nil
-	}
 	w.stop(b)
-	if err := w.keepDisk(context.Background(), b, &Death{}); err != nil {
-		log.Printf("%s: stopped, and its disk isn't saved yet: %v", id, err)
-	}
 	return nil
 }
 
@@ -775,6 +775,7 @@ func (w *Worker) Remove(id string) error {
 	if err := os.Rename(w.boxDir(id), trash); err != nil {
 		return err
 	}
+	w.repairs.Delete(id)
 	w.stop(b)
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))

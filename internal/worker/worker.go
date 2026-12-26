@@ -66,7 +66,7 @@ type Worker struct {
 	repairs sync.Map
 
 	// reportMu guards what waits for the agent's next report: coldWakes are
-	// refused-snapshot fallbacks, and crashes what TakeCrashes returns.
+	// refused-snapshot fallbacks, and crashes what Crashes returns.
 	reportMu  sync.Mutex
 	coldWakes []api.ColdWake
 	crashes   []api.Crash

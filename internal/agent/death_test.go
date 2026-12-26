@@ -3,14 +3,21 @@
 package agent
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/hashicorp/yamux"
 
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
@@ -51,5 +58,50 @@ func TestDeathHoldsUpNoCheck(t *testing.T) {
 	}
 	if err := w.Remove("b"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A crash is said again until the lead has taken a report with it.
+func TestCrashIsToldOnce(t *testing.T) {
+	w := &worker.Worker{Root: t.TempDir()}
+	dir := filepath.Join(w.Root, "boxes", "b")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "box.json"), []byte(`{"id":"b","state":"running"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.RecordDeath("b"); err != nil {
+		t.Fatal(err)
+	}
+	left, right := net.Pipe()
+	cfg := yamux.DefaultConfig()
+	cfg.LogOutput = io.Discard
+	sess, err := yamux.Client(left, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	lead, err := yamux.Server(right, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lead.Close()
+	told := make(chan int, 3)
+	go rpc.Serve(t.Context(), lead, rpc.Mux{api.WorkerReport: rpc.Typed(func(_ context.Context, r api.Report, _ *rpc.Out) (any, error) {
+		told <- len(r.Crashed)
+		if len(told) == 1 {
+			return nil, errors.New("the lead is stopping")
+		}
+		return nil, nil
+	})}, nil)
+	m := newMonitor(w, &uploader{})
+	var server atomic.Pointer[yamux.Session]
+	server.Store(sess)
+	for range 3 {
+		m.check(t.Context(), &server)
+	}
+	if got := []int{<-told, <-told, <-told}; !slices.Equal(got, []int{1, 1, 0}) {
+		t.Fatalf("crashes in each report: %v", got)
 	}
 }

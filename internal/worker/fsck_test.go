@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,10 +11,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // makeDisk makes an ext4 disk with hutch-guest, a folder sub and a file work.
-func makeDisk(t *testing.T, path, work string) {
+func makeDisk(t *testing.T, path, work string) { t.Helper(); makeDiskOf(t, path, work, "1024", "4M") }
+
+func makeDiskOf(t *testing.T, path, work, block, size string) {
 	t.Helper()
 	for _, tool := range []string{"mkfs.ext4", "e2fsck", "debugfs"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -33,7 +38,7 @@ func makeDisk(t *testing.T, path, work string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("mkfs.ext4", "-q", "-b", "1024", "-d", tree, path, "4M").CombinedOutput(); err != nil {
+	if out, err := exec.Command("mkfs.ext4", "-q", "-F", "-b", block, "-d", tree, path, size).CombinedOutput(); err != nil {
 		t.Fatalf("mkfs.ext4: %v: %s", err, out)
 	}
 }
@@ -43,9 +48,14 @@ func makeDisk(t *testing.T, path, work string) {
 func deadBox(t *testing.T, gen int) (w *Worker, live string) {
 	t.Helper()
 	w = &Worker{Root: t.TempDir(), fake: &cutRuntime{}}
+	return w, fillDeadBox(t, w, gen)
+}
+
+func fillDeadBox(t *testing.T, w *Worker, gen int) (live string) {
+	t.Helper()
 	live = filepath.Join(w.boxDir("b"), "rootfs.ext4")
 	makeDisk(t, live, "new")
-	if err := clone(live, filepath.Join(w.Root, "probe")); err != nil {
+	if err := clone(live, filepath.Join(t.TempDir(), "probe")); err != nil {
 		t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
 	}
 	if gen > 0 {
@@ -57,7 +67,7 @@ func deadBox(t *testing.T, gen int) (w *Worker, live string) {
 	if err := w.save(&Box{ID: "b", State: Running, PID: 1, BaseMem: "base.mem", Generation: gen}); err != nil {
 		t.Fatal(err)
 	}
-	return w, live
+	return live
 }
 
 // expect is that the box is as said, and its newest snapshot holds work.
@@ -112,6 +122,18 @@ func TestDeadBoxKeepsItsDisk(t *testing.T) {
 		{name: "a folder lost", saved: 1, state: Archived, gen: 2, work: "new", kept: true, repaired: true, harm: func(t *testing.T, disk string) {
 			overwrite(t, disk, "sub")
 		}},
+		// -p can't open it, and -y makes an empty one of it.
+		{name: "its start lost", saved: 1, state: Asleep, gen: 1, work: "old", harm: func(t *testing.T, disk string) {
+			makeDiskOf(t, disk, "new", "4096", "512M")
+			f, err := os.OpenFile(disk, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err := f.WriteAt(make([]byte, 1<<20), 0); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "its system lost", saved: 1, state: Asleep, gen: 1, work: "old", harm: func(t *testing.T, disk string) {
 			overwrite(t, disk, "usr")
 		}},
@@ -126,7 +148,7 @@ func TestDeadBoxKeepsItsDisk(t *testing.T) {
 				t.Fatalf("%+v, %v", d, err)
 			}
 			expect(t, w, c.state, c.gen, c.work)
-			if crashes := w.TakeCrashes(); len(crashes) != 1 || crashes[0].State != c.state || crashes[0].Kept != c.kept {
+			if crashes := w.Crashes(); len(crashes) != 1 || crashes[0].State != c.state || crashes[0].Kept != c.kept {
 				t.Fatalf("reported %+v", crashes)
 			}
 			// Nothing older is dropped before the new one is on disk.
@@ -182,6 +204,12 @@ func TestCheckThatFails(t *testing.T) {
 	t.Run("for good", func(t *testing.T) {
 		w, _ := deadBox(t, 1)
 		fakeFsck(t, "exit 8\n")
+		// The tries of a box deleted since aren't this one's.
+		w.repairs.Store("b", repairTries-1)
+		if err := w.Remove("b"); err != nil {
+			t.Fatal(err)
+		}
+		fillDeadBox(t, w, 1)
 		for try := 1; ; try++ {
 			if _, _, err := w.RecordDeath("b"); err == nil && try == repairTries {
 				break
@@ -241,10 +269,46 @@ func TestDeadBoxCanBeSetAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, w, Archived, 2, "new")
-	if crashes := w.TakeCrashes(); len(crashes) != 1 || !crashes[0].Slept {
+	if crashes := w.Crashes(); len(crashes) != 1 || !crashes[0].Slept {
 		t.Fatalf("reported %+v", crashes)
 	}
-	if b, err := w.Rename("b", "b-returned", nil); err != nil || b.State != Archived {
+	// Nothing could be made from it as a template version.
+	if _, err := w.Rename("b", "env-v1", nil, false); rpc.KindOf(err) != rpc.Conflict {
+		t.Fatal(err)
+	}
+	if b, err := w.Rename("b", "b-returned", nil, true); err != nil || b.State != Archived {
 		t.Fatal(b, err)
+	}
+}
+
+// savedRuntime saves a box whole, and leaves no room for its record.
+type savedRuntime struct {
+	cutRuntime
+	w *Worker
+}
+
+func (r *savedRuntime) paused(context.Context, *Box) bool { return false }
+func (r *savedRuntime) stop(*Box)                         { r.alive = false }
+func (r *savedRuntime) snapshot(_ context.Context, b *Box, _ bool) error {
+	b.Generation++
+	return os.Mkdir(filepath.Join(r.w.boxDir(b.ID), "box.json.tmp"), 0o755)
+}
+
+// A sleep that can't be recorded leaves the box running, with its programs.
+func TestSleepThatIsNotRecorded(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	r := &savedRuntime{cutRuntime{alive: true}, w}
+	w.fake = r
+	if err := os.MkdirAll(w.boxDir("b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.save(&Box{ID: "b", State: Running, PID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Sleep(t.Context(), "b"); err == nil {
+		t.Fatal("the record was written")
+	}
+	if b, err := w.load("b"); err != nil || !w.Alive(b) || r.resumed != 1 {
+		t.Fatalf("%+v, %v, resumed %d times", b, err, r.resumed)
 	}
 }

@@ -212,11 +212,8 @@ func (m *monitor) recordDeath(id string) {
 }
 
 func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Session]) {
-	var report api.Report
 	// Before the boxes are listed, so that their records say it too.
-	if server.Load() != nil {
-		report.Crashed = m.w.TakeCrashes()
-	}
+	report := api.Report{Crashed: m.w.Crashes()}
 	boxes, err := m.w.List()
 	if err != nil {
 		log.Printf("idle: list boxes: %v", err)
@@ -308,6 +305,7 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 		if err := rpc.Call(rctx, sess, api.WorkerReport, report, nil); err != nil {
 			log.Printf("idle: report: %v", err)
 		} else {
+			m.w.CrashesTold(len(report.Crashed))
 			live := map[string]bool{}
 			for _, b := range boxes {
 				live[b.ID] = true

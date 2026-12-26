@@ -1432,6 +1432,8 @@ type RenameParams struct {
 	ID    string `json:"id"`
 	NewID string `json:"new_id"`
 	Store *Store `json:"store,omitempty"`
+	// Archived: also a box without memory, which a template version can't be.
+	Archived bool `json:"archived,omitempty"`
 }
 
 // SetStoreParams gives box ID, asleep and without one, its place in the bucket.

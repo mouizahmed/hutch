@@ -69,7 +69,7 @@ func (w *Worker) repairDisk(ctx context.Context, id, disk string) (damaged bool,
 	}
 	code, out, err := e2fsck(ctx, "-p", disk)
 	if err == nil && code >= 4 {
-		damaged = code < 8
+		damaged = true
 		code, out, err = e2fsck(ctx, "-y", disk)
 	}
 	if err != nil {

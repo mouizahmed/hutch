@@ -296,7 +296,7 @@ func TestCopyUploadWhenSourceGoesMeanwhile(t *testing.T) {
 func TestRenamedBoxUploadsAfterItsOldPlaceIsCollected(t *testing.T) {
 	c := newCopies(t, "env")
 	old := ManifestName(c.place("a", "env"), 1)
-	if _, err := c.w.Rename("a", "v1", c.place("v1", "env")); err != nil {
+	if _, err := c.w.Rename("a", "v1", c.place("v1", "env"), false); err != nil {
 		t.Fatal(err)
 	}
 	c.disks["v1"] = c.disks["a"]

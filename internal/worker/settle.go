@@ -205,12 +205,16 @@ func (w *Worker) savedAt(id string, gen int) time.Time {
 	return fi.ModTime().UTC()
 }
 
-// TakeCrashes drains the boxes whose VM died, and the sleeping ones a power cut took
-// the last snapshot of.
-func (w *Worker) TakeCrashes() []api.Crash {
+// Crashes is the boxes whose VM died, and the sleeping ones a power cut took the
+// last snapshot of, until CrashesTold says that a report took the first n.
+func (w *Worker) Crashes() []api.Crash {
 	w.reportMu.Lock()
 	defer w.reportMu.Unlock()
-	crashes := w.crashes
-	w.crashes = nil
-	return crashes
+	return slices.Clone(w.crashes)
+}
+
+func (w *Worker) CrashesTold(n int) {
+	w.reportMu.Lock()
+	defer w.reportMu.Unlock()
+	w.crashes = w.crashes[n:]
 }

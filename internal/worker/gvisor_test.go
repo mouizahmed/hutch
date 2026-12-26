@@ -56,7 +56,7 @@ func TestSandboxIDsAndTemplateRename(t *testing.T) {
 	if err := w.save(b); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Rename("template", "version", nil); err != nil {
+	if _, err := w.Rename("template", "version", nil, false); err != nil {
 		t.Fatal(err)
 	}
 	version, err := w.load("version")
