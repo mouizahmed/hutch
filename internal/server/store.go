@@ -396,13 +396,24 @@ func (s *store) close() error {
 }
 
 // trimWAL empties a WAL longer than limit. SQLite starts it over by itself only
-// at a moment when nothing reads.
+// at a moment when nothing reads. It gives up on a read that doesn't end soon.
 func (s *store) trimWAL(limit int64) {
 	if fi, err := os.Stat(s.path + "-wal"); err != nil || fi.Size() < limit {
 		return
 	}
-	if _, err := s.writeDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		log.Printf("database: trim its WAL: %v", err)
+	ctx := context.Background()
+	c, err := s.writeDB.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	defer c.ExecContext(ctx, `PRAGMA busy_timeout=5000`)
+	var busy, frames, done int
+	if _, err = c.ExecContext(ctx, `PRAGMA busy_timeout=1000`); err == nil {
+		err = c.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &done)
+	}
+	if err != nil || busy != 0 {
+		log.Printf("database: its WAL couldn't be trimmed (busy %d): %v", busy, err)
 	}
 }
 

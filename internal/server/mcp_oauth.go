@@ -403,6 +403,9 @@ func (s *Server) logoutMCPOAuth(ctx context.Context, profile, name string) error
 		return rpc.Errorf(rpc.NotFound, "no MCP sign-in %q in profile %s", name, prof)
 	}
 	secs, _ := s.mcpOAuthSecrets(prof, name)
+	if r := s.mcpUnsaved[secretReal(secs, "refresh_token")]; r != nil {
+		secs = append(secs, r.secrets...)
+	}
 	err = s.store.deleteLayerParts([]string{
 		mcpOAuthRecordPart(prof, name),
 		mcpOAuthKeysPart(prof, name),
@@ -433,22 +436,17 @@ func (s *Server) logoutMCPOAuth(ctx context.Context, profile, name string) error
 
 // mcpRefresh is a refreshed MCP sign-in.
 type mcpRefresh struct {
-	login   string
-	secrets []keys.Secret
-	access  string
-	expires time.Time
-	at      time.Time
+	secrets     []keys.Secret
+	access      string
+	expires, at time.Time
 }
 
-// refreshMCPOAuth refreshes an MCP OAuth sign-in on the lead, serializing per
-// login via mcpRefreshLocks. On invalid_grant it marks the login revoked and
-// pushes keys so boxes stop receiving the token immediately.
+func (r *mcpRefresh) expired() bool { return !r.expires.IsZero() && time.Now().After(r.expires) }
+
+// refreshMCPOAuth refreshes an MCP OAuth sign-in on the lead. The sign-in goes by
+// the refresh token it holds: its name changes with its profile's, and may pass
+// to another.
 func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, error) {
-	unlock, err := s.mcpRefreshLocks.lockContext(ctx, login)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
 	done, err := s.keyProxy.Refreshing()
 	if err != nil {
 		return "", err
@@ -458,112 +456,170 @@ func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, err
 	if err != nil {
 		return "", err
 	}
-	prof, name := splitProfLogin(login)
-	name = strings.TrimPrefix(name, mcpGrantPrefix)
-	prof, err = s.resolveProfile(s.currentProfile(prof))
+	secs, err := s.mcpLoginSecrets(login)
 	if err != nil {
 		return "", err
 	}
-	s.keysMu.Lock()
-	rec, err := s.mcpOAuthRecord(prof, name)
-	if err != nil || rec == nil {
-		s.keysMu.Unlock()
-		return "", cmp.Or(err, fmt.Errorf("MCP sign-in %q not found", name))
+	rt := secretReal(secs, "refresh_token")
+	if rt == "" {
+		return "", fmt.Errorf("MCP sign-in %q has no refresh token", login)
 	}
-	secs, err := s.mcpOAuthSecrets(prof, name)
-	rt := refreshToken(secs)
+	unlock, err := s.mcpRefreshLocks.lockContext(ctx, rt)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	s.keysMu.Lock()
+	rec, err := s.mcpHolding(rt)
 	r := s.mcpUnsaved[rt]
 	s.keysMu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	if rt == "" {
-		return "", fmt.Errorf("MCP sign-in %q has no refresh token", name)
+	if rec == nil {
+		// Refreshed, or signed in again, while this waited.
+		secs, err := s.mcpLoginSecrets(login)
+		return secretReal(secs, "access_token"), err
 	}
-	if r == nil {
+	if r == nil || r.expired() {
+		send := rt
+		if r != nil {
+			send = secretReal(r.secrets, "refresh_token")
+		}
 		// The provider ends the old token whether or not the caller waits.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Duration("keys.refresh_timeout"))
-		tok, err := auth.RefreshMCPToken(rctx, s.authHTTPClient, rec.TokenURL, rt, rec.ClientID, rec.ClientSecret, rec.AuthMethod, rec.ResourceURL)
+		tok, err := auth.RefreshMCPToken(rctx, s.authHTTPClient, rec.TokenURL, send, rec.ClientID, rec.ClientSecret, rec.AuthMethod, rec.ResourceURL)
 		cancel()
 		if err != nil {
 			if errors.Is(err, auth.ErrInvalidGrant) {
-				s.loginRevoked(rec.grantLogin())
-				s.pushKeys(context.WithoutCancel(ctx), nil)
+				s.mcpRefused(ctx, rt)
 			}
 			return "", err
 		}
-		r = &mcpRefresh{login: login, access: tok.AccessToken, expires: tok.ExpiresAt, at: time.Now().UTC(), secrets: []keys.Secret{
+		r = &mcpRefresh{access: tok.AccessToken, expires: tok.ExpiresAt, at: time.Now().UTC(), secrets: []keys.Secret{
 			{Key: keys.Norm("access_token"), Real: tok.AccessToken},
-			{Key: keys.Norm("refresh_token"), Real: cmp.Or(tok.RefreshToken, rt)}}}
+			{Key: keys.Norm("refresh_token"), Real: cmp.Or(tok.RefreshToken, send)}}}
 	}
-	if err := s.saveMCPRefresh(rt, r); err != nil {
-		log.Printf("mcp oauth: store %s's refresh: %v", name, err)
-		return r.access, nil
+	if err := s.saveMCPRefresh(ctx, rt, r); err != nil {
+		log.Printf("mcp oauth: store %s's refresh: %v", rec.Name, err)
 	}
-	s.loginWorks(rec.grantLogin())
-	s.pushKeys(context.WithoutCancel(ctx), nil)
 	return r.access, nil
 }
 
-// saveMCPRefresh stores r in place of refresh token rt, unless the sign-in has
-// ended or been replaced meanwhile. It keeps one it can't store for the next try:
-// the provider has ended rt.
-func (s *Server) saveMCPRefresh(rt string, r *mcpRefresh) error {
+// mcpLoginSecrets are the secrets of the MCP sign-in that login names now.
+func (s *Server) mcpLoginSecrets(login string) ([]keys.Secret, error) {
+	prof, name := splitProfLogin(login)
+	name = strings.TrimPrefix(name, mcpGrantPrefix)
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
-	stored, err := s.storeMCPRefresh(rt, r)
+	prof, err := s.resolveProfile(s.currentProfile(prof))
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.mcpOAuthRecord(prof, name)
+	if err != nil || rec == nil {
+		return nil, cmp.Or(err, fmt.Errorf("MCP sign-in %q not found", name))
+	}
+	return s.mcpOAuthSecrets(prof, name)
+}
+
+// mcpHolding is the sign-in stored with refresh token rt, nil for none. Called
+// with keysMu.
+func (s *Server) mcpHolding(rt string) (*mcpOAuthRecord, error) {
+	profs, err := s.profileNames()
+	if err != nil {
+		return nil, err
+	}
+	for _, prof := range profs {
+		recs, err := s.mcpOAuthRecords(prof)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			secs, err := s.mcpOAuthSecrets(prof, rec.Name)
+			if err != nil {
+				return nil, err
+			}
+			if secretReal(secs, "refresh_token") == rt {
+				return &rec, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// saveMCPRefresh stores r in the sign-in that holds rt, if one still does. It
+// keeps one it can't store for the next try: the provider has ended rt. Called
+// with rt's lock.
+func (s *Server) saveMCPRefresh(ctx context.Context, rt string, r *mcpRefresh) error {
+	s.keysMu.Lock()
+	rec, err := s.mcpHolding(rt)
+	if err == nil && rec != nil {
+		meta, _ := s.mcpOAuthMeta(rec.Profile, rec.Name)
+		meta.ExpiresAt, meta.Updated = r.expires, r.at
+		secData, _ := json.Marshal(r.secrets)
+		metaData, _ := json.Marshal(meta)
+		err = s.store.putLayerParts(map[string][]byte{
+			mcpOAuthKeysPart(rec.Profile, rec.Name): secData,
+			mcpOAuthMetaPart(rec.Profile, rec.Name): metaData,
+		})
+	}
 	if err != nil {
 		if s.mcpUnsaved == nil {
 			s.mcpUnsaved = map[string]*mcpRefresh{}
 		}
 		s.mcpUnsaved[rt] = r
-		return err
+	} else {
+		delete(s.mcpUnsaved, rt)
+		if rec != nil {
+			s.loginWorks(rec.grantLogin())
+		}
 	}
-	if !stored {
-		log.Printf("mcp oauth: %s was signed out or in again while it was refreshed", r.login)
+	s.keysMu.Unlock()
+	if err == nil && rec != nil {
+		s.pushKeys(context.WithoutCancel(ctx), nil)
 	}
-	delete(s.mcpUnsaved, rt)
-	return nil
+	return err
 }
 
-func (s *Server) storeMCPRefresh(rt string, r *mcpRefresh) (bool, error) {
-	prof, name := splitProfLogin(r.login)
-	name = strings.TrimPrefix(name, mcpGrantPrefix)
-	prof, err := s.resolveProfile(s.currentProfile(prof))
-	if rpc.KindOf(err) == rpc.NotFound {
-		return false, nil
-	} else if err != nil {
-		return false, err
+// mcpRefused marks the sign-in that holds rt, if one still does, as ended by its
+// provider, and takes it from the boxes.
+func (s *Server) mcpRefused(ctx context.Context, rt string) {
+	s.keysMu.Lock()
+	rec, err := s.mcpHolding(rt)
+	if err == nil && rec != nil {
+		s.loginRevoked(rec.grantLogin())
 	}
-	held, err := s.mcpOAuthSecrets(prof, name)
-	if err != nil || refreshToken(held) != rt {
-		return false, err
-	}
-	meta, _ := s.mcpOAuthMeta(prof, name)
-	meta.ExpiresAt, meta.Updated = r.expires, r.at
-	secData, _ := json.Marshal(r.secrets)
-	metaData, _ := json.Marshal(meta)
-	return true, s.store.putLayerParts(map[string][]byte{
-		mcpOAuthKeysPart(prof, name): secData,
-		mcpOAuthMetaPart(prof, name): metaData,
-	})
+	delete(s.mcpUnsaved, rt)
+	s.keysMu.Unlock()
+	s.pushKeys(context.WithoutCancel(ctx), nil)
 }
 
 // saveMCPRefreshes stores the refreshes that couldn't be before.
-func (s *Server) saveMCPRefreshes() error {
+func (s *Server) saveMCPRefreshes(ctx context.Context) error {
 	s.keysMu.Lock()
-	unsaved := maps.Clone(s.mcpUnsaved)
+	waiting := slices.Collect(maps.Keys(s.mcpUnsaved))
 	s.keysMu.Unlock()
 	var errs []error
-	for rt, r := range unsaved {
-		errs = append(errs, s.saveMCPRefresh(rt, r))
+	for _, rt := range waiting {
+		unlock, err := s.mcpRefreshLocks.lockContext(ctx, rt)
+		if err != nil {
+			return err
+		}
+		s.keysMu.Lock()
+		r := s.mcpUnsaved[rt]
+		s.keysMu.Unlock()
+		if r != nil {
+			errs = append(errs, s.saveMCPRefresh(ctx, rt, r))
+		}
+		unlock()
 	}
 	return errors.Join(errs...)
 }
 
-func refreshToken(secs []keys.Secret) string {
+func secretReal(secs []keys.Secret, key string) string {
 	for _, sec := range secs {
-		if sec.Key == keys.Norm("refresh_token") {
+		if sec.Key == keys.Norm(key) {
 			return sec.Real
 		}
 	}

@@ -172,7 +172,7 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 		t.Fatalf("a refresh after one that wasn't saved: tok=%q err=%v", tok, err)
 	}
 	invalidGrant.Store(false)
-	if err := s.saveMCPRefreshes(); err == nil {
+	if err := s.saveMCPRefreshes(ctx); err == nil {
 		t.Fatal("a handover would lose the token")
 	}
 	if _, err := s.store.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
@@ -183,11 +183,11 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 		if _, err := s.updateProfile(ctx, api.ProfileParams{Name: to[0], Rename: to[1]}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.saveMCPRefreshes(); err != nil {
+		if err := s.saveMCPRefreshes(ctx); err != nil {
 			t.Fatal(err)
 		}
 		secs, err := s.mcpOAuthSecrets(to[1], "track")
-		if err != nil || refreshToken(secs) != "mcp-rt-refreshed-1234" {
+		if err != nil || secretReal(secs, "refresh_token") != "mcp-rt-refreshed-1234" {
 			t.Fatalf("in %s: %v, %v", to[1], secs, err)
 		}
 		if rec, err := s.mcpOAuthRecord(to[1], "track"); err != nil || rec == nil || rec.TokenURL == "" || rec.ClientID == "" || rec.Profile != to[1] {
@@ -220,7 +220,7 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	if _, err := s.store.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.saveMCPRefreshes(); err != nil || len(s.mcpUnsaved) != 0 {
+	if err := s.saveMCPRefreshes(ctx); err != nil || len(s.mcpUnsaved) != 0 {
 		t.Fatalf("a signed-out login still waits to be saved: %v", err)
 	}
 	if secs, err := s.mcpOAuthSecrets("default", "gone"); err != nil || len(secs) != 0 {

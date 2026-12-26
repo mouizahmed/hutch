@@ -496,6 +496,13 @@ func (s *Server) pruneOps() {
 // to finish, and the rest are canceled and get opUnwind to stop. It returns when
 // none is running; the caller stops hutchd's other work after.
 func (s *Server) Drain(grace time.Duration) {
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), opUnwind)
+		defer cancel()
+		if err := s.saveMCPRefreshes(ctx); err != nil {
+			log.Printf("stopping: refreshed MCP sign-ins are lost: %v", err)
+		}
+	}()
 	r := s.ops
 	r.mu.Lock()
 	r.draining = true
