@@ -261,7 +261,12 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if n.row.keep {
 		// On disk before its machine's mark goes: that is all that tells a build the
 		// lead lost its record of from a box to keep.
-		if err := errors.Join(s.store.putMeta(n.ID, n.meta), s.store.dropIntentOnDisk(n.intent.id)); err != nil {
+		err = s.store.putMeta(n.ID, n.meta)
+		if err == nil {
+			err = s.store.dropIntentOnDisk(n.intent.id)
+		}
+		if err != nil {
+			s.giveUp(context.WithoutCancel(ctx), n.intent)
 			return b, w, fmt.Errorf("record that %s has started: %w", n.ID, err)
 		}
 		s.tellCreated(context.WithoutCancel(ctx), n.ID)

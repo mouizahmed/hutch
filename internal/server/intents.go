@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -255,6 +258,7 @@ type underWay struct {
 type work struct {
 	what, environment string
 	stop              context.CancelCauseFunc // nil once it goes on to its end
+	stopped           bool
 	ended             chan struct{}
 }
 
@@ -271,7 +275,7 @@ func (u *underWay) begin(ctx context.Context, id, what, environment string) (con
 		return ctx, rpc.Errorf(rpc.Conflict, "%s is under way already", what)
 	}
 	ctx, stop := context.WithCancelCause(ctx)
-	u.work[id] = &work{what, environment, stop, make(chan struct{})}
+	u.work[id] = &work{what: what, environment: environment, stop: stop, ended: make(chan struct{})}
 	return ctx, nil
 }
 
@@ -295,7 +299,7 @@ func (u *underWay) keep(id string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if w := u.work[id]; w != nil {
-		if u.deleting[w.environment] {
+		if w.stopped {
 			return errEnvironmentGoing
 		}
 		w.stop = nil
@@ -317,6 +321,7 @@ func (u *underWay) stop(ctx context.Context, environment string) (release func()
 		if w.environment == environment {
 			stopping = append(stopping, w)
 			if w.stop != nil {
+				w.stopped = true
 				w.stop(errEnvironmentGoing)
 			}
 		}
@@ -375,10 +380,80 @@ func (s *Server) settleLost(ctx context.Context) {
 		if lost, err := s.workerLost(in.worker); err != nil || !lost {
 			continue
 		}
-		if !s.live.has(in.id) {
-			s.giveUp(ctx, in)
+		if s.live.has(in.id) {
+			continue
 		}
+		if in.kind == intentCreate && in.UID != "" {
+			if kept, err := s.keepEnded(ctx, in); err != nil {
+				log.Printf("%s, being created on a machine that's lost: it's looked at again in a minute: %v", in.target, err)
+				continue
+			} else if kept {
+				continue
+			}
+		}
+		s.giveUp(ctx, in)
 	}
+}
+
+// keepEnded keeps the box of create in, whose machine is lost, if the bucket has a
+// snapshot of it from after its create: the lead lost its record of that. It's
+// then asleep there, as any box of a lost machine.
+func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
+	at := s.boxStore(in.Environment, in.UID, "")
+	owner, gen, err := s.latestSnapshot(ctx, at)
+	if errors.Is(err, errNoSnapshot) || errors.Is(err, errNoBucket) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	st, err := s.bucketStore()
+	if err != nil {
+		return false, err
+	}
+	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, owner, gen))
+	if err != nil {
+		return false, err
+	} else if m.Box == nil {
+		return false, fmt.Errorf("its snapshot %d doesn't say what box it is of", gen)
+	} else if m.Box.Creating {
+		return false, nil
+	}
+	_, err = s.store.decide(func(tx *sql.Tx) ([]intent, error) {
+		res, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
+		if err != nil {
+			return nil, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return nil, err
+		}
+		b, err := boxIn(tx, in.target)
+		if rpc.KindOf(err) == rpc.NotFound {
+			b = api.Box{ID: in.target, Image: m.Box.Image, Created: m.Created}
+		} else if err != nil {
+			return nil, err
+		}
+		b.State, b.VCPUs, b.MemMiB, b.Class, b.Generation, b.Uploaded = api.BoxAsleep, m.Box.VCPUs, m.Box.MemMiB, m.Box.Class, gen, gen
+		// Its machine's reports, which outrank this, are over.
+		if _, err := tx.Exec(`UPDATE boxes SET rev = 0 WHERE id = ?`, b.ID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, in.worker, time.Now().UTC())...); err != nil {
+			return nil, err
+		}
+		if b.UID == "" {
+			if err := putMetaIn(tx, b.ID, boxMeta{environment: in.Environment, uid: in.UID, shared: m.Shared}); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, b.ID); err != nil {
+			return nil, err
+		}
+		return nil, writeBoxNetwork(tx, "INSERT OR IGNORE", b.ID, cmp.Or(m.Box.Egress, keys.EgressOpen), m.Box.Domains, m.Box.Allow, api.InboundProxy)
+	})
+	if err == nil {
+		s.warnBox(in.target, io.Discard, "the lead lost its record of the end of this box's create, so the box may lack its logins, and its branch may not be shown")
+	}
+	return err == nil, err
 }
 
 // settlePublishes finishes the publishes that were cut off on machine w, which has

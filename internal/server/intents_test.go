@@ -126,7 +126,8 @@ func cutOff(t *testing.T, uid string, recorded bool) (*Server, *bucket.Mem, *api
 	var store *api.Store
 	if uid != "" {
 		store = s.boxStore("", uid, "")
-		if err := mem.Put(t.Context(), store.Prefix+"/1", []byte("x"), false); err != nil {
+		if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.EnvironmentKey(store.Environment), durable.ManifestName(store.Prefix, "", 1),
+			&durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Creating: true}}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -353,6 +353,10 @@ func (s *Server) Run(ctx context.Context) error {
 		return time.Minute
 	})
 	go s.recur(ctx, nil, time.Minute, func() time.Duration {
+		if s.gate.enter() {
+			s.settleLost(ctx)
+			s.gate.leave()
+		}
 		s.finishRemovals(ctx)
 		return time.Minute
 	})

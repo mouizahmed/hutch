@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -414,9 +417,171 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 	})
 	t.Run("its machine is lost", func(t *testing.T) {
 		d, _, e := restored(t)
+		y, err := d.s.store.box("y")
+		d.must(err)
+		snapshot := d.snapshot(d.s.boxStore(e.ID, y.UID, ""))
 		d.must(d.s.lose(t.Context(), api.Worker{ID: "w1", Name: "w1"}, rpc.NewOutWriters(io.Discard, io.Discard)))
 		d.s.settleLost(t.Context())
-		_, err := d.rmEnvironment(t.Context(), e.ID)
+		_, err = d.rmEnvironment(t.Context(), e.ID)
+		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") || !d.stored(snapshot) {
+			t.Fatalf("the delete: %v; y's snapshot is stored: %v", err, d.stored(snapshot))
+		}
+		d.rm("y")
+		_, err = d.rmEnvironment(t.Context(), e.ID)
 		d.must(err)
+		if d.stored(snapshot) {
+			t.Error("y's snapshot is left")
+		}
 	})
+}
+
+// A machine is lost whose box the lead has as being made: by "machine rm --lost", or as
+// a lead restored from a backup starts. The bucket says whether the create had ended.
+func TestCutOffCreateOnALostMachine(t *testing.T) {
+	store := func(d *deleting) *durable.Store { return &durable.Store{Bucket: d.down} }
+	for name, recorded := range map[string]bool{"the lead has its record": true, "the lead has only its intent": false} {
+		cut := func(t *testing.T) (*deleting, string, *api.Store) {
+			d := newDeleting(t)
+			env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
+			d.must(d.s.store.putCreate(intent{id: "create y", kind: intentCreate, target: "y", worker: "w1", intentData: intentData{Environment: env, UID: "b-y"}}, true))
+			if recorded {
+				d.must(d.s.store.putBox(api.Box{ID: "y", Worker: "w1", State: api.BoxRunning, Image: "img", VCPUs: 1, MemMiB: 1024, Rev: 5, Created: time.Now()}),
+					d.s.store.putMeta("y", boxMeta{environment: env, uid: "b-y", version: 1, secrets: secretRecord{".env": {"d"}}}),
+					d.s.store.setBoxCredentials("y", []string{"default:claude"}),
+					d.s.store.recordBoxNetwork("y", keys.EgressDeny, nil, nil, api.InboundLocked))
+			}
+			d.must(restored(t.Context(), d.s.store, d.down, ""))
+			return d, env, d.s.boxStore(env, "b-y", "")
+		}
+		t.Run(name+", ended", func(t *testing.T) {
+			d, env, at := cut(t)
+			at.Owner = "1.4" // it had moved since
+			snapshot := d.snapshot(at)
+			d.s.settleLost(t.Context())
+			y, err := d.s.store.box("y")
+			d.must(err)
+			if y.Creating != "" || y.State != api.BoxAsleep || y.Environment != env || y.UID != "b-y" || y.Owner != "1.4" || y.VCPUs != 2 || y.MemMiB != 2048 ||
+				y.Generation != 1 || y.Class != "intel" || y.Image != "img" || y.Created.IsZero() || len(y.Warnings) != 1 {
+				t.Errorf("kept as %+v", y)
+			}
+			logins, err := d.s.store.boxCredentials("y")
+			d.must(err)
+			m, err := d.s.store.meta("y")
+			d.must(err)
+			egress, _, inbound := d.s.store.boxNetwork("y")
+			if egress != keys.EgressDeny || recorded && (inbound != api.InboundLocked || m.version != 1 || len(m.secrets) != 1 || len(logins) != 1) {
+				t.Errorf("network %s, %s; %+v; logins %v", egress, inbound, m, logins)
+			}
+			if !d.stored(snapshot) || len(intentsLeft(t, d.s)) != 0 {
+				t.Errorf("its snapshot is stored: %v; intents %+v", d.stored(snapshot), intentsLeft(t, d.s))
+			}
+			// Used, it's restored on a machine there is, from that snapshot.
+			from := make(chan api.RestoreParams, 1)
+			(&fakeMachine{id: "w2"}).connect(t, d.s, nil, rpc.Mux{api.BoxRestore: rpc.Typed(func(_ context.Context, p api.RestoreParams, _ *rpc.Out) (any, error) {
+				from <- p
+				return api.Box{ID: p.ID, State: api.BoxAsleep, VCPUs: 2, MemMiB: 2048, Generation: p.Generation, Created: time.Now()}, nil
+			})})
+			d.s.awake(t.Context(), "y")
+			if y, err := d.s.store.box("y"); err != nil || y.Worker != "w2" || y.Environment != env || (<-from).Generation != 1 {
+				t.Errorf("used, it's %+v, %v", y, err)
+			}
+		})
+		for what, m := range map[string]*durable.Manifest{"never saved": nil, "saved half made": {Created: time.Now(), Box: &durable.BoxInfo{Creating: true}}} {
+			t.Run(name+", "+what, func(t *testing.T) {
+				d, _, at := cut(t)
+				before := d.objects()
+				if m != nil {
+					d.must(store(d).PutManifest(t.Context(), d.s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, "", 1), m))
+				}
+				d.s.settleLost(t.Context())
+				gone(t, d.s, "y")
+				if n := d.objects(); n != before {
+					t.Errorf("%d objects in the bucket, %d before", n, before)
+				}
+			})
+		}
+		t.Run(name+", the bucket away", func(t *testing.T) {
+			d, env, at := cut(t)
+			snapshot := d.snapshot(at)
+			d.s.vault.Store(&vault{bucket: unreadable{d.down}})
+			d.s.settleLost(t.Context())
+			if left := intentsLeft(t, d.s); len(left) != 1 || left[0].kind != intentCreate || !d.stored(snapshot) {
+				t.Fatalf("decided: %+v; its snapshot is stored: %v", left, d.stored(snapshot))
+			}
+			if _, err := d.rmEnvironment(t.Context(), env); rpc.KindOf(err) != rpc.Conflict || strings.Contains(err.Error(), "--lost") {
+				t.Fatalf("the delete: %v", err)
+			}
+			d.s.vault.Store(&vault{bucket: d.down})
+			d.s.settleLost(t.Context())
+			if y, err := d.s.store.box("y"); err != nil || y.Creating != "" {
+				t.Fatalf("%+v, %v", y, err)
+			}
+		})
+	}
+}
+
+type unreadable struct{ bucket.Bucket }
+
+func (unreadable) List(context.Context, string) ([]bucket.Object, error) {
+	return nil, errors.New("the bucket is away")
+}
+
+// A delete that gives up has stopped what it stopped: a create that was called off is
+// never handed over, half done.
+func TestGivenUpDeleteLeavesNoHalfMadeBox(t *testing.T) {
+	for k := 1; ; k++ {
+		d, m, e := newPublishing(t, "")
+		d.must(d.s.store.setBoxCredentials("app-v1", []string{}))
+		n := 0
+		m.at = func(call, box, _ string) {
+			if call != "run" || box != "y" {
+				return
+			}
+			if n++; n != k {
+				return
+			}
+			tx, err := d.s.store.writeDB.Begin() // a slow write, which the create meets
+			d.must(err)
+			go func() {
+				time.Sleep(30 * time.Millisecond)
+				gone, cancel := context.WithCancel(context.Background())
+				cancel()
+				d.s.live.stop(gone, e.ID)
+				tx.Rollback()
+			}()
+		}
+		err := d.box(e, "y")
+		if n < k {
+			return
+		}
+		if b, berr := d.s.store.box("y"); err == nil && (berr != nil || len(b.Warnings) > 0) {
+			t.Errorf("stopped at call %d, yet given: %q, %v", k, b.Warnings, berr)
+		}
+	}
+}
+
+// A template box or a refresh made from a version isn't the version: once deleted, it
+// isn't taken back from a machine that still lists it.
+func TestDeletedBoxOfAVersionIsNotTakenBack(t *testing.T) {
+	d, m, _ := newPublishing(t, "")
+	d.must(d.s.store.setBoxCredentials("app-v1", []string{}), d.operation(api.OpTemplateBox, d.s.templateBox))
+	b, ok := m.named("app-template")
+	if !ok {
+		t.Fatal("it wasn't made")
+	}
+	d.rm("app-template")
+	if !d.s.store.removed(b) || d.s.store.removed(onMachine("app-v1", "", "b-v1", "")) {
+		t.Fatal("its delete was recorded as the version's")
+	}
+}
+
+// What a machine says it has as it connects can be older than a box just made on it.
+func TestBoxBeingMadeIsNotInItsMachinesList(t *testing.T) {
+	d := newDeleting(t)
+	d.must(d.s.store.putCreate(intent{id: "create y", kind: intentCreate, target: "y", worker: "w1"}, true),
+		d.s.store.putBox(api.Box{ID: "y", Worker: "w1", State: api.BoxRunning, Created: time.Now()}),
+		d.s.store.syncWorkerBoxes("w1", nil, nil))
+	if _, err := d.s.store.box("y"); err != nil {
+		t.Fatal(err)
+	}
 }

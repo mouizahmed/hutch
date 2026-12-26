@@ -105,7 +105,7 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	name := ManifestName(b.Store, b.Generation)
 	template := strings.HasPrefix(b.Store.Environment, durable.SharedPrefix)
 	m := &durable.Manifest{Created: time.Now().UTC(), Files: map[string]*durable.File{},
-		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class,
+		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class, Creating: b.Creating,
 			IdleTimeout: b.Idle.Timeout, CPUThreshold: b.Idle.CPUThreshold, Allow: b.Allow, Egress: b.Egress, Domains: b.Domains}}
 	for _, name := range snapshotFiles {
 		// A default template is stored for the chunks boxes share with it, never

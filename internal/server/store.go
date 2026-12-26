@@ -1030,8 +1030,9 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 	for _, b := range boxes {
 		keep[b.ID] = true
 	}
-	// A build whose publish isn't settled keeps its record: the version takes it.
-	rows, err := tx.Query(`SELECT id FROM boxes WHERE worker_id = ? AND id NOT IN (SELECT target FROM intents WHERE kind = ?)`, workerID, intentPublish)
+	// A build whose publish isn't settled keeps its record: the version takes it. So
+	// does a box being made, which may be newer than the machine's list.
+	rows, err := tx.Query(`SELECT id FROM boxes WHERE worker_id = ? AND id NOT IN (SELECT target FROM intents WHERE kind IN (?, ?))`, workerID, intentPublish, intentCreate)
 	if err != nil {
 		return err
 	}

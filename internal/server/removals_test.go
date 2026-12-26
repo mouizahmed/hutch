@@ -559,7 +559,7 @@ func (d *deleting) environment(boxes map[string]api.BoxKind) string {
 func (d *deleting) snapshot(at *api.Store) (name string) {
 	d.t.Helper()
 	name = durable.ManifestName(at.Prefix, at.Owner, 1)
-	d.must((&durable.Store{Bucket: d.down}).PutManifest(d.t.Context(), d.s.master.EnvironmentKey(at.Environment), name, &durable.Manifest{Created: time.Now()}))
+	d.must((&durable.Store{Bucket: d.down}).PutManifest(d.t.Context(), d.s.master.EnvironmentKey(at.Environment), name, &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Image: "img", VCPUs: 2, MemMiB: 2048, Class: "intel", Egress: keys.EgressDeny}}))
 	return name
 }
 

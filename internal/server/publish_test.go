@@ -121,7 +121,11 @@ func (m *publisher) join(t *testing.T, s *Server) {
 				if m.bad {
 					return nil, errors.New("the guest doesn't answer")
 				}
-				return m.set(p.ID, api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now(), Creating: api.CreatingSetup}), nil
+				b := api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now(), Creating: api.CreatingSetup}
+				if p.Store != nil {
+					b.UID, b.Environment = path.Base(p.Store.Prefix), p.Store.Environment
+				}
+				return m.set(p.ID, b), nil
 			}
 		}),
 		api.BoxRename: call("rename", func(raw json.RawMessage) (string, func() (any, error)) {

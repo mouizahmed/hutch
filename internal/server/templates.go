@@ -996,7 +996,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 	}
 	var t api.Template
 	m := from
-	m.kind, m.version, m.verified = api.BoxTemplate, v.Version, true
+	m.kind, m.version, m.verified, m.uid = api.BoxTemplate, v.Version, true, ""
 	_, _, err = s.makeBox(ctx, &newBox{
 		row:        templateRefresh,
 		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains},
@@ -1200,7 +1200,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		b, _, err := s.makeBox(ctx, n, stdout, stderr)
 		return b, err
 	}
-	from.kind, from.version, from.isolated = api.BoxTemplate, v.Version, environment.Isolated
+	from.kind, from.version, from.isolated, from.uid = api.BoxTemplate, v.Version, environment.Isolated, ""
 	n := templateBoxFrom(templateFromVersion, environment, &p, id)
 	n.version, n.unpin, n.meta = v, unpin, from
 	b, _, err := s.makeBox(ctx, n, stdout, stderr)
@@ -1541,6 +1541,9 @@ func (s *Server) boxesToGo(environment api.Environment) (own []string, err error
 	begun, err := beingMade(s.store.writeDB, environment.ID)
 	for _, in := range begun {
 		if in.UID != "" && !s.live.has(in.id) {
+			if lost, err := s.workerLost(in.worker); err != nil || lost {
+				return nil, cmp.Or(err, rpc.Errorf(rpc.Conflict, "%s was being made in it on a machine that's lost, and may hold work: the bucket, which can't be read, says whether it does, and is asked every minute", in.target))
+			}
 			w := s.workerName(in.worker)
 			return nil, rpc.Errorf(rpc.Conflict, "%s was being made in it on %s when hutchd stopped, and may hold work: start %s, or if it's gone for good, run hutch machine rm %s --lost", in.target, w, w, w)
 		}
