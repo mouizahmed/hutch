@@ -70,7 +70,8 @@ func (wk *runOnceWorker) serve(t *testing.T, s *Server) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
-			if slices.Contains(p.Argv, githubScript) {
+			// The agents' installs into the image work: a failed one waits to try again.
+			if slices.Contains(p.Argv, githubScript) || slices.Contains(p.Argv, "-eo") {
 				return rpc.ExitCode(0), nil
 			}
 			_ = out.Stdout([]byte(strings.Join(p.Argv, " ")))
