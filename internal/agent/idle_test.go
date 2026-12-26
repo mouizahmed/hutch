@@ -1,11 +1,22 @@
+//go:build linux
+
 package agent
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/wire"
+	"github.com/mouizahmed/hutch/internal/worker"
 )
 
 // Typing in a waiting agent's terminal echoes, and that echo isn't the agent
@@ -26,5 +37,136 @@ func TestTypingIsNotWorking(t *testing.T) {
 	}
 	if s := state(now.Add(-time.Second), time.Unix(0, 0)); s != api.ThreadWorking {
 		t.Errorf("output with no typing: %s, want working", s)
+	}
+}
+
+// runningBox is a worker with one running box, as hutchd finds it at a start:
+// last active, as far as was saved, that long ago. Its guest says nothing runs.
+func runningBox(t *testing.T, pid int, active time.Duration) (*worker.Worker, *worker.Box) {
+	t.Helper()
+	// Short: a socket's path has a limit.
+	root, err := os.MkdirTemp("", "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	w := &worker.Worker{Root: root}
+	b := &worker.Box{ID: "b", State: worker.Running, PID: pid, VCPUs: 1, Started: time.Now().Add(-2 * time.Hour).UnixNano(),
+		Idle: worker.Idle{Timeout: 3 * time.Minute, CPUThreshold: 1}}
+	record, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(root, "jail", "firecracker", worker.JailID(b.ID), "root", "v.sock")
+	last := time.Now().Add(-active)
+	if err := errors.Join(os.MkdirAll(filepath.Join(root, "boxes", b.ID), 0o755), os.MkdirAll(filepath.Dir(sock), 0o755),
+		os.WriteFile(filepath.Join(root, "boxes", b.ID, "box.json"), record, 0o644),
+		os.WriteFile(filepath.Join(root, "boxes", b.ID, "activity"), nil, 0o600),
+		os.Chtimes(filepath.Join(root, "boxes", b.ID, "activity"), last, last)); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				var req guestproto.Request
+				if _, err := guestproto.ReadLine(c); err != nil {
+					return
+				}
+				io.WriteString(c, "OK 1\n")
+				if wire.Read(c, &req) == nil {
+					wire.Write(c, guestproto.Response{Type: guestproto.RespStatus, Status: &guestproto.Status{}})
+				}
+			}()
+		}
+	}()
+	return w, b
+}
+
+func TestIdleTimeSurvivesARestart(t *testing.T) {
+	w, b := runningBox(t, 0, time.Hour)
+	m := newMonitor(w, &uploader{})
+	if _, idle := m.checkBox(t.Context(), b); idle {
+		t.Fatal("slept at the first check, before it can tell whether the box is busy")
+	}
+	m.seen[b.ID].sleepAfter = time.Now()
+	if _, idle := m.checkBox(t.Context(), b); !idle {
+		t.Fatal("a box idle for an hour is awake after its first checks")
+	}
+}
+
+// Busy without any output, which only its CPU use shows.
+func TestBusyBoxStaysAwakeAfterARestart(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "while :; do :; done")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	w, b := runningBox(t, cmd.Process.Pid, time.Hour)
+	m := newMonitor(w, &uploader{})
+	m.checkBox(t.Context(), b)
+	m.seen[b.ID].sleepAfter = time.Now()
+	time.Sleep(time.Second)
+	if _, idle := m.checkBox(t.Context(), b); idle {
+		t.Fatal("slept a box that uses its CPU")
+	}
+	if fi, err := os.Stat(m.activityPath(b.ID)); err != nil || time.Since(fi.ModTime()) > time.Minute {
+		t.Fatalf("its activity wasn't saved: %v, %v", fi.ModTime(), err)
+	}
+}
+
+func TestSavedActivity(t *testing.T) {
+	const ago = 10 * time.Minute
+	for _, c := range []struct {
+		name  string
+		saved time.Duration // before now
+		since time.Duration // the box's start, before now
+		want  time.Duration
+	}{
+		// What came after the last save isn't known: as late as it can have been.
+		{"saved before the restart", ago, time.Hour, ago - activityStep},
+		{"saved just now", time.Second, time.Hour, 0},
+		{"from before the box's last start", ago, time.Minute, 0},
+		{"from a clock since set back", -ago, time.Hour, 0},
+	} {
+		w, b := runningBox(t, 0, c.saved)
+		now := time.Now()
+		b.Started = now.Add(-c.since).UnixNano()
+		a := newMonitor(w, &uploader{}).activity(b, now)
+		if got := now.Sub(a.lastActive); got < c.want-time.Second || got > c.want+time.Second {
+			t.Errorf("%s: active %v ago, want %v", c.name, got, c.want)
+		}
+	}
+
+	// It's written once a minute at most, however long the box is active.
+	w, b := runningBox(t, 0, 0)
+	m := newMonitor(w, &uploader{})
+	start := time.Now()
+	a, writes, last := m.activity(b, start), 0, time.Time{}
+	for i := range 600 {
+		a.lastActive = start.Add(time.Duration(i) * time.Second)
+		m.saveActivity(b, a)
+		fi, err := os.Stat(m.activityPath(b.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.ModTime().Equal(last) {
+			writes, last = writes+1, fi.ModTime()
+		}
+		if behind := a.lastActive.Sub(last); behind > activityStep {
+			t.Fatalf("saved activity is %v behind", behind)
+		}
+	}
+	if writes > 11 {
+		t.Errorf("%d writes in ten minutes", writes)
 	}
 }
