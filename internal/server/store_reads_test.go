@@ -78,6 +78,51 @@ func TestReadsDontWaitForAWrite(t *testing.T) {
 	<-done
 }
 
+// A terminal opens while a change is being made: what's kept of it can follow.
+func TestAttachDoesntWaitForAWrite(t *testing.T) {
+	l := newOrderLead(t)
+	box := said("x", api.BoxRunning, 1, 1)
+	l.answer("a", box)
+	near, far := net.Pipe()
+	lead, err := yamux.Client(near, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := yamux.Server(far, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lead.Close()
+	defer machine.Close()
+	go func() {
+		for {
+			conn, err := machine.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				conn.Read(make([]byte, 4096))
+				conn.Write([]byte("screen"))
+			}()
+		}
+	}()
+	l.s.mu.Lock()
+	l.s.workers = map[string]*workerConn{"a": {id: "a", sess: lead}}
+	l.s.mu.Unlock()
+	tx, err := l.s.store.writeDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	client, server := net.Pipe()
+	defer client.Close()
+	go l.s.relayBoxStream(t.Context(), "x", api.BoxAttach, api.AttachParams{ID: "x", N: 1}, server, true, api.BoxAttach, "1")
+	client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := client.Read(make([]byte, 6)); err != nil {
+		t.Errorf("the terminal waited for a write: %v", err)
+	}
+}
+
 // A machine that connects while one of its boxes is being removed doesn't bring
 // the box back.
 func TestReconcileWaitsForARemoval(t *testing.T) {
