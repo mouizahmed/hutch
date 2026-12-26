@@ -36,7 +36,7 @@ func TestSyncOrder(t *testing.T) {
 		if err := w.markUnsynced(w.genDir("b", 2)); err != nil {
 			t.Fatal(err)
 		}
-		do("settle", func() error { return w.settle(b)() })
+		do("settle", func() error { w.Settle(); return nil })
 		do("rename", func() error { _, err := w.Rename("b", "v", nil); return err })
 		do("remove", func() error { return w.Remove("v") })
 		mark("end")

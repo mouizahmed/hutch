@@ -105,7 +105,7 @@ func (a *Agent) Drain() {
 	}
 	// Going down with the machine: the next start can't tell this from a power cut.
 	if state, _ := exec.Command("systemctl", "is-system-running").Output(); strings.TrimSpace(string(state)) == "stopping" {
-		a.w.WaitSettled()
+		a.w.Settle()
 	}
 }
 

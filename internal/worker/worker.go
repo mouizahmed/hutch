@@ -69,9 +69,6 @@ type Worker struct {
 	coldWakes []api.ColdWake
 	lostSaves []api.Crash
 
-	// settling is the snapshots on their way to disk.
-	settling sync.WaitGroup
-
 	// uploadMu guards uploads, the uploads in flight by box, and removing, the
 	// boxes being removed, which start none.
 	uploadMu sync.Mutex

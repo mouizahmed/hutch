@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -458,7 +459,9 @@ func (w *Worker) diskOnly(b *Box, size int64) (err error) {
 		b.Generation = prev
 		return err
 	}
-	w.settle(b)
+	if err := settleIn(w.snapshots(b.ID), b.Generation); err != nil {
+		log.Printf("%s: drop its memory: %v", b.ID, err)
+	}
 	return nil
 }
 

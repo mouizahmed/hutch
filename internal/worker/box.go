@@ -144,7 +144,7 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 		return nil, err
 	}
 	// Boxes are made from it from now on.
-	if err := w.settle(b)(); err != nil {
+	if err := settleIn(w.snapshots(id), b.Generation); err != nil {
 		return nil, err
 	}
 	// The reference's chunks are kept by manifests at the old place, which may go.
@@ -194,7 +194,7 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 		return nil, fmt.Errorf("box %q is already stored at %s", id, b.Store.Prefix)
 	}
 	// A default template is ready once it has a store.
-	if err := w.settle(b)(); err != nil {
+	if err := settleIn(w.snapshots(id), b.Generation); err != nil {
 		return nil, err
 	}
 	b.Store, b.Uploaded = store, 0

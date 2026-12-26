@@ -162,7 +162,7 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 	if err != nil {
 		return err
 	}
-	defer w.WaitSettled()
+	defer w.Settle()
 	cmd, rest := args[1], args[2:]
 	start := time.Now()
 	done := func(b *worker.Box, err error) error {

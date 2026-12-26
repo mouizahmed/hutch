@@ -215,7 +215,7 @@ func TestRecoverCutSteps(t *testing.T) {
 			w.Recover(t.Context())
 			// Again, as after being killed while recovering.
 			w.Recover(t.Context())
-			w.WaitSettled()
+			w.Settle()
 			if got := tree(t, boxes); got != c.want {
 				t.Fatalf("left:\n%s\n\nwant:\n%s", got, c.want)
 			}

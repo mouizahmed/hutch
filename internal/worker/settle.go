@@ -47,26 +47,41 @@ func (w *Worker) markUnsynced(gen string) error {
 	return os.WriteFile(filepath.Join(gen, unsyncedMark), []byte(mount), 0o600)
 }
 
+// settleAfter keeps a snapshot's write out of the way of what often comes right
+// after a save: a wake, or a fork.
+const settleAfter = 5 * time.Second
+
 // settle puts b's recorded snapshot on disk in the background, then drops those
-// before it. The returned func waits for that. The caller holds b's lock.
-func (w *Worker) settle(b *Box) (wait func() error) {
-	done := make(chan error, 1)
+// before it.
+func (w *Worker) settle(b *Box) {
 	// Held open: the box may be renamed, or removed and its name used again.
 	box, err := os.Open(w.boxDir(b.ID))
 	if err != nil {
-		done <- err
-		return func() error { return <-done }
+		log.Printf("%s: snapshot %d isn't on disk yet: %v", b.ID, b.Generation, err)
+		return
 	}
 	id, gen := b.ID, b.Generation
-	w.settling.Go(func() {
+	time.AfterFunc(settleAfter, func() {
 		defer box.Close()
-		err := settleIn(fmt.Sprintf("/proc/self/fd/%d/snapshots", box.Fd()), gen)
-		if err != nil {
+		if err := settleIn(fmt.Sprintf("/proc/self/fd/%d/snapshots", box.Fd()), gen); err != nil {
 			log.Printf("%s: snapshot %d isn't on disk yet: %v", id, gen, err)
 		}
-		done <- err
 	})
-	return func() error { return <-done }
+}
+
+// Settle puts every box's snapshot on disk now.
+func (w *Worker) Settle() {
+	boxes, err := w.List()
+	if err != nil {
+		log.Printf("put snapshots on disk: %v", err)
+	}
+	for _, b := range boxes {
+		if w.unsynced(b.ID, b.Generation) {
+			if err := settleIn(w.snapshots(b.ID), b.Generation); err != nil {
+				log.Printf("%s: snapshot %d isn't on disk yet: %v", b.ID, b.Generation, err)
+			}
+		}
+	}
 }
 
 func settleIn(snapshots string, gen int) error {
@@ -91,9 +106,6 @@ func settleIn(snapshots string, gen int) error {
 	}
 	return nil
 }
-
-// WaitSettled waits until every snapshot this process wrote is on disk.
-func (w *Worker) WaitSettled() { w.settling.Wait() }
 
 // generations is the snapshots in a box's folder of them, oldest first.
 func generations(snapshots string) []int {
