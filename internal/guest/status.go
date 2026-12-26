@@ -34,7 +34,12 @@ func status(p guestproto.StatusParams) guestproto.Status {
 // The work's lines count from the parent of the first commit no remote has
 // (the empty tree when there is none), so pushed work stops counting. Text
 // files only, and at most 500 new ones.
-const gitStatusScript = boxgit.ReadOnlyShell + `git rev-parse --git-dir >/dev/null 2>&1 || exit 3
+//
+// core.checkStat: a gVisor box's files have new inode numbers after a wake or
+// in a copy, and this poll never writes the index, so comparing them would
+// reread every file each time.
+const gitStatusScript = boxgit.ReadOnlyShell + `export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=core.checkStat GIT_CONFIG_VALUE_1=minimal
+git rev-parse --git-dir >/dev/null 2>&1 || exit 3
 git symbolic-ref --short -q HEAD || echo
 git status --porcelain | wc -l
 git rev-list --count HEAD --not --remotes 2>/dev/null || echo 0
