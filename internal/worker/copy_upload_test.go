@@ -157,12 +157,13 @@ func (c *copies) fork(src, id, environment string) {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	_, err = f.WriteAt([]byte(id), durable.ChunkSize)
+	change := "changed by " + id
+	_, err = f.WriteAt([]byte(change), durable.ChunkSize)
 	if cerr := f.Close(); err != nil || cerr != nil {
 		c.t.Fatal(err, cerr)
 	}
 	want := bytes.Clone(c.disks[src])
-	copy(want[durable.ChunkSize:], id)
+	copy(want[durable.ChunkSize:], change)
 	c.disks[id] = want
 	b, err := c.w.load(id)
 	if err != nil {

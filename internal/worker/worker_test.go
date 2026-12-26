@@ -571,7 +571,8 @@ func TestRestoreGuestTimeout(t *testing.T) {
 
 type failedSave struct{ boxRuntime }
 
-func (failedSave) owns(b *Box) bool { return processAlive(b.PID) }
+func (failedSave) owns(b *Box) bool                  { return processAlive(b.PID) }
+func (failedSave) paused(context.Context, *Box) bool { return false }
 
 func (failedSave) snapshot(context.Context, *Box, bool) (func(), error) {
 	return nil, errors.New("checkpoint failed")

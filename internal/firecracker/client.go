@@ -162,22 +162,32 @@ type BalloonStats struct {
 	Total     int64 `json:"total_memory"`
 }
 
-func (c *Client) BalloonStats(ctx context.Context) (BalloonStats, error) {
-	var st BalloonStats
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/balloon/statistics", nil)
+func (c *Client) BalloonStats(ctx context.Context) (st BalloonStats, err error) {
+	return st, c.get(ctx, "/balloon/statistics", &st)
+}
+
+// Paused reports whether the VM is paused.
+func (c *Client) Paused(ctx context.Context) (bool, error) {
+	var vm struct{ State string }
+	err := c.get(ctx, "/", &vm)
+	return vm.State == "Paused", err
+}
+
+func (c *Client) get(ctx context.Context, path string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+path, nil)
 	if err != nil {
-		return st, err
+		return err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return st, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(resp.Body)
-		return st, fmt.Errorf("firecracker balloon statistics: %s: %s", resp.Status, bytes.TrimSpace(msg))
+		return fmt.Errorf("firecracker GET %s: %s: %s", path, resp.Status, bytes.TrimSpace(msg))
 	}
-	return st, json.NewDecoder(resp.Body).Decode(&st)
+	return json.NewDecoder(resp.Body).Decode(into)
 }
 
 func (c *Client) Start(ctx context.Context) error {

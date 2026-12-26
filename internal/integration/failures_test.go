@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/client"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func quoteRemote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
@@ -69,6 +72,8 @@ else:
  r=c.getresponse()
  assert 200<=r.status<300, (r.status,r.read())
  c.close()
+r=subprocess.run(['/usr/local/bin/hutchd','box','checkpoint',name],capture_output=True,text=True,timeout=40)
+assert r.returncode!=0 and 'disk is nearly full' in r.stderr, ('checkpoint of a frozen box',r.returncode,r.stderr)
 print('Paused with an uncommitted partial snapshot; persisted generation',box['generation'])`, id)
 	remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
 	daemonReady(t)
@@ -94,12 +99,16 @@ try:
  with open(filler,'xb',buffering=0) as f:
   offset=0
   for attempt in range(4):
+   frozen=False
    if attempt:
-    with socket.create_connection((sys.argv[2],19555),timeout=5) as sock:
-     sock.sendall(b'ping')
-     observed=int(sock.recv(16))
-     assert observed==counter+1, 'counter lost memory during space pressure'
-     counter=observed
+    try:
+     with socket.create_connection((sys.argv[2],19555),timeout=5) as sock:
+      sock.sendall(b'ping')
+      observed=int(sock.recv(16))
+      assert observed==counter+1, 'counter lost memory during space pressure'
+      counter=observed
+    except TimeoutError:
+     frozen=True
    os.sync()
    step=16<<20
    while step>=4096:
@@ -116,10 +125,11 @@ try:
    r=subprocess.run(['/usr/local/bin/hutchd','box','checkpoint',name],capture_output=True,text=True,timeout=40)
    after=json.loads(meta.read_text())['generation']
    if r.returncode!=0:
-    assert 'no space left' in r.stderr.lower(), ('checkpoint failed for another reason',r.stderr)
+    assert 'no space left' in r.stderr.lower() or 'disk is nearly full' in r.stderr, ('checkpoint failed for another reason',r.stderr)
     assert before==after, ('failed checkpoint replaced the persisted generation',before,after)
     print('Full-disk checkpoint refused; prior generation preserved:',before,flush=True)
     break
+   assert not frozen, 'the box answered nothing, yet its checkpoint succeeded'
    assert after==before+1, 'successful checkpoint did not publish a generation'
    # XFS may reclaim space during allocation and a new generation frees the
    # old one's extents. Consume that space and dirty memory again before retrying.
@@ -134,6 +144,17 @@ print(json.dumps({'counter':counter}))`, id, box.ReachIP)
 	if err := json.Unmarshal([]byte(output[strings.LastIndex(output, "\n")+1:]), &result); err != nil || result.Counter < 4 || result.Counter > 7 {
 		t.Fatalf("invalid checkpoint pressure result: %v", err)
 	}
+	waitFor(t, 20*time.Second, "the box running again once the disk has room", func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		sess, err := client.Dial(os.Getenv("HUTCH_MACHINE"), client.Socket)
+		if err != nil {
+			return false
+		}
+		defer sess.Close()
+		code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: id, Argv: []string{"true"}}, io.Discard, io.Discard)
+		return err == nil && code == 0
+	})
 	if port(t, id) != strconv.Itoa(result.Counter+1) {
 		t.Fatal("failed full-disk checkpoint left the box paused or lost memory")
 	}

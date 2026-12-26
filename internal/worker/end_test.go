@@ -24,6 +24,8 @@ type hungRuntime struct {
 	once   sync.Once
 }
 
+func (r *hungRuntime) paused(context.Context, *Box) bool { return false }
+
 func newHung(t *testing.T, state State, boxes ...string) (*Worker, *hungRuntime) {
 	t.Helper()
 	w := &Worker{Root: t.TempDir(), FCVersion: "v1", vendor: "intel"}
