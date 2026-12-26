@@ -18,6 +18,9 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
+// gitStatusDir holds the status poll's copy of the index.
+const gitStatusDir = "/run/hutch-git"
+
 // sessions counts open exec and terminal requests.
 var sessions atomic.Int64
 
@@ -35,11 +38,29 @@ func status(p guestproto.StatusParams) guestproto.Status {
 // (the empty tree when there is none), so pushed work stops counting. Text
 // files only, and at most 500 new ones.
 //
-// core.checkStat: a gVisor box's files have new inode numbers after a wake or
-// in a copy, and this poll never writes the index, so comparing them would
-// reread every file each time.
-const gitStatusScript = boxgit.ReadOnlyShell + `export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=core.checkStat GIT_CONFIG_VALUE_1=minimal
-git rev-parse --git-dir >/dev/null 2>&1 || exit 3
+// It reads through a copy of the index in the directory $1, named after the
+// index it was taken from, so it never locks or rewrites the repository's own and still
+// doesn't reread unchanged files every time. Only update-index writes the copy:
+// a status allowed to lock would also rewrite a submodule's index, as git drops
+// GIT_INDEX_FILE there.
+const gitStatusScript = boxgit.ReadOnlyShell + `git rev-parse --git-dir >/dev/null 2>&1 || exit 3
+index=$(git rev-parse --git-path index)
+if key=$(stat -c '%i %s %y' "$index" 2>/dev/null | tr -c '0-9\n' -) && [ -n "$key" ]; then
+  copy=$1/index-$key own=$1/index-$key.$$
+  trap 'rm -f "$own"' EXIT
+  write() {
+    GIT_INDEX_FILE=$own git -c core.hooksPath=/dev/null -c core.fsync=none \
+      update-index -q --unmerged --force-write-index --refresh
+  }
+  # Start from the last poll's copy, or the index itself without a good one. -p:
+  # the file's time tells git which files to read to see a change. A subshell, so
+  # that a poll out of time still leaves its copy to the next one.
+  if ( { { cp -p "$copy" "$own" && write; } || { cp -p "$index" "$own" && write; }; } &&
+    ln "$own" "$own.done" && mv -f "$own.done" "$copy" ); then
+    export GIT_INDEX_FILE="$own"
+  fi >/dev/null 2>&1
+  find "$1" -name 'index-*' ! -name "index-$key" -mmin +1 -delete 2>/dev/null
+fi
 git symbolic-ref --short -q HEAD || echo
 git status --porcelain | wc -l
 git rev-list --count HEAD --not --remotes 2>/dev/null || echo 0
@@ -55,7 +76,7 @@ git rev-parse -q --verify HEAD >/dev/null || base=$(git hash-object -t tree /dev
 func gitStatus() *guestproto.GitStatus {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := asDev(ctx, "/workspace", "sh", "-c", gitStatusScript)
+	out, err := asDev(ctx, "/workspace", "sh", "-c", gitStatusScript, "sh", gitStatusDir)
 	if err != nil {
 		return nil
 	}
