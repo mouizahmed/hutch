@@ -56,12 +56,12 @@ CREATE TABLE IF NOT EXISTS owners (
 	term INTEGER PRIMARY KEY,
 	n    INTEGER NOT NULL
 );
--- Removed environment boxes: their bucket ID and last ownership number, so a copy
--- reported later is known as stale. Kept for retention.backups.
-CREATE TABLE IF NOT EXISTS deleted_boxes (
-	uid     TEXT PRIMARY KEY,
-	owner   TEXT NOT NULL,
-	deleted TIMESTAMP NOT NULL
+-- Environments the lead no longer has, and boxes (removedKey): a copy it had no
+-- intent for, reported however much later, comes back as -returned, and nothing
+-- comes back into an environment that's gone.
+CREATE TABLE IF NOT EXISTS removed_boxes (
+	box     TEXT PRIMARY KEY,
+	removed TIMESTAMP NOT NULL
 );
 CREATE TABLE IF NOT EXISTS boxes (
 	id         TEXT PRIMARY KEY,
@@ -702,11 +702,10 @@ func (s *store) workers() ([]api.Worker, error) {
 
 // putBoxSQL is the one place that orders what machines say about a box: the
 // machine that has it can't replace what it said later (api.Box.Rev). A report
-// (?1) also never moves a box, nor brings a removed one back.
+// (?1) also never moves a box.
 const putBoxSQL = `
 	INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created, updated, state_since, rev)
-	SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14
-	WHERE NOT ?1 OR COALESCE((SELECT kind FROM events WHERE box_id = ?2 ORDER BY id DESC LIMIT 1), '') != '` + api.BoxRm + `'
+	VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
 	ON CONFLICT(id) DO UPDATE SET worker_id = excluded.worker_id, state = excluded.state, generation = excluded.generation,
 		uploaded = excluded.uploaded, vcpus = excluded.vcpus, mem_mib = excluded.mem_mib,
 		class = excluded.class, reach_ip = excluded.reach_ip, updated = excluded.updated, rev = excluded.rev,
@@ -746,8 +745,9 @@ func (s *store) putReport(worker string, boxes []api.BoxReport, sameGit map[stri
 		r := &out[i]
 		r.prev, err = boxIn(tx, b.ID)
 		r.known = err == nil
-		// Not adopted: its create records it, or it's removed.
-		if !r.known && creatingOn(tx, b.ID, worker) {
+		// Not adopted: it may be on its way out, or in, and only what a machine has
+		// as it connects says which (reconcile).
+		if !r.known {
 			continue
 		}
 		if r.applied, err = putReportedBox(tx, b); err != nil {
@@ -756,13 +756,7 @@ func (s *store) putReport(worker string, boxes []api.BoxReport, sameGit map[stri
 		if !r.applied {
 			continue
 		}
-		// A box first heard of here needs a policy to be run again.
-		if !r.known {
-			if err := adoptBoxNetworkIn(tx, b); err != nil {
-				return nil, err
-			}
-		}
-		if r.known && r.prev.State != b.State {
+		if r.prev.State != b.State {
 			if err := addEvent(tx, b.ID, "state", string(b.State)); err == nil {
 				events++
 			}
@@ -864,13 +858,6 @@ func (s *store) copyWarnings(from, to string) error {
 	return err
 }
 
-// removed reports whether a box's last event is its removal.
-func (s *store) removed(id string) bool {
-	var kind string
-	s.writeDB.QueryRow(`SELECT kind FROM events WHERE box_id = ? ORDER BY id DESC LIMIT 1`, id).Scan(&kind)
-	return kind == api.BoxRm
-}
-
 // versionWorkers lists the workers holding a template version.
 func (s *store) versionWorkers(box string) ([]string, error) {
 	return queryAll(s.readDB, `SELECT worker_id FROM boxes WHERE id = ? UNION SELECT worker_id FROM version_copies WHERE box_id = ?`,
@@ -881,13 +868,35 @@ func (s *store) versionWorkers(box string) ([]string, error) {
 		}, box, box)
 }
 
-func (s *store) addVersionCopy(box, worker string) error {
-	_, err := s.exec(`INSERT OR IGNORE INTO version_copies (box_id, worker_id) VALUES (?, ?)`, box, worker)
-	return err
+// putCopy records that a version is about to be copied to a machine, unless it's gone.
+func (s *store) putCopy(in intent) error {
+	res, err := s.execOnDisk(`INSERT OR REPLACE INTO intents (id, kind, target, worker_id, payload, created)
+		SELECT ?, ?, id, ?, ?, ? FROM boxes WHERE id = ?`, in.id, in.kind, in.worker, in.payload(), time.Now().UTC(), in.target)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return cmp.Or(err, rpc.Errorf(rpc.NotFound, "it was deleted meanwhile"))
+	}
+	return nil
 }
 
-func (s *store) deleteVersionCopy(box, worker string) error {
-	_, err := s.exec(`DELETE FROM version_copies WHERE box_id = ? AND worker_id = ?`, box, worker)
+// copied records the copy that in began, unless its version was deleted meanwhile.
+func (s *store) copied(in intent) error {
+	err := s.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return cmp.Or(err, rpc.Errorf(rpc.NotFound, "it was deleted meanwhile"))
+		}
+		_, err = tx.Exec(`INSERT OR IGNORE INTO version_copies (box_id, worker_id) VALUES (?, ?)`, in.target, in.worker)
+		return err
+	})
+	if err == nil {
+		s.changed()
+	}
 	return err
 }
 
@@ -915,31 +924,55 @@ func (s *store) statesSince() (map[string]time.Time, error) {
 	return out, rows.Err()
 }
 
-// deleteBox forgets a box, saying why in its events; a worker's report about it
-// sent before then is ignored (removed), so it can't come back without its meta.
+// deleteBox forgets a box, saying why in its events. What its machine and the
+// bucket have of it stays.
 func (s *store) deleteBox(id, why string) error {
-	err := s.onDisk(func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`DELETE FROM version_copies WHERE box_id = ?`,
-			`DELETE FROM boxes WHERE id = ?`,
-			`DELETE FROM intents WHERE target = ? AND kind != '` + intentDeleteCopy + `'`,
-			`DELETE FROM box_warnings WHERE box_id = ?`,
-		} {
-			if _, err := tx.Exec(q, id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
+	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) { return nil, deleteBoxIn(tx, id, why) })
+	return err
+}
+
+func deleteBoxIn(tx *sql.Tx, id, why string) error {
+	if b, err := boxIn(tx, id); err == nil {
+		if err := markRemoved(tx, removedKey(b.UID, id)); err != nil {
 			return err
 		}
-		return addEvent(tx, id, api.BoxRm, why)
-	})
-	if err != nil {
+	}
+	for _, q := range []string{
+		`DELETE FROM version_copies WHERE box_id = ?`,
+		`DELETE FROM boxes WHERE id = ?`,
+		`DELETE FROM intents WHERE target = ? AND kind NOT IN ('` + intentRemove + `', '` + intentPurge + `')`,
+		`DELETE FROM box_warnings WHERE box_id = ?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
 		return err
 	}
-	s.maybePruneEvents()
-	s.changed()
-	return nil
+	return addEvent(tx, id, api.BoxRm, why)
+}
+
+// removedKey is what a removed box is remembered by: its bucket ID, or its name,
+// for a version, whose ID is its number, and for a box stored nowhere.
+func removedKey(uid, id string) string {
+	if strings.HasPrefix(uid, "b-") {
+		return uid
+	}
+	return id
+}
+
+func markRemoved(tx *sql.Tx, box string) error {
+	_, err := tx.Exec(`INSERT OR REPLACE INTO removed_boxes (box, removed) VALUES (?, ?)`, box, time.Now().UTC())
+	return err
+}
+
+// removed reports whether the lead had box b, as a machine has it, or its
+// environment, and no longer does.
+func (s *store) removed(b api.Box) bool {
+	var n int
+	s.writeDB.QueryRow(`SELECT count(*) FROM removed_boxes WHERE box IN (?, ?)`, removedKey(b.UID, b.ID), b.Environment).Scan(&n)
+	return n > 0
 }
 
 const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created,
@@ -986,7 +1019,7 @@ func (s *store) boxes() ([]api.Box, error) {
 }
 
 // syncWorkerBoxes replaces what the server knows about a worker's boxes and
-// template version copies with its report.
+// template version copies with what it has of those the lead knows.
 func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []string) error {
 	tx, err := s.writeDB.Begin()
 	if err != nil {
@@ -1024,14 +1057,15 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 		}
 	}
 	if len(boxes) > 0 {
-		stmt, err := tx.Prepare(putBoxSQL)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
 		now := time.Now().UTC()
 		for _, b := range boxes {
-			if _, err := stmt.Exec(putBoxArgs(false, b, workerID, now)...); err != nil {
+			// One gone by now was deleted since the machine's list was looked at.
+			if _, err := boxIn(tx, b.ID); rpc.KindOf(err) == rpc.NotFound {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, workerID, now)...); err != nil {
 				return err
 			}
 		}
@@ -1046,15 +1080,6 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 func (s *store) event(boxID, kind, msg string) {
 	if err := addEvent(s.writeDB, boxID, kind, msg); err == nil {
 		s.changed()
-		s.maybePruneEvents()
-	}
-}
-
-// lateEvent records an event of a box unless the box is gone by now: a removal
-// has to stay its last (removed).
-func (s *store) lateEvent(box, kind, msg string) {
-	if _, err := s.exec(`INSERT INTO events (ts, box_id, kind, message) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM boxes WHERE id = ?2)`,
-		time.Now().UTC(), box, kind, msg); err == nil {
 		s.maybePruneEvents()
 	}
 }
@@ -1076,23 +1101,13 @@ func (s *store) maybePruneEvents() {
 	s.pruneEvents(maxEvents)
 }
 
-// pruneEvents drops old events beyond the newest keep rows while preserving
-// any BoxRm event that is still the latest event for its box (so removed()
-// remains accurate).
+// pruneEvents drops old events beyond the newest keep rows.
 func (s *store) pruneEvents(keep int) {
 	var cutoff int64
-	err := s.readDB.QueryRow(`SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?`, keep).Scan(&cutoff)
-	if err != nil {
+	if err := s.readDB.QueryRow(`SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?`, keep).Scan(&cutoff); err != nil {
 		return
 	}
-	_, _ = s.writeDB.Exec(`
-		DELETE FROM events
-		WHERE id <= ?
-		  AND NOT (
-			box_id != ''
-			AND kind = ?
-			AND id = (SELECT MAX(id) FROM events e2 WHERE e2.box_id = events.box_id)
-		  )`, cutoff, api.BoxRm)
+	_, _ = s.writeDB.Exec(`DELETE FROM events WHERE id <= ?`, cutoff)
 }
 
 // setThreads caches a box's threads as it reported them.
@@ -1180,8 +1195,41 @@ type boxMeta struct {
 	shared        string       // the default template a box outside an environment shares chunks with
 }
 
+// errEnvironmentGone refuses a box in an environment that was deleted. Its delete
+// looks for boxes there, and creates (putCreate), in the transaction that marks it,
+// so one of the two always sees the other.
+var errEnvironmentGone = rpc.Errorf(rpc.NotFound, "its environment was deleted")
+
+const environmentGone = `SELECT 1 FROM removed_boxes WHERE box = `
+
+// putMeta is the only way a box comes to be in an environment.
 func (s *store) putMeta(box string, m boxMeta) error {
-	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	err := putMetaIn(s.writeDB, box, m)
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+// putVersion records in one step that box from has become a template version's: a
+// kill leaves no version that isn't recorded, and a delete of the environment sees
+// one box or the other.
+func (s *store) putVersion(from, why, box string, m boxMeta, record func(execer) error) error {
+	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) {
+		if err := putMetaIn(tx, box, m); err != nil {
+			return nil, err
+		}
+		if err := record(tx); err != nil {
+			return nil, err
+		}
+		return nil, deleteBoxIn(tx, from, why)
+	})
+	return err
+}
+
+func putMetaIn(x execer, box string, m boxMeta) error {
+	res, err := x.Exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE NOT EXISTS (`+environmentGone+`?2)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
 			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
 			verified = excluded.verified, version = excluded.version,
@@ -1189,7 +1237,13 @@ func (s *store) putMeta(box string, m boxMeta) error {
 			shared = CASE WHEN excluded.shared = '' THEN box_meta.shared ELSE excluded.shared END,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
 		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets.encode(), m.version, m.uid, m.isolated, m.shared)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return cmp.Or(err, errEnvironmentGone)
+	}
+	return nil
 }
 
 // setBoxSecrets records the secret files of a box, which putMeta sets only for
@@ -1221,24 +1275,6 @@ func (s *store) nextOwner(term int64) (string, error) {
 func (s *store) setOwner(box, owner string) error {
 	_, err := s.exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, box)
 	return err
-}
-
-// recordDeleted keeps a removed box's bucket ID and ownership number, and forgets
-// those removed before keep.
-func (s *store) recordDeleted(uid, owner string, keep time.Duration) error {
-	now := time.Now().UTC()
-	if _, err := s.exec(`INSERT INTO deleted_boxes (uid, owner, deleted) VALUES (?, ?, ?)
-		ON CONFLICT(uid) DO UPDATE SET owner = excluded.owner, deleted = excluded.deleted`, uid, owner, now); err != nil {
-		return err
-	}
-	_, err := s.exec(`DELETE FROM deleted_boxes WHERE deleted < ?`, now.Add(-keep))
-	return err
-}
-
-// deleted returns a removed box's last ownership number.
-func (s *store) deleted(uid string) (owner string, ok bool) {
-	err := s.writeDB.QueryRow(`SELECT owner FROM deleted_boxes WHERE uid = ?`, uid).Scan(&owner)
-	return owner, err == nil
 }
 
 // term is the current lead term: the link's, or 0 before there is one.
@@ -1638,8 +1674,10 @@ func (s *store) updateEnvironment(e api.Environment) error {
 	return err
 }
 
-func (s *store) addTemplate(t api.Template) error {
-	_, err := s.exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+func (s *store) addTemplate(t api.Template) error { return addTemplateIn(s.writeDB, t) }
+
+func addTemplateIn(x execer, t api.Template) error {
+	_, err := x.Exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Image, t.Agents)
 	return err
 }
@@ -2000,11 +2038,11 @@ func (s *store) versionsInUse(environment string) (map[int][]string, error) {
 	return versions, rows.Err()
 }
 
-func (s *store) deleteTemplate(environment string, version int) error {
-	if _, err := s.exec(`DELETE FROM template_builds WHERE environment_id = ? AND version = ?`, environment, version); err != nil {
+func deleteTemplateIn(tx *sql.Tx, environment string, version int) error {
+	if _, err := tx.Exec(`DELETE FROM template_builds WHERE environment_id = ? AND version = ?`, environment, version); err != nil {
 		return err
 	}
-	_, err := s.exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, environment, version)
+	_, err := tx.Exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, environment, version)
 	return err
 }
 
@@ -2034,7 +2072,11 @@ func (s *store) templateBuilds(environment string, version int) ([]templateBuild
 }
 
 func (s *store) addTemplateBuild(environment string, version int, class, box string) error {
-	_, err := s.exec(`INSERT OR REPLACE INTO template_builds (environment_id, version, class, box_id) VALUES (?, ?, ?, ?)`, environment, version, class, box)
+	return addTemplateBuildIn(s.writeDB, environment, version, class, box)
+}
+
+func addTemplateBuildIn(x execer, environment string, version int, class, box string) error {
+	_, err := x.Exec(`INSERT OR REPLACE INTO template_builds (environment_id, version, class, box_id) VALUES (?, ?, ?, ?)`, environment, version, class, box)
 	return err
 }
 
@@ -2052,25 +2094,28 @@ func (s *store) environments() ([]string, error) {
 	})
 }
 
-// deleteEnvironment forgets an environment and its templates and secrets.
-func (s *store) deleteEnvironment(id string) error {
-	err := s.onDisk(func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`DELETE FROM template_builds WHERE environment_id = ?`,
-			`DELETE FROM templates WHERE environment_id = ?`,
-			`DELETE FROM operations WHERE environment_id = ? AND ended IS NOT NULL`,
-			`DELETE FROM environments WHERE id = ?`,
-		} {
-			if _, err := tx.Exec(q, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		s.changed()
+// deleteEnvironmentIn forgets an environment and its templates and secrets.
+func deleteEnvironmentIn(tx *sql.Tx, id string) error {
+	var made string
+	if err := tx.QueryRow(`SELECT box_id FROM box_meta WHERE environment_id = ? LIMIT 1`, id).Scan(&made); err == nil {
+		return rpc.Errorf(rpc.Conflict, "%s was made in it meanwhile: try again", made)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
-	return err
+	if err := markRemoved(tx, id); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM template_builds WHERE environment_id = ?`,
+		`DELETE FROM templates WHERE environment_id = ?`,
+		`DELETE FROM operations WHERE environment_id = ? AND ended IS NOT NULL`,
+		`DELETE FROM environments WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // boxNetwork is a box's own network policy; egress is empty when the box
@@ -2131,15 +2176,11 @@ func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, all
 // adoptBoxNetwork records the policy a worker reports for a box the lead didn't
 // make, leaving one already recorded.
 func (s *store) adoptBoxNetwork(b api.Box) error {
-	err := adoptBoxNetworkIn(s.writeDB, b)
+	err := writeBoxNetwork(s.writeDB, "INSERT OR IGNORE", b.ID, cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow, api.InboundProxy)
 	if err == nil {
 		s.changed()
 	}
 	return err
-}
-
-func adoptBoxNetworkIn(x execer, b api.Box) error {
-	return writeBoxNetwork(x, "INSERT OR IGNORE", b.ID, cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow, api.InboundProxy)
 }
 
 func writeBoxNetwork(x execer, insert, id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {

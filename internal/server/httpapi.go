@@ -938,17 +938,20 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 type deletedHTTPResponse struct {
 	Deleted bool   `json:"deleted"`
 	ID      string `json:"id,omitempty"`
+	// Pending says what of a box or template version is still to be freed, and when.
+	Pending string `json:"pending,omitempty"`
 }
 
 func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	force, _ := strconv.ParseBool(r.URL.Query().Get("force"))
 	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
-	if _, err := s.boxRm(r.Context(), raw, nil); err != nil {
+	res, err := s.boxRm(r.Context(), raw, nil)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id, Pending: res.(api.RmResult).Pending})
 }
 
 func (s *Server) wakeBoxByID(ctx context.Context, id string) (api.Box, error) {
@@ -2004,26 +2007,29 @@ func (b *tokenMCPBackend) SleepBox(ctx context.Context, id string) (mcpserver.Bo
 	return boxToMCPInfo(box), nil
 }
 
-func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) error {
+func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) (pending string, err error) {
 	if err := b.checkBox("boxes:write", id); err != nil {
-		return err
+		return "", err
 	}
 	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
-	_, err := b.s.boxRm(ctx, raw, nil)
-	return err
+	res, err := b.s.boxRm(ctx, raw, nil)
+	if err != nil {
+		return "", err
+	}
+	return res.(api.RmResult).Pending, nil
 }
 
-func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) error {
+func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) (pending string, err error) {
 	if err := b.checkScope("boxes:write"); err != nil {
-		return err
+		return "", err
 	}
 	if len(b.tok.Boxes) > 0 {
-		return errors.New(templateRemovalBoxScopeError)
+		return "", errors.New(templateRemovalBoxScopeError)
 	}
 	if b.tok.Environment != "" {
 		id, err := b.s.resolveEnvironmentRef(environment)
 		if err != nil || !b.tok.AllowsEnvironment(id) {
-			return fmt.Errorf("forbidden: token is not allowed to access environment %q", environment)
+			return "", fmt.Errorf("forbidden: token is not allowed to access environment %q", environment)
 		}
 		environment = id
 	}

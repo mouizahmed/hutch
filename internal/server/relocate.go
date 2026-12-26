@@ -1,7 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,9 +14,18 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
+
+func (s *Server) workerName(id string) string {
+	ws, _ := s.store.workers()
+	if i := slices.IndexFunc(ws, func(w api.Worker) bool { return w.ID == id }); i >= 0 {
+		return ws[i].Name
+	}
+	return id
+}
 
 // workerLost reports whether a worker is gone: removed, or a machine this one
 // was restored from.
@@ -189,6 +201,10 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		ns := b.Environment
 		b.Environment = userEnvironment(ns)
 		known, err := boxIn(s.store.writeDB, b.ID)
+		// Deleted, or moved off, since it was settled.
+		if _, going, err := s.store.removalOf(w.id, b); err != nil || going {
+			continue
+		}
 		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion {
 			copies = append(copies, b.ID)
 			continue
@@ -200,12 +216,8 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			lost, lerr := s.workerLost(known.Worker)
 			returned = lerr == nil && lost
 		}
-		deleted := false
-		if b.UID != "" {
-			_, deleted = s.store.deleted(b.UID)
-		}
 		switch {
-		case err != nil && !deleted && !s.store.removed(b.ID):
+		case err != nil && !s.store.removed(b):
 			// The namespace is the worker's word, and it decides which keys and
 			// logins the worker is sent: keep it only when the bucket has this
 			// box's snapshot sealed under that namespace's key, which a worker
@@ -231,7 +243,6 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			}
 			if err != nil {
 				log.Printf("worker %s: adopt %s: %v", w.id, b.ID, err)
-				keep = append(keep, b)
 				continue
 			}
 			if ns != "" {
@@ -240,7 +251,9 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				if stored != nil && strings.HasPrefix(stored.Shared, durable.SharedPrefix) {
 					meta.shared = stored.Shared
 				}
-				s.store.putMeta(b.ID, meta)
+				if err := s.store.putMeta(b.ID, meta); err != nil {
+					break // its environment is going, with its place in the bucket
+				}
 				s.store.setOwner(b.ID, b.Owner)
 			}
 			if b.Creating != "" {
@@ -248,10 +261,6 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			}
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
-			continue
-		case err == nil && known.Kind == api.BoxDefault && known.Worker != w.id:
-			// Each machine makes its own, and gets the key of no other's.
-			log.Printf("worker %s: ignoring %s, which is %s's default template", w.id, b.ID, known.Worker)
 			continue
 		case err == nil && known.Kind != api.BoxWork:
 			// A default template stored elsewhere than the lead records (a lead
@@ -309,31 +318,52 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		}
 		name = names.Fit(b.ID, fmt.Sprintf("-returned-%d", i), names.Max)
 	}
-	uid := "b-" + randomHex(8)
+	// A delete of it waits until its machine has it under that name.
+	ctx, release, busy := s.tryHold(ctx, name, holdOpen, "being kept as an old copy")
+	if busy != "" {
+		return b, rpc.Errorf(rpc.Conflict, "%s is %s", name, busy)
+	}
+	defer release()
+	// Recorded before it gets its place in the bucket, which its environment's delete
+	// would empty. If the rename fails, it isn't among those kept.
+	nb, uid := b, "b-"+randomHex(8)
+	nb.ID, nb.Worker, nb.State = name, w.id, api.BoxAsleep
+	err := s.putReturned(nb, b.ID, boxMeta{environment: b.Environment, uid: uid})
+	if errors.Is(err, errEnvironmentGone) {
+		b.Environment = ""
+		err = s.putReturned(nb, b.ID, boxMeta{uid: uid})
+	}
+	if err != nil {
+		return b, err
+	}
 	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, ""), Archived: true}
-	var nb api.Box
+	nb = api.Box{}
 	if err := rpc.Call(ctx, w.sess, api.BoxRename, p, &nb); err != nil {
 		return b, err
 	}
 	nb.Worker, nb.Environment = w.id, userEnvironment(nb.Environment)
-	if err := s.store.putBox(nb); err != nil {
-		return nb, err
+	return nb, s.store.putBox(nb)
+}
+
+// putReturned records b, a copy of box of, with all it needs to be used, at once.
+// It's the same box's copy, so what the lead holds for the box is its too. A removed
+// box's record went with it: then its machine's word counts, as for one adopted.
+func (s *Server) putReturned(b api.Box, of string, m boxMeta) error {
+	egress, domains, inbound := s.store.boxNetwork(of)
+	allow := s.store.boxAllow(of)
+	if egress == "" {
+		egress, domains, allow = cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow
 	}
-	if err := s.store.putMeta(name, boxMeta{environment: b.Environment, uid: uid}); err != nil {
-		return nb, err
-	}
-	// It's the same box's copy, so what the lead holds for the box is its too.
-	// A removed box's record went with it: then it's adopted as the worker has it.
-	var err error
-	if egress, domains, inbound := s.store.boxNetwork(b.ID); egress != "" {
-		err = s.store.recordBoxNetwork(name, egress, domains, s.store.boxAllow(b.ID), inbound)
-	} else {
-		err = s.store.adoptBoxNetwork(nb)
-	}
-	if err != nil {
-		return nb, err
-	}
-	return nb, nil
+	_, err := s.store.decide(func(tx *sql.Tx) ([]intent, error) {
+		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...); err != nil {
+			return nil, err
+		}
+		if err := putMetaIn(tx, b.ID, m); err != nil {
+			return nil, err
+		}
+		return nil, writeBoxNetwork(tx, "INSERT OR REPLACE", b.ID, egress, domains, allow, inbound)
+	})
+	return err
 }
 
 // archiveLoop archives boxes asleep for longer than archive_after: their memory is

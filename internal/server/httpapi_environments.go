@@ -783,6 +783,7 @@ func (req environmentTemplateHTTPRequest) refField() string {
 
 type environmentDeletedHTTPResponse struct {
 	Deleted string `json:"deleted"`
+	Pending string `json:"pending,omitempty"` // as deletedHTTPResponse's
 }
 
 func (s *Server) httpEnvironmentDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -791,11 +792,12 @@ func (s *Server) httpEnvironmentDelete(w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	raw, _ := json.Marshal(api.EnvironmentParams{Environment: environment.ID})
-	if _, err := s.environmentRm(r.Context(), raw, nil); err != nil {
+	res, err := s.environmentRm(r.Context(), raw, nil)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, environmentDeletedHTTPResponse{Deleted: environment.ID})
+	writeJSON(w, http.StatusOK, environmentDeletedHTTPResponse{Deleted: environment.ID, Pending: res.(api.RmResult).Pending})
 }
 
 func (s *Server) httpEnvironmentUpdate(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -1181,11 +1183,12 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	if err := s.removeTemplateVersion(r.Context(), api.TemplateRmParams{Environment: environment, Version: version, Force: force}); err != nil {
+	pending, err := s.removeTemplateVersion(r.Context(), api.TemplateRmParams{Environment: environment, Version: version, Force: force})
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, Pending: pending})
 }
 
 func (s *Server) httpEnvironmentSecretsGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {

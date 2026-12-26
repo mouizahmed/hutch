@@ -134,10 +134,8 @@ func TestReconcileWaitsForARemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`DELETE FROM boxes WHERE id = 'x'`, `INSERT INTO events (ts, box_id, kind) VALUES (0, 'x', '` + api.BoxRm + `')`} {
-		if _, err := tx.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+	if err := deleteBoxIn(tx, "x", "removed"); err != nil {
+		t.Fatal(err)
 	}
 	time.AfterFunc(200*time.Millisecond, func() { tx.Commit() })
 	near, far := net.Pipe()
@@ -305,7 +303,10 @@ func TestSecretWritesSync(t *testing.T) {
 		})
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
 		write("session", func() error { return st.createAPIToken(api.APIToken{ID: "s", Session: true}, "s") })
-		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
+		write("environment-removed", func() error {
+			_, err := st.decide(func(tx *sql.Tx) ([]intent, error) { return nil, deleteEnvironmentIn(tx, "env_a") })
+			return err
+		})
 		write("box-network", func() error { return st.setBoxNetwork("b", keys.EgressDeny, nil, "") })
 		write("box-logins", func() error { return st.switchBoxCredentials("b", nil) })
 		write("environment-profile", func() error {
@@ -320,6 +321,7 @@ func TestSecretWritesSync(t *testing.T) {
 		// A lost move leaves a copy in the bucket above the box's own, and a
 		// lost record of one leaves a restart to remove the only copy left.
 		move := intent{id: "m", kind: intentMove, target: "b", worker: "w"}
+		write("build-started", func() error { return st.dropIntentOnDisk("c") })
 		write("move-intent", func() error { return st.putIntent(move) })
 		write("move-recorded", func() error { return st.recordMove(move, api.Box{ID: "b", Worker: "w", Created: time.Now()}) })
 		write("box-removed", func() error { return st.deleteBox("b", "") })
@@ -366,7 +368,7 @@ func TestSecretWritesSync(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
-		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": false, "create-set-up": true, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
+		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": false, "create-set-up": true, "build-started": true, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

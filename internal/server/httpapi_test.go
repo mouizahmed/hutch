@@ -1032,7 +1032,6 @@ func TestDefaultTemplate(t *testing.T) {
 	var (
 		mu                  sync.Mutex
 		boots, forks, rms   int
-		stale               = true // the machine has a template this lead doesn't know
 		bootImages, sources []string
 		heldAtFork          = map[string]int{} // memory placement held on w1 while each box forked
 	)
@@ -1041,11 +1040,6 @@ func TestDefaultTemplate(t *testing.T) {
 			var p api.BootParams
 			_ = json.Unmarshal(raw, &p)
 			mu.Lock()
-			if stale && strings.HasPrefix(p.ID, "hutch-default-") {
-				stale = false
-				mu.Unlock()
-				return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
-			}
 			boots++
 			bootImages = append(bootImages, p.Image)
 			mu.Unlock()
@@ -1097,8 +1091,8 @@ func TestDefaultTemplate(t *testing.T) {
 
 	a, b := boot(api.BootParams{ID: "a", Image: "base", Agents: true}), boot(api.BootParams{ID: "b", Agents: true})
 	mu.Lock()
-	if boots != 1 || forks != 2 || sources[0] != tid || sources[1] != tid || rms != 1 {
-		t.Fatalf("boots %d, forks %d from %v, %d removals: want the stale template removed, built once and forked twice", boots, forks, sources, rms)
+	if boots != 1 || forks != 2 || sources[0] != tid || sources[1] != tid || rms != 0 {
+		t.Fatalf("boots %d, forks %d from %v, %d removals: want it built once and forked twice", boots, forks, sources, rms)
 	}
 	mu.Unlock()
 	if tb, err := s.store.box(tid); err != nil || tb.State != "asleep" || tb.Kind != api.BoxDefault || a.VCPUs != tb.VCPUs || b.MemMiB != tb.MemMiB {
@@ -1136,7 +1130,7 @@ func TestDefaultTemplate(t *testing.T) {
 	}
 	boot(api.BootParams{ID: "d", Agents: true})
 	mu.Lock()
-	if boots != 2 || rms != 2 {
+	if boots != 2 || rms != 1 {
 		t.Fatalf("after user-setup.sh changed: %d boots, %d removals; want a rebuild", boots, rms)
 	}
 	mu.Unlock()

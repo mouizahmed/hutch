@@ -241,6 +241,12 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		warn("logins", "real logins in boxes", strings.Join(legacy, ", ")+" predate the keys proxy: their agents refresh logins themselves, which logs every other box out",
 			"move their work to new boxes and remove them, then hutch login again")
 	}
+	if going, err := s.overdueRemovals(time.Now()); err != nil {
+		check("boxes", "deleted", err, "", "see journalctl -u hutchd on the machine")
+	} else if len(going) > 0 {
+		warn("boxes", "deleted", "not all freed yet: "+strings.Join(going, "; "),
+			"it's tried again every minute, and when a machine connects: start one that's offline, or see journalctl -u hutchd on the machine for why it fails")
+	}
 	stranded, n := 0, 0
 	var behind []string
 	for _, b := range boxes {

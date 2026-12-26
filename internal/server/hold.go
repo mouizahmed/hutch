@@ -21,8 +21,9 @@ import (
 // are held for no I/O. defaultMu starts a default template's build; nobody who
 // holds a box takes it. One exception: a --from-box copy takes templateRemoval
 // while it holds its source, a work box, which nothing holding templateRemoval
-// ever waits for. Nobody waits for a box while holding another: a create takes
-// its new box only if nobody has it. What a holder calls gets the holder's
+// ever waits for. Nobody waits for a box while holding another, but for a delete
+// of several, in the order of their names: a create takes its new box only if
+// nobody has it. What a holder calls gets the holder's
 // context, so taking the box again costs nothing.
 
 // holdKind says what using a box does while it is held.

@@ -125,7 +125,6 @@ func (w *Worker) Rename(id, newID string, store *Store, archived bool) (*Box, er
 			return nil, err
 		}
 		defer unlock()
-		defer w.removeBoxLockIfAbsent(name)
 	}
 	b, err := w.load(id)
 	if err != nil {
@@ -753,23 +752,37 @@ func (w *Worker) ForceStop(id string) error {
 // Remove deletes a box, once its upload in flight, if any, has stopped. The box
 // is gone, and its name free, once its folder is renamed out of the way.
 func (w *Worker) Remove(id string) error {
+	return w.RemoveIf(id, func(*Box) bool { return true })
+}
+
+// RemoveIf removes box id if meant says so of what is there under that name.
+func (w *Worker) RemoveIf(id string, meant func(*Box) bool) error {
+	// Before anything of it is ended, and again once nothing changes it.
+	if b, err := w.load(id); err == nil && !meant(b) {
+		return nil
+	}
 	defer w.stopUploads(id)()
 	release, err := w.end(id)
 	if err != nil {
 		return err
 	}
 	defer release()
-	lockFile := filepath.Join(w.Root, "boxes", "."+id+".lock")
 	b, err := w.load(id)
 	if rpc.KindOf(err) == rpc.NotFound {
 		// Already gone, as after a failed start.
 		if err := w.free(id); err != nil {
 			return err
 		}
-		os.Remove(lockFile)
+		// By a hutchd killed before that was on disk, maybe.
+		if err := disk.SyncOne(filepath.Join(w.Root, "boxes")); err != nil {
+			return err
+		}
 		return nil
 	} else if err != nil {
 		return err
+	}
+	if !meant(b) {
+		return nil
 	}
 	trash := filepath.Join(w.Root, "boxes", fmt.Sprintf("%s%d-%s", trashPrefix, time.Now().UnixNano(), id))
 	if err := os.Rename(w.boxDir(id), trash); err != nil {
@@ -786,7 +799,6 @@ func (w *Worker) Remove(id string) error {
 	if err := removeDir(trash); err != nil {
 		log.Printf("%s: removed, but its files stay until hutchd restarts: %v", id, err)
 	}
-	os.Remove(lockFile)
 	return nil
 }
 

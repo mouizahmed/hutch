@@ -5,7 +5,6 @@ import (
 	"io"
 	"sync"
 
-	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -77,21 +76,4 @@ func (s *Server) startMove(ctx context.Context, id string, out io.Writer) (hctx,
 		release()
 		cancel(nil)
 	}), nil
-}
-
-// abandonMove gives up a move whose restore on worker dest failed. The
-// destination may have the box all the same (the answer was lost): its copy is
-// removed over its connection as it is now, or, without one, the intent is kept
-// for its next connection to settle.
-func (s *Server) abandonMove(ctx context.Context, dest, box string, claimed *api.Store, gen int, cause error) {
-	// Conflict: what the destination has under that name was there before.
-	if rpc.KindOf(cause) != rpc.Conflict {
-		// Given up before looking for a connection: one made after this sees it.
-		s.live.Delete(moveID(claimed))
-		w, err := s.worker(dest)
-		if err != nil || !s.removeCopy(ctx, w, box) {
-			return
-		}
-	}
-	s.unclaim(ctx, claimed, gen)
 }

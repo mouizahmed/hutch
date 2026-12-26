@@ -356,8 +356,8 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			}
 			return toAPI(w, b), nil
 		}),
-		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
-			return nil, w.Remove(p.ID)
+		api.BoxRm: rpc.Typed(func(_ context.Context, p api.RemoveParams, _ *rpc.Out) (any, error) {
+			return nil, w.RemoveIf(p.ID, func(b *worker.Box) bool { return p.Means(toAPI(w, b)) })
 		}),
 		api.BoxConsole: rpc.Typed(func(ctx context.Context, p api.ConsoleParams, out *rpc.Out) (any, error) {
 			return rpc.ExitCode(0), followFile(ctx, w.ConsolePath(p.ID), 0, p.Follow, nil, nil, out.Stdout)

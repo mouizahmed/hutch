@@ -15,6 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
@@ -1949,6 +1950,41 @@ type IDParams struct {
 type RmParams struct {
 	ID    string `json:"id"`
 	Force bool   `json:"force,omitempty"`
+}
+
+// RemoveParams has a machine remove its copy of box ID, if that is the box
+// meant: names are used again, and a copy may be another's or newer.
+type RemoveParams struct {
+	ID          string `json:"id"`
+	Environment string `json:"environment,omitempty"` // its storage namespace
+	UID         string `json:"uid,omitempty"`
+	Owner       string `json:"owner,omitempty"` // no copy with a higher ownership number
+	// Gen: only a copy at this owner still asleep at this generation.
+	Gen      int  `json:"gen,omitempty"`
+	Creating bool `json:"creating,omitempty"` // only a box still being created
+}
+
+// Means reports whether p means b, as its machine has it. Boxes stored nowhere
+// are Hutch's own, and go by name.
+func (p RemoveParams) Means(b Box) bool {
+	switch {
+	case p.ID != b.ID || p.Creating && b.Creating == "":
+		return false
+	case p.Gen > 0:
+		return p.UID == b.UID && p.Owner == b.Owner && p.Gen == b.Generation && b.State.Sleeping()
+	case p.UID == "" || b.UID == "":
+		return true
+	// The lead's record of a box outside an environment names none.
+	case p.UID != b.UID || b.Environment != "" && p.Environment != b.Environment:
+		return false
+	}
+	return !durable.OwnerLess(p.Owner, b.Owner)
+}
+
+// RmResult says, in a sentence, what of a deleted box or template version is
+// still to be freed, and when. It's empty when all of it is.
+type RmResult struct {
+	Pending string `json:"pending,omitempty"`
 }
 
 type ExecParams struct {

@@ -5,13 +5,13 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"maps"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -708,6 +708,9 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 		p.Commits = built.commits
 	}
 	s.hostEnvironment(ctx, w, environment.ID)
+	if err := s.clearName(ctx, w, vid); err != nil {
+		return api.Template{}, err
+	}
 	vb, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: id, NewID: vid, Store: s.versionStore(environment.ID, w.info.Class, n)})
 	if err != nil {
 		return api.Template{}, err
@@ -722,17 +725,11 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 	if err := s.store.copyWarnings(id, vid); err != nil {
 		return api.Template{}, err
 	}
-	if err := s.store.deleteBox(id, "snapshotted as "+vid); err != nil {
-		return api.Template{}, err
-	}
 	m := built
 	m.kind, m.version, m.verified, m.commits = api.BoxVersion, 0, false, p.Commits
 	m.recipeDigest, m.configVersion = p.RecipeDigest, environment.ConfigVersion
-	if err := s.store.putMeta(vid, m); err != nil {
-		return api.Template{}, err
-	}
 	t := api.Template{Environment: environment.ID, Version: n, Commits: p.Commits, RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Image: built.image, Agents: built.agents}
-	if err := s.store.addTemplate(t); err != nil {
+	if err := s.store.putVersion(id, "snapshotted as "+vid, vid, m, func(x execer) error { return addTemplateIn(x, t) }); err != nil {
 		return api.Template{}, err
 	}
 	if params, err := json.Marshal(p); err == nil {
@@ -1139,89 +1136,6 @@ echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/
 	return strings.TrimSpace(out.String()), nil
 }
 
-// removeBox deletes a box on its worker and in the bucket, and forgets it. A box
-// on a lost worker is removed from the bucket alone; the worker drops its copy if
-// it ever comes back.
-func (s *Server) removeBox(ctx context.Context, id string) error {
-	ctx, release, err := s.holdBox(ctx, id, errRemoved, holdRemove, "being deleted", nil)
-	if err != nil {
-		return err
-	}
-	defer release()
-	// Once begun, it ends: a caller that leaves midway would leave half a box.
-	ctx = context.WithoutCancel(ctx)
-	b, err := s.store.box(id)
-	if err != nil {
-		return err
-	}
-	store, _ := s.storeOf(b)
-	if store != nil {
-		defer s.removals.close(store.Prefix)()
-	}
-	if b.Kind == api.BoxVersion {
-		holders, _ := s.store.versionWorkers(id)
-		for _, wid := range holders {
-			if w, err := s.worker(wid); err == nil && wid != b.Worker {
-				if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
-					return err
-				}
-				s.store.deleteVersionCopy(id, wid)
-			}
-		}
-	}
-	// A move that stopped partway may have left a copy on its destination.
-	if store != nil {
-		moves, err := s.store.intents(intentMove)
-		if err != nil {
-			return err
-		}
-		for _, c := range moves {
-			if c.target != id || c.worker == b.Worker {
-				continue
-			}
-			if w, err := s.worker(c.worker); err == nil {
-				if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
-					return err
-				}
-			} else if lost, lerr := s.workerLost(c.worker); lerr != nil || !lost {
-				return fmt.Errorf("%s was moving to a machine that is offline; remove it once that machine is back", id)
-			}
-		}
-	}
-	if w, err := s.worker(b.Worker); err == nil {
-		if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
-			return err
-		}
-	} else if lost, lerr := s.workerLost(b.Worker); lerr != nil || !lost {
-		return fmt.Errorf("%s is on a machine that is offline; remove it once that machine is back", id)
-	}
-	if store != nil {
-		if b.Kind == api.BoxWork {
-			cfg, err := s.settings()
-			if err != nil {
-				return err
-			}
-			if err := s.store.recordDeleted(path.Base(store.Prefix), store.Owner, cfg.Duration("retention.backups")); err != nil {
-				return err
-			}
-		}
-		s.deletePrefix(ctx, store.Prefix)
-		// A box's or default template's namespace goes with it.
-		if userEnvironment(store.Environment) == "" {
-			s.forgetNamespace(ctx, store)
-		}
-	}
-	s.mu.Lock()
-	delete(s.threadStates, id)
-	for k := range s.verifies {
-		if strings.HasPrefix(k, id+"/") {
-			delete(s.verifies, k)
-		}
-	}
-	s.mu.Unlock()
-	return s.store.deleteBox(id, "removed")
-}
-
 // samplePeaks reads the guest's memory and CPU use every two seconds until ctx ends.
 func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api.Peaks {
 	var peak api.Peaks
@@ -1293,7 +1207,7 @@ func (s *Server) pruneVersions(ctx context.Context, environment string) {
 		if i < keep || forks[v.Box] > 0 || len(inUse[v.Version]) > 0 {
 			continue
 		}
-		if err := s.removeVersion(ctx, v); err != nil {
+		if _, err := s.removeVersion(ctx, v); err != nil {
 			log.Printf("prune %s v%d: %v", environment, v.Version, err)
 			continue
 		}
@@ -1301,27 +1215,25 @@ func (s *Server) pruneVersions(ctx context.Context, environment string) {
 	}
 }
 
-// removeVersion removes a template version: each class's build, then its own
-// box, then its record. A retry can skip boxes removed on the previous attempt.
-func (s *Server) removeVersion(ctx context.Context, v api.Template) error {
+// removeVersion removes a template version, with its builds for other classes and
+// every machine's copies.
+func (s *Server) removeVersion(ctx context.Context, v api.Template) (still string, err error) {
 	builds, err := s.store.templateBuilds(v.Environment, v.Version)
 	if err != nil {
-		return err
+		return "", err
 	}
+	ids := []string{v.Box}
 	for _, b := range builds {
-		if b.box != v.Box {
-			if err := s.removeBox(ctx, b.box); err != nil && rpc.KindOf(err) != rpc.NotFound {
-				return fmt.Errorf("%s: %w", b.box, err)
-			}
-		}
+		ids = append(ids, b.box)
 	}
-	if err := s.removeBox(ctx, v.Box); err != nil && rpc.KindOf(err) != rpc.NotFound {
-		return err
-	}
-	if err := s.store.deleteTemplate(v.Environment, v.Version); err != nil {
-		return fmt.Errorf("delete template: %w", err)
-	}
-	return nil
+	slices.Sort(ids)
+	ids = slices.DeleteFunc(slices.Compact(ids), func(id string) bool {
+		_, err := s.store.box(id)
+		return rpc.KindOf(err) == rpc.NotFound
+	})
+	return s.removeBoxes(ctx, ids, func(tx *sql.Tx) ([]intent, error) {
+		return nil, deleteTemplateIn(tx, v.Environment, v.Version)
+	})
 }
 
 // templateRm removes one of an environment's template versions. It refuses the
@@ -1331,45 +1243,46 @@ func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return nil, s.removeTemplateVersion(ctx, p)
+	still, err := s.removeTemplateVersion(ctx, p)
+	return api.RmResult{Pending: still}, err
 }
 
-func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmParams) error {
+func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmParams) (still string, err error) {
 	if p.Version <= 0 {
-		return rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
+		return "", rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
 	}
 	ref, err := s.resolveEnvironmentRef(p.Environment)
 	if err != nil {
-		return err
+		return "", err
 	}
 	name := s.environmentSlug(ref)
 	p.Environment = ref
 	if !s.gate.enter() {
-		return rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")
+		return "", rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")
 	}
 	defer s.gate.leave()
 	defer s.templateRemoval.lock(p.Environment)()
 
 	versions, err := s.store.templates(p.Environment)
 	if err != nil {
-		return err
+		return "", err
 	}
 	i := slices.IndexFunc(versions, func(t api.Template) bool { return t.Version == p.Version })
 	if i < 0 {
-		return rpc.Errorf(rpc.NotFound, "%s has no template v%d", name, p.Version)
+		return "", rpc.Errorf(rpc.NotFound, "%s has no template v%d", name, p.Version)
 	}
 	v := versions[i]
 	if i == 0 {
-		return rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
+		return "", rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
 	}
 	if !p.Force {
 		forks := s.forksInFlight()
 		if n := forks[v.Box]; n > 0 {
-			return rpc.Errorf(rpc.Conflict, "v%d has %d forks in progress; moving or handing them off later builds on v%d: --force removes it anyway", v.Version, n, v.Version)
+			return "", rpc.Errorf(rpc.Conflict, "v%d has %d forks in progress; moving or handing them off later builds on v%d: --force removes it anyway", v.Version, n, v.Version)
 		}
 		inUse, err := s.store.versionsInUse(p.Environment)
 		if err != nil {
-			return err
+			return "", err
 		}
 		boxes := inUse[v.Version]
 		if len(boxes) > 0 {
@@ -1377,15 +1290,16 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 			if len(boxes) == 1 {
 				noun = "box"
 			}
-			return rpc.Errorf(rpc.Conflict, "v%d is the base of %d %s (%s); moving or handing them off later builds on v%d: --force removes it anyway",
+			return "", rpc.Errorf(rpc.Conflict, "v%d is the base of %d %s (%s); moving or handing them off later builds on v%d: --force removes it anyway",
 				v.Version, len(boxes), noun, strings.Join(boxes, ", "), v.Version)
 		}
 	}
-	if err := s.removeVersion(ctx, v); err != nil {
-		return fmt.Errorf("remove v%d: %w", v.Version, err)
+	still, err = s.removeVersion(ctx, v)
+	if err != nil {
+		return "", fmt.Errorf("remove v%d: %w", v.Version, err)
 	}
 	log.Printf("removed template %s v%d", p.Environment, v.Version)
-	return nil
+	return still, nil
 }
 
 // pruneAll applies template retention to every environment, as workers connect.
@@ -1428,14 +1342,13 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 	if len(work) > 0 {
 		return nil, rpc.Errorf(rpc.Conflict, "remove its boxes first: %s", strings.Join(work, ", "))
 	}
-	for _, id := range owned {
-		if err := s.removeBox(ctx, id); err != nil {
+	still, err := s.removeBoxes(ctx, owned, func(tx *sql.Tx) ([]intent, error) {
+		left, err := s.undoBuilds(tx, environment.ID)
+		if err != nil {
 			return nil, err
 		}
-	}
-	if err := os.RemoveAll(s.mirrorDir(environment.ID)); err != nil {
-		return nil, err
-	}
-	s.deletePrefix(ctx, s.environmentPrefix(environment.ID))
-	return nil, s.store.deleteEnvironment(environment.ID)
+		return append(left, intent{kind: intentPurge, target: environment.Slug, intentData: intentData{Environment: environment.ID, Prefix: s.environmentPrefix(environment.ID)}}),
+			deleteEnvironmentIn(tx, environment.ID)
+	})
+	return api.RmResult{Pending: still}, err
 }

@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -676,5 +677,53 @@ func TestFailedRenameDropsUnusedLock(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "boxes", "."+id+".lock")); err != nil {
 		t.Errorf("failed rename removed %s's lock: %v", id, err)
+	}
+}
+
+// A removal meant for another box leaves the one there, and what runs of it.
+func TestRemoveOnlyTheBoxMeant(t *testing.T) {
+	w := &Worker{Root: t.TempDir(), fake: &cutRuntime{}}
+	if err := os.MkdirAll(w.genDir("b", 1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.save(&Box{ID: "b", State: Asleep, Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	meant := func(gen int) func(*Box) bool { return func(b *Box) bool { return b.Generation == gen } }
+	if err := w.RemoveIf("b", meant(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.load("b"); err != nil {
+		t.Fatalf("another box was removed: %v", err)
+	}
+	if err := errors.Join(w.RemoveIf("b", meant(1)), w.RemoveIf("b", meant(1))); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, filepath.Join(w.Root, "boxes")); got != "" {
+		t.Fatalf("left %s", got)
+	}
+}
+
+// What comes for a box just after its removal, such as an upload, leaves no lock.
+func TestLockOfARemovedBoxLeavesNoFile(t *testing.T) {
+	w := &Worker{Root: t.TempDir(), fake: &cutRuntime{}}
+	if err := os.MkdirAll(w.genDir("b", 1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.save(&Box{ID: "b", State: Asleep, Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	locked := func() bool {
+		_, err := os.Stat(filepath.Join(w.Root, "boxes", ".b.lock"))
+		return err == nil
+	}
+	if _, err := w.SetCreating("b", false); err != nil || !locked() {
+		t.Fatalf("the lock of a box that's there: %v, %v", locked(), err)
+	}
+	if err := w.Remove("b"); err != nil || locked() {
+		t.Fatalf("removed: %v, lock left %v", err, locked())
+	}
+	if _, err := w.SetCreating("b", false); err == nil || locked() {
+		t.Fatalf("a call after its removal: %v, lock left %v", err, locked())
 	}
 }

@@ -432,10 +432,15 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 		return err
 	}
 	store, err := s.storeOf(src)
+	copying := intent{id: "copy " + buildBox + "@" + w.id, kind: intentCopy, target: buildBox, worker: w.id}
 	if err == nil {
 		var gen int
 		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
 			s.hostEnvironment(ctx, w, v.Environment)
+			// Recorded first: a delete meanwhile has to know of this machine.
+			if err := errors.Join(s.clearName(ctx, w, buildBox), s.store.putCopy(copying)); err != nil {
+				return err
+			}
 			// No limit on the whole: the machine's bucket client ends a request, one
 			// chunk, that takes five minutes, and a slow copy goes on.
 			err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
@@ -447,7 +452,9 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 	if err != nil {
 		return fmt.Errorf("copy template v%d to %s: %w", v.Version, w.info.Name, err)
 	}
-	s.store.addVersionCopy(buildBox, w.id)
+	if err := s.store.copied(copying); err != nil {
+		return fmt.Errorf("copy template v%d to %s: %w", v.Version, w.info.Name, err)
+	}
 	s.store.event(buildBox, "copied", "to "+w.id)
 	return nil
 }
@@ -493,6 +500,9 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 		return "", fmt.Errorf("save %s: %w", buildID, err)
 	}
 	s.hostEnvironment(ctx, w, environment.ID)
+	if err := s.clearName(ctx, w, id); err != nil {
+		return "", err
+	}
 	if _, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: buildID, NewID: id, Store: s.versionStore(environment.ID, class, v.Version)}); err != nil {
 		return "", err
 	}
@@ -500,11 +510,10 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	if err := s.store.copyWarnings(buildID, id); err != nil {
 		return "", err
 	}
-	s.store.deleteBox(buildID, "built as "+id)
-	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets, isolated: built.isolated}); err != nil {
-		return "", err
-	}
-	if err := s.store.addTemplateBuild(environment.ID, v.Version, class, id); err != nil {
+	m := boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets, isolated: built.isolated}
+	if err := s.store.putVersion(buildID, "built as "+id, id, m, func(x execer) error {
+		return addTemplateBuildIn(x, environment.ID, v.Version, class, id)
+	}); err != nil {
 		return "", err
 	}
 	s.store.event(id, "built", fmt.Sprintf("template v%d for %s", v.Version, class))

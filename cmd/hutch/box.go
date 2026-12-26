@@ -559,10 +559,12 @@ cat -- "$p"`
 				}
 				force = true
 			}
-			if err := rpc.CallOutput(ctx, sess, api.BoxRm, api.RmParams{ID: args[0], Force: force}, nil, os.Stderr, os.Stderr); err != nil {
+			var r api.RmResult
+			if err := rpc.CallOutput(ctx, sess, api.BoxRm, api.RmParams{ID: args[0], Force: force}, &r, os.Stderr, os.Stderr); err != nil {
 				return err
 			}
 			fmt.Println(args[0], "removed")
+			sayPending(r)
 			return nil
 		}),
 	}
@@ -573,6 +575,13 @@ cat -- "$p"`
 		state("sleep", "Snapshot a box and stop its VM", api.BoxSleep),
 		state("wake", "Restore a sleeping box", api.BoxWake),
 		rm,
+	}
+}
+
+// sayPending says what of a delete is still to be freed.
+func sayPending(r api.RmResult) {
+	if r.Pending != "" {
+		fmt.Fprintln(os.Stderr, "Still to be freed:", r.Pending)
 	}
 }
 

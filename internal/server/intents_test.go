@@ -21,12 +21,14 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// fakeMachine is a machine that connects as a worker does, and records what it
-// is asked to remove.
+// fakeMachine is a machine that connects as a worker does, has the boxes it
+// connected with, and records what it's asked to remove, but for another box
+// than the one meant.
 type fakeMachine struct {
 	id    string
 	mu    sync.Mutex
 	rms   []string
+	has   []api.Box
 	fails atomic.Bool // box.rm fails
 	close func()
 }
@@ -49,6 +51,9 @@ func (m *fakeMachine) connect(t *testing.T, s *Server, boxes []api.Box, mux rpc.
 		t.Fatal(err)
 	}
 	m.close = func() { sess.Close() }
+	m.mu.Lock()
+	m.has = slices.Clone(boxes)
+	m.mu.Unlock()
 	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
 	all := rpc.Mux{
 		api.WorkerHello: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
@@ -57,14 +62,21 @@ func (m *fakeMachine) connect(t *testing.T, s *Server, boxes []api.Box, mux rpc.
 		api.WorkerSettings: ok, api.WorkerKeys: ok, api.BoxFiles: ok, api.BoxCreated: ok,
 		api.BoxExec: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil },
 		api.BoxRm: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.IDParams
+			var p api.RemoveParams
 			json.Unmarshal(raw, &p)
 			if m.fails.Load() {
 				return nil, errors.New("busy")
 			}
 			m.mu.Lock()
+			defer m.mu.Unlock()
+			i := slices.IndexFunc(m.has, func(b api.Box) bool { return b.ID == p.ID })
+			if i >= 0 && !p.Means(m.has[i]) {
+				return nil, nil
+			}
+			if i >= 0 {
+				m.has = slices.Delete(m.has, i, i+1)
+			}
 			m.rms = append(m.rms, p.ID)
-			m.mu.Unlock()
 			return nil, nil
 		},
 	}
@@ -141,7 +153,7 @@ func TestCutOffCreateIsRemoved(t *testing.T) {
 	asleep := func(uid, creating string) api.Box {
 		b := api.Box{ID: "x", State: api.BoxAsleep, UID: uid, Creating: creating, Created: time.Now()}
 		if uid != "" {
-			b.Environment = uid
+			b.Environment = storageNS("", uid)
 		}
 		return b
 	}
@@ -191,7 +203,7 @@ func TestEndedCreateWhoseRecordWasLostIsKept(t *testing.T) {
 	for _, uid := range []string{"b-1", ""} {
 		s, mem, store := cutOff(t, uid, true)
 		m := &fakeMachine{id: "w1"}
-		box := api.Box{ID: "x", State: api.BoxAsleep, UID: uid, Environment: uid, Created: time.Now()}
+		box := api.Box{ID: "x", State: api.BoxAsleep, UID: uid, Environment: storageNS("", uid), Created: time.Now()}
 		m.connect(t, s, []api.Box{box}, nil)
 		b, err := s.store.box("x")
 		if err != nil || b.Creating != "" || len(intentsLeft(t, s)) != 0 || len(m.removed()) != 0 {
@@ -207,7 +219,7 @@ func TestEndedCreateWhoseRecordWasLostIsKept(t *testing.T) {
 func TestAdoptedBoxStillBeingCreatedSaysSo(t *testing.T) {
 	s := newTestServer(t)
 	m := &fakeMachine{id: "w1"}
-	m.connect(t, s, []api.Box{{ID: "x", State: api.BoxAsleep, Creating: api.CreatingSetup, Created: time.Now()}}, nil)
+	m.connect(t, s, []api.Box{{ID: "x", State: api.BoxAsleep, UID: "b-1", Environment: storageNS("", "b-1"), Creating: api.CreatingSetup, Created: time.Now()}}, nil)
 	b, err := s.store.box("x")
 	if err != nil || len(b.Warnings) != 1 || !strings.Contains(b.Warnings[0], "lost its record") {
 		t.Fatalf("%+v, %v", b, err)
@@ -221,9 +233,6 @@ func TestCutOffCreateOnAMachineThatIsAway(t *testing.T) {
 	if b, err := s.store.box("x"); err != nil || b.Creating != api.CreatingSetup {
 		t.Fatalf("offline: %+v, %v", b, err)
 	}
-	if _, err := s.boxRm(t.Context(), mustJSON(api.RmParams{ID: "x"}), rpc.NewOutWriters(io.Discard, io.Discard)); err == nil || !strings.Contains(err.Error(), "offline") {
-		t.Fatalf("delete: %v", err)
-	}
 	err := s.store.putCreate(intent{id: "create 2", kind: intentCreate, target: "x", worker: "w1"}, true)
 	if rpc.KindOf(err) != rpc.Conflict {
 		t.Fatalf("a second create: %v", err)
@@ -233,8 +242,9 @@ func TestCutOffCreateOnAMachineThatIsAway(t *testing.T) {
 	}
 	s.settleLost(t.Context())
 	gone(t, s, "x")
-	if len(intentsLeft(t, s)) != 0 || objectsUnder(t, mem, store) != 0 {
-		t.Fatalf("left: %+v, %d objects", intentsLeft(t, s), objectsUnder(t, mem, store))
+	// Its copy is still on the lost machine, which may be added again.
+	if left := intentsLeft(t, s); len(left) != 1 || left[0].kind != intentRemove || objectsUnder(t, mem, store) != 0 {
+		t.Fatalf("left: %+v, %d objects", left, objectsUnder(t, mem, store))
 	}
 }
 
@@ -260,7 +270,8 @@ type errorThat func()
 
 func (f errorThat) Error() string { f(); return "no such box" }
 
-// A box removed while its network policy fails to be set stays removed.
+// A box removed while its network policy fails to be set stays removed, whatever
+// is written of it after, and with its machine's next report.
 func TestUnsyncedNetworkOfARemovedBox(t *testing.T) {
 	s := newTestServer(t)
 	s.store.ensureWorker("w1", "m1")
@@ -276,9 +287,11 @@ func TestUnsyncedNetworkOfARemovedBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.sleepUnsynced(t.Context(), w, b, errorThat(func() { s.store.deleteBox("b", "removed") }))
-	if !s.store.removed("b") {
-		t.Fatal("the removal isn't the box's last event, so its machine's next report brings it back")
+	s.store.event("b", "network", "written late")
+	if _, err := s.store.putReport("w1", []api.BoxReport{{Box: b}}, nil); err != nil {
+		t.Fatal(err)
 	}
+	gone(t, s, "b")
 }
 
 // A removal that fails leaves the intent for the next connection, and the box
@@ -287,19 +300,123 @@ func TestCutOffCreateIsTriedAgain(t *testing.T) {
 	s, _, _ := cutOff(t, "b-1", false)
 	m := &fakeMachine{id: "w1"}
 	m.fails.Store(true)
-	box := api.Box{ID: "x", State: api.BoxAsleep, UID: "b-1", Environment: "b-1", Creating: api.CreatingSetup, Created: time.Now()}
+	box := api.Box{ID: "x", State: api.BoxAsleep, UID: "b-1", Environment: storageNS("", "b-1"), Creating: api.CreatingSetup, Created: time.Now()}
 	m.connect(t, s, []api.Box{box}, nil)
 	if _, err := s.workerMux("w1")[api.WorkerReport](t.Context(), mustJSON(api.Report{Boxes: []api.BoxReport{{Box: box}}}), nil); err != nil {
 		t.Fatal(err)
 	}
 	gone(t, s, "x")
-	if len(intentsLeft(t, s)) != 1 {
+	if !slices.ContainsFunc(intentsLeft(t, s), func(in intent) bool { return in.kind == intentRemove }) {
 		t.Fatalf("intents: %+v", intentsLeft(t, s))
 	}
 	m.fails.Store(false)
 	m.connect(t, s, []api.Box{box}, nil)
 	eventually(t, "the intent is left", func() bool { return len(intentsLeft(t, s)) == 0 })
 	gone(t, s, "x")
+}
+
+// The machine's list can be from just before its copy went, over the connection
+// it had until then: there is no box to take in.
+func TestCutOffCreateGoneSinceTheList(t *testing.T) {
+	for _, uid := range []string{"b-1", ""} {
+		s, _, _ := cutOff(t, uid, false)
+		m := &fakeMachine{id: "w1"}
+		m.connect(t, s, nil, nil)
+		eventually(t, "the intent is left", func() bool { return len(intentsLeft(t, s)) == 0 })
+		box := api.Box{ID: "x", State: api.BoxAsleep, UID: uid, Environment: storageNS("", uid), Creating: api.CreatingSetup, Created: time.Now()}
+		m.connect(t, s, []api.Box{box}, nil)
+		gone(t, s, "x")
+	}
+}
+
+// What a build makes is recorded before it starts, and one the lead has lost the
+// record of, to a power cut say, goes: the next build isn't refused its name.
+func TestBuildCutOffAsItsBoxStarts(t *testing.T) {
+	s := newTestServer(t)
+	m := &fakeMachine{id: "w1"}
+	started := make(chan []intent, 1)
+	mux := rpc.Mux{api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+		left, err := s.store.intents()
+		if !p.Creating || err != nil {
+			t.Errorf("creating %v, %v", p.Creating, err)
+		}
+		started <- left
+		return nil, errors.New("the VM didn't start")
+	})}
+	m.connect(t, s, nil, mux)
+	w, err := s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ensureDefaultTemplate(t.Context(), w, io.Discard); err == nil {
+		t.Fatal("the build worked")
+	}
+	if left := <-started; len(left) != 1 || left[0].kind != intentCreate || left[0].worker != "w1" {
+		t.Fatalf("as its box starts: %+v", left)
+	}
+
+	// The lead had an earlier box of the name, which made it keep this as -returned.
+	if err := errors.Join(s.store.putBox(api.Box{ID: "app-template", Worker: "w1", Created: time.Now()}), s.store.deleteBox("app-template", "removed")); err != nil {
+		t.Fatal(err)
+	}
+	m.connect(t, s, []api.Box{{ID: "app-template", State: api.BoxRunning, Creating: api.CreatingSetup, Created: time.Now()}}, mux)
+	eventually(t, "it's still to be removed", func() bool { return len(intentsLeft(t, s)) == 0 })
+	if !slices.Contains(m.removed(), "app-template") {
+		t.Fatalf("removed %v", m.removed())
+	}
+	gone(t, s, "app-template")
+	gone(t, s, "app-template-returned")
+}
+
+// A build's box is on the lead's record, as what it is, before its machine forgets
+// that it's being made.
+func TestBuildIsRecordedBeforeItsMachineIsTold(t *testing.T) {
+	s := newTestServer(t)
+	m := &fakeMachine{id: "w1"}
+	told := make(chan api.BoxKind, 1)
+	m.connect(t, s, nil, rpc.Mux{
+		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now().UTC()}, nil
+		}),
+		api.BoxCreated: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			if b, err := s.store.box(p.ID); err == nil && b.Creating == "" {
+				select {
+				case told <- b.Kind:
+				default:
+				}
+			}
+			return nil, nil
+		}),
+	})
+	w, err := s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ensureDefaultTemplate(t.Context(), w, io.Discard)
+	select {
+	case kind := <-told:
+		if kind != api.BoxDefault {
+			t.Fatalf("recorded as %q", kind)
+		}
+	default:
+		t.Fatal("its machine was never told, or before it was recorded")
+	}
+}
+
+// A build cut off on a machine that is away doesn't keep the next one waiting.
+func TestBuildAfterOneCutOffOnAMachineThatIsAway(t *testing.T) {
+	s, _, _ := cutOff(t, "", false)
+	if err := s.store.ensureWorker("w2", "w2"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, done, err := s.beginCreate(t.Context(), &newBox{row: buildingTemplate, ForkParams: api.ForkParams{ID: "x"}}, &workerConn{id: "w2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if left := intentsLeft(t, s); len(left) != 2 || left[0].kind != intentRemove || left[0].worker != "w1" || left[1].kind != intentCreate || left[1].worker != "w2" {
+		t.Fatalf("%+v", left)
+	}
 }
 
 // A create whose machine stops answering removes what it may have left there,
@@ -317,7 +434,7 @@ func TestCreateThatLosesItsMachine(t *testing.T) {
 		"while starting, says nothing":     {at: api.BoxFork, stalls: true},
 		"while setting up, gives up first": {at: api.BoxExec},
 		"while setting up, connects first": {at: api.BoxExec, back: true},
-		"refused, so nothing to take back": {at: api.BoxFork, refused: true},
+		"refused, and asked to be sure":    {at: api.BoxFork, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.stalls {
@@ -400,13 +517,13 @@ func TestCreateThatLosesItsMachine(t *testing.T) {
 				t.Fatal("the create worked")
 			}
 			if !c.back && !c.stalls && !c.refused {
-				if left := intentsLeft(t, s); len(left) != 1 {
+				if left := intentsLeft(t, s); !slices.ContainsFunc(left, func(in intent) bool { return in.kind == intentRemove && in.target == "work" }) {
 					t.Fatalf("intents: %+v", left)
 				}
 				m.connect(t, s, nil, mux)
 			}
 			eventually(t, "the intent is left", func() bool { return len(intentsLeft(t, s)) == 0 })
-			if asked := slices.Contains(m.removed(), "work"); asked == c.refused {
+			if asked := slices.Contains(m.removed(), "work"); !asked {
 				t.Fatalf("asked to remove %v", m.removed())
 			}
 			gone(t, s, "work")
@@ -463,13 +580,16 @@ func TestMoveSettledAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.settleLost(t.Context())
-	if claimRows(t, s) != 1 || !hasManifest(t, mem, store, claimed.Owner, 3) {
-		t.Fatal("forgotten with its copy still there")
+	if !hasManifest(t, mem, store, claimed.Owner, 3) {
+		t.Fatal("the bucket isn't down")
+	}
+	if owner, gen, err := s.latestSnapshot(t.Context(), store); err != nil || owner != "" || gen != 4 {
+		t.Fatalf("the newest snapshot while the claim's copy is there: %q %d %v", owner, gen, err)
 	}
 	down.fail.Store(false)
-	s.settleLost(t.Context())
-	if claimRows(t, s) != 0 || hasManifest(t, mem, store, claimed.Owner, 3) {
-		t.Fatal("not settled the second time")
+	s.finishRemovals(t.Context())
+	if hasManifest(t, mem, store, claimed.Owner, 3) {
+		t.Fatal("not taken back the second time")
 	}
 }
 
@@ -482,7 +602,7 @@ func TestMoveWhoseCopyWasUsed(t *testing.T) {
 			gen := map[api.BoxState]int{api.BoxRunning: 3, api.BoxAsleep: 4}[state]
 			connect(t, s, "w-dst", []api.Box{{ID: "x", State: state, Owner: claimed.Owner, Environment: "p", UID: "b-x", Generation: gen}})
 			left := intentsLeft(t, s)
-			if b, _ := s.store.box("x"); b.Worker != "w-dst" || b.Owner != claimed.Owner || len(left) != 1 || left[0].kind != intentDeleteCopy || left[0].worker != "w-src" {
+			if b, _ := s.store.box("x"); b.Worker != "w-dst" || b.Owner != claimed.Owner || len(left) != 1 || left[0].kind != intentRemove || left[0].worker != "w-src" {
 				t.Fatalf("box %+v, intents %+v", b, left)
 			}
 		})

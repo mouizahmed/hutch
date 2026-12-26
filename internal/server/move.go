@@ -129,7 +129,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	// From here the move runs to its end, whoever gives up on it.
 	ctx = context.WithoutCancel(ctx)
 	if !restoring {
-		s.unclaim(ctx, claimed, b.Generation)
+		s.abandonMove(ctx, claimed)
 		return r, cancelled(nil)
 	}
 	fmt.Fprintf(stdout, "Restoring on %s...\n", w.info.Name)
@@ -137,15 +137,8 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err != nil {
 		return r, fmt.Errorf("restore on %s: %w (the box is still on %s)", w.info.Name, err, src.info.Name)
 	}
-	// Over the source's connection as it is now: one it made during the move is
-	// past settling what the move left.
-	if cur, err := s.worker(src.id); err == nil {
-		src = cur
-	}
-	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
-		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's removed when that machine reconnects)\n", src.info.Name, err)
-	} else if err := s.store.dropIntent(moveID(claimed)); err != nil {
-		log.Printf("move %s: %v", id, err)
+	if err := s.clearName(ctx, src, id); err != nil {
+		fmt.Fprintf(stderr, "warning: %v\n", err)
 	}
 	r = api.MoveResult{From: src.info.Name, To: w.info.Name, Kind: "warm"}
 	if nb.State == api.BoxArchived {
@@ -522,10 +515,10 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 			continue // other machines copy it from the bucket
 		}
 		if b.Kind == api.BoxDefault {
-			if b.UID != "" {
-				s.dropTemplate(ctx, durable.SharedPrefix+b.UID)
+			// Rebuilt where it's needed.
+			if err := s.removeBox(ctx, b.ID); err != nil {
+				return err
 			}
-			s.store.deleteBox(b.ID, "lost with "+w.Name) // rebuilt where it's needed
 			continue
 		}
 		store, err := s.storeOf(b)

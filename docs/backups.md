@@ -80,7 +80,7 @@ This first fences the machine over SSH, restarting its `hutchd` with every box a
 
 If the machine can't be reached over SSH, add `--down`, but only if you know it's off or cut off from the bucket and the other machines: otherwise two copies of each of its boxes would keep working. Every machine writes a heartbeat to the bucket, and `--down` is refused while the machine's heartbeat is recent.
 
-A lost machine that comes back and is added again keeps its old copies asleep as `<box>-returned`, for you to look through or remove.
+A lost machine that comes back and is added again keeps its old copies asleep as `<box>-returned`, for you to look through or remove. Boxes and template versions you deleted meanwhile are removed from it.
 
 ## A lost lead
 

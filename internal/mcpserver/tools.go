@@ -681,7 +681,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_remove_box",
-			Description: "Remove a Hutch sandbox. A sandbox with uncommitted files or unpushed commits is refused unless force is true.",
+			Description: "Remove a Hutch sandbox. A sandbox with uncommitted files or unpushed commits is refused unless force is true. pending in the result says what of it is still to be freed.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -1352,12 +1352,16 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	if err := s.backend.RemoveBox(ctx, args.ID, args.Force); err != nil {
+	pending, err := s.backend.RemoveBox(ctx, args.ID, args.Force)
+	if err != nil {
 		return toolErrorResult(err), nil
 	}
 	out := map[string]any{
 		"ok": true,
 		"id": args.ID,
+	}
+	if pending != "" {
+		out["pending"] = pending
 	}
 	return toolJSONResult(out, out, false), nil
 }
@@ -1378,10 +1382,14 @@ func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMess
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	if err := s.backend.RemoveTemplateVersion(ctx, args.Environment, args.Version, args.Force); err != nil {
+	pending, err := s.backend.RemoveTemplateVersion(ctx, args.Environment, args.Version, args.Force)
+	if err != nil {
 		return toolErrorResult(err), nil
 	}
 	out := map[string]any{"ok": true, "environment": args.Environment, "version": args.Version}
+	if pending != "" {
+		out["pending"] = pending
+	}
 	return toolJSONResult(out, out, false), nil
 }
 

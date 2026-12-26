@@ -377,8 +377,8 @@ type Backend interface {
 	CreateBox(ctx context.Context, req CreateBoxRequest) (any, error)
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
-	RemoveBox(ctx context.Context, id string, force bool) error
-	RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) error
+	RemoveBox(ctx context.Context, id string, force bool) (pending string, err error)
+	RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) (pending string, err error)
 	// The environment methods are the /v1/environments routes of the same names.
 	ListEnvironments(ctx context.Context) (any, error)
 	GetEnvironment(ctx context.Context, environment string) (any, error)

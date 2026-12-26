@@ -174,7 +174,7 @@ Both run on `hutchd`, not your terminal. Ctrl-C stops following and the operatio
 hutch rm <box>
 ```
 
-This deletes the box and all its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced. A box made with `--ttl` (or `ttl` in the API) is removed this way, forced, once it expires.
+This deletes the box and all its snapshots. Its name is free at once. When its machine is offline or the bucket doesn't answer, the box is deleted all the same, and the answer says what is still to be freed: that is done when the machine connects again, and tried every minute otherwise. `hutch doctor` lists what is left after five minutes. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced. A box made with `--ttl` (or `ttl` in the API) is removed this way, forced, once it expires.
 
 ## Name, branch, and base
 

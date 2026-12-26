@@ -84,7 +84,8 @@ func TestReconcile(t *testing.T) {
 	if err := s.store.setWorkerGone("w-lost"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.recordDeleted("b-gone", "1.2", time.Hour); err != nil {
+	known("gone", "w-lost", "1.2")
+	if err := s.store.deleteBox("gone", "removed"); err != nil {
 		t.Fatal(err)
 	}
 	// "backed" has a snapshot in environment p, sealed with p's key; "unknown"
