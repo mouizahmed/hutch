@@ -164,3 +164,22 @@ func TestImageSweepInFlight(t *testing.T) {
 		})
 	}
 }
+
+// A build that was called off can still be ending on its machine when what it's for is
+// deleted: the machine is swept again.
+func TestImageSweepOfABusyMachine(t *testing.T) {
+	defer func(d time.Duration) { sweepAgain = d }(sweepAgain)
+	sweepAgain = 10 * time.Millisecond
+	s := newTestServer(t)
+	swept := make(chan bool, 9)
+	(&fakeMachine{id: "w1"}).connect(t, s, nil, rpc.Mux{api.ImageSweep: rpc.Typed(func(context.Context, []string, *rpc.Out) (any, error) {
+		busy := len(swept) < 2
+		swept <- busy
+		return busy, nil
+	})})
+	eventually(t, "it wasn't swept until it was no longer busy", func() bool { return len(swept) == 3 })
+	time.Sleep(50 * time.Millisecond)
+	if len(swept) != 3 {
+		t.Fatalf("swept %d times", len(swept))
+	}
+}

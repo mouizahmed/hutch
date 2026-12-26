@@ -69,7 +69,7 @@ func TestSweepImages(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(b.Dir(tc.name), "image.json"), []byte(tc.metadata), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := b.Sweep(t.Context(), []string{"current"}); err != nil {
+			if _, err := b.Sweep(t.Context(), []string{"current"}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := b.Get(tc.name); (err == nil) != tc.want {
@@ -106,8 +106,8 @@ func TestSweepDuringABuild(t *testing.T) {
 		if !building {
 			build.Close()
 		}
-		if err := b.Sweep(t.Context(), nil); err != nil {
-			t.Fatal(err)
+		if busy, err := b.Sweep(t.Context(), nil); err != nil || busy != building {
+			t.Fatalf("building %v: busy %v, %v", building, busy, err)
 		}
 		if _, err := b.Get("old"); (err == nil) != building {
 			t.Fatalf("building %v: %v", building, err)

@@ -76,6 +76,10 @@ func (s *Server) imageKeepList() ([]string, error) {
 	return slices.Sorted(maps.Keys(keep)), nil
 }
 
+// sweepAgain is when a machine that was building an image is swept again: a build
+// that was called off goes on there for a moment.
+var sweepAgain = 10 * time.Second
+
 func (s *Server) sweepImages(workers ...*workerConn) {
 	// A build or boot must register before the list is made or start after its sweep.
 	s.imageMu.Lock()
@@ -95,8 +99,11 @@ func (s *Server) sweepImages(workers ...*workerConn) {
 		all.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if err := rpc.Call(ctx, w.sess, api.ImageSweep, keep, nil); err != nil {
+			busy := false
+			if err := rpc.Call(ctx, w.sess, api.ImageSweep, keep, &busy); err != nil {
 				log.Printf("sweep images on %s: %v", w.id, err)
+			} else if busy {
+				time.AfterFunc(sweepAgain, func() { s.sweepImages(w) })
 			}
 		})
 	}
