@@ -191,8 +191,13 @@ func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (refs, he
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	ctx, abort := context.WithCancelCause(ctx)
-	defer abort(nil)
+	watched := make(chan struct{})
+	defer func() {
+		abort(nil)
+		<-watched
+	}()
 	go func() {
+		defer close(watched)
 		for {
 			select {
 			case <-ctx.Done():

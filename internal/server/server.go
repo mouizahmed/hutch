@@ -131,10 +131,8 @@ type Server struct {
 
 	// keyProxy holds the whole keys table, to sign and refresh for workers' proxies.
 	keyProxy *keys.Proxy
-	// revoked are the logins you were told need hutch login; dropped, each
-	// worker's last connection that ended; guarded by mu.
+	// revoked are the logins you were told need hutch login; guarded by mu.
 	revoked            map[string]bool
-	dropped            map[string]*workerConn
 	oauthSessions      map[string]*oauthSession
 	renamedProfiles    map[string]string // old name to new, since hutchd started; guarded by mu
 	authHTTPClient     *http.Client
@@ -351,6 +349,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.archiveLoop(ctx)
 	go s.maxAwakeLoop(ctx)
 	go s.expiryLoop(ctx)
+	go s.lostLoop(ctx)
 	go s.scheduleLoop(ctx)
 	go s.webhookLoop(ctx)
 	go s.linkLoop(ctx)
@@ -565,21 +564,14 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	}
 
 	<-sess.CloseChan()
+	s.store.workerSeen(id, info)
 	s.mu.Lock()
 	if s.workers[id] == w {
 		delete(s.workers, id)
 	}
-	if s.dropped == nil {
-		s.dropped = map[string]*workerConn{}
-	}
-	s.dropped[id] = w
 	s.mu.Unlock()
-	s.store.workerSeen(id, info)
 	s.changed()
 	log.Printf("worker %s disconnected", id)
-	if linked {
-		s.notifyLost(id, info.Name, w)
-	}
 }
 
 // recordLocalSSH saves the SSH target a CLI reached this lead at if its
@@ -932,25 +924,49 @@ func rawThreadTitle(b api.Box, t api.ThreadState) string {
 	return title
 }
 
-// notifyLost tells you, once, when a worker stays unreachable for
+func (s *Server) lostLoop(ctx context.Context) {
+	started := time.Now().UTC()
+	s.recur(ctx, nil, 0, func() time.Duration {
+		return s.notifyLostIfDue(started, time.Now().UTC())
+	})
+}
+
+// notifyLostIfDue tells you, once, when a linked worker stays unreachable for
 // machines.lost_notify_after. Its boxes are never restored elsewhere without
 // you: it may be cut off from this machine only, still running them.
-func (s *Server) notifyLost(id, name string, gone *workerConn) {
+func (s *Server) notifyLostIfDue(started, now time.Time) time.Duration {
 	after := 5 * time.Minute
 	if cfg, err := s.settings(); err == nil {
 		after = cfg.Duration("machines.lost_notify_after")
 	}
-	time.AfterFunc(after, func() {
-		// Only the connection that dropped counts: one made and lost since
-		// starts its own wait.
+	wait := min(time.Minute, after)
+	graceEnd := started.Add(min(after, 2*time.Minute))
+	if now.Before(graceEnd) {
+		return min(wait, graceEnd.Sub(now))
+	}
+	ws, err := s.store.unnotifiedLostWorkers()
+	if err != nil {
+		log.Printf("lost machines: %v", err)
+		return wait
+	}
+	for _, w := range ws {
 		s.mu.Lock()
-		back := s.workers[id] != nil || s.dropped[id] != gone
+		connected := s.workers[w.ID] != nil
 		s.mu.Unlock()
-		if lost, err := s.workerLost(id); back || err != nil || lost {
-			return
+		if connected {
+			continue
 		}
-		msg := fmt.Sprintf("%s has been unreachable for %s. If it's gone for good, hutch machine rm --lost %s brings its boxes back elsewhere from the bucket; if it's only cut off, they're still running there", name, after, name)
+		if due := w.LastSeen.Add(after); now.Before(due) {
+			wait = min(wait, due.Sub(now))
+			continue
+		}
+		if err := s.store.setLostNotified(w.ID); err != nil {
+			log.Printf("lost machines: %s: %v", w.ID, err)
+			continue
+		}
+		msg := fmt.Sprintf("%s has been unreachable for %s. If it's gone for good, hutch machine rm --lost %s brings its boxes back elsewhere from the bucket; if it's only cut off, they're still running there", w.Name, after, w.Name)
 		s.store.event("", "unreachable", msg)
 		s.notify("unreachable", "", "Machine unreachable", msg)
-	})
+	}
+	return wait
 }
