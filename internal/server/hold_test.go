@@ -274,9 +274,8 @@ func TestBoxBeingCreated(t *testing.T) {
 			if _, err := s.store.box("work"); rpc.KindOf(err) != rpc.NotFound {
 				t.Fatalf("after: %v", err)
 			}
-			var marks int
-			if err := s.store.db.QueryRow(`SELECT count(*) FROM box_creating`).Scan(&marks); err != nil || marks != 0 {
-				t.Fatalf("%d creating marks left, %v", marks, err)
+			if left, err := s.store.intents(); err != nil || len(left) != 0 {
+				t.Fatalf("intents left: %+v, %v", left, err)
 			}
 			holdsNothing(t, s)
 		})

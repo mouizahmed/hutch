@@ -72,6 +72,20 @@ func (f *movingFixture) machine(name string) {
 	})
 }
 
+// record records that x's restore from claimed happened.
+func (f *movingFixture) record(claimed *api.Store) {
+	f.t.Helper()
+	in, _, err := f.s.store.intent(moveID(claimed))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	b, _ := f.s.store.box("x")
+	b.Worker = "w-dst"
+	if err := f.s.store.recordMove(in, b); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // move starts moving x to dst.
 func (f *movingFixture) move() {
 	go func() {
@@ -271,7 +285,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		f.s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key()) // the hutchd that made it stopped
+		f.s.live.Delete(moveID(claimed)) // the hutchd that made it stopped
 		return claimed
 	}
 
@@ -328,40 +342,31 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 	t.Run("old copy removed after a recorded move", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claimed := claim(f)
-		if err := f.s.store.putMovedCopy("x", "w-src", "", 3); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.s.commitClaim("x", claimed); err != nil {
-			t.Fatal(err)
-		}
-		b, _ := f.s.store.box("x")
-		b.Worker = "w-dst"
-		if err := f.s.store.putBox(b); err != nil {
-			t.Fatal(err)
-		}
+		f.record(claimed)
 		if kept := removes(f, "w-src", copyOf("", 3)); len(kept) != 0 || !f.asked("src:"+api.BoxRm) {
 			t.Fatalf("kept %+v, %v", kept, f.calls)
 		}
 	})
-	t.Run("a finished restore is the box before its claim is committed", func(t *testing.T) {
+	t.Run("a recorded move's copy is the box while its mover still runs", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claimed := claim(f)
-		f.s.claiming.Store(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key(), true)
-		b, _ := f.s.store.box("x")
-		b.Worker = "w-dst"
-		if err := f.s.store.putBox(b); err != nil {
-			t.Fatal(err)
-		}
-		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 {
-			t.Fatal("the box was left out of what its machine has, so its record would go")
+		f.record(claimed)
+		f.s.live.Store(moveID(claimed), true)
+		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 || f.asked("dst:"+api.BoxRm) {
+			t.Fatalf("kept %+v, %v", kept, f.calls)
 		}
 	})
 	t.Run("an old claim leaves a newer move's copy alone", func(t *testing.T) {
 		f := newMovingFixture(t)
-		claim(f)
+		claimed := claim(f)
 		_, unlock, _ := f.s.tryHold(t.Context(), "x", holdOpen, "being moved") // the newer move
+		removes(f, "w-dst", nil)
+		w, err := f.s.worker("w-dst")
+		if err != nil {
+			t.Fatal(err)
+		}
 		done := make(chan struct{})
-		go func() { f.s.resolveClaims(t.Context(), "w-dst"); close(done) }()
+		go func() { f.s.settleLater(t.Context(), w); close(done) }()
 		time.Sleep(50 * time.Millisecond)
 		b, _ := f.s.store.box("x")
 		b.Worker = "w-dst"
@@ -370,7 +375,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 		}
 		unlock()
 		<-done
-		if f.asked("dst:"+api.BoxRm) || claimRows(t, f.s) != 0 {
+		if f.asked("dst:"+api.BoxRm) || claimRows(t, f.s) != 0 || hasManifest(t, f.mem, f.store, claimed.Owner, 3) {
 			t.Fatalf("calls %v, %d claims", f.calls, claimRows(t, f.s))
 		}
 	})
@@ -398,11 +403,11 @@ func TestDestinationReconnectsDuringRestore(t *testing.T) {
 			f.s.mu.Lock()
 			old := f.s.workers["w-dst"]
 			f.s.mu.Unlock()
-			claims, err := f.s.store.claims("")
+			claims, err := f.s.store.intents(intentMove)
 			if err != nil || len(claims) != 1 {
 				t.Fatalf("claims %+v, %v", claims, err)
 			}
-			copies := []api.Box{{ID: "x", State: api.BoxAsleep, Owner: claims[0].owner, Environment: "p", UID: "b-x", Generation: 3}}
+			copies := []api.Box{{ID: "x", State: api.BoxAsleep, Owner: claims[0].Owner, Environment: "p", UID: "b-x", Generation: 3}}
 			if kept, _ := f.s.reconcile(t.Context(), old, copies); len(kept) != 0 || f.asked("dst:"+api.BoxRm) {
 				t.Fatalf("reconcile took the copy from the move: kept %+v, %v", kept, f.calls)
 			}
@@ -423,7 +428,11 @@ func TestDestinationReconnectsDuringRestore(t *testing.T) {
 					t.Fatal("the claim was taken back with the copy still there")
 				}
 				f.machine("dst")
-				f.s.resolveClaims(t.Context(), "w-dst")
+				w, err := f.s.worker("w-dst")
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.s.reconcile(t.Context(), w, nil)
 			}
 			if b, _ := f.s.store.box("x"); b.Worker != "w-src" || !f.asked("dst:"+api.BoxRm) || f.asked("src:"+api.BoxRm) || claimRows(t, f.s) != 0 {
 				t.Fatalf("box %+v, calls %v, %d claims", b, f.calls, claimRows(t, f.s))

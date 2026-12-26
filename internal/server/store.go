@@ -74,11 +74,14 @@ CREATE TABLE IF NOT EXISTS boxes (
 	updated    TIMESTAMP NOT NULL,
 	rev        INTEGER NOT NULL DEFAULT 0 -- api.Box.Rev
 );
--- A box whose create hasn't ended, and how far it is (api.Box.Creating). It's
--- written before the box's machine is asked for it, so a restart can tell.
-CREATE TABLE IF NOT EXISTS box_creating (
-	box_id TEXT PRIMARY KEY,
-	stage  TEXT NOT NULL
+-- What the lead began and hasn't recorded as finished (intents.go).
+CREATE TABLE IF NOT EXISTS intents (
+	id        TEXT PRIMARY KEY,
+	kind      TEXT NOT NULL,
+	target    TEXT NOT NULL,
+	worker_id TEXT NOT NULL,
+	payload   TEXT NOT NULL,
+	created   TIMESTAMP NOT NULL
 );
 -- What failed or was skipped when a box was set up (api.Box.Warnings).
 CREATE TABLE IF NOT EXISTS box_warnings (
@@ -162,26 +165,6 @@ CREATE TABLE IF NOT EXISTS box_anchor (
 	prefix TEXT PRIMARY KEY,
 	owner  TEXT NOT NULL,
 	gen    INTEGER NOT NULL
-);
--- A box's snapshot copied to a new ownership number for a restore on another
--- machine, until the restore is recorded or the copy deleted. A stop in between
--- leaves the copy in the bucket, where it outranks the box's later snapshots.
-CREATE TABLE IF NOT EXISTS claims (
-	prefix  TEXT NOT NULL,
-	owner   TEXT NOT NULL,
-	box     TEXT NOT NULL,
-	gen     INTEGER NOT NULL,
-	worker  TEXT NOT NULL,
-	created TIMESTAMP NOT NULL,
-	PRIMARY KEY (prefix, owner)
-);
--- A moved box's old copy, until its machine has removed it.
-CREATE TABLE IF NOT EXISTS moved_copies (
-	box        TEXT NOT NULL,
-	worker     TEXT NOT NULL,
-	owner      TEXT NOT NULL,
-	generation INTEGER NOT NULL,
-	PRIMARY KEY (box, worker)
 );
 CREATE TABLE IF NOT EXISTS box_git (
 	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
@@ -612,16 +595,6 @@ func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
 	return nil
 }
 
-// setCreating records how far box id's create is, "" when it has ended.
-func (s *store) setCreating(id, stage string) error {
-	if stage == "" {
-		_, err := s.exec(`DELETE FROM box_creating WHERE box_id = ?`, id)
-		return err
-	}
-	_, err := s.exec(`INSERT OR REPLACE INTO box_creating (box_id, stage) VALUES (?, ?)`, id, stage)
-	return err
-}
-
 // warningsJSON scans a box's warnings, leaving none as nil.
 type warningsJSON struct{ to *[]string }
 
@@ -714,7 +687,7 @@ func (s *store) deleteBox(id, why string) error {
 	if _, err := tx.Exec(`DELETE FROM boxes WHERE id = ?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM box_creating WHERE box_id = ?`, id); err != nil {
+	if _, err := tx.Exec(`DELETE FROM intents WHERE target = ? AND kind != ?`, id, intentDeleteCopy); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM box_warnings WHERE box_id = ?`, id); err != nil {
@@ -737,10 +710,13 @@ func (s *store) deleteBox(id, why string) error {
 
 const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created,
 	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
-	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0), COALESCE(c.stage, ''),
+	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0),
+	CASE c.stage WHEN '` + intentCreate + `' THEN '` + api.CreatingSetup + `' WHEN '` + intentOnCreate + `' THEN '` + api.CreatingOnCreate + `' ELSE '' END,
 	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid))
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
-	LEFT JOIN box_expiry x ON x.box_id = boxes.id LEFT JOIN box_creating c ON c.box_id = boxes.id`
+	LEFT JOIN box_expiry x ON x.box_id = boxes.id
+	LEFT JOIN (SELECT target, worker_id AS maker, kind AS stage FROM intents WHERE kind IN ('` + intentCreate + `', '` + intentOnCreate + `')) c
+		ON c.target = boxes.id AND c.maker = boxes.worker_id`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -982,84 +958,10 @@ func (s *store) nextOwner(term int64) (string, error) {
 	return durable.Owner(term, n), nil
 }
 
-// setOwner records a box's ownership number. A claim of that number for the box
-// ends with it, in the same transaction: the restore it was for happened.
+// setOwner records a box's ownership number.
 func (s *store) setOwner(box, owner string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, box); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM claims WHERE box = ? AND owner = ?`, box, owner); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.changed()
-	return nil
-}
-
-// claimRow is a box's snapshot (prefix, gen) copied to the ownership number
-// owner for a restore on the worker.
-type claimRow struct {
-	prefix, owner, box, worker string
-	gen                        int
-}
-
-func (c claimRow) key() string { return c.prefix + " " + c.owner }
-
-func (s *store) putClaim(c claimRow) error {
-	_, err := s.exec(`INSERT INTO claims (prefix, owner, box, gen, worker, created) VALUES (?, ?, ?, ?, ?, ?)`,
-		c.prefix, c.owner, c.box, c.gen, c.worker, time.Now().UTC())
+	_, err := s.exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, box)
 	return err
-}
-
-func (s *store) putMovedCopy(box, worker, owner string, gen int) error {
-	_, err := s.exec(`INSERT OR REPLACE INTO moved_copies (box, worker, owner, generation) VALUES (?, ?, ?, ?)`, box, worker, owner, gen)
-	return err
-}
-
-// movedCopy reports whether worker's copy of box, as it was moved, is one a
-// move left there: on that machine, or on one lost and added again under a new ID.
-func (s *store) movedCopy(box, worker, owner string, gen int) bool {
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM moved_copies WHERE box = ? AND (worker = ? OR worker IN (SELECT id FROM workers WHERE gone = 1)) AND owner = ? AND generation = ?`, box, worker, owner, gen).Scan(&n)
-	return err == nil && n > 0
-}
-
-func (s *store) dropMovedCopy(box, owner string, gen int) error {
-	_, err := s.exec(`DELETE FROM moved_copies WHERE box = ? AND owner = ? AND generation = ?`, box, owner, gen)
-	return err
-}
-
-func (s *store) dropClaim(prefix, owner string) error {
-	_, err := s.exec(`DELETE FROM claims WHERE prefix = ? AND owner = ?`, prefix, owner)
-	return err
-}
-
-// dropClaims forgets the claims at prefix and under it: a removed box's, or a
-// removed environment's. Their copies go with the prefix.
-func (s *store) dropClaims(prefix string) error {
-	_, err := s.exec(`DELETE FROM claims WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")
-	return err
-}
-
-// claims lists the claims not yet recorded or taken back; prefix limits them to
-// one box store's.
-func (s *store) claims(prefix string) ([]claimRow, error) {
-	q := `SELECT prefix, owner, box, gen, worker FROM claims`
-	var args []any
-	if prefix != "" {
-		q, args = q+` WHERE prefix = ?`, append(args, prefix)
-	}
-	return queryAll(s.db, q+` ORDER BY created`, func(rows *sql.Rows) (c claimRow, err error) {
-		err = rows.Scan(&c.prefix, &c.owner, &c.box, &c.gen, &c.worker)
-		return c, err
-	}, args...)
 }
 
 // recordDeleted keeps a removed box's bucket ID and ownership number, and forgets
@@ -1387,31 +1289,30 @@ func (s *store) setPeaks(id string, p api.Peaks) error {
 
 // addEnvironment registers e under a new ID and the first free slug from
 // e.Slug, e.Slug-2, ...
-func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
+func (s *store) addEnvironment(e api.Environment, asked bool) (api.Environment, error) {
 	if e.ID == "" { // tests name their own
 		e.ID = "env_" + randomHex(6)
 	}
 	e.ConfigVersion = 1
 	base := e.Slug
-	// A slug made up here passes over those whose box names are in use.
-	boxes, err := s.boxes()
-	if err != nil {
-		return api.Environment{}, err
-	}
-	used := map[string]bool{}
-	for _, b := range boxes {
-		used[slugTaking(b.ID)] = true
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return api.Environment{}, err
 	}
 	defer tx.Rollback()
+	// A slug made up here passes over those whose box names are in use.
+	used, err := takenSlugs(tx)
+	if err != nil {
+		return api.Environment{}, err
+	}
 	for n := 1; ; n++ {
 		if n > 1 {
 			e.Slug = names.Fit(base, fmt.Sprintf("-%d", n), maxSlug)
 		}
-		if used[e.Slug] {
+		if box := used[e.Slug]; box != "" {
+			if asked {
+				return api.Environment{}, errSlugTaken(e.Slug, box)
+			}
 			continue
 		}
 		name := e.Name
@@ -1450,10 +1351,19 @@ func (s *store) resetConfigVersion(id string) error {
 // GitHub account or credential profile.
 func (s *store) updateEnvironment(e api.Environment) error {
 	err := s.editEnvironment(e.ID, func(tx *sql.Tx) ([]string, error) {
-		var profile, github string
+		var slug, profile, github string
 		var isolated bool
-		if err := tx.QueryRow(`SELECT isolated, profile, github FROM environments WHERE id = ?`, e.ID).Scan(&isolated, &profile, &github); err != nil {
+		if err := tx.QueryRow(`SELECT slug, isolated, profile, github FROM environments WHERE id = ?`, e.ID).Scan(&slug, &isolated, &profile, &github); err != nil {
 			return nil, err
+		}
+		if slug != e.Slug {
+			taken, err := takenSlugs(tx)
+			if err != nil {
+				return nil, err
+			}
+			if box := taken[e.Slug]; box != "" {
+				return nil, errSlugTaken(e.Slug, box)
+			}
 		}
 		var changed []string
 		if isolated != e.Isolated {

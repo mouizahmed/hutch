@@ -101,7 +101,7 @@ func TestFailedOnCreateStaysOnTheBox(t *testing.T) {
 func TestLeftOutRepositoryStaysOnTheBox(t *testing.T) {
 	e, _ := failingEnv(t)
 	environment, err := e.s.store.addEnvironment(api.Environment{Slug: "two", Repos: []api.EnvironmentRepo{
-		{Repo: "github.com/me/app", Path: api.RootPath}, {Repo: "github.com/me/lib", Path: "lib"}}})
+		{Repo: "github.com/me/app", Path: api.RootPath}, {Repo: "github.com/me/lib", Path: "lib"}}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

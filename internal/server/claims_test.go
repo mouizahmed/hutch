@@ -37,7 +37,7 @@ func stoppedClaim(t *testing.T) (s *Server, mem *bucket.Mem, store, claimed *api
 	if claimed, err = before.claim(ctx, "x", store, "", 3, "w-dst"); err != nil {
 		t.Fatal(err)
 	}
-	// The stop: neither setOwner nor unclaim ever runs.
+	// The stop: neither recordMove nor unclaim ever runs.
 	before.store.db.Close()
 
 	if s, err = New(Config{Dir: dir}); err != nil {
@@ -59,7 +59,7 @@ func hasManifest(t *testing.T, mem *bucket.Mem, store *api.Store, owner string, 
 
 func claimRows(t *testing.T, s *Server) int {
 	t.Helper()
-	rows, err := s.store.claims("")
+	rows, err := s.store.intents(intentMove)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestStoppedClaimOfALostDestinationIsTakenBackAtStartup(t *testing.T) {
 	if err := s.store.setWorkerGone("w-dst"); err != nil {
 		t.Fatal(err)
 	}
-	s.resolveClaims(ctx, "")
+	s.settleLost(ctx)
 	if hasManifest(t, mem, store, claimed.Owner, 3) || claimRows(t, s) != 0 {
 		t.Fatal("the claim of a lost destination was kept")
 	}
@@ -171,7 +171,7 @@ func TestStoppedClaimOfALostDestinationIsTakenBackAtStartup(t *testing.T) {
 func TestStoppedClaimWaitsForAnOfflineDestination(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
-	s.resolveClaims(ctx, "")
+	s.settleLost(ctx)
 	if !hasManifest(t, mem, store, claimed.Owner, 3) || claimRows(t, s) != 1 {
 		t.Fatal("the claim of an offline destination was resolved")
 	}
@@ -179,7 +179,7 @@ func TestStoppedClaimWaitsForAnOfflineDestination(t *testing.T) {
 		t.Fatalf("the newest snapshot: %q %d %v", owner, gen, err)
 	}
 	// Another machine reconnecting says nothing about it.
-	s.resolveClaims(ctx, "w-src")
+	connect(t, s, "w-src", nil)
 	if claimRows(t, s) != 1 {
 		t.Fatal("another machine's reconnect resolved the claim")
 	}
@@ -193,7 +193,7 @@ func TestLiveClaimIsNotResolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.resolveClaims(ctx, "w-dst")
+	connect(t, s, "w-dst", nil)
 	if !hasManifest(t, mem, store, live.Owner, 3) {
 		t.Fatal("a running move's claim was taken back")
 	}
@@ -203,10 +203,12 @@ func TestLiveClaimIsNotResolved(t *testing.T) {
 	}
 }
 
-// Removing a box takes its claims with it.
+// Removing a box takes its move with it.
 func TestRemovedBoxTakesItsClaims(t *testing.T) {
-	s, _, store, _ := stoppedClaim(t)
-	s.deletePrefix(t.Context(), store.Prefix)
+	s, _, _, _ := stoppedClaim(t)
+	if err := s.store.deleteBox("x", "removed"); err != nil {
+		t.Fatal(err)
+	}
 	if n := claimRows(t, s); n != 0 {
 		t.Fatalf("%d claims left", n)
 	}

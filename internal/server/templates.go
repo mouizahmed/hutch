@@ -61,7 +61,7 @@ func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (a
 	if err != nil {
 		return api.Environment{}, err
 	}
-	environment, err := s.store.addEnvironment(add)
+	environment, err := s.store.addEnvironment(add, p.Slug != "")
 	if err != nil {
 		return environment, err
 	}
@@ -136,21 +136,24 @@ func (s *Server) checkBoxName(name string) error {
 	} else if err != nil {
 		return err
 	}
+	return errNameReserved(name, slug)
+}
+
+func errNameReserved(name, slug string) error {
 	return rpc.Errorf(rpc.Conflict, "the box name %q is reserved for the templates of environment %s: choose another name", name, slug)
 }
 
 // checkSlugFree refuses a slug whose environment would name a box there is.
 func (s *Server) checkSlugFree(slug string) error {
-	boxes, err := s.store.boxes()
-	if err != nil {
-		return err
+	taken, err := takenSlugs(s.store.db)
+	if box := taken[slug]; err == nil && box != "" {
+		return errSlugTaken(slug, box)
 	}
-	for _, b := range boxes {
-		if slugTaking(b.ID) == slug {
-			return rpc.Errorf(rpc.Conflict, "the slug %q would take the name of box %s for its templates: remove that box (hutch rm %s) or choose another slug", slug, b.ID, b.ID)
-		}
-	}
-	return nil
+	return err
+}
+
+func errSlugTaken(slug, box string) error {
+	return rpc.Errorf(rpc.Conflict, "the slug %q would take the name of box %s for its templates: remove that box (hutch rm %s) or choose another slug", slug, box, box)
 }
 
 // step prints a heading for one build step.
@@ -1164,12 +1167,12 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 	}
 	// A move that stopped partway may have left a copy on its destination.
 	if store != nil {
-		claims, err := s.store.claims(store.Prefix)
+		moves, err := s.store.intents(intentMove)
 		if err != nil {
 			return err
 		}
-		for _, c := range claims {
-			if c.owner == b.Owner || c.worker == b.Worker {
+		for _, c := range moves {
+			if c.target != id || c.worker == b.Worker {
 				continue
 			}
 			if w, err := s.worker(c.worker); err == nil {

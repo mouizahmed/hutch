@@ -52,7 +52,7 @@ func TestOwnersNeverCollide(t *testing.T) {
 	if owner, gen := latest(); owner != "" || gen != 5 {
 		t.Fatalf("during the claim: got %q %d, want the box's own snapshot", owner, gen)
 	}
-	if err := s.commitClaim("web", claimed); err != nil {
+	if err := s.store.dropIntent(moveID(claimed)); err != nil { // its restore is recorded
 		t.Fatal(err)
 	}
 	if claimed.Owner == "" {

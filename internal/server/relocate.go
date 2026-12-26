@@ -70,13 +70,9 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	if err != nil {
 		return nil, b, err
 	}
-	nb, err := s.callForBox(ctx, w, api.BoxRestore, api.RestoreParams{ID: b.ID, Store: *claimed, Generation: gen})
+	nb, err := s.restoreClaimed(ctx, w, b.ID, claimed, gen)
 	if err != nil {
-		s.abandonClaim(context.WithoutCancel(ctx), w.id, b.ID, claimed, gen, err)
 		return nil, b, fmt.Errorf("restore %s on %s: %w", b.ID, w.id, err)
-	}
-	if err := s.commitClaim(b.ID, claimed); err != nil {
-		return nil, b, err
 	}
 	msg := fmt.Sprintf("restored on %s from snapshot %d after worker %s was lost", w.id, gen, b.Worker)
 	s.store.event(b.ID, "moved", msg)
@@ -182,7 +178,12 @@ func (s *Server) backUnstored(ctx context.Context, w *workerConn, b api.Box) {
 // a new box, <name>-returned, never deleted. It returns the boxes to record, and
 // separately the template versions the worker holds copies of.
 func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) (keep []api.Box, copies []string) {
+	// Settled before a destination's copy could outrank a box used since.
+	skip := s.settleConnected(ctx, w, boxes)
 	for _, b := range boxes {
+		if skip[b.ID] {
+			continue
+		}
 		// A worker reports a box's storage namespace as its environment; for a box
 		// outside an environment that's a namespace of its own, which isn't one.
 		ns := b.Environment
@@ -198,10 +199,6 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		if err == nil && known.Kind == api.BoxWork && b.Owner == known.Owner {
 			lost, lerr := s.workerLost(known.Worker)
 			returned = lerr == nil && lost
-		}
-		// Settled before a destination's copy could outrank a box used since.
-		if s.settleCopy(ctx, w, b) {
-			continue
 		}
 		deleted := false
 		if b.UID != "" {
