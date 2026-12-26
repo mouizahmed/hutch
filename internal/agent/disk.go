@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -68,18 +67,16 @@ func (m *monitor) syncDisks(ctx context.Context) {
 			log.Printf("write boxes' disks out: %v", err)
 			continue
 		}
-		var all sync.WaitGroup
 		for _, b := range boxes {
 			if b.State != worker.Running || b.GVisor == "" {
 				continue
 			}
-			all.Go(func() {
+			go func() {
 				if err := m.w.SyncDisk(b.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
 					log.Printf("%s: write its disk out: %v", b.ID, err)
 				}
-			})
+			}()
 		}
-		all.Wait()
 	}
 }
 

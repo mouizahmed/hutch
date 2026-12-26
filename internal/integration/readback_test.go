@@ -210,10 +210,11 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 		}
 		return wrong("contents", "it's recorded as failed, with its state %d written", b.wrote)
 	}
-	if !slices.Contains(b.mem, box.MemMiB) {
+	newBox := c.forgotten(name)
+	// One whose create was never answered may not have its size yet.
+	if !slices.Contains(b.mem, box.MemMiB) && !(newBox && b.made.IsZero()) {
 		return wrong("records", "it has %d MiB, not one of %v", box.MemMiB, b.mem)
 	}
-	newBox := c.forgotten(name)
 	if box.Environment != b.env && !newBox {
 		return wrong("records", "it's of the environment %q, not %q", box.Environment, b.env)
 	}
@@ -244,7 +245,7 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	defer c.mu.Unlock()
 	defer func() { b.touched = time.Now() }() // reading it woke it
 	c.say("%s holds %s", name, map[bool]string{true: "what it did, without its memory", false: "what it did"}[cold])
-	b.leaving, b.up, b.held, b.mem, b.egress = false, true, true, []int{box.MemMiB}, []string{network.Egress}
+	b.leaving, b.up, b.held, b.env, b.mem, b.egress = false, true, true, box.Environment, []int{box.MemMiB}, []string{network.Egress}
 	if died {
 		b.cold = cold
 		b.states, b.wrote = []held{got}, 0
