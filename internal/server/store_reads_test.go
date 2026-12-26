@@ -306,6 +306,7 @@ func TestSecretWritesSync(t *testing.T) {
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
 		write("session", func() error { return st.createAPIToken(api.APIToken{ID: "s", Session: true}, "s") })
 		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
+		write("created", func() error { return errors.Join(st.setCreating("b", api.CreatingSetup), st.setCreating("b", "")) })
 		write("box-network", func() error { return st.setBoxNetwork("b", keys.EgressDeny, nil, "") })
 		write("box-logins", func() error { return st.switchBoxCredentials("b", nil) })
 		write("environment-profile", func() error {
@@ -357,7 +358,7 @@ func TestSecretWritesSync(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
-		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "machine-removed": true, "config": true, "plain-after": false} {
+		"created": true, "box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

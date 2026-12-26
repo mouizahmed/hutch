@@ -32,6 +32,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/disk"
 )
 
 // Under Root (/var/lib/hutch):
@@ -157,6 +158,9 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 
 // swap puts staged in place of dir in one step, leaving what dir was as staged.
 func swap(staged, dir string) error {
+	if err := disk.Sync(staged); err != nil {
+		return err
+	}
 	err := unix.Renameat2(unix.AT_FDCWD, staged, unix.AT_FDCWD, dir, unix.RENAME_EXCHANGE)
 	if errors.Is(err, unix.ENOENT) {
 		return os.Rename(staged, dir)
@@ -366,11 +370,7 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 			return Info{}, err
 		}
 	}
-	path := filepath.Join(dir, "image.json")
-	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0o644); err != nil {
-		return Info{}, err
-	}
-	return info, os.Rename(path+".tmp", path)
+	return info, disk.Write(filepath.Join(dir, "image.json"), append(data, '\n'), 0o644)
 }
 
 // Clean removes what builds cut short left, unless one is running now.
@@ -449,19 +449,19 @@ func provenance(path string) ([]Source, error) {
 
 // flatten makes an ext4 disk holding tree, with room to spare; boxes grow it to
 // their disk size.
-func flatten(tree, disk string) error {
+func flatten(tree, path string) error {
 	used, err := duBytes(tree)
 	if err != nil {
 		return err
 	}
 	size := used*5/4 + 1<<30
-	tmp := disk + ".tmp"
+	tmp := path + ".tmp"
 	os.Remove(tmp)
 	if out, err := exec.Command("mkfs.ext4", "-q", "-L", "rootfs", "-d", tree, tmp, fmt.Sprintf("%dk", size>>10)).CombinedOutput(); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("mkfs.ext4: %w: %s", err, out)
 	}
-	return os.Rename(tmp, disk)
+	return disk.Rename(tmp, path)
 }
 
 func duBytes(dir string) (int64, error) {
@@ -540,10 +540,7 @@ func (b *Builder) SetRegistryMirrors(hosts []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".tmp", []byte(strings.Join(hosts, "\n")+"\n"), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return disk.Write(path, []byte(strings.Join(hosts, "\n")+"\n"), 0o644)
 }
 
 func (b *Builder) buildkitConfig() ([]byte, error) {

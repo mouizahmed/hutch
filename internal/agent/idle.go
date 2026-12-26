@@ -254,6 +254,7 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	report.Uploading = len(due(boxes, nil, time.Now()))
 	if sess := server.Load(); sess != nil {
 		report.WokeCold = m.w.TakeColdWakes()
+		report.Crashed = append(report.Crashed, m.w.TakeLostSaves()...)
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := rpc.Call(rctx, sess, api.WorkerReport, report, nil); err != nil {
 			log.Printf("idle: report: %v", err)

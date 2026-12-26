@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/pki"
 )
 
@@ -106,11 +107,7 @@ func (d Dir) SaveBucket(cfg bucket.Config) error {
 	if old, err := os.ReadFile(d.path("bucket.json")); err == nil && string(old) == string(data) {
 		return nil
 	}
-	tmp := d.path("bucket.json.tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, d.path("bucket.json"))
+	return disk.Write(d.path("bucket.json"), data, 0o600)
 }
 
 // SaveBucketURLs keeps the URLs a worker without the bucket's key writes its
@@ -118,17 +115,10 @@ func (d Dir) SaveBucket(cfg bucket.Config) error {
 // removes any of the bucket's settings an older lead sent with its key.
 func (d Dir) SaveBucketURLs(u *bucket.URLs) error {
 	data, _ := json.Marshal(u)
-	tmp := d.path("bucket-urls.json.tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := disk.Write(d.path("bucket-urls.json"), data, 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, d.path("bucket-urls.json")); err != nil {
-		return err
-	}
-	if err := os.Remove(d.path("bucket.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return disk.Remove(d.path("bucket.json"))
 }
 
 // Follow reads the lead record and, when it names a higher term than this

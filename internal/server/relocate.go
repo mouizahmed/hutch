@@ -571,6 +571,15 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 		s.notify("crashed", c.Box, "Box lost", msg)
 		return
 	}
+	if c.Slept {
+		msg := fmt.Sprintf("%s went back to its snapshot of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
+		if c.State == api.BoxArchived {
+			msg = fmt.Sprintf("%s kept its files and lost its running programs: %s", c.Box, c.How)
+		}
+		s.store.event(c.Box, "crashed", msg)
+		s.notify("crashed", c.Box, "Box rolled back", msg)
+		return
+	}
 	msg := fmt.Sprintf("%s's VM died on %s (%s); rolled back to its snapshot of %s (%s ago) and waking it",
 		c.Box, workerID, c.How, c.Since.UTC().Format(time.RFC3339), time.Since(c.Since).Round(time.Second))
 	s.store.event(c.Box, "crashed", msg)

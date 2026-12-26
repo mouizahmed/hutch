@@ -267,7 +267,7 @@ export function BoxDetailPage({
 
       {!!box.warnings?.length && (
         <div role="status" className="mb-6 rounded-[2px] border border-warn px-4 py-3">
-          <div className="text-ui-body text-ink">This box was set up with problems</div>
+          <div className="text-ui-body text-ink">This box has problems</div>
           <ul className="mt-1 space-y-1 font-mono text-ui-meta break-words text-ink-2">
             {box.warnings.map((w) => (
               <li key={w}>{w}</li>

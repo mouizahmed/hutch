@@ -535,6 +535,11 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		log.Printf("worker %s: sync boxes: %v", id, err)
 	}
 	for _, b := range info.Boxes {
+		for _, problem := range b.Warnings {
+			if err := s.store.addWarning(b.ID, problem); err != nil {
+				log.Printf("worker %s: record a warning of %s: %v", id, b.ID, err)
+			}
+		}
 		m, err := s.store.meta(b.ID)
 		if err != nil {
 			continue
