@@ -106,8 +106,17 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 		if err != nil || st.Environment != ns || st.Prefix != s.environmentPrefix(ns)+"/boxes/"+got.UID {
 			t.Fatalf("%s: storeOf = %+v, %v; want namespace %s", b.ID, st, err, ns)
 		}
-		if told := stores[b.ID]; told == nil || *told != *st {
-			t.Errorf("%s: the worker was told %+v, want %+v", b.ID, told, st)
+		// Only the box made from the default template is told to share it.
+		want := *st
+		if b.ID == "dflt" {
+			tmpl, err := s.store.box(defaultTemplateID(w))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want.Shared = durable.SharedPrefix + tmpl.UID
+		}
+		if told := stores[b.ID]; told == nil || *told != want {
+			t.Errorf("%s: the worker was told %+v, want %+v", b.ID, told, want)
 		}
 		s.mu.Lock()
 		hosted := w.environments[ns]
@@ -157,7 +166,7 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 // gen in the bucket under its own namespace.
 func storedAnywhere(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen int) *api.Store {
 	t.Helper()
-	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
+	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, Uploaded: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putMeta(id, boxMeta{uid: "b-" + id}); err != nil {
@@ -191,7 +200,18 @@ func TestDrainMovesBoxesOutsideEnvironments(t *testing.T) {
 		mu       sync.Mutex
 		restores = map[string]api.RestoreParams{}
 	)
-	serveWorker(t, s, "w-src", info("src"), rpc.Mux{})
+	serveWorker(t, s, "w-src", info("src"), rpc.Mux{api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+		if b, err := s.store.box("y"); p.ID == "hutch-default-src" && (err != nil || b.Worker != "w-dst") {
+			t.Errorf("the default template went before y, which may share its chunks, had moved: %+v, %v", b, err)
+		}
+		return nil, nil
+	})})
+	if err := s.store.putBox(api.Box{ID: "hutch-default-src", Worker: "w-src", State: api.BoxAsleep, Created: time.Unix(1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("hutch-default-src", boxMeta{kind: api.BoxDefault, uid: "b-tmpl"}); err != nil {
+		t.Fatal(err)
+	}
 	serveWorker(t, s, "w-dst", info("dst"), rpc.Mux{api.BoxRestore: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 		var p api.RestoreParams
 		_ = json.Unmarshal(raw, &p)

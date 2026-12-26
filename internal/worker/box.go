@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -292,15 +293,8 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 	}
 	b := &Box{ID: id, Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, FCVersion: src.FCVersion, GVisor: src.GVisor, GVisorFeatures: append([]string(nil), src.GVisorFeatures...), Class: src.Class,
 		Token: src.Token, GuestProto: src.GuestProto, Idle: src.Idle, Created: time.Now().UTC()}
-	// The source's stored chunks are the fork's until it changes them, so its first
-	// upload compares against them. Only under the same key, which is what opens
-	// and names them: a box outside an environment has its own.
-	if src.Store != nil && store != nil && src.Store.Environment == store.Environment && src.Uploaded == src.Generation {
-		if err := cloneDir(w.refDir(srcID), w.refDir(id)); err != nil {
-			os.RemoveAll(w.refDir(id))
-		} else {
-			b.RefFrom = ManifestName(src.Store, src.Uploaded)
-		}
+	if src.Store != nil && store != nil {
+		w.copyReference(src, b, store)
 	}
 	if !warm(src) {
 		return b, nil
@@ -309,6 +303,40 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 		return nil, err
 	}
 	return b, nil
+}
+
+// copyReference gives b what its first upload compares with: the source's stored
+// chunks are b's until it changes them. Only chunks under a key b has: the
+// source's own when both are an environment's, else the default template's that
+// store.Shared names. Without any, b uploads everything.
+func (w *Worker) copyReference(src, b *Box, store *Store) {
+	var from, ref string
+	switch {
+	case store.Shared != "" && src.Store.Environment == store.Shared:
+		// The source is the template: what it saved, uploaded yet or not.
+		from, ref = ManifestName(src.Store, src.Generation), w.genDir(src.ID, src.Generation)
+	case store.Shared != "" && src.Store.Shared == store.Shared:
+		from, ref = src.RefFrom, w.refDir(src.ID)
+		if from == "" && src.Uploaded > 0 {
+			from = ManifestName(src.Store, src.Uploaded)
+		}
+	case src.Store.Environment == store.Environment && src.Uploaded == src.Generation:
+		from, ref = ManifestName(src.Store, src.Uploaded), w.refDir(src.ID)
+	default:
+		return
+	}
+	dir := w.refDir(b.ID)
+	err := cloneDir(ref, dir)
+	if m := w.reference(b.ID); err == nil && m != nil && src.Store.Environment != store.Environment {
+		m.Reference(false)
+		data, _ := json.Marshal(m)
+		err = os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return
+	}
+	b.RefFrom = from
 }
 
 // Wake restores a sleeping box from its latest snapshot.

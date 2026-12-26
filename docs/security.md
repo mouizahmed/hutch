@@ -58,7 +58,7 @@ Hutch replaces a spoofed header, adds it only for exact configured hosts over HT
 
 ## Storage and updates
 
-Local disks, memory snapshots, and the trusted machine can contain source code and secrets. Bucket chunks and manifests are encrypted under keys derived from the machine's master key. Save the recovery passphrase independently; losing the machine without a bucket loses its boxes.
+Local disks, memory snapshots, and the trusted machine can contain source code and secrets. Bucket chunks and manifests are encrypted under keys derived from the machine's master key: one per environment, and one per box outside an environment. A machine gets the keys of what it runs only. Boxes outside an environment made from the same default template also share that template's key, for the data they haven't changed since: the base image, the agents' CLIs and whatever your `user-setup.sh` and Claude plugin records put there, which every one of those boxes holds anyway. It has no logins, secret files or agent config, and nothing can wake it to add any. A machine that runs one of those boxes can read that template as it was built, and nothing of another box. Save the recovery passphrase independently; losing the machine without a bucket loses its boxes.
 
 The installer verifies the release's checksums over HTTPS; setup verifies the machine bundle against the SHA-256 built into the CLI. Release workflows generate signed build attestations, which can be verified separately; the shell installer does not perform Sigstore verification. See [release preparation](releases.md).
 

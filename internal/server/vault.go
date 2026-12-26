@@ -117,10 +117,59 @@ func storageNS(environment, uid string) string {
 	return ""
 }
 
+// templateStore is where a default template with this bucket ID is stored: a
+// namespace of its own, which the boxes made from it share chunks with. Every
+// build is a new one.
+func (s *Server) templateStore(uid string) *api.Store {
+	ns := durable.SharedPrefix + uid
+	return &api.Store{Environment: ns, Prefix: s.environmentPrefix(ns) + "/boxes/" + uid}
+}
+
+// boxNamespace is the storage namespace of the box with this kind, environment
+// and bucket ID.
+func boxNamespace(kind api.BoxKind, environment, uid string) string {
+	if kind == api.BoxDefault && uid != "" {
+		return durable.SharedPrefix + uid
+	}
+	return storageNS(environment, uid)
+}
+
+// sharedBy is the default template that a box made from box id shares chunks
+// with: the template itself, or what id shares.
+func (s *Server) sharedBy(id string) (string, error) {
+	m, err := s.store.meta(id)
+	if err == nil && m.kind == api.BoxDefault && m.uid != "" {
+		return durable.SharedPrefix + m.uid, nil
+	}
+	return m.shared, err
+}
+
+// templateRecorded reports whether the lead still has the default template that
+// namespace ns is, on a machine that isn't lost.
+func (s *Server) templateRecorded(ns string) bool {
+	boxes, err := s.store.boxes()
+	return err != nil || slices.ContainsFunc(boxes, func(b api.Box) bool {
+		if boxNamespace(b.Kind, b.Environment, b.UID) != ns {
+			return false
+		}
+		lost, err := s.workerLost(b.Worker)
+		return err != nil || !lost
+	})
+}
+
+// dropTemplate deletes what the bucket holds of the default template that
+// namespace ns is, once its machine rebuilt it or is lost: it's never used again,
+// and the chunks boxes made from it share are listed by their own manifests.
+func (s *Server) dropTemplate(ctx context.Context, ns string) {
+	store := s.templateStore(strings.TrimPrefix(ns, durable.SharedPrefix))
+	s.deletePrefix(ctx, store.Prefix)
+	s.forgetNamespace(ctx, store)
+}
+
 // userEnvironment maps a worker-reported Environment, which is the box's storage
 // namespace, back to its environment: empty for a box outside an environment.
 func userEnvironment(ns string) string {
-	if strings.HasPrefix(ns, boxNSPrefix) {
+	if strings.HasPrefix(ns, boxNSPrefix) || strings.HasPrefix(ns, durable.SharedPrefix) {
 		return ""
 	}
 	return ns
@@ -686,6 +735,15 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		s.pruneHeads(ctx)
 	}
 	keys := map[string]durable.Key{}
+	unused, err := s.pruneTemplates(ctx, st, dryRun, keys)
+	for _, obj := range unused {
+		r.Pruned++
+		r.PrunedBytes += obj.Size
+		skipped[obj.Key] = true
+	}
+	if err != nil {
+		return r, err
+	}
 	keyFor := func(ctx context.Context, obj bucket.Object) (durable.Key, bool, error) {
 		if skipped[obj.Key] {
 			return durable.Key{}, false, nil
@@ -772,11 +830,60 @@ func (s *Server) namespaces() ([]string, error) {
 		return nil, err
 	}
 	for _, b := range boxes {
-		if ns := storageNS(b.Environment, b.UID); ns != "" {
+		if ns := boxNamespace(b.Kind, b.Environment, b.UID); ns != "" {
 			nss = append(nss, ns)
 		}
 	}
 	return nss, nil
+}
+
+// pruneTemplates deletes the default templates that were rebuilt or lost where
+// that didn't get to the bucket: a lead killed meanwhile, or restored from
+// before. It comes before the sweep lists the bucket: a box's first upload that
+// finishes after that finds its template gone, and stores every chunk itself. It
+// puts the key of each namespace kept in keys, by its place in the bucket.
+func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun bool, keys map[string]durable.Key) ([]bucket.Object, error) {
+	objs, err := st.Bucket.List(ctx, durable.EnvironmentsPrefix)
+	if err != nil {
+		return nil, err
+	}
+	unused := map[string]string{}
+	for _, o := range objs {
+		parts := strings.Split(o.Key, "/")
+		if len(parts) != 3 || parts[2] != "id" {
+			continue
+		}
+		id, err := st.GetObject(ctx, s.master.ServerKey(), o.Key)
+		if errors.Is(err, bucket.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("environment record %s: %w", o.Key, err)
+		}
+		if ns := string(id); strings.HasPrefix(ns, durable.SharedPrefix) && !s.templateRecorded(ns) {
+			unused[parts[1]] = ns
+		} else {
+			keys[parts[1]] = s.master.EnvironmentKey(ns)
+		}
+	}
+	var pruned []bucket.Object
+	for _, o := range objs {
+		parts := strings.Split(o.Key, "/")
+		if unused[parts[1]] == "" || parts[2] == "id" {
+			continue
+		}
+		if !dryRun {
+			if err := st.Bucket.Delete(ctx, o.Key); err != nil {
+				return pruned, err
+			}
+		}
+		pruned = append(pruned, o)
+	}
+	if !dryRun {
+		for _, ns := range unused {
+			s.dropTemplate(ctx, ns)
+		}
+	}
+	return pruned, nil
 }
 
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
@@ -850,11 +957,15 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	s.mu.Lock()
-	for _, w := range s.workers {
-		delete(w.environments, store.Environment)
+	// A removed template's key stays with the machines: boxes made from it still
+	// share its chunks.
+	if !strings.HasPrefix(store.Environment, durable.SharedPrefix) {
+		s.mu.Lock()
+		for _, w := range s.workers {
+			delete(w.environments, store.Environment)
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	s.recorded.Delete(store.Environment)
 	v := s.vault.Load()
 	if v == nil {
@@ -982,6 +1093,13 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 	m, err := st.GetManifest(ctx, k, durable.ManifestName(store.Prefix, owner, gen))
 	if err != nil {
 		return nil, err
+	}
+	if m.Shared != "" {
+		w, err := s.worker(dest)
+		if err != nil {
+			return nil, err
+		}
+		s.hostEnvironment(ctx, w, m.Shared)
 	}
 	c := claimRow{prefix: store.Prefix, owner: next, box: box, gen: gen, worker: dest}
 	s.claiming.Store(c.key(), true)

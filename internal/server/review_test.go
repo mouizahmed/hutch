@@ -78,7 +78,7 @@ func recordOpen(t *testing.T, s *Server, id string) {
 // storedBox is a box asleep on worker with generation gen in the bucket.
 func storedBox(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen int) *api.Store {
 	t.Helper()
-	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
+	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, Uploaded: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putMeta(id, boxMeta{environment: "p", uid: "b-" + id}); err != nil {

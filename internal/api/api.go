@@ -607,6 +607,9 @@ type Store struct {
 	Environment string `json:"project"` // the name saved boxes have it under
 	Prefix      string `json:"prefix"`
 	Owner       string `json:"owner,omitempty"` // the box's ownership number (durable.ManifestName)
+	// Shared is the namespace of the default template a fork's source is, or
+	// shares with, so the fork shares it too.
+	Shared string `json:"shared,omitempty"`
 }
 
 // RestoreParams creates box ID on a worker from generation Generation in the bucket.

@@ -152,6 +152,9 @@ type Store struct {
 	Environment string `json:"project"` // the name saved boxes have it under
 	Prefix      string `json:"prefix"`
 	Owner       string `json:"owner,omitempty"`
+	// Shared is the namespace of the default template the box's snapshots share
+	// chunks with, "" for none.
+	Shared string `json:"shared,omitempty"`
 }
 
 // Idle is a box's idle policy; zero values mean the defaults.

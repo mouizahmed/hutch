@@ -251,11 +251,7 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	if kp, ok := m.w.Keys.(interface{ Usage() []keys.Usage }); ok {
 		report.Usage = kp.Usage()
 	}
-	for _, b := range boxes {
-		if b.Pending() {
-			report.Uploading++
-		}
-	}
+	report.Uploading = len(due(boxes, nil, time.Now()))
 	if sess := server.Load(); sess != nil {
 		report.WokeCold = m.w.TakeColdWakes()
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
