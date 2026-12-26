@@ -12,5 +12,5 @@ func (s *store) addTestEnvironment(id, slug string) (api.Environment, error) {
 	if repo, err := normalizeRepo(id); err == nil {
 		e.Repos = []api.EnvironmentRepo{{Repo: repo, Path: api.RootPath}}
 	}
-	return s.addEnvironment(e)
+	return s.addEnvironment(e, false)
 }
