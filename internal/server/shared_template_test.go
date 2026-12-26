@@ -259,8 +259,13 @@ func TestAnotherMachinesDefaultTemplate(t *testing.T) {
 	}
 	said := []api.Box{{ID: "hutch-default-a", State: api.BoxAsleep, UID: "b-tmpl", Environment: durable.SharedPrefix + "b-tmpl"}}
 	for id, want := range map[string]int{"w-a": 1, "w-b": 0} {
-		if keep, _ := s.reconcile(t.Context(), &workerConn{id: id}, said); len(keep) != want {
-			t.Errorf("%s has %+v, want %d", id, keep, want)
+		s.mu.Lock()
+		delete(s.workers, id)
+		s.mu.Unlock()
+		m := &fakeMachine{id: id}
+		m.connect(t, s, said, nil)
+		if b, err := s.store.box("hutch-default-a"); err != nil || b.Worker != "w-a" || len(m.removed()) != 1-want {
+			t.Errorf("%s: %+v, %v; removed %v", id, b, err, m.removed())
 		}
 	}
 }

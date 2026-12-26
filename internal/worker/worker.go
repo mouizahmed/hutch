@@ -328,6 +328,8 @@ func (w *Worker) lock(id string) (func(), error) {
 	return w.lockBox(id, syscall.LOCK_EX)
 }
 
+// lockBox returns what lets go of the lock, and removes its file when there is no
+// such box: what asks for one just after its removal makes the file again.
 func (w *Worker) lockBox(id string, how int) (func(), error) {
 	name := filepath.Join(w.Root, "boxes", ".slots.lock")
 	if id != "" {
@@ -365,7 +367,16 @@ func (w *Worker) lockBox(id string, how int) (func(), error) {
 			f.Close()
 			continue
 		}
-		return func() { f.Close() }, nil
+		return func() {
+			defer f.Close()
+			if _, err := os.Stat(w.boxDir(id)); id == "" || !errors.Is(err, os.ErrNotExist) {
+				return
+			}
+			// Still this file: another would be someone else's lock.
+			if now, err := os.Stat(name); err == nil && os.SameFile(fdInfo, now) {
+				os.Remove(name)
+			}
+		}, nil
 	}
 }
 

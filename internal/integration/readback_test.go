@@ -444,19 +444,6 @@ func (c *crashes) removeVersion(found *[]violation, n int) {
 	delete(c.versions, n)
 }
 
-// showLost cuts the power, which shows a bug by what the lead loses.
-func (c *crashes) showLost(cell string) {
-	c.t.Helper()
-	c.cut("power", c.hosts()[0], "", "", 0)
-	if os.Getenv("HUTCH_TEST_BUCKET") != "" {
-		// Work with the bucket syncs the lead's database, so it may not show.
-		c.j.seen["random/"+cell] = "not shown"
-		c.judge(c.check("power", ""))
-		return
-	}
-	c.show(c.check("power", ""), cell)
-}
-
 // show judges what a check found, which must have the listed bugs.
 func (c *crashes) show(found []violation, cells ...string) {
 	c.t.Helper()
@@ -505,42 +492,4 @@ func (c *crashes) known() {
 		<-creating
 		c.show(c.check("kill", ""), "jail-left")
 	}
-
-	if os.Getenv("HUTCH_TEST_BUCKET") == "" {
-		c.j.skipped = map[string]bool{"bucket": true}
-	} else {
-		c.round = "known, bucket:"
-		name := "rc-" + c.nonce + "-stored"
-		c.must("POST", "/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}, nil)
-		c.must("POST", "/v1/boxes/"+name+"/sleep", nil, nil)
-		waitFor(c.t, 5*time.Minute, "the upload of "+name, func() bool { b, err := c.box(name); return err == nil && b.Uploaded == b.Generation })
-		remote(c.t, "docker", "stop", "rustfs")
-		c.must("DELETE", "/v1/boxes/"+name+"?force=true", nil, nil)
-		remote(c.t, "docker", "start", "rustfs")
-		time.Sleep(5 * time.Second)
-		c.show(c.check("none", ""), "bucket/left")
-	}
-
-	c.round = "known, version:"
-	c.env.mustPublish("")
-	newest, err := c.newestVersion(c.env.ID)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	c.versions[newest] = time.Now()
-	c.sync()
-	c.must("DELETE", "/v1/environments/"+c.env.ID+"/templates/1?force=true", nil, nil)
-	delete(c.versions, 1)
-	c.showLost("version-left")
-
-	c.round = "known, name:"
-	name := "rc-" + c.nonce + "-again"
-	for range 2 {
-		if c.boxes[name] != nil {
-			c.must("DELETE", "/v1/boxes/"+name+"?force=true", nil, nil)
-		}
-		c.must("POST", "/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}, nil)
-		c.boxes[name] = &crashBox{made: time.Now(), mem: []int{1024}, egress: []string{netOpen}, states: []held{make(held, 2*heldBlocks)}, cold: true}
-	}
-	c.showLost("power/reused-name")
 }

@@ -127,8 +127,12 @@ func TestGitStatusSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	serveWorker(t, s, "w1", api.Worker{ID: "w1", Name: "a", Online: true}, rpc.Mux{})
+	x := api.Box{ID: "x", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}
+	if err := s.store.putBox(x); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := json.Marshal(api.Report{Boxes: []api.BoxReport{{
-		Box: api.Box{ID: "x", State: api.BoxAsleep, Created: time.Now()},
+		Box: x,
 		Git: &guestproto.GitStatus{Branch: "main", Unpushed: 2, Changes: 1},
 	}}})
 	if _, err := s.workerMux("w1")[api.WorkerReport](t.Context(), raw, nil); err != nil {

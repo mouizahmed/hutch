@@ -311,6 +311,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 			if !f.asked("dst:"+api.BoxRm) || f.asked("src:"+api.BoxRm) || claimRows(t, f.s) != 0 {
 				t.Fatalf("calls %v, %d claims", f.calls, claimRows(t, f.s))
 			}
+			f.s.finishRemovals(t.Context())
 			if hasManifest(t, f.mem, f.store, claimed.Owner, 3) {
 				t.Fatal("the dropped copy's snapshot stayed")
 			}
@@ -384,6 +385,27 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 			t.Fatalf("calls %v, %d claims", f.calls, claimRows(t, f.s))
 		}
 	})
+	t.Run("a move that ended while its settling waited is left alone", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claimed := claim(f)
+		in := intentsLeft(t, f.s)[0]
+		w, err := f.s.worker("w-dst")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.record(claimed)
+		b, _ := f.s.store.box("x")
+		b.Worker = "w-src" // and moved on
+		if err := errors.Join(f.s.store.putBox(b), f.s.store.setOwner("x", "9.9")); err != nil {
+			t.Fatal(err)
+		}
+		if !f.s.settleMove(t.Context(), in, w, copyOf(claimed.Owner, 4), true) {
+			t.Fatal("it isn't settled")
+		}
+		if b, _ := f.s.store.box("x"); b.Worker != "w-src" || b.Owner != "9.9" {
+			t.Fatalf("an old move took the box back: %+v", b)
+		}
+	})
 	t.Run("removal takes the destination's copy", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claim(f)
@@ -429,8 +451,8 @@ func TestDestinationReconnectsDuringRestore(t *testing.T) {
 			}
 			close(f.release)
 			if !back {
-				if claimRows(t, f.s) != 1 {
-					t.Fatal("the claim was taken back with the copy still there")
+				if left := intentsLeft(t, f.s); len(left) != 1 || left[0].kind != intentRemove || left[0].worker != "w-dst" {
+					t.Fatalf("nothing is left to remove the copy: %+v", left)
 				}
 				f.machine("dst")
 				w, err := f.s.worker("w-dst")

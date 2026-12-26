@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 )
@@ -46,8 +47,16 @@ func saveLimit(memMiB int) time.Duration {
 	return 5*time.Minute + time.Duration(memMiB)*time.Second/20
 }
 
+const defaultTemplatePrefix = "hutch-default-"
+
 func defaultTemplateID(w *workerConn) string {
-	return "hutch-default-" + strings.TrimPrefix(w.id, "w-")
+	return defaultTemplatePrefix + strings.TrimPrefix(w.id, "w-")
+}
+
+// isDefaultTemplate reports whether b, as its machine has it, is a default
+// template: by where it's stored, or before it is, by its name.
+func isDefaultTemplate(b api.Box) bool {
+	return strings.HasPrefix(b.Environment, durable.SharedPrefix) || b.UID == "" && strings.HasPrefix(b.ID, defaultTemplatePrefix)
 }
 
 // defaultTemplateKey changes whenever the template would come out different:
@@ -89,19 +98,12 @@ func (s *Server) agentSetKey(toml ...[]byte) (string, error) {
 	return hex.EncodeToString(sum[:8]), nil
 }
 
-// removeWithin is removeBox for a caller that waits no longer than limit: a
-// removal, once begun, ends whenever it ends.
+// removeWithin is removeBox for a caller that waits no longer than limit for the
+// box itself.
 func (s *Server) removeWithin(ctx context.Context, id string, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- s.removeBox(ctx, id) }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return fmt.Errorf("remove %s: %w", id, ctx.Err())
-	}
+	return s.removeBox(ctx, id)
 }
 
 // ensureDefaultTemplate returns w's default template, building it first when

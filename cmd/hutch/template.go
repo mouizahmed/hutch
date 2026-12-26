@@ -203,10 +203,12 @@ func environmentCommands() *cobra.Command {
 			if !yes && !(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Remove "+id+" and all its template versions from the machine?")) {
 				return errors.New("not removed (pass --yes to skip the question)")
 			}
-			if err := rpc.Call(ctx, sess, api.EnvironmentRm, api.EnvironmentParams{Environment: id}, nil); err != nil {
+			var r api.RmResult
+			if err := rpc.Call(ctx, sess, api.EnvironmentRm, api.EnvironmentParams{Environment: id}, &r); err != nil {
 				return err
 			}
 			fmt.Println(id, "removed")
+			sayPending(r)
 			return nil
 		}),
 	}
@@ -401,10 +403,12 @@ removes that anyway.`,
 				return err
 			}
 			p := api.TemplateRmParams{Environment: ref, Version: n, Force: rmForce}
-			if err := rpc.Call(ctx, sess, api.TemplateRm, p, nil); err != nil {
+			var r api.RmResult
+			if err := rpc.Call(ctx, sess, api.TemplateRm, p, &r); err != nil {
 				return err
 			}
 			fmt.Printf("removed v%d\n", n)
+			sayPending(r)
 			return nil
 		}),
 	}

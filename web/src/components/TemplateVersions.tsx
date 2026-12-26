@@ -3,7 +3,7 @@ import { api, errText, type EnvironmentTemplate } from "../lib/api";
 import { commitSummary, imageName } from "../lib/environments";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
-import { ModalFrame } from "./Modals";
+import { DeletedModal, ModalFrame } from "./Modals";
 import { FoldingCard } from "./Sections";
 
 /** The environment's template snapshots, the newest first. */
@@ -87,15 +87,23 @@ function RemoveTemplateVersionModal({
   const [force, setForce] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState("");
+  const done = () => {
+    onRemoved();
+    onClose();
+  };
 
   const remove = async (event: React.SubmitEvent) => {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      await api.removeTemplateVersion(environment, version, force);
-      onRemoved();
-      onClose();
+      const { pending } = await api.removeTemplateVersion(environment, version, force);
+      if (pending) {
+        setPending(pending);
+      } else {
+        done();
+      }
     } catch (err) {
       setError(errText(err, "Failed to remove template version"));
     } finally {
@@ -107,6 +115,7 @@ function RemoveTemplateVersionModal({
     if (!submitting) onClose();
   };
 
+  if (pending) return <DeletedModal title={`Template v${version} is removed`} pending={pending} onClose={done} />;
   return (
     <ModalFrame title={`Remove template v${version}?`} onClose={close}>
       <form className="space-y-4 text-ui-body text-ink-2" onSubmit={(event) => void remove(event)}>

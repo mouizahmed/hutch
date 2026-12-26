@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net"
 	"path/filepath"
 	"sync/atomic"
@@ -43,14 +42,19 @@ func TestStoreSyncWorkerBoxesSingleNotifyAndStateSince(t *testing.T) {
 	if err := st.ensureWorker("w1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
-	var changes atomic.Int64
-	st.onChange = func() { changes.Add(1) }
-
 	now := time.Now().UTC().Truncate(time.Second)
 	boxes := []api.Box{
 		{ID: "b1", State: "running", Image: "base", VCPUs: 2, MemMiB: 1024, Generation: 1, Class: "fc", Created: now},
 		{ID: "b2", State: "asleep", Image: "base", VCPUs: 2, MemMiB: 1024, Generation: 1, Class: "fc", Created: now},
 	}
+	for _, b := range boxes {
+		b.Worker = "w1"
+		if err := st.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var changes atomic.Int64
+	st.onChange = func() { changes.Add(1) }
 	if err := st.syncWorkerBoxes("w1", boxes, []string{"v1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +97,8 @@ func TestStoreDeleteBoxSingleNotify(t *testing.T) {
 	if err := st.putBox(api.Box{ID: "b1", Worker: "w1", State: "running", Image: "base", Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.addVersionCopy("b1", "w2"); err != nil {
+	copying := intent{id: "c", kind: intentCopy, target: "b1", worker: "w2"}
+	if err := errors.Join(st.putIntent(copying), st.copied(copying)); err != nil {
 		t.Fatal(err)
 	}
 	var changes atomic.Int64
@@ -105,8 +110,8 @@ func TestStoreDeleteBoxSingleNotify(t *testing.T) {
 	if got := changes.Load(); got != 1 {
 		t.Fatalf("deleteBox called onChange %d times; want 1", got)
 	}
-	if !st.removed("b1") {
-		t.Fatal("expected removed(b1) == true")
+	if !st.removed(api.Box{ID: "b1"}) {
+		t.Fatal("the lead forgot that it had b1")
 	}
 	ws, err := st.versionWorkers("b1")
 	if err != nil || len(ws) != 0 {
@@ -129,7 +134,7 @@ func TestStoreDeleteEnvironmentDeletesTemplateBuilds(t *testing.T) {
 	if err := st.addTemplateBuild("p1", 1, "fc-2", "tb2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.deleteEnvironment("p1"); err != nil {
+	if err := st.inTx(func(tx *sql.Tx) error { return deleteEnvironmentIn(tx, "p1") }); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -204,49 +209,6 @@ func TestStoreMetaReadsUIDAndVersion(t *testing.T) {
 	}
 	if got.uid != want.uid || got.version != want.version || got.environment != want.environment {
 		t.Fatalf("meta() = %+v; want uid=%q version=%d", got, want.uid, want.version)
-	}
-}
-
-func TestStorePruneEventsPreservesRemovedBoxes(t *testing.T) {
-	st, err := openStore(filepath.Join(t.TempDir(), "state.db"), durable.NewKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.close()
-	now := time.Now().UTC()
-	tx, err := st.writeDB.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Box removed long ago: its BoxRm must survive pruning.
-	_, _ = tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, now, "old-removed", "state", "running")
-	_, _ = tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, now, "old-removed", api.BoxRm, "gone")
-	// Box removed then had a newer state event: must NOT appear removed after pruning.
-	_, _ = tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, now, "reused-box", api.BoxRm, "gone")
-	_, _ = tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, now, "reused-box", "state", "running")
-	// Many filler events.
-	for i := range 200 {
-		_, _ = tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, now, fmt.Sprintf("b-%d", i%10), "state", "running")
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	st.pruneEvents(50)
-
-	var count int
-	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	// 50 newest + 1 preserved BoxRm for old-removed.
-	if count != 51 {
-		t.Fatalf("events count after prune = %d; want 51", count)
-	}
-	if !st.removed("old-removed") {
-		t.Fatal("old-removed lost its BoxRm event during prune")
-	}
-	if st.removed("reused-box") {
-		t.Fatal("reused-box erroneously reported as removed after prune")
 	}
 }
 
@@ -393,19 +355,14 @@ func TestLateEventLeavesARemovedBoxRemoved(t *testing.T) {
 	if err := errors.Join(st.ensureWorker("w", "w"), st.putBox(b)); err != nil {
 		t.Fatal(err)
 	}
-	st.lateEvent("b", api.BoxPTY, "before")
 	if err := st.deleteBox("b", ""); err != nil {
 		t.Fatal(err)
 	}
-	st.lateEvent("b", api.BoxPTY, "after")
+	st.event("b", api.BoxPTY, "after")
 	if _, err := st.putReport("w", []api.BoxReport{{Box: b}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := st.box("b"); err == nil {
 		t.Fatalf("a removed box is back: %+v", b)
-	}
-	var kinds string
-	if err := st.readDB.QueryRow(`SELECT group_concat(message) FROM events WHERE kind = ?`, api.BoxPTY).Scan(&kinds); err != nil || kinds != "before" {
-		t.Fatalf("recorded %q, %v", kinds, err)
 	}
 }

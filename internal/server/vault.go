@@ -155,15 +155,6 @@ func (s *Server) templateRecorded(ns string) bool {
 	})
 }
 
-// dropTemplate deletes what the bucket holds of the default template that
-// namespace ns is, once its machine rebuilt it or is lost: it's never used again,
-// and the chunks boxes made from it share are listed by their own manifests.
-func (s *Server) dropTemplate(ctx context.Context, ns string) {
-	store := s.templateStore(strings.TrimPrefix(ns, durable.SharedPrefix))
-	s.deletePrefix(ctx, store.Prefix)
-	s.forgetNamespace(ctx, store)
-}
-
 // userEnvironment maps a worker-reported Environment, which is the box's storage
 // namespace, back to its environment: empty for a box outside an environment.
 func userEnvironment(ns string) string {
@@ -742,7 +733,12 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool, out io.Writer)
 		return r, err
 	}
 	fmt.Fprintln(out, "Reading the bucket...")
-	pruned, err := pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints")), dryRun)
+	// What's left of deleted boxes keeps no chunks, however long it takes to go.
+	going, err := s.store.intents(intentPurge, intentMove)
+	if err != nil {
+		return r, err
+	}
+	pruned, err := pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints")), dryRun, going)
 	skipped := make(map[string]bool, len(pruned))
 	for _, obj := range pruned {
 		r.Pruned++
@@ -758,7 +754,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool, out io.Writer)
 		s.pruneHeads(ctx)
 	}
 	keys := map[string]durable.Key{}
-	unused, err := s.pruneTemplates(ctx, st, dryRun, keys)
+	unused, err := s.pruneTemplates(ctx, st, dryRun, cfg.Duration("gc.grace"), keys)
 	for _, obj := range unused {
 		r.Pruned++
 		r.PrunedBytes += obj.Size
@@ -768,7 +764,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool, out io.Writer)
 		return r, err
 	}
 	keyFor := func(ctx context.Context, obj bucket.Object) (durable.Key, bool, error) {
-		if skipped[obj.Key] {
+		if skipped[obj.Key] || slices.ContainsFunc(going, func(in intent) bool { return in.kind == intentPurge && in.names(obj.Key) }) {
 			return durable.Key{}, false, nil
 		}
 		parts := strings.Split(obj.Key, "/")
@@ -867,10 +863,18 @@ func (s *Server) namespaces() ([]string, error) {
 // before. It comes before the sweep lists the bucket: a box's first upload that
 // finishes after that finds its template gone, and stores every chunk itself. It
 // puts the key of each namespace kept in keys, by its place in the bucket.
-func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun bool, keys map[string]durable.Key) ([]bucket.Object, error) {
+func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun bool, grace time.Duration, keys map[string]durable.Key) ([]bucket.Object, error) {
 	objs, err := st.Bucket.List(ctx, durable.EnvironmentsPrefix)
 	if err != nil {
 		return nil, err
+	}
+	nss, err := s.namespaces()
+	if err != nil {
+		return nil, err
+	}
+	stored := map[string]int{}
+	for _, o := range objs {
+		stored[strings.Split(o.Key, "/")[1]]++
 	}
 	unused := map[string]string{}
 	for _, o := range objs {
@@ -884,7 +888,12 @@ func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun b
 		} else if err != nil {
 			return nil, fmt.Errorf("environment record %s: %w", o.Key, err)
 		}
-		if ns := string(id); strings.HasPrefix(ns, durable.SharedPrefix) && !s.templateRecorded(ns) {
+		// What a power cut made the lead forget, or was recorded as it was deleted,
+		// has its record alone there.
+		forgotten := func(ns string) bool {
+			return stored[parts[1]] == 1 && time.Since(o.Modified) > grace && !slices.Contains(nss, ns)
+		}
+		if ns := string(id); strings.HasPrefix(ns, durable.SharedPrefix) && !s.templateRecorded(ns) || forgotten(ns) {
 			unused[parts[1]] = ns
 		} else {
 			keys[parts[1]] = s.master.EnvironmentKey(ns)
@@ -905,7 +914,9 @@ func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun b
 	}
 	if !dryRun {
 		for _, ns := range unused {
-			s.dropTemplate(ctx, ns)
+			if err := s.deletePrefix(ctx, s.environmentPrefix(ns)); err != nil {
+				return pruned, err
+			}
 		}
 	}
 	return pruned, nil
@@ -913,7 +924,8 @@ func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun b
 
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
 // the one it restores from, and earlier ones are fallbacks.
-func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bool) ([]bucket.Object, error) {
+// A move's copy isn't one until its restore is recorded.
+func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bool, going []intent) ([]bucket.Object, error) {
 	objs, err := b.List(ctx, durable.EnvironmentsPrefix)
 	if err != nil {
 		return nil, err
@@ -927,7 +939,7 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bo
 	for _, o := range objs {
 		if parts := strings.Split(o.Key, "/"); len(parts) == 5 && parts[2] == "boxes" {
 			owner, gen, ok := durable.ParseManifestName(parts[4])
-			if !ok {
+			if !ok || slices.ContainsFunc(going, func(in intent) bool { return in.names(o.Key) }) {
 				continue
 			}
 			dir := strings.Join(parts[:4], "/")
@@ -949,56 +961,6 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bo
 		}
 	}
 	return pruned, nil
-}
-
-// deletePrefix removes every object under prefix: a removed box's or environment's manifests.
-// Their chunks go at the next collection.
-func (s *Server) deletePrefix(ctx context.Context, prefix string) {
-	if err := s.store.dropAnchors(prefix); err != nil {
-		log.Printf("delete %s: %v", prefix, err)
-	}
-	v := s.vault.Load()
-	if v == nil {
-		return
-	}
-	objs, err := v.bucket.List(ctx, prefix+"/")
-	if err != nil {
-		log.Printf("delete %s: %v", prefix, err)
-		return
-	}
-	for _, o := range objs {
-		if err := v.bucket.Delete(ctx, o.Key); err != nil {
-			log.Printf("delete %s: %v", o.Key, err)
-		}
-	}
-}
-
-// forgetNamespace drops what a removed or uncreated box's own namespace left behind: the keys
-// workers were given, and its record in the bucket, unless a snapshot is still
-// there for garbage collection to need it for.
-func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	// A removed template's key stays with the machines: boxes made from it still
-	// share its chunks.
-	if !strings.HasPrefix(store.Environment, durable.SharedPrefix) {
-		s.mu.Lock()
-		for _, w := range s.workers {
-			delete(w.environments, store.Environment)
-		}
-		s.mu.Unlock()
-	}
-	s.recorded.Delete(store.Environment)
-	v := s.vault.Load()
-	if v == nil {
-		return
-	}
-	if left, err := v.bucket.List(ctx, store.Prefix+"/"); err != nil || len(left) > 0 {
-		return
-	}
-	if err := v.bucket.Delete(ctx, s.environmentPrefix(store.Environment)+"/id"); err != nil {
-		log.Printf("delete the record of %s: %v", store.Environment, err)
-	}
 }
 
 type snapshotEntry struct {
@@ -1035,7 +997,7 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 		return "", 0, err
 	}
 	// A move's copy isn't a snapshot of the box until its restore is recorded.
-	moves, err := s.store.intents(intentMove)
+	moves, err := s.store.intents(intentMove, intentPurge)
 	if err != nil {
 		return "", 0, err
 	}
@@ -1090,7 +1052,7 @@ func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, e
 // with its snapshot from (owner, gen) stored again under that number, so the new
 // copy has it and the old copy's later writes never mix with its own. It returns
 // the store the new copy writes to. The move's intent is written before the copy
-// is made, and is this process's until restoreClaimed or unclaim.
+// is made, and is this process's until restoreClaimed or abandonMove.
 func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner string, gen int, dest string) (*api.Store, error) {
 	st, err := s.bucketStore()
 	if err != nil {
@@ -1125,7 +1087,7 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 	claimed := *store
 	claimed.Owner = next
 	in := intent{id: moveID(&claimed), kind: intentMove, target: box, worker: dest,
-		intentData: intentData{Prefix: store.Prefix, Owner: next, Gen: gen}}
+		intentData: intentData{Environment: store.Environment, Prefix: store.Prefix, Owner: next, Gen: gen}}
 	if b, err := s.store.box(box); err == nil {
 		if in.Relocation, err = s.workerLost(b.Worker); err != nil {
 			return nil, err
@@ -1137,7 +1099,7 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 		return nil, err
 	}
 	if err := st.PutManifest(ctx, k, durable.ManifestName(store.Prefix, next, gen), m); err != nil && !errors.Is(err, bucket.ErrExists) {
-		s.unclaim(context.WithoutCancel(ctx), &claimed, gen)
+		s.giveUp(context.WithoutCancel(ctx), in)
 		return nil, err
 	}
 	return &claimed, nil
@@ -1147,8 +1109,13 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 // restore that failed is abandoned.
 func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, claimed *api.Store, gen int) (api.Box, error) {
 	var b api.Box
-	if err := rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: box, Store: *claimed, Generation: gen}, &b); err != nil {
-		s.abandonMove(context.WithoutCancel(ctx), w.id, box, claimed, gen, err)
+	err := s.clearName(ctx, w, box)
+	if err == nil {
+		err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: box, Store: *claimed, Generation: gen}, &b)
+	}
+	if err != nil {
+		// Its machine may have the box all the same: the answer was lost.
+		s.abandonMove(ctx, claimed)
 		return b, err
 	}
 	defer s.live.Delete(moveID(claimed))
@@ -1168,21 +1135,14 @@ func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, 
 	return b, nil
 }
 
-// unclaim takes back a claim whose restore failed: its copy of the manifest
-// would outrank the box's own newer snapshots where it still is. The move's
-// intent stays while the copy can't be deleted, to be tried again.
-func (s *Server) unclaim(ctx context.Context, claimed *api.Store, gen int) {
-	defer s.live.Delete(moveID(claimed))
-	v := s.vault.Load()
-	if v == nil {
-		return
+// abandonMove gives up the move that claimed, taking its claim back.
+func (s *Server) abandonMove(ctx context.Context, claimed *api.Store) {
+	in, found, err := s.store.intent(moveID(claimed))
+	if err != nil {
+		log.Printf("intents: %v", err)
 	}
-	if err := v.bucket.Delete(ctx, durable.ManifestName(claimed.Prefix, claimed.Owner, gen)); err != nil {
-		log.Printf("take back the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
-		return
-	}
-	if err := s.store.dropIntent(moveID(claimed)); err != nil {
-		log.Printf("forget the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
+	if found {
+		s.giveUp(context.WithoutCancel(ctx), in)
 	}
 }
 

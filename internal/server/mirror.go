@@ -7,6 +7,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -174,6 +175,10 @@ func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (refs, he
 	reserve := cfg.Percent("machine.disk_reserve") / 100
 	if err := s.makeMirror(mirror); err != nil {
 		return "", "", err
+	}
+	// What this made after its environment's delete had removed them.
+	if environment := filepath.Dir(mirror); s.store.removed(api.Box{Environment: filepath.Base(environment)}) {
+		return "", "", cmp.Or(os.RemoveAll(environment), errEnvironmentGone)
 	}
 	full := rpc.Errorf(rpc.Unavailable, "the lead's disk is below machine.disk_reserve: free space there")
 	if !diskAboveReserve(leadDisk(mirror), reserve) {

@@ -1,0 +1,171 @@
+//go:build runtime && linux
+
+package integration
+
+// A delete is answered with a machine or the bucket away, and everything of it
+// goes once they're back, though the lead was killed right after its answer.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
+)
+
+// remains is what a host has of boxes: folders, network namespaces, VMs and mounts.
+const remains = `cd /var/lib/hutch/boxes
+echo "folders=$(find . -mindepth 1 -maxdepth 1 -type d | tr "\n" ,) namespaces=$(ip netns list | wc -l)" \
+"running=$(ps -eo args= | grep -oE "^[^ ]*(firecracker|runsc)[^ ]*" | tr "\n" ,)" "mounted=$(grep -oE " /var/lib/hutch/(boxes|jail)/[^ ]*" /proc/mounts | tr "\n" ,)"`
+
+func TestDeletesFinish(t *testing.T) {
+	_, second := connectSecond(t)
+	s := startSuite(t)
+	host := os.Getenv("HUTCH_TEST_WORKER")
+	s.second = host
+	j := s.judge("deletes")
+	setConfig(t, "user", noAgents)
+	var cfg bucket.Config
+	if err := json.Unmarshal([]byte(os.Getenv("HUTCH_TEST_BUCKET")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := bucket.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// state is what the machines and the bucket have, and whether that is of no
+	// box that runs, nor of any of gone.
+	state := func(gone ...string) (all string, objects int, clean bool) {
+		clean = true
+		for _, h := range s.hosts() {
+			got, err := onHost(h, remains)
+			all += got + "\n"
+			clean = clean && err == nil && strings.HasSuffix(got, " namespaces=0 running= mounted=") &&
+				!slices.ContainsFunc(gone, func(id string) bool { return strings.Contains(got, id+",") })
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		list, err := stored.List(ctx, "projects/")
+		if err != nil {
+			return all + err.Error(), 0, false
+		}
+		return fmt.Sprintf("%sobjects=%d", all, len(list)), len(list), clean
+	}
+	e := s.environment("deletes", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
+	onSecond := func(name string) string {
+		t.Helper()
+		id := name + "-" + s.nonce
+		cleanupBox(t, id)
+		s.must("POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID, "worker": second.Name}, nil)
+		return id
+	}
+	uploaded := func(ids ...string) {
+		t.Helper()
+		waitFor(t, 5*time.Minute, "the uploads", func() bool {
+			return !slices.ContainsFunc(ids, func(id string) bool {
+				b, err := s.box(id)
+				return err != nil || b.Uploaded != b.Generation
+			})
+		})
+	}
+	// publish makes a version that both machines have, in the bucket too.
+	version := 0
+	publish := func() {
+		t.Helper()
+		e.mustPublish("")
+		version++
+		uploaded(fmt.Sprintf("%s-v%d", e.Slug, version))
+		removeBox(t, onSecond("copier"))
+	}
+	hutchd := func(host, verb string) {
+		t.Helper()
+		if _, err := onHost(host, "systemctl "+verb+" hutchd"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish()
+	t.Cleanup(func() {
+		remote(t, "docker", "start", "rustfs")
+		hutchd(host, "start")
+	})
+	for _, away := range []struct {
+		name            string
+		machine, bucket bool
+		kill            bool
+	}{
+		{name: "machine-off", machine: true},
+		{name: "bucket-stopped", bucket: true},
+		{name: "lead-killed", machine: true, bucket: true, kill: true},
+	} {
+		var objects int
+		waitFor(t, 2*time.Minute, "nothing running", func() bool {
+			_, n, clean := state()
+			objects = n
+			return clean
+		})
+		running, asleep := onSecond("running"), onSecond("asleep")
+		mustCall(t, api.BoxSleep, api.IDParams{ID: asleep}, nil)
+		publish()
+		uploaded(running, asleep)
+		full, _, _ := state()
+		if away.machine {
+			hutchd(host, "stop")
+		}
+		if away.bucket {
+			remote(t, "docker", "stop", "-t", "1", "rustfs")
+		}
+		var said []string
+		gone := []string{running, asleep, fmt.Sprintf("%s-v%d", e.Slug, version-1)}
+		for _, path := range []string{"/v1/boxes/" + running, "/v1/boxes/" + asleep, fmt.Sprintf("/v1/environments/%s/templates/%d", e.ID, version-1)} {
+			var r struct{ Pending string }
+			s.must("DELETE", path+"?force=true", nil, &r)
+			said = append(said, r.Pending)
+		}
+		if away.kill {
+			remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+			// The second machine stays off, so waitForDaemon would never end.
+			waitFor(t, time.Minute, "the lead's return", func() bool { return s.v1("GET", "/v1/boxes", nil, nil) == nil })
+		}
+		listed := func() error {
+			var boxes []api.Box
+			mustCall(t, api.BoxList, struct{}{}, &boxes)
+			for _, b := range boxes {
+				if slices.ContainsFunc(gone, func(id string) bool { return strings.HasPrefix(b.ID, id) }) {
+					return errorf("%s is listed after its delete was answered", b.ID)
+				}
+			}
+			return nil
+		}
+		err := listed()
+		for _, p := range said {
+			if err == nil && (away.machine && !strings.Contains(p, "second is offline") || away.bucket && !strings.Contains(p, "the bucket still has")) {
+				err = errorf("the answers say %q", said)
+			}
+		}
+		j.report(t, away.name+"/answered", err)
+		if away.bucket {
+			remote(t, "docker", "start", "rustfs")
+		}
+		if away.machine {
+			hutchd(host, "start")
+		}
+		back := time.Now()
+		after, left, clean := state(gone...)
+		for (!clean || left != objects) && time.Since(back) < 2*time.Minute {
+			time.Sleep(2 * time.Second)
+			after, left, clean = state(gone...)
+		}
+		t.Logf("%s, %s after it was back:\nfull: %s\nafter: %s", away.name, time.Since(back).Round(time.Second), full, after)
+		if err = listed(); err == nil && (!clean || left != objects) {
+			err = errorf("two minutes after everything was back, with %d objects before:\n%s", objects, after)
+		}
+		j.report(t, away.name+"/freed", err)
+	}
+	j.finish(t)
+}

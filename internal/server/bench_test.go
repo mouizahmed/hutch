@@ -10,39 +10,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/durable"
 )
 
-func BenchmarkStoreRemoved10kEvents(b *testing.B) {
-	st, err := openStore(filepath.Join(b.TempDir(), "state.db"), durable.NewKey())
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer st.close()
-	tx, err := st.writeDB.Begin()
-	if err != nil {
-		b.Fatal(err)
-	}
-	now := time.Now().UTC()
-	for i := range 10000 {
-		if _, err := tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`,
-			now, fmt.Sprintf("box-%d", i%500), "state", "running"); err != nil {
-			b.Fatal(err)
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`,
-		now, "box-target", api.BoxRm, "removed"); err != nil {
-		b.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		if !st.removed("box-target") {
-			b.Fatal("expected removed")
-		}
-	}
-}
-
 func BenchmarkStoreSyncWorkerBoxes50(b *testing.B) {
 	st, err := openStore(filepath.Join(b.TempDir(), "state.db"), durable.NewKey())
 	if err != nil {

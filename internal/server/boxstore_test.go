@@ -502,19 +502,17 @@ func TestRemoveBoxOutsideEnvironment(t *testing.T) {
 	if hosted {
 		t.Error("the worker still has the removed box's key")
 	}
-	if owner, ok := s.store.deleted("b-x"); !ok || owner != "1.4" {
-		t.Errorf("the removed box's bucket ID and ownership number were kept as %q, %v", owner, ok)
+	if !s.store.removed(api.Box{ID: "other", UID: "b-x"}) {
+		t.Error("the removed box's bucket ID wasn't kept")
 	}
 }
 
-// A typed refusal undoes the namespace granted before boot or fork. An untyped
-// failure may mean the worker made the box but its reply was lost: keep its
-// namespace so later backups still have their record.
+// A create that fails, whatever it was answered, leaves no namespace in the
+// bucket, but for a box kept because its VM failed to start, until that goes.
 func TestFailedCreateNamespace(t *testing.T) {
 	for _, kind := range []string{"boot", "default", "fork"} {
 		for _, failure := range []string{"refused", "canceled", "failed boot"} {
 			t.Run(kind+"/"+failure, func(t *testing.T) {
-				wantRecord := failure != "refused"
 				s := newTestServer(t)
 				mem := bucket.NewMem()
 				s.vault.Store(&vault{bucket: mem})
@@ -559,8 +557,13 @@ func TestFailedCreateNamespace(t *testing.T) {
 				if err == nil || store == nil {
 					t.Fatalf("create = %v, store = %+v; want a failed worker call", err, store)
 				}
-				if !wantRecord && rpc.KindOf(err) != rpc.NotFound {
+				if failure == "refused" && rpc.KindOf(err) != rpc.NotFound {
 					t.Fatalf("no box error lost its kind: %v", err)
+				}
+				_, berr := s.store.box("probe")
+				wantRecord := berr == nil
+				if wantRecord != (kind == "boot" && failure == "failed boot") && failure != "canceled" {
+					t.Fatalf("the box: %v", berr)
 				}
 				checkRecord := func() {
 					t.Helper()

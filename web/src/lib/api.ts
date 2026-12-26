@@ -20,6 +20,11 @@ export function isSleeping(state: BoxState): boolean {
   return state === "asleep" || state === "archived";
 }
 
+/** What a delete answers: pending says what is still to be freed, and when. */
+export interface Deleted {
+  pending?: string;
+}
+
 export interface Thread {
   box: string;
   n: number;
@@ -1309,7 +1314,7 @@ export class HutchAPI {
   }
   // The console confirms by typing the box's name, so it always forces.
   removeBox(id: string) {
-    return this.request<{ deleted: boolean }>(`/v1/boxes/${encodeURIComponent(id)}?force=true`, { method: "DELETE" });
+    return this.request<Deleted>(`/v1/boxes/${encodeURIComponent(id)}?force=true`, { method: "DELETE" });
   }
   forkBox(
     id: string,
@@ -1731,13 +1736,13 @@ export class HutchAPI {
     });
   }
   deleteEnvironment(id: string) {
-    return this.request<{ deleted: string }>(`/v1/environments/${encodeURIComponent(id)}`, {
+    return this.request<Deleted>(`/v1/environments/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
   }
   removeTemplateVersion(environment: string, version: number, force: boolean) {
     const query = force ? "?force=true" : "";
-    return this.request<{ deleted: boolean }>(`/v1/environments/${encodeURIComponent(environment)}/templates/${version}${query}`, {
+    return this.request<Deleted>(`/v1/environments/${encodeURIComponent(environment)}/templates/${version}${query}`, {
       method: "DELETE",
     });
   }

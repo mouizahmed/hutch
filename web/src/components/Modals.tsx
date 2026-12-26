@@ -27,6 +27,7 @@ import {
   type Snapshot,
   type Worker,
   errText,
+  type Deleted,
 } from "../lib/api";
 import { useAction, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
 import { withheldSummary } from "../lib/configEffective";
@@ -841,6 +842,20 @@ export function RestoreSnapshotModal({
 }
 
 /** Deletes something for good, once its name is typed. */
+/** Says what of something deleted is still to be freed. */
+export function DeletedModal({ title, pending, onClose }: { title: string; pending: string; onClose: () => void }) {
+  return (
+    <ModalFrame title={title} onClose={onClose}>
+      <p className="text-ui-body text-ink-2">Still to be freed: {pending}.</p>
+      <div className="mt-5 flex justify-end">
+        <button type="button" autoFocus onClick={onClose} className="ui-button-secondary px-4">
+          Close
+        </button>
+      </div>
+    </ModalFrame>
+  );
+}
+
 export function DeleteModal({
   name,
   footerHint,
@@ -853,25 +868,34 @@ export function DeleteModal({
   footerHint: string;
   /** What goes with it. */
   children: React.ReactNode;
-  onDelete: () => Promise<unknown>;
+  onDelete: () => Promise<Deleted>;
   onDeleted: () => void;
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
   const { busy, error, run } = useAction();
   const confirmed = typed.trim() === name;
+  const [pending, setPending] = useState("");
+  const done = () => {
+    onDeleted();
+    onClose();
+  };
 
   const submit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!confirmed || busy) return;
+    let left: string | undefined;
     const deleted = await run(`Failed to delete ${name}`, async () => {
-      await onDelete();
+      left = (await onDelete()).pending;
     });
-    if (deleted) {
-      onDeleted();
-      onClose();
+    if (deleted && left) {
+      setPending(left);
+    } else if (deleted) {
+      done();
     }
   };
+
+  if (pending) return <DeletedModal title={`${name} is deleted`} pending={pending} onClose={done} />;
 
   return (
     <ModalFrame title={`Delete ${name} permanently`} footerHint={footerHint} onClose={() => !busy && onClose()}>

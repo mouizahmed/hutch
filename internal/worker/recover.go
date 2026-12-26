@@ -82,8 +82,7 @@ func (w *Worker) Recover(ctx context.Context) {
 			continue
 		}
 		if unlock, err := w.lockBox(id, unix.LOCK_EX|unix.LOCK_NB); err == nil {
-			w.removeBoxLockIfAbsent(id)
-			unlock()
+			unlock() // which removes it
 		}
 	}
 	var boxes sync.WaitGroup
@@ -108,7 +107,6 @@ func (w *Worker) Recover(ctx context.Context) {
 					log.Printf("recover %s: %v", name, err)
 				}
 			}
-			w.removeBoxLockIfAbsent(id)
 		})
 	}
 	done := make(chan struct{})
@@ -124,15 +122,6 @@ func (w *Worker) Recover(ctx context.Context) {
 		defer w.opsMu.Unlock()
 		for id := range w.ops {
 			log.Printf("recover %s: not done after %v: starting without it", id, recoverWait)
-		}
-	}
-}
-
-// removeBoxLockIfAbsent removes an unused box lock while the caller still holds it.
-func (w *Worker) removeBoxLockIfAbsent(id string) {
-	if id != "slots" {
-		if _, err := os.Stat(w.boxDir(id)); errors.Is(err, os.ErrNotExist) {
-			os.Remove(filepath.Join(w.Root, "boxes", "."+id+".lock"))
 		}
 	}
 }

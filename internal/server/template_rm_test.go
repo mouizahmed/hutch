@@ -132,8 +132,9 @@ func TestTemplateRm(t *testing.T) {
 		t.Fatalf("versions after rm v1 = %v", got)
 	}
 	got := removed()
-	if !slices.Equal(got, []string{"demo-v1-large", "demo-v1"}) {
-		t.Fatalf("boxes removed on the worker = %v, want [demo-v1-large demo-v1]", got)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"demo-v1", "demo-v1-large"}) {
+		t.Fatalf("boxes removed on the worker = %v, want [demo-v1 demo-v1-large]", got)
 	}
 	for _, id := range got {
 		if _, err := s.store.box(id); err == nil {
@@ -203,14 +204,19 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 		t.Fatalf("refused removals reached the worker: %v", got)
 	}
 
-	remove(writer, "v1", http.StatusInternalServerError)
-	if got := removed(); !slices.Equal(got, []string{"demo-v1-large"}) {
-		t.Fatalf("partly removed version left worker removals %v", got)
-	}
+	// Deleted at once, saying what its machine couldn't free, which is tried again.
 	body := remove(writer, "v1", http.StatusOK)
 	var result deletedHTTPResponse
-	if err := json.Unmarshal(body, &result); err != nil || !result.Deleted {
+	if err := json.Unmarshal(body, &result); err != nil || !result.Deleted || !strings.Contains(result.Pending, "desktop hasn't removed its copy of demo-v1 ") {
 		t.Fatalf("remove response = %s", body)
+	}
+	if got := removed(); !slices.Equal(got, []string{"demo-v1-large"}) {
+		t.Fatalf("removed on the machine: %v", got)
+	}
+	remove(writer, "v1", http.StatusNotFound)
+	s.finishRemovals(t.Context())
+	if got := removed(); !slices.Equal(got, []string{"demo-v1-large", "demo-v1"}) || len(intentsLeft(t, s)) != 0 {
+		t.Fatalf("removed on the machine: %v, left %+v", got, intentsLeft(t, s))
 	}
 	remove(writer, "2"+force, http.StatusOK)
 	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/environments/"+url.PathEscape(environment), reader, nil)

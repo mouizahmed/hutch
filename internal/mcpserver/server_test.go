@@ -182,25 +182,25 @@ func (f *fakeBackend) SleepBox(_ context.Context, id string) (BoxInfo, error) {
 	return b, nil
 }
 
-func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) error {
+func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.forced = append(f.forced, force)
 	if err := f.checkErrLocked("RemoveBox"); err != nil {
-		return err
+		return "", err
 	}
 	if _, ok := f.boxes[id]; !ok {
-		return fmt.Errorf("box %q not found", id)
+		return "", fmt.Errorf("box %q not found", id)
 	}
 	delete(f.boxes, id)
 	delete(f.files, id)
-	return nil
+	return "", nil
 }
 
-func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, _ bool) error {
+func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, _ bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.checkErrLocked("RemoveTemplateVersion")
+	return "", f.checkErrLocked("RemoveTemplateVersion")
 }
 
 func (f *fakeBackend) ListEnvironments(context.Context) (any, error) {

@@ -668,8 +668,8 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out
 		return nil, err
 	}
 	defer release()
-	// A caller that leaves midway would strand a box whose files are gone.
-	return nil, s.removeBox(context.WithoutCancel(ctx), p.ID)
+	still, err := s.removeBoxes(ctx, []string{p.ID}, nil)
+	return api.RmResult{Pending: still}, err
 }
 
 // unsavedWork refuses to remove a box whose latest git report has work that is
@@ -979,7 +979,7 @@ func (s *Server) relayBoxStream(ctx context.Context, boxID, method string, param
 	if err != nil {
 		return err
 	}
-	go s.store.lateEvent(boxID, eventKind, eventMsg)
+	go s.store.event(boxID, eventKind, eventMsg)
 	rpc.Splice(conn, wc)
 	return nil
 }

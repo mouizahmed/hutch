@@ -59,8 +59,8 @@ type Server struct {
 	vault    atomic.Pointer[vault]
 	recorded sync.Map // environments whose ID record is in the bucket
 	chunks   chunkGuard
-	removals removalGate // boxes being removed, which the lead writes nothing for
-	prCache  sync.Map    // box + branch → cachedPR: the last pull request lookup
+	writes   writeGate // of boxes' manifests, which a purge waits for
+	prCache  sync.Map  // box + branch → cachedPR: the last pull request lookup
 	cmds     commandTable
 	idem     idemLocks // held while a create or fork with an idempotency key runs
 	backupMu sync.Mutex
@@ -80,10 +80,11 @@ type Server struct {
 	moves         map[string]*movingBox // boxes moving, by ID (moving.go)
 	// networks is held while a box's network policy is changed, or read to be
 	// sent to its worker, so an older one never follows a newer one.
-	networks keyedMutex // box ID
-	mirrors  keyedMutex // mirror directory, held while one is fetched and read
-	live     sync.Map   // intent ID → true, while an operation of this process runs it
-	copying  keyedMutex // "<version>@<worker>", held while a template copies there
+	networks  keyedMutex // box ID
+	mirrors   keyedMutex // mirror directory, held while one is fetched and read
+	live      sync.Map   // intent ID → true, while an operation of this process runs it
+	finishing keyedMutex // "<box>@<worker>", held while a removal is carried out
+	copying   keyedMutex // "<version>@<worker>", held while a template copies there
 
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
 	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered and published
@@ -207,7 +208,7 @@ type Server struct {
 
 type workerConn struct {
 	reported []api.Box // its boxes as it said when it connected
-	// unsettled is what couldn't be settled before it was taken in.
+	// unsettled are the moves that couldn't be settled before it was taken in.
 	unsettled []intent
 	id        string
 	sess      *yamux.Session
@@ -347,6 +348,10 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.gcLoop(ctx)
 	go s.recur(ctx, nil, time.Minute, func() time.Duration {
 		s.store.trimWAL(16 << 20)
+		return time.Minute
+	})
+	go s.recur(ctx, nil, time.Minute, func() time.Duration {
+		s.finishRemovals(ctx)
 		return time.Minute
 	})
 	go s.renewBucketURLs(ctx)

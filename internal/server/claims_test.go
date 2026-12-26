@@ -37,7 +37,7 @@ func stoppedClaim(t *testing.T) (s *Server, mem *bucket.Mem, store, claimed *api
 	if claimed, err = before.claim(ctx, "x", store, "", 3, "w-dst"); err != nil {
 		t.Fatal(err)
 	}
-	// The stop: neither recordMove nor unclaim ever runs.
+	// The stop: neither recordMove nor abandonMove ever runs.
 	before.store.close()
 
 	if s, err = New(Config{Dir: dir}); err != nil {
@@ -115,11 +115,8 @@ func TestStoppedClaimIsTakenBackWhenTheDestinationReconnectsEmpty(t *testing.T) 
 		t.Fatal("the stale copy doesn't outrank the box's later snapshot: this test shows nothing")
 	}
 	connect(t, s, "w-dst", nil)
-	// The copy goes first, then the claim's record.
 	eventually(t, "the claim was kept", func() bool { return claimRows(t, s) == 0 })
-	if hasManifest(t, mem, store, claimed.Owner, 3) {
-		t.Fatal("the claimed copy was kept")
-	}
+	eventually(t, "the claimed copy was kept", func() bool { return !hasManifest(t, mem, store, claimed.Owner, 3) })
 	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 4 {
 		t.Fatalf("the newest snapshot: %q %d %v, want the box's own 4", owner, gen, err)
 	}
@@ -197,9 +194,9 @@ func TestLiveClaimIsNotResolved(t *testing.T) {
 	if !hasManifest(t, mem, store, live.Owner, 3) {
 		t.Fatal("a running move's claim was taken back")
 	}
-	s.unclaim(ctx, live, 3)
+	s.abandonMove(ctx, live)
 	if hasManifest(t, mem, store, live.Owner, 3) {
-		t.Fatal("unclaim left the copy")
+		t.Fatal("abandonMove left the copy")
 	}
 }
 

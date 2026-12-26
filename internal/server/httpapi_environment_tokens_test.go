@@ -448,7 +448,7 @@ func TestEnvironmentTokenEventsAndMCPFiltering(t *testing.T) {
 	if _, err := mcp.CreateBox(t.Context(), mcpserver.CreateBoxRequest{Environment: "github.com/acme/beta"}); err == nil {
 		t.Fatal("expected MCP CreateBox in beta to fail")
 	}
-	if err := mcp.RemoveTemplateVersion(t.Context(), "github.com/acme/beta", 1, false); err == nil {
+	if _, err := mcp.RemoveTemplateVersion(t.Context(), "github.com/acme/beta", 1, false); err == nil {
 		t.Fatal("expected MCP RemoveTemplateVersion in beta to fail")
 	}
 

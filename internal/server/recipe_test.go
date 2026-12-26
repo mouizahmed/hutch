@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -377,7 +378,7 @@ func TestEnvironmentHistory(t *testing.T) {
 	if err := s.store.readDB.QueryRow(`SELECT output FROM operations WHERE id = ?`, newest).Scan(&stored); err != nil || len(stored) == 0 || bytes.Contains(stored, []byte("secret-in-a-log")) {
 		t.Fatalf("stored = %q, %v", stored, err)
 	}
-	if err := s.store.deleteEnvironment(e.ID); err != nil {
+	if err := s.store.inTx(func(tx *sql.Tx) error { return deleteEnvironmentIn(tx, e.ID) }); err != nil {
 		t.Fatal(err)
 	}
 	if left := list("all=1"); slices.Contains(left, newest) {

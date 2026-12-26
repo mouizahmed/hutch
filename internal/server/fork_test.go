@@ -405,7 +405,7 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 				publish(3) // v1 is now beyond the default retention of two.
 				protected := func() {
 					t.Helper()
-					err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1})
+					_, err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1})
 					if rpc.KindOf(err) != rpc.Conflict {
 						t.Fatalf("remove v1 = %v, want conflict", err)
 					}
@@ -445,7 +445,7 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 						t.Fatalf("fork base = %+v, %v", meta, err)
 					}
 					protected() // Persisted metadata takes over after the pin is gone.
-					if err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1, Force: true}); err != nil {
+					if _, err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1, Force: true}); err != nil {
 						t.Fatal(err)
 					}
 				}

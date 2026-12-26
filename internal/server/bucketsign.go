@@ -208,14 +208,11 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	if v == nil {
 		return errNoBucket
 	}
+	defer s.writes.enter(p.Store.Prefix)()
 	st, err := s.ownedStore(workerID, p.Box, &p.Store)
 	if err != nil {
 		return err
 	}
-	if !s.removals.enter(st.Prefix) {
-		return fmt.Errorf("box %s is being removed", p.Box)
-	}
-	defer s.removals.leave(st.Prefix)
 	k := s.master.EnvironmentKey(st.Environment)
 	if id, ok := strings.CutPrefix(p.Key, "chunks/"); ok {
 		if !durable.ValidChunkID(id) {
@@ -279,62 +276,50 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	return s.recordSnapshot(ctx, st, owner, gen)
 }
 
-// removalGate keeps the lead from writing a box's manifests for its worker while
-// the box is being removed: one written after the box's place in the bucket is
-// deleted would be left there, under a namespace whose record may be gone too.
-type removalGate struct {
-	mu       sync.Mutex
-	idle     *sync.Cond
-	removing map[string]int // prefixes of boxes being removed
-	writing  map[string]int // writes in flight, by prefix
+// writeGate counts the lead's writes of boxes' manifests in flight, by the box's
+// prefix. A write begins before its box is looked up, so once a deleted box's have
+// ended, nothing more is written there.
+type writeGate struct {
+	mu      sync.Mutex
+	left    chan struct{} // closed and replaced as each write ends
+	writing map[string]int
 }
 
-// enter begins a write under prefix, unless its box is being removed.
-func (g *removalGate) enter(prefix string) bool {
+func (g *writeGate) enter(prefix string) (leave func()) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.removing[prefix] > 0 {
-		return false
-	}
 	if g.writing == nil {
-		g.writing = map[string]int{}
+		g.writing, g.left = map[string]int{}, make(chan struct{})
 	}
 	g.writing[prefix]++
-	return true
-}
-
-func (g *removalGate) leave(prefix string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.writing[prefix]--; g.writing[prefix] <= 0 {
-		delete(g.writing, prefix)
-		if g.idle != nil {
-			g.idle.Broadcast()
-		}
-	}
-}
-
-// close refuses writes under prefix from now on and waits for those in flight.
-// The returned func lets them begin again.
-func (g *removalGate) close(prefix string) func() {
-	g.mu.Lock()
-	if g.idle == nil {
-		g.idle = sync.NewCond(&g.mu)
-	}
-	if g.removing == nil {
-		g.removing = map[string]int{}
-	}
-	g.removing[prefix]++
-	for g.writing[prefix] > 0 {
-		g.idle.Wait()
-	}
-	g.mu.Unlock()
 	return func() {
 		g.mu.Lock()
-		if g.removing[prefix]--; g.removing[prefix] <= 0 {
-			delete(g.removing, prefix)
+		defer g.mu.Unlock()
+		if g.writing[prefix]--; g.writing[prefix] == 0 {
+			delete(g.writing, prefix)
+		}
+		close(g.left)
+		g.left = make(chan struct{})
+	}
+}
+
+// wait returns once no write that has begun at or under prefix is left.
+func (g *writeGate) wait(ctx context.Context, prefix string) error {
+	for {
+		g.mu.Lock()
+		busy, left := false, g.left
+		for p := range g.writing {
+			busy = busy || p == prefix || strings.HasPrefix(p, prefix+"/")
 		}
 		g.mu.Unlock()
+		if !busy {
+			return nil
+		}
+		select {
+		case <-left:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
