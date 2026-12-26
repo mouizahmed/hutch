@@ -50,6 +50,8 @@ func Init(listen, backend string) error {
 	for _, d := range []string{"/run/sshd", "/run/hutch", "/var/lib/hutch-guest", "/var/log/hutch"} {
 		os.MkdirAll(d, 0o755)
 	}
+	os.Mkdir(gitStatusDir, 0o700)
+	os.Chown(gitStatusDir, 1000, 1000)    // dev
 	os.Chmod("/tmp", os.ModeSticky|0o777) // Go drops a numeric 0o1000
 
 	token := os.Getenv(TokenEnv)

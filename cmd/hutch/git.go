@@ -16,6 +16,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -70,8 +71,7 @@ func gitCommands() []*cobra.Command {
 			if term.IsTerminal(int(os.Stdout.Fd())) {
 				flags += " --color=always"
 			}
-			script := `base=$(git merge-base HEAD "origin/$1") && git diff` + flags + ` "$base" && git ls-files --others --exclude-standard | sed 's/^/untracked: /'`
-			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace", Argv: []string{"sh", "-c", script, "sh", b.Base}}, os.Stdout, os.Stderr)
+			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace", Argv: []string{"sh", "-c", diffScript(flags), "sh", b.Base}}, os.Stdout, os.Stderr)
 			if err == nil && code != 0 {
 				err = exitError(code)
 			}
@@ -95,16 +95,7 @@ func gitCommands() []*cobra.Command {
 			// Uncommitted work would be left out of the PR without a word, so it's
 			// the agent's or your call what to commit.
 			// Without a base of its own, a repository's pull request goes to its default branch.
-			script := `[ -n "$1" ] || set -- "$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')" "${@:2}"
-branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
-if [ "$branch" = "$1" ]; then echo "the box is on $1, the default branch; a pull request needs a branch of its own (git switch -c <name> in the box)" >&2; exit 3; fi
-if [ -n "$(git status --porcelain)" ]; then
-  echo "the box has uncommitted changes; commit them first (or ask the agent to):" >&2
-  git status --short >&2
-  exit 3
-fi
-git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" --fill "${@:2}"`
-			argv := append([]string{"bash", "-c", script, "bash", base}, args[1:]...)
+			argv := append([]string{"bash", "-c", boxPRScript, "bash", base}, args[1:]...)
 			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: dir, Argv: argv}, os.Stdout, os.Stderr)
 			if err == nil && code != 0 {
 				err = exitError(code)
@@ -115,6 +106,24 @@ git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --
 	pr.Flags().StringVar(&prRepo, "repo", api.RootPath, "path of the repository under /workspace, in an environment with several")
 	return []*cobra.Command{diff, pr}
 }
+
+// diffScript is hutch diff's: the changes since the merge base with origin/$1,
+// then the untracked files.
+func diffScript(flags string) string {
+	return boxgit.ReadOnlyShell + `base=$(git merge-base HEAD "origin/$1") && git diff` + flags + ` "$base" && git ls-files --others --exclude-standard | sed 's/^/untracked: /'`
+}
+
+// boxPRScript is hutch pr's. $1 is the base branch, empty for origin's default
+// one; the rest are gh pr create flags.
+const boxPRScript = boxgit.ReadOnlyShell + `[ -n "$1" ] || set -- "$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')" "${@:2}"
+branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
+if [ "$branch" = "$1" ]; then echo "the box is on $1, the default branch; a pull request needs a branch of its own (git switch -c <name> in the box)" >&2; exit 3; fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "the box has uncommitted changes; commit them first (or ask the agent to):" >&2
+  git status --short >&2
+  exit 3
+fi
+git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" --fill "${@:2}"`
 
 // prRepository is the box id, the directory of its repository at path, and the
 // branch a pull request from it goes to ("" for its default one).
@@ -166,7 +175,7 @@ func boxDiff(ctx context.Context, sess *yamux.Session, b api.Box, patch bool) (d
 	run := func(script string) (string, error) {
 		var out, errOut bytes.Buffer
 		code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace",
-			Argv: []string{"sh", "-c", `base=$(git merge-base HEAD "origin/$1") && ` + script, "sh", b.Base}}, &out, &errOut)
+			Argv: []string{"sh", "-c", boxgit.ReadOnlyShell + `base=$(git merge-base HEAD "origin/$1") && ` + script, "sh", b.Base}}, &out, &errOut)
 		if err == nil && code != 0 {
 			err = fmt.Errorf("git in %s: exit %d: %s", b.ID, code, strings.TrimSpace(errOut.String()))
 		}

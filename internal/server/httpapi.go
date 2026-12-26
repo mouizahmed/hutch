@@ -18,6 +18,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
@@ -1436,7 +1437,7 @@ func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.AP
 const (
 	diffStatusMarker = "\n__HUTCH_STATUS__\n"
 	diffBodyMarker   = "\n__HUTCH_DIFF__\n"
-	gitDiffScript    = `cd /workspace && git rev-parse --abbrev-ref HEAD 2>/dev/null || true
+	gitDiffScript    = boxgit.ReadOnlyShell + `cd /workspace && git rev-parse --abbrev-ref HEAD 2>/dev/null || true
 printf '\n__HUTCH_STATUS__\n'
 git status --porcelain 2>/dev/null || true
 printf '\n__HUTCH_DIFF__\n'

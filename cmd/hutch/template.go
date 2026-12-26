@@ -281,7 +281,7 @@ func notBuilt(e api.Environment, ref string) string {
 	if n, _ := git(repo.Root, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"); n != "" && n != "0" {
 		missing = append(missing, "commits you haven't pushed: "+n)
 	}
-	if dirty, _ := git(repo.Root, "status", "--porcelain"); dirty != "" {
+	if dirty, _ := git(repo.Root, "--no-optional-locks", "status", "--porcelain"); dirty != "" {
 		missing = append(missing, "uncommitted changes")
 	}
 	if len(missing) == 0 {

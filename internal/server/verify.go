@@ -11,6 +11,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
@@ -133,7 +134,7 @@ func verifyDir(t api.Thread) string {
 // fingerprintScript prints a hash of the checkout's commit and changes, or
 // exits 3 when there is no verify.sh at $1. Outside a checkout every turn counts
 // as a change.
-const fingerprintScript = `test -f "$1" || exit 3
+const fingerprintScript = boxgit.ReadOnlyShell + `test -f "$1" || exit 3
 git rev-parse --git-dir >/dev/null 2>&1 || { date +%s%N; exit; }
 { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD; } 2>/dev/null | sha256sum | cut -c1-64`
 

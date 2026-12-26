@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -166,7 +167,7 @@ func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIT
 // prScript is hutch pr's: it refuses a detached HEAD, the default branch and
 // uncommitted work, then pushes the branch (never forced) and runs gh pr create.
 // $1 is the base branch; the rest are gh pr create flags.
-const prScript = `branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
+const prScript = boxgit.ReadOnlyShell + `branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
 if [ "$branch" = "$1" ]; then echo "the box is on $1, the default branch; a pull request needs a branch of its own (git switch -c <name> in the box)" >&2; exit 3; fi
 if [ -n "$(git status --porcelain)" ]; then
   echo "the box has uncommitted changes; commit them first (or ask the agent to):" >&2

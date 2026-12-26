@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -26,13 +27,11 @@ func (s *Server) liveBoxSource(id string) (api.Box, error) {
 	return box, nil
 }
 
-// Git's optional locks are off so reading the workspace doesn't refresh its
-// index on disk. The destination starts with the template commit, so the
+// The destination starts with the template commit, so the
 // bundle only needs objects it can't already get from that commit.
 // $1 is that commit, $2 the branch of the worktree to read, empty for the main
 // checkout.
-const captureBoxWorkScript = `export GIT_OPTIONAL_LOCKS=0
-if [ -n "$2" ]; then
+const captureBoxWorkScript = boxgit.ReadOnlyShell + `if [ -n "$2" ]; then
   wt=$(git worktree list --porcelain | while IFS= read -r l; do
     case $l in "worktree "*) p=${l#worktree } ;; "branch refs/heads/$2") printf '%s' "$p" ;; esac
   done)

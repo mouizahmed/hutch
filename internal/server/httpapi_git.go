@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/boxgit"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -42,7 +43,7 @@ fi
 
 // gitPrefix runs git in /workspace (or the request's worktree) without
 // prompts, optional index locks, or pathspec magic; the arguments follow.
-const gitPrefix = gitCd + `export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_EDITOR=true
+const gitPrefix = gitCd + boxgit.ReadOnlyShell + `export GIT_TERMINAL_PROMPT=0 GIT_LITERAL_PATHSPECS=1 GIT_EDITOR=true
 `
 
 const (
