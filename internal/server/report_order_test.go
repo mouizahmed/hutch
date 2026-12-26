@@ -328,3 +328,26 @@ func TestBackupHasItsOwnConnection(t *testing.T) {
 		t.Fatalf("the copy holds %d machines, want 2: %v", len(ws), err)
 	}
 }
+
+// A report of a copy from before it had a branch of its own doesn't undo it.
+func TestLateReportOfACopysBranch(t *testing.T) {
+	l := newOrderLead(t)
+	l.answer("a", said("x", api.BoxRunning, 1, 10))
+	if err := l.s.store.setBoxGit("x", "hutch/x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ creating, seen, want string }{
+		{api.CreatingSetup, "hutch/source", "hutch/x"},
+		{"", "fix", "fix"},
+	} {
+		b := said("x", api.BoxRunning, 1, 10)
+		b.Creating = c.creating
+		raw, _ := json.Marshal(api.Report{Boxes: []api.BoxReport{{Box: b, Git: &guestproto.GitStatus{Branch: c.seen}}}})
+		if _, err := l.s.workerMux("a")[api.WorkerReport](t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := l.s.store.box("x"); err != nil || got.Branch != c.want {
+			t.Fatalf("seen on %q while %q: branch %q, %v; want %q", c.seen, c.creating, got.Branch, err, c.want)
+		}
+	}
+}

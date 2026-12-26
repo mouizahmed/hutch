@@ -773,7 +773,8 @@ func (s *store) putReport(worker string, boxes []api.BoxReport, sameGit map[stri
 					log.Printf("git status of %s: %v", b.ID, err)
 				}
 			}
-			if g.Branch != "" && r.prev.Branch != "" && g.Branch != r.prev.Branch {
+			// Seen while a copy was being set up, it's still the source's.
+			if g.Branch != "" && r.prev.Branch != "" && g.Branch != r.prev.Branch && b.Creating == "" {
 				setBoxGit(tx, b.ID, g.Branch, r.prev.Base)
 			}
 		}
