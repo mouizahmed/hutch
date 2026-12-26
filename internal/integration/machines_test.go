@@ -22,7 +22,9 @@ import (
 	"github.com/mouizahmed/hutch/internal/bucket"
 )
 
-func TestMachines(t *testing.T) {
+// connectSecond connects the bucket and the second machine to the lead.
+func connectSecond(t *testing.T) (lead, second api.Worker) {
+	t.Helper()
 	host := os.Getenv("HUTCH_TEST_WORKER")
 	if host == "" || os.Getenv("HUTCH_TEST_DISPOSABLE") != "1" {
 		t.Skip("requires a second disposable machine and a bucket")
@@ -38,7 +40,7 @@ func TestMachines(t *testing.T) {
 	}
 	init.Bucket = cfg
 	// The bucket and the second machine stay: a lead keeps them, so this
-	// machine is only good for this test.
+	// machine is only good for tests that use them.
 	setConfig(t, "machine", "machine.address = \""+os.Getenv("HUTCH_TEST_ADDRESS")+"\"")
 	restartDaemon(t)
 	var have api.BucketInfo
@@ -64,8 +66,12 @@ func TestMachines(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("the second machine isn't there: %+v", workers)
 	}
-	second := workers[i]
-	lead := workers[slices.IndexFunc(workers, func(w api.Worker) bool { return w.Lead })].Name
+	return workers[slices.IndexFunc(workers, func(w api.Worker) bool { return w.Lead })], workers[i]
+}
+
+func TestMachines(t *testing.T) {
+	onLead, second := connectSecond(t)
+	host, lead := os.Getenv("HUTCH_TEST_WORKER"), onLead.Name
 	s := startSuite(t)
 	j := s.judge("machines")
 	loginLayer(t)

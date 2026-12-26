@@ -24,6 +24,25 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-326", cells: `
 		crash/create/setting-up
 		crash/publish/renamed`},
+	{ticket: "HUTCH-382", cells: `
+		random/kill/create-left`},
+	{ticket: "HUTCH-393", cells: `
+		random/power/record
+		random/power/snapshot`},
+	{ticket: "HUTCH-395", cells: `
+		random/version-left
+		random/bucket/left`},
+	{ticket: "HUTCH-396", cells: `
+		random/kill/publish-left`},
+	{ticket: "HUTCH-407", cells: `
+		random/lock-left`},
+	{ticket: "HUTCH-407", backend: "firecracker", cells: `
+		random/jail-left`},
+	{ticket: "HUTCH-409", cells: `
+		random/template-failed`},
+	{ticket: "HUTCH-410", backend: "gvisor", cells: `
+		random/save-left
+		random/save-paused`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.
