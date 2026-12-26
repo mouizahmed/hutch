@@ -495,7 +495,7 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	defer unlock()
-	b, err := w.loadRunning(id)
+	b, err := w.loadSavable(ctx, id)
 	if asleep(err) {
 		return w.load(id)
 	} else if err != nil {
@@ -569,7 +569,7 @@ func (w *Worker) TryCheckpoint(ctx context.Context, id string) (*Box, error) {
 }
 
 func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) {
-	b, err := w.loadRunning(id)
+	b, err := w.loadSavable(ctx, id)
 	// A sleeping box's snapshot is as new as one can be.
 	if asleep(err) {
 		return w.load(id)
@@ -786,6 +786,20 @@ func (w *Worker) loadRunning(id string) (*Box, error) {
 		return nil, rpc.Errorf(rpc.Conflict, "%w", NotRunningError{ID: id, State: b.State})
 	}
 	if w.DiskPaused(id) {
+		return nil, rpc.Errorf(rpc.Conflict, "%w", DiskPausedError{ID: id})
+	}
+	return b, nil
+}
+
+// loadSavable is loadRunning for a save. That can come from a `hutchd box`
+// command, whose process doesn't know what the daemon froze, so it asks the
+// runtime. Under the box's lock, only PauseForDisk leaves a box paused.
+func (w *Worker) loadSavable(ctx context.Context, id string) (*Box, error) {
+	b, err := w.loadRunning(id)
+	if err != nil {
+		return nil, err
+	}
+	if w.runtime(b).paused(ctx, b) {
 		return nil, rpc.Errorf(rpc.Conflict, "%w", DiskPausedError{ID: id})
 	}
 	return b, nil

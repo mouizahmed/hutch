@@ -16,11 +16,13 @@ import (
 type diskRuntime struct {
 	boxRuntime
 	pauses, resumes int
+	frozen          bool
 	pauseErr        error
 }
 
 func (r *diskRuntime) pause(context.Context, *Box) error { r.pauses++; return r.pauseErr }
 func (r *diskRuntime) resume(context.Context, *Box)      { r.resumes++ }
+func (r *diskRuntime) paused(context.Context, *Box) bool { return r.frozen }
 func (r *diskRuntime) owns(b *Box) bool                  { return processAlive(b.PID) }
 
 // A box frozen for a full disk refuses guest operations with an error that says
@@ -49,6 +51,23 @@ func TestPauseForDisk(t *testing.T) {
 	}
 	if ok, _ := w.ResumeFromDisk(t.Context(), "b"); ok || rt.resumes != 1 {
 		t.Fatalf("resumed a box that wasn't frozen")
+	}
+}
+
+// A save from another process, as `hutchd box checkpoint`, says a box is frozen
+// for a full disk too.
+func TestSaveFrozenByDaemon(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	w.fake = &diskRuntime{frozen: true}
+	os.MkdirAll(w.boxDir("b"), 0o755)
+	if err := w.save(&Box{ID: "b", State: Running, PID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	for name, save := range map[string]func(context.Context, string) (*Box, error){"checkpoint": w.Checkpoint, "sleep": w.Sleep} {
+		var full DiskPausedError
+		if _, err := save(t.Context(), "b"); !errors.As(err, &full) {
+			t.Errorf("%s = %v; want DiskPausedError", name, err)
+		}
 	}
 }
 

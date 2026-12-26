@@ -3,6 +3,7 @@ package worker
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -38,6 +39,8 @@ type boxRuntime interface {
 	resume(ctx context.Context, b *Box)
 	// pause freezes b's guest, so it writes nothing more to its disk.
 	pause(ctx context.Context, b *Box) error
+	// paused reports whether b's guest is frozen.
+	paused(ctx context.Context, b *Box) bool
 	stop(b *Box)
 	// kill ends b's processes, and nothing more of it.
 	kill(b *Box)
@@ -219,6 +222,10 @@ func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume
 func (r microVM) pause(ctx context.Context, b *Box) error {
 	return r.w.running(b).api.Pause(ctx)
 }
+func (r microVM) paused(ctx context.Context, b *Box) bool {
+	paused, err := r.w.running(b).api.Paused(ctx)
+	return err == nil && paused
+}
 func (r microVM) stop(b *Box) { r.w.killFirecracker(b) }
 func (r microVM) kill(b *Box) {
 	killProcesses(r.w.fcCgroup(b.ID), b.PID, b.PID > 0 && isVM(b.PID, b.ID))
@@ -331,6 +338,11 @@ func (r sandbox) resume(ctx context.Context, b *Box) {
 func (r sandbox) pause(_ context.Context, b *Box) error {
 	_, err := r.w.runsc(b.GVisor, "pause", sandboxID(b.ID))
 	return err
+}
+func (r sandbox) paused(ctx context.Context, b *Box) bool {
+	out, err := r.w.runscContext(ctx, b.GVisor, "state", sandboxID(b.ID))
+	var st struct{ Status string }
+	return err == nil && json.Unmarshal(out, &st) == nil && st.Status == "paused"
 }
 func (r sandbox) stop(b *Box) { r.w.killSandbox(b) }
 func (r sandbox) kill(b *Box) {
