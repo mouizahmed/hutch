@@ -34,7 +34,7 @@ A login entry matches a device signed in as that user, ignoring case. A `tag:` e
 
 A browser on your tailnet carries your Tailscale identity on requests that any web page makes, not just the console's. So a request signed in by Tailscale alone has to come from the console's own origin. It's refused (`origin_forbidden`) when its `Origin` is another site, or when the browser marks it cross-site or same-site (`Sec-Fetch-Site`). This includes reads and terminal WebSockets. Scripts and MCP clients send no `Origin`, so they work with no token from an allowed device.
 
-Requests over loopback, such as an SSH tunnel, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't apply to them. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
+Requests over loopback, such as an SSH tunnel, from the lead's own machine, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't apply to them. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
 
 ## Notifications on your phone
 

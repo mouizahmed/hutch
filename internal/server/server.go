@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -194,8 +195,9 @@ type Server struct {
 	tailnetErr  string
 	// pushClient sends Web Push; nil is pushHTTPClient. Tests set their own.
 	pushClient *http.Client
-	// whoIsFn stands in for Tailscale's WhoIs in tests (tailscale_auth.go).
-	whoIsFn whoIsFunc
+	// whoIsFn and ownAddrsFn are lookupWhoIs and ownAddrs, or a test's stand-ins.
+	whoIsFn    whoIsFunc
+	ownAddrsFn func(ctx context.Context, viaNode bool) ([]netip.Addr, error)
 	// whoIsCache keeps callers' Tailscale identities for whoIsTTL.
 	whoIsMu    sync.Mutex
 	whoIsCache map[string]whoIsEntry
@@ -253,6 +255,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute}
+	s.whoIsFn, s.ownAddrsFn = s.lookupWhoIs, s.ownAddrs
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change, expiresAt time.Time) error {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes, ExpiresAt: expiresAt})

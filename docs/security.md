@@ -9,6 +9,8 @@ Hutch is early software and has not completed independent security review. Use a
 
 The Linux machine and `hutchd` are trusted. Access to its SSH account, the API socket's group, root, or its master key permits controlling boxes and their credentials. The SSH API is an administrative interface, not a multi-user authorization boundary.
 
+Any other process on the lead can reach the API over HTTP, but needs a token or a console session. That holds with `api.tailscale_allow` set too: a request from the lead's own machine is never signed in as its Tailscale owner.
+
 Firecracker boxes use KVM and a jailer. Machines without KVM use gVisor, which has a different isolation boundary and does not support every VM workload. Root inside a box controls that box; it should not provide access to the machine or another box. Terminals within one box intentionally share its files and processes.
 
 Outbound public internet access is enabled. Private networks are blocked apart from explicitly granted `network.allow` targets. The keys proxy refuses machine addresses, loopback, metadata/link-local addresses, and the box slot networks even when named as allowed targets. With `network.egress = "allowlist"`, direct outbound traffic is dropped and the HTTPS proxy allows only `network.domains`, granted login hosts, and `network.allow`; `deny` allows only the last two. "Granted login hosts" are those of the logins granted to that box; a box created with `credentials: []` has none. Open egress, the default, allows exfiltration of data the box can read.
