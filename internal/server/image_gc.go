@@ -6,6 +6,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -89,12 +90,15 @@ func (s *Server) sweepImages(workers ...*workerConn) {
 		log.Printf("keep images: %v", err)
 		return
 	}
+	var all sync.WaitGroup
 	for _, w := range workers {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := rpc.Call(ctx, w.sess, api.ImageSweep, keep, nil)
-		cancel()
-		if err != nil {
-			log.Printf("sweep images on %s: %v", w.id, err)
-		}
+		all.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := rpc.Call(ctx, w.sess, api.ImageSweep, keep, nil); err != nil {
+				log.Printf("sweep images on %s: %v", w.id, err)
+			}
+		})
 	}
+	all.Wait()
 }

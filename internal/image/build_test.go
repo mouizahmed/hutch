@@ -21,6 +21,8 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestTransientProvenanceError(t *testing.T) {
@@ -79,6 +81,40 @@ func TestSweepImages(t *testing.T) {
 
 // S20: an image name is one directory under images/, and a reference is one
 // FROM line.
+// A sweep doesn't wait for a build, which can take minutes and holds up the lead.
+func TestSweepDuringABuild(t *testing.T) {
+	b := &Builder{Root: t.TempDir()}
+	for path, data := range map[string]string{
+		filepath.Join(b.Root, "buildkit", "build.lock"): "",
+		filepath.Join(b.Dir("old"), "image.json"):       `{"name":"old","managed":true}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(int(build.Fd()), unix.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	for _, building := range []bool{true, false} {
+		if !building {
+			build.Close()
+		}
+		if err := b.Sweep(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Get("old"); (err == nil) != building {
+			t.Fatalf("building %v: %v", building, err)
+		}
+	}
+}
+
 func TestImageNames(t *testing.T) {
 	b := &Builder{Root: t.TempDir()}
 	for _, n := range []string{"", "..", "../etc", "a/b", ".hidden", "-x", "a b", "a\nRUN x", strings.Repeat("a", 129)} {

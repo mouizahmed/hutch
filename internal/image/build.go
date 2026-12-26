@@ -59,8 +59,9 @@ type Info struct {
 	Sources []Source  `json:"sources"`
 	Built   time.Time `json:"built"`
 	// Layer identifies the Hutch layer it was built with; a new one means a rebuild.
-	Layer   string `json:"layer"`
-	Managed bool   `json:"managed,omitempty"`
+	Layer string `json:"layer"`
+	// Managed: built for the lead, which says when nothing needs it (Sweep).
+	Managed bool `json:"managed,omitempty"`
 }
 
 // LayerID identifies the machine's current Hutch layer.
@@ -118,7 +119,8 @@ func (b *Builder) Get(name string) (Info, error) {
 	return info, json.Unmarshal(data, &info)
 }
 
-// Sweep removes lead-built images outside keep.
+// Sweep removes lead-built images outside keep, unless a build is under way: the
+// lead asks again when that ends.
 func (b *Builder) Sweep(ctx context.Context, keep []string) error {
 	lock, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -128,7 +130,9 @@ func (b *Builder) Sweep(ctx context.Context, keep []string) error {
 		return err
 	}
 	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	dir := filepath.Join(b.Root, "images")
