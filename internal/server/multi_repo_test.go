@@ -214,8 +214,8 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 			v.mu.Unlock()
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, os.MkdirAll(v.ws(p.ID), 0o755)
 		}),
-		api.BoxExec:               rpc.Typed(v.exec),
-		api.ImageRemoveDiagnostic: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
+		api.BoxExec:    rpc.Typed(v.exec),
+		api.ImageSweep: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
 			for _, f := range p.Files.Files {
 				v.mu.Lock()

@@ -151,30 +151,6 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 						return
 					}
 				}
-				// A failed image build may not have a box row yet. Use the
-				// random diagnostic name on each worker; removal is idempotent
-				// and the worker refuses names outside this namespace.
-				workers, err := s.store.workers()
-				if err != nil {
-					add("image cleanup "+id, "warn", "could not enumerate workers", "check the machine's diagnostic image directory")
-					return
-				}
-				var missed []string
-				for _, worker := range workers {
-					if worker.Gone {
-						continue
-					}
-					w, err := s.worker(worker.ID)
-					if err == nil {
-						err = rpc.Call(cleanup, w.sess, api.ImageRemoveDiagnostic, api.IDParams{ID: id}, nil)
-					}
-					if err != nil {
-						missed = append(missed, worker.ID)
-					}
-				}
-				if len(missed) > 0 {
-					add("image cleanup "+id, "warn", "diagnostic image cleanup could not reach "+strings.Join(missed, ", "), "check the machine's diagnostic image directory")
-				}
 			}()
 			if _, err := s.buildBox(ctx, environment, p, id, stdout, stderr, true); err != nil {
 				return err

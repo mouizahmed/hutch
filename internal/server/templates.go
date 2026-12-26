@@ -550,25 +550,36 @@ func recipeImageName(slug string, recipe map[string][]byte) string {
 	return fmt.Sprintf("%s-%x", slug, h.Sum(nil))[:len(slug)+13]
 }
 
+func templateImageName(slug string, p api.TemplateParams) string {
+	switch {
+	case p.Image != "":
+		return fmt.Sprintf("%s-%x", slug, sha256.Sum256([]byte(p.Image)))[:len(slug)+13]
+	case p.Recipe["Dockerfile"] != nil:
+		return recipeImageName(slug, p.Recipe)
+	default:
+		return api.DefaultImage
+	}
+}
+
 // buildImage builds the template's image on w: the recipe's Dockerfile, the
 // published image the environment names, or neither, the default image. An image is
 // named after what it's built from, so an unchanged recipe reuses it.
-func (s *Server) buildImage(ctx context.Context, w *workerConn, environment api.Environment, p api.TemplateParams, out io.Writer, diagnosticID string) (name, from string, err error) {
+func (s *Server) buildImage(ctx context.Context, w *workerConn, name string, p api.TemplateParams, out io.Writer, diagnostic bool) (image, from string, err error) {
 	cfg, err := s.settingsOn(w.id)
 	if err != nil {
 		return "", "", err
 	}
-	bp := api.ImageBuildParams{Name: api.DefaultImage, CacheBytes: cfg.Size("machine.build_cache"), Reuse: true, Pins: p.Pins}
+	bp := api.ImageBuildParams{Name: name, CacheBytes: cfg.Size("machine.build_cache"), Reuse: true, Pins: p.Pins}
 	switch {
 	case p.Image != "":
-		bp.Name, bp.Ref = fmt.Sprintf("%s-%x", environment.Slug, sha256.Sum256([]byte(p.Image)))[:len(environment.Slug)+13], p.Image
+		bp.Ref = p.Image
 		step(out, "image %s", p.Image)
 	case p.Recipe["Dockerfile"] != nil:
-		bp.Name, bp.Files = recipeImageName(environment.Slug, p.Recipe), p.Recipe
+		bp.Files = p.Recipe
 		step(out, "image from the recipe's Dockerfile")
 	}
-	if diagnosticID != "" {
-		bp.Name, bp.Reuse, bp.NoCache = diagnosticID, false, true
+	if diagnostic {
+		bp.Reuse, bp.NoCache = false, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.BuildTimeout)
 	defer cancel()
@@ -679,6 +690,7 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 	if err != nil {
 		return t, err
 	}
+	go s.sweepImages()
 	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %s\n", t.Version, commitsLabel(t.Commits))
 	return t, nil
 }
@@ -1350,5 +1362,8 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 		return append(left, intent{kind: intentPurge, target: environment.Slug, intentData: intentData{Environment: environment.ID, Prefix: s.environmentPrefix(environment.ID)}}),
 			deleteEnvironmentIn(tx, environment.ID)
 	})
+	if err == nil {
+		go s.sweepImages()
+	}
 	return api.RmResult{Pending: still}, err
 }

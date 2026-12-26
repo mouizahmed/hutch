@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,7 +59,8 @@ type Info struct {
 	Sources []Source  `json:"sources"`
 	Built   time.Time `json:"built"`
 	// Layer identifies the Hutch layer it was built with; a new one means a rebuild.
-	Layer string `json:"layer"`
+	Layer   string `json:"layer"`
+	Managed bool   `json:"managed,omitempty"`
 }
 
 // LayerID identifies the machine's current Hutch layer.
@@ -84,6 +86,7 @@ type Builder struct {
 	Root string
 	// CacheBytes caps BuildKit's layer cache.
 	CacheBytes int64
+	Managed    bool
 	mu         sync.Mutex
 }
 
@@ -115,12 +118,54 @@ func (b *Builder) Get(name string) (Info, error) {
 	return info, json.Unmarshal(data, &info)
 }
 
-// RemoveDiagnostic removes only images in doctor's reserved namespace.
-func (b *Builder) RemoveDiagnostic(name string) error {
-	if !strings.HasPrefix(name, "doctor-") || filepath.Base(name) != name || strings.ContainsAny(name, `/\\`) {
-		return errors.New("not a diagnostic image")
+// Sweep removes lead-built images outside keep.
+func (b *Builder) Sweep(ctx context.Context, keep []string) error {
+	lock, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return os.RemoveAll(b.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	dir := filepath.Join(b.Root, "images")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || checkName(name) != nil || name == Default || slices.Contains(keep, name) {
+			continue
+		}
+		info, err := b.Get(name)
+		if err != nil || !info.Managed {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		trash := filepath.Join(dir, "..remove-"+name)
+		if err := os.RemoveAll(trash); err != nil {
+			return err
+		}
+		if err := os.Rename(b.Dir(name), trash); err != nil {
+			return err
+		}
+		if err := disk.SyncOne(dir); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(trash); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // BuildDefaultDiagnostic leaves the machine's default image and OCI layout alone.
@@ -344,7 +389,7 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 		return Info{}, fmt.Errorf("unpack: %w: %s", err, bytes.TrimSpace(tarErr.Bytes()))
 	}
 
-	info := Info{Name: name, Built: time.Now().UTC(), Layer: b.LayerID()}
+	info := Info{Name: name, Built: time.Now().UTC(), Layer: b.LayerID(), Managed: b.Managed && name != Default}
 	if info.Sources, err = provenance(filepath.Join(tree, "provenance.json")); err != nil {
 		return Info{}, err
 	}
@@ -388,7 +433,7 @@ func (b *Builder) Clean() error {
 		return err
 	}
 	var cut []string
-	for _, pattern := range []string{"tmp/build-*", "images/*/rootfs.ext4.tmp", "images/*/image.json.tmp", "images/*/oci.tmp"} {
+	for _, pattern := range []string{"tmp/build-*", "images/..remove-*", "images/*/rootfs.ext4.tmp", "images/*/image.json.tmp", "images/*/oci.tmp"} {
 		found, err := filepath.Glob(filepath.Join(b.Root, pattern))
 		if err != nil {
 			return err
