@@ -21,12 +21,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A pull request that changes only docs, the console or the site skips the
-  # machine jobs; the runtime job below still reports, so it can be required.
+  # Skipped: every machine job for a pull request that changes only docs, the
+  # console or the site, and for a merge whose very code passed them in its pull
+  # request; those for images and snapshots when only the server or the suite
+  # changed. The runtime job below still reports, so it can be required.
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
     outputs:
       runtime: ${{ steps.diff.outputs.runtime }}
+      machine: ${{ steps.diff.outputs.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,12 +42,8 @@ jobs:
       - id: diff
         env:
           BASE: ${{ github.base_ref }}
-        run: |
-          runtime=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only "origin/$BASE...HEAD" | grep -qvE '^(docs|web|site)/|\.md$|/reference_test\.go$|^\.github/workflows/(ci|site)\.yml$'; then
-            runtime=false
-          fi
-          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/runtime-changes.sh >> "$GITHUB_OUTPUT"
 
   files:
     needs: changes
@@ -103,7 +106,8 @@ jobs:
   # Every other job reuses the cached default image, so this one always builds
   # it on the machine, as hutch setup does for users. It runs beside them.
   default-image:
-    needs: files
+    needs: [changes, files]
+    if: needs.changes.outputs.machine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -315,7 +319,8 @@ jobs:
           else gh issue create --title "$TITLE" --body-file body.md; fi
 
   snapshot-export:
-    needs: files
+    needs: [changes, files]
+    if: needs.changes.outputs.machine == 'true'
     strategy:
       fail-fast: false
       matrix:

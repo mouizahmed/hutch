@@ -327,7 +327,7 @@ name). The copy is made on the machine the box is on.`,
 						name += "  " + g
 					}
 					if len(b.Warnings) > 0 {
-						name += "  setup problem"
+						name += "  problem"
 					}
 					expires := ""
 					if expiring {

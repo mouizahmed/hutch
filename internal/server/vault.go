@@ -19,6 +19,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -38,7 +39,7 @@ func loadMaster(dir string) (durable.Key, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		k := durable.NewKey()
-		return k, os.WriteFile(path, k[:], 0o600)
+		return k, disk.Write(path, k[:], 0o600)
 	}
 	if err != nil {
 		return durable.Key{}, err
@@ -64,11 +65,7 @@ func loadBucket(dir string) (bucket.Bucket, *bucket.Config, error) {
 
 func writeBucket(dir string, cfg bucket.Config) error {
 	data, _ := json.MarshalIndent(cfg, "", "  ")
-	tmp := filepath.Join(dir, "bucket.json.tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, "bucket.json"))
+	return disk.Write(filepath.Join(dir, "bucket.json"), data, 0o600)
 }
 
 type vault struct {
@@ -477,8 +474,11 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 	if err := os.Chmod(dbPath, 0o600); err != nil {
 		return time.Time{}, err
 	}
+	if err := disk.SyncOne(dbPath); err != nil {
+		return time.Time{}, err
+	}
 	for _, name := range []string{"master.key", "bucket.json"} {
-		if err := os.Rename(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {
+		if err := disk.Rename(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -487,7 +487,7 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 	if err := os.Link(dbPath, filepath.Join(dir, "hutch.db")); err != nil {
 		return time.Time{}, err
 	}
-	return m.Created, nil
+	return m.Created, disk.SyncOne(dir)
 }
 
 func (s *Server) recordUpload(at time.Time) {

@@ -145,3 +145,107 @@ func TestWorkerHeartbeatSurvivesLeadRestart(t *testing.T) {
 		t.Fatalf("last seen after restart: %+v, %v", ws, err)
 	}
 }
+
+func unreachableEvents(t *testing.T, s *Server) int {
+	t.Helper()
+	var n int
+	if err := s.store.readDB.QueryRow(`SELECT count(*) FROM events WHERE kind = 'unreachable'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestLostMachineNoticeAcrossRestarts(t *testing.T) {
+	cfg := Config{Dir: t.TempDir()}
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.store.putConfig("machine", 0, "[machines]\nlost_notify_after = \"10s\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w-local", "local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.enrollWorker("w-gone", "gone", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setWorkerGone("w-gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.enrollWorker("w-remote", "remote", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.workerSeen("w-remote", api.Worker{Name: "remote", Version: "v0.3.0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Old last_seen on all three, but just after start the grace period holds back notices.
+	old := time.Now().UTC().Add(-time.Hour)
+	for _, id := range []string{"w-local", "w-gone", "w-remote"} {
+		if _, err := s.store.writeDB.Exec(`UPDATE workers SET last_seen = ? WHERE id = ?`, old, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := time.Now().UTC()
+	if wait := s.notifyLostIfDue(started, started.Add(5*time.Second)); wait > 5*time.Second {
+		t.Fatalf("grace wait = %s, want <= 5s", wait)
+	}
+	if n := unreachableEvents(t, s); n != 0 {
+		t.Fatalf("notified during start grace: %d events", n)
+	}
+
+	// After grace, connected remote is not notified; disconnected remote is notified once.
+	afterGrace := started.Add(10 * time.Second)
+	s.mu.Lock()
+	s.workers["w-remote"] = &workerConn{id: "w-remote", info: api.Worker{Name: "remote"}}
+	s.mu.Unlock()
+	s.notifyLostIfDue(started, afterGrace)
+	if n := unreachableEvents(t, s); n != 0 {
+		t.Fatalf("notified a connected machine: %d events", n)
+	}
+	s.mu.Lock()
+	delete(s.workers, "w-remote")
+	s.mu.Unlock()
+
+	// Fresh last_seen shrinks wait to the remaining time instead of waiting a full minute.
+	recent := afterGrace.Add(-3 * time.Second)
+	if _, err := s.store.writeDB.Exec(`UPDATE workers SET last_seen = ? WHERE id = 'w-remote'`, recent); err != nil {
+		t.Fatal(err)
+	}
+	if wait := s.notifyLostIfDue(started, afterGrace); wait > 7*time.Second {
+		t.Fatalf("wait = %s, want <= 7s", wait)
+	}
+	if n := unreachableEvents(t, s); n != 0 {
+		t.Fatalf("notified before lost_notify_after: %d events", n)
+	}
+
+	// Past lost_notify_after: notifies exactly once (local and gone are skipped).
+	s.notifyLostIfDue(started, recent.Add(10*time.Second))
+	if n := unreachableEvents(t, s); n != 1 {
+		t.Fatalf("events after first outage = %d, want 1", n)
+	}
+
+	// Simulate lead restart: notice is stored in DB, so it is not repeated.
+	restarted, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.notifyLostIfDue(recent.Add(20*time.Second), recent.Add(40*time.Second))
+	if n := unreachableEvents(t, restarted); n != 1 {
+		t.Fatalf("events after lead restart = %d, want 1", n)
+	}
+
+	// Worker reconnects (clears lost_notified) and goes away a second time: notifies again.
+	if err := restarted.store.workerSeen("w-remote", api.Worker{Name: "remote"}); err != nil {
+		t.Fatal(err)
+	}
+	second := recent.Add(time.Minute)
+	if _, err := restarted.store.writeDB.Exec(`UPDATE workers SET last_seen = ? WHERE id = 'w-remote'`, second); err != nil {
+		t.Fatal(err)
+	}
+	restarted.notifyLostIfDue(second, second.Add(10*time.Second))
+	if n := unreachableEvents(t, restarted); n != 2 {
+		t.Fatalf("events after second outage = %d, want 2", n)
+	}
+}

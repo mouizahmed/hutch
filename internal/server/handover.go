@@ -17,6 +17,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/pki"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -321,7 +322,7 @@ func (s *Server) becomeWorker(l *linkState, local, addr string, b bucket.Config)
 	if err := setAside(s.cfg.Dir, fmt.Sprintf("stale-lead-%d", l.term)); err != nil {
 		return err
 	}
-	return os.Rename(string(dir), filepath.Join(root, "link"))
+	return disk.Rename(string(dir), filepath.Join(root, "link"))
 }
 
 // setAside moves a machine's lead state (database, master key, bucket) into a

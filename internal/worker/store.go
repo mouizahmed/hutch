@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -391,7 +393,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	if err := writeRecord(filepath.Join(tmp, "box.json"), b); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp, w.boxDir(id)); err != nil {
+	if err := disk.Rename(tmp, w.boxDir(id)); err != nil {
 		return nil, err
 	}
 	ok = true
@@ -422,12 +424,12 @@ func (w *Worker) Archive(id string) (*Box, error) {
 // archive makes a sleeping box's disk a new generation of its own and drops
 // the old one with its memory. The caller holds the box's lock.
 func (w *Worker) archive(b *Box) error {
-	return w.diskOnly(b, filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), 0)
+	return w.diskOnly(b, 0)
 }
 
-// diskOnly records b as archived at a new generation holding only disk, grown to
-// size when that is larger, which becomes the box's disk.
-func (w *Worker) diskOnly(b *Box, disk string, size int64) (err error) {
+// diskOnly records b as archived at a new generation holding only its last one's
+// disk, grown to size when that is larger.
+func (w *Worker) diskOnly(b *Box, size int64) (err error) {
 	prev := b.Generation
 	gen, commit, err := w.stage(b.ID, prev+1)
 	if err != nil {
@@ -440,33 +442,36 @@ func (w *Worker) diskOnly(b *Box, disk string, size int64) (err error) {
 		}
 	}()
 	staged := filepath.Join(gen, "rootfs.ext4")
-	if err := clone(disk, staged); err != nil {
+	if err := clone(filepath.Join(w.genDir(b.ID, prev), "rootfs.ext4"), staged); err != nil {
 		return err
 	}
 	if err := growDisk(staged, size); err != nil {
 		return err
 	}
-	if err := commit(); err != nil {
+	if err := disk.Sync(gen); err != nil {
 		return err
 	}
-	if size > 0 {
-		if err := resetDisk(filepath.Join(w.genDir(b.ID, prev+1), "rootfs.ext4"), disk); err != nil {
-			return err
-		}
+	if err := commit(); err != nil {
+		return err
 	}
 	b.State, b.Generation = Archived, prev+1
 	if err := w.save(b); err != nil {
 		b.Generation = prev
 		return err
 	}
-	os.RemoveAll(w.genDir(b.ID, prev))
+	if err := settleIn(w.snapshots(b.ID), b.Generation); err != nil {
+		log.Printf("%s: drop its memory: %v", b.ID, err)
+	}
 	return nil
 }
 
 // coldWake boots an archived box from its disk. Its processes start fresh.
 func (w *Worker) coldWake(ctx context.Context, b *Box) (*Box, error) {
-	err := w.coldStart(ctx, b)
-	if err != nil {
+	// Not the live one, as in Wake: a start cut short has written to it.
+	if err := resetDisk(filepath.Join(w.genDir(b.ID, b.Generation), "rootfs.ext4"), filepath.Join(w.boxDir(b.ID), "rootfs.ext4")); err != nil {
+		return nil, err
+	}
+	if err := w.coldStart(ctx, b); err != nil {
 		b.State, b.PID = Archived, 0
 		w.save(b)
 		return nil, err
@@ -489,9 +494,8 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 	if b.State != Asleep && b.State != Archived {
 		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
-	rootfs := filepath.Join(w.boxDir(id), "rootfs.ext4")
 	if diskBytes > 0 {
-		fi, err := os.Stat(rootfs)
+		fi, err := os.Stat(filepath.Join(w.genDir(id, b.Generation), "rootfs.ext4"))
 		if err != nil {
 			return nil, err
 		}
@@ -505,7 +509,7 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 	if memMiB > 0 {
 		b.MemMiB = memMiB
 	}
-	if err := w.diskOnly(b, rootfs, diskBytes); err != nil {
+	if err := w.diskOnly(b, diskBytes); err != nil {
 		return nil, err
 	}
 	return b, nil

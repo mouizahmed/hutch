@@ -467,29 +467,27 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 }
 
 // snapshotSandbox writes a gVisor box's next generation, like snapshotGen.
-func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool) (cleanup func(), err error) {
-	prev := b.Generation
-	gen, commit, err := w.stage(b.ID, prev+1)
+func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool) error {
+	gen, commit, err := w.stage(b.ID, b.Generation+1)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := w.checkpointSandbox(ctx, b, gen, leaveRunning); err != nil {
 		os.RemoveAll(gen)
-		return nil, err
+		return err
 	}
-	if err := commit(); err != nil {
+	if err = w.markUnsynced(gen); err == nil {
+		err = commit()
+	}
+	if err != nil {
 		os.RemoveAll(gen)
 		if !leaveRunning {
 			w.runsc(b.GVisor, "resume", sandboxID(b.ID))
 		}
-		return nil, err
+		return err
 	}
-	b.Generation, b.Checkpointed = prev+1, time.Now().UTC()
-	return func() {
-		if prev > 0 {
-			os.RemoveAll(w.genDir(b.ID, prev))
-		}
-	}, nil
+	b.Generation, b.Checkpointed = b.Generation+1, time.Now().UTC()
+	return nil
 }
 
 // ensureCgroup lets boxes' cgroups use the CPU and memory controllers.

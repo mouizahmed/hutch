@@ -86,21 +86,21 @@ func (r *hungRuntime) kill(b *Box) {
 func (r *hungRuntime) wake(ctx context.Context, b *Box, _ string) error { return r.hang(ctx, b) }
 func (r *hungRuntime) pause(ctx context.Context, b *Box) error          { return r.hang(ctx, b) }
 func (r *hungRuntime) resume(ctx context.Context, b *Box)               { r.hang(ctx, b) }
-func (r *hungRuntime) snapshot(ctx context.Context, b *Box, _ bool) (func(), error) {
+func (r *hungRuntime) snapshot(ctx context.Context, b *Box, _ bool) error {
 	if err := r.hang(ctx, b); err != nil {
-		return nil, err
+		return err
 	}
 	b.Generation++
 	gen := r.w.genDir(b.ID, b.Generation)
 	if err := os.MkdirAll(gen, 0o755); err != nil {
-		return nil, err
+		return err
 	}
 	for _, f := range []string{"rootfs.ext4", "mem"} {
 		if err := os.WriteFile(filepath.Join(gen, f), []byte("saved"), 0o644); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return func() {}, nil
+	return nil
 }
 
 func within(t *testing.T, what string, f func()) {
