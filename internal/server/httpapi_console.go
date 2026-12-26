@@ -759,7 +759,7 @@ func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, ca
 	if replaced() {
 		return
 	}
-	s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", cause))
+	s.store.lateEvent(b.ID, "network", fmt.Sprintf("put to sleep: %v", cause))
 	if _, err := s.callForBox(held, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
 		log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
 	}

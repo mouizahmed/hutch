@@ -238,7 +238,7 @@ func TestBucketPut(t *testing.T) {
 
 	// A template version, which other machines run, never changes: sent again it's
 	// as stored, and with other contents it's refused.
-	if _, err := s.store.addEnvironment(api.Environment{ID: "p", Slug: "p"}); err != nil {
+	if _, err := s.store.addEnvironment(api.Environment{ID: "p", Slug: "p"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putBox(api.Box{ID: "p-v1", Worker: "w-a", State: api.BoxAsleep, Class: "c", Created: time.Now()}); err != nil {

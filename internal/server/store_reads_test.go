@@ -297,7 +297,7 @@ func TestSecretWritesSync(t *testing.T) {
 			return st.putLayerParts(map[string][]byte{loginFilesPart("default", "codex"): []byte("{}")})
 		})
 		write("environment-secret", func() error {
-			_, err := st.addEnvironment(api.Environment{ID: "env_a", Slug: "a"})
+			_, err := st.addEnvironment(api.Environment{ID: "env_a", Slug: "a"}, false)
 			if err == nil {
 				err = st.putEnvironmentSecrets("env_a", "d", []byte("x"))
 			}
@@ -306,14 +306,22 @@ func TestSecretWritesSync(t *testing.T) {
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
 		write("session", func() error { return st.createAPIToken(api.APIToken{ID: "s", Session: true}, "s") })
 		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
-		write("created", func() error { return errors.Join(st.setCreating("b", api.CreatingSetup), st.setCreating("b", "")) })
 		write("box-network", func() error { return st.setBoxNetwork("b", keys.EgressDeny, nil, "") })
 		write("box-logins", func() error { return st.switchBoxCredentials("b", nil) })
 		write("environment-profile", func() error {
-			_, err := st.addEnvironment(api.Environment{ID: "env_b", Slug: "b"})
+			_, err := st.addEnvironment(api.Environment{ID: "env_b", Slug: "b"}, false)
 			return errors.Join(err, st.setEnvironmentProfile("env_b", "p"))
 		})
 		write("profile-removed", func() error { return st.removeProfile("p", []byte("{}"), nil) })
+		write("create-intent", func() error {
+			return st.putCreate(intent{id: "c", kind: intentCreate, target: "new", worker: "w"}, true)
+		})
+		write("create-set-up", func() error { return st.updateIntent(intent{id: "c", kind: intentOnCreate, worker: "w"}) })
+		// A lost move leaves a copy in the bucket above the box's own, and a
+		// lost record of one leaves a restart to remove the only copy left.
+		move := intent{id: "m", kind: intentMove, target: "b", worker: "w"}
+		write("move-intent", func() error { return st.putIntent(move) })
+		write("move-recorded", func() error { return st.recordMove(move, api.Box{ID: "b", Worker: "w", Created: time.Now()}) })
 		write("box-removed", func() error { return st.deleteBox("b", "") })
 		write("machine-removed", func() error { return st.setWorkerGone("w") })
 		write("config", func() error {
@@ -358,7 +366,7 @@ func TestSecretWritesSync(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
-		"created": true, "box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "machine-removed": true, "config": true, "plain-after": false} {
+		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": false, "create-set-up": true, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

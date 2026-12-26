@@ -82,7 +82,7 @@ type Server struct {
 	// sent to its worker, so an older one never follows a newer one.
 	networks keyedMutex // box ID
 	mirrors  keyedMutex // mirror directory, held while one is fetched and read
-	claiming sync.Map   // claim key → true, while a move of this process holds the claim
+	live     sync.Map   // intent ID → true, while an operation of this process runs it
 	copying  keyedMutex // "<version>@<worker>", held while a template copies there
 
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
@@ -207,9 +207,11 @@ type Server struct {
 
 type workerConn struct {
 	reported []api.Box // its boxes as it said when it connected
-	id       string
-	sess     *yamux.Session
-	info     api.Worker
+	// unsettled is what couldn't be settled before it was taken in.
+	unsettled []intent
+	id        string
+	sess      *yamux.Session
+	info      api.Worker
 	// keys is its part of the keys table; guarded by Server.mu.
 	keys keys.Table
 	// environments whose keys the worker was given, and boxes it has yet to upload;
@@ -300,6 +302,8 @@ func publicHTTPClient() *http.Client {
 func (s *Server) Run(ctx context.Context) error {
 	s.running.Store(true)
 	s.life.Store(&ctx)
+	// Before the API answers, so that nothing sees them as still being created.
+	s.warnCutOff()
 	errc := make(chan error, 3)
 	go func() { errc <- s.listenAPI(ctx) }()
 	// The HTTP API and previews are optional: failing to listen is logged and
@@ -338,7 +342,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.vault.Load() == nil {
 		log.Printf("no bucket: nothing is backed up until hutch machine bucket")
 	}
-	go s.resolveClaims(ctx, "")
+	go s.settleLost(ctx)
 	go s.backupLoop(ctx)
 	go s.gcLoop(ctx)
 	go s.recur(ctx, nil, time.Minute, func() time.Duration {
@@ -562,7 +566,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	// After w is registered: a change made from now on reaches it itself.
 	go s.syncNetworks(ctx, w, info.Boxes)
 	go s.pruneAll(ctx)
-	go s.resolveClaims(ctx, id)
+	go s.settleLater(ctx, w)
 	go s.pushMissedGitHub(ctx, id)
 	if s.running.Load() && !info.Draining {
 		go s.warmDefaultTemplate(w)

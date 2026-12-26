@@ -957,9 +957,6 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 	if err := s.store.dropAnchors(prefix); err != nil {
 		log.Printf("delete %s: %v", prefix, err)
 	}
-	if err := s.store.dropClaims(prefix); err != nil {
-		log.Printf("delete %s: %v", prefix, err)
-	}
 	v := s.vault.Load()
 	if v == nil {
 		return
@@ -1037,13 +1034,13 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 	if err != nil {
 		return "", 0, err
 	}
-	// A claim's copy isn't a snapshot of the box until its restore is recorded.
-	claims, err := s.store.claims(store.Prefix)
+	// A move's copy isn't a snapshot of the box until its restore is recorded.
+	moves, err := s.store.intents(intentMove)
 	if err != nil {
 		return "", 0, err
 	}
 	for _, sn := range snaps {
-		if slices.ContainsFunc(claims, func(c claimRow) bool { return c.owner == sn.owner && c.gen == sn.gen }) {
+		if slices.ContainsFunc(moves, func(in intent) bool { return in.Prefix == store.Prefix && in.Owner == sn.owner && in.Gen == sn.gen }) {
 			continue
 		}
 		if durable.Newer(sn.owner, sn.gen, owner, gen) {
@@ -1092,9 +1089,8 @@ func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, e
 // claim gives a box a new ownership number before it is placed on worker dest,
 // with its snapshot from (owner, gen) stored again under that number, so the new
 // copy has it and the old copy's later writes never mix with its own. It returns
-// the store the new copy writes to. The claim is recorded before the copy is
-// made, and lasts until commitClaim or unclaim: a stop in between leaves it for
-// resolveClaims.
+// the store the new copy writes to. The move's intent is written before the copy
+// is made, and is this process's until restoreClaimed or unclaim.
 func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner string, gen int, dest string) (*api.Store, error) {
 	st, err := s.bucketStore()
 	if err != nil {
@@ -1126,14 +1122,20 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 		}
 		s.hostEnvironment(ctx, w, m.Shared)
 	}
-	c := claimRow{prefix: store.Prefix, owner: next, box: box, gen: gen, worker: dest}
-	s.claiming.Store(c.key(), true)
-	if err := s.store.putClaim(c); err != nil {
-		s.claiming.Delete(c.key())
-		return nil, err
-	}
 	claimed := *store
 	claimed.Owner = next
+	in := intent{id: moveID(&claimed), kind: intentMove, target: box, worker: dest,
+		intentData: intentData{Prefix: store.Prefix, Owner: next, Gen: gen}}
+	if b, err := s.store.box(box); err == nil {
+		if in.Relocation, err = s.workerLost(b.Worker); err != nil {
+			return nil, err
+		}
+	}
+	s.live.Store(in.id, true)
+	if err := s.store.putIntent(in); err != nil {
+		s.live.Delete(in.id)
+		return nil, err
+	}
 	if err := st.PutManifest(ctx, k, durable.ManifestName(store.Prefix, next, gen), m); err != nil && !errors.Is(err, bucket.ErrExists) {
 		s.unclaim(context.WithoutCancel(ctx), &claimed, gen)
 		return nil, err
@@ -1141,18 +1143,36 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 	return &claimed, nil
 }
 
-// commitClaim records a claim's owner as the box's once its restore succeeded,
-// which ends the claim.
-func (s *Server) commitClaim(box string, claimed *api.Store) error {
-	defer s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
-	return s.store.setOwner(box, claimed.Owner)
+// restoreClaimed has w restore box from claimed, and records that it's there. A
+// restore that failed is abandoned.
+func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, claimed *api.Store, gen int) (api.Box, error) {
+	var b api.Box
+	if err := rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: box, Store: *claimed, Generation: gen}, &b); err != nil {
+		s.abandonMove(context.WithoutCancel(ctx), w.id, box, claimed, gen, err)
+		return b, err
+	}
+	defer s.live.Delete(moveID(claimed))
+	b.Worker, b.Environment, b.Creating = w.id, userEnvironment(b.Environment), ""
+	in, found, err := s.store.intent(moveID(claimed))
+	if err == nil && !found {
+		err = fmt.Errorf("%s was removed while it was moving", box)
+	}
+	if err == nil {
+		err = s.store.recordMove(in, b)
+	}
+	if err != nil {
+		return b, err
+	}
+	s.store.event(box, api.BoxRestore, string(b.State))
+	b.Rev = 0
+	return b, nil
 }
 
 // unclaim takes back a claim whose restore failed: its copy of the manifest
-// would outrank the box's own newer snapshots where it still is. The claim
-// stays recorded while the copy can't be deleted, for resolveClaims to try again.
+// would outrank the box's own newer snapshots where it still is. The move's
+// intent stays while the copy can't be deleted, to be tried again.
 func (s *Server) unclaim(ctx context.Context, claimed *api.Store, gen int) {
-	defer s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
+	defer s.live.Delete(moveID(claimed))
 	v := s.vault.Load()
 	if v == nil {
 		return
@@ -1161,77 +1181,9 @@ func (s *Server) unclaim(ctx context.Context, claimed *api.Store, gen int) {
 		log.Printf("take back the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
 		return
 	}
-	if err := s.store.dropClaim(claimed.Prefix, claimed.Owner); err != nil {
+	if err := s.store.dropIntent(moveID(claimed)); err != nil {
 		log.Printf("forget the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
 	}
-}
-
-// resolveClaims settles the claims a stop left behind (hutchd killed, crashed or
-// restarted between a claim and its restore being recorded), once what became of
-// each is known. It runs at startup and after each worker's reconcile, with the
-// worker that reconnected (none at startup). A claim is
-//   - recorded, when the box's owner is the claimed one: the restore happened and
-//     reconcile adopted it from the worker; the copy is the box's own snapshot;
-//   - taken back, when its box is gone or its destination is lost, or once its
-//     destination reconnected and the copy there, if any, was removed;
-//   - kept, while its destination is offline but not lost: the box may be there.
-//
-// A claim an operation of this process still runs is never touched.
-func (s *Server) resolveClaims(ctx context.Context, reconnected string) {
-	claims, err := s.store.claims("")
-	if err != nil {
-		log.Printf("claims: %v", err)
-		return
-	}
-	for _, c := range claims {
-		s.resolveClaim(ctx, c, reconnected)
-	}
-}
-
-func (s *Server) resolveClaim(ctx context.Context, c claimRow, reconnected string) {
-	if _, live := s.claiming.Load(c.key()); live {
-		return
-	}
-	// Held, so that a new move doesn't put the box where its old copy goes.
-	_, release, err := s.hold(ctx, c.box, holdOpen, "being restored", nil)
-	if err != nil {
-		return
-	}
-	defer release()
-	b, err := s.store.box(c.box)
-	switch {
-	case err == nil && b.Owner == c.owner:
-		if err := s.store.dropClaim(c.prefix, c.owner); err != nil {
-			log.Printf("claims: %v", err)
-		}
-		return
-	case err != nil && rpc.KindOf(err) != rpc.NotFound:
-		return
-	case c.worker == reconnected:
-		if err == nil && b.Worker == c.worker {
-			break
-		}
-		w, werr := s.worker(c.worker)
-		if werr != nil {
-			return
-		}
-		// What w reported may be another copy, which isn't the claim's to
-		// remove, or the claim's awake, which its next report adopts. One
-		// it didn't report may still be restoring, which removal waits for.
-		i := slices.IndexFunc(w.reported, func(o api.Box) bool { return o.ID == c.box })
-		if i >= 0 && w.reported[i].Owner != c.owner {
-			break
-		}
-		if i >= 0 && !w.reported[i].State.Sleeping() || !s.removeCopy(ctx, w, c.box) {
-			return
-		}
-	case err == nil:
-		if lost, err := s.workerLost(c.worker); err != nil || !lost {
-			return
-		}
-	}
-	log.Printf("%s: taking back the claim %s that a stop left", c.box, c.owner)
-	s.unclaim(ctx, &api.Store{Prefix: c.prefix, Owner: c.owner}, c.gen)
 }
 
 // restored makes a restored database this machine's: the old lead and machines

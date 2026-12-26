@@ -78,7 +78,7 @@ func (e *copyEnv) source(t *testing.T, id, environment string, egress keys.Egres
 // environment adds an environment whose hutch.toml is text.
 func (e *copyEnv) environment(t *testing.T, slug, text string, isolated bool) string {
 	t.Helper()
-	env, err := e.s.store.addEnvironment(api.Environment{ID: "env_" + slug, Slug: slug, Isolated: isolated})
+	env, err := e.s.store.addEnvironment(api.Environment{ID: "env_" + slug, Slug: slug, Isolated: isolated}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

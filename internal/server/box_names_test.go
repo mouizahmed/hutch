@@ -25,11 +25,11 @@ func TestReservedBoxNames(t *testing.T) {
 		}
 	}
 	// A slug Hutch makes up passes over both.
-	if _, err := s.store.addEnvironment(api.Environment{Slug: "web"}); err != nil {
+	if _, err := s.store.addEnvironment(api.Environment{Slug: "web"}, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ base, want string }{{"web", "web-3"}, {"app", "app-2"}} {
-		e, err := s.store.addEnvironment(api.Environment{Slug: c.base})
+		e, err := s.store.addEnvironment(api.Environment{Slug: c.base}, false)
 		if err != nil || e.Slug != c.want {
 			t.Errorf("slug from %s = %q, %v; want %s", c.base, e.Slug, err, c.want)
 		}

@@ -52,7 +52,7 @@ func TestCrashPoints(t *testing.T) {
 		"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n",
 		// Without its caller a command still has a minute, which a long script
 		// outlasts.
-		"on-create.sh": "case $(hostname) in *-setting-up-*) sleep 90;; *) sleep 1;; esac; echo ran >> \"$HOME/oncreate.log\"\n",
+		"on-create.sh": "case $(hostname) in *-on-create-*) sleep 90;; *) sleep 1;; esac; echo ran >> \"$HOME/oncreate.log\"\n",
 	})
 	e.secret(".env.local", "KEEP=1\n")
 	e.mustPublish("")
@@ -60,18 +60,25 @@ func TestCrashPoints(t *testing.T) {
 	cleanupBox(t, source)
 	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
 
-	// whole is whether the box that is listed is a finished one.
+	saysCutOff := func(b api.Box) bool {
+		return slices.ContainsFunc(b.Warnings, func(w string) bool { return strings.Contains(w, "on-create.sh") })
+	}
+	// whole is whether the box that is listed is a finished one, or says that
+	// its on-create.sh isn't.
 	whole := func(box string, onCreate bool) error {
 		b, err := s.box(box)
 		if err != nil {
 			return err
 		}
+		if b.Creating != "" {
+			return errorf("still listed as being created: %q", b.Creating)
+		}
 		if b.Environment != e.ID || b.Branch != "hutch/"+box {
 			return errorf("kept without its environment or branch: environment %q, branch %q", b.Environment, b.Branch)
 		}
 		script := `cd /workspace; [ "$(git branch --show-current)" = "hutch/` + box + `" ] || echo "on branch $(git branch --show-current)"; [ -e .env.local ] || echo "no secret file"`
-		if onCreate {
-			script += `; [ "$(tail -n 1 "$HOME/oncreate.log")" = ran ] && [ "$(wc -l < "$HOME/oncreate.log")" -ge 2 ] || echo "on-create.sh didn't finish"`
+		if onCreate && !saysCutOff(b) {
+			script += `; [ "$(tail -n 1 "$HOME/oncreate.log")" = ran ] && [ "$(wc -l < "$HOME/oncreate.log")" -ge 2 ] || echo "on-create.sh didn't finish, and no warning says so"`
 		}
 		out, err := sh(box, script)
 		if err == nil && out != "" {
@@ -101,39 +108,73 @@ func TestCrashPoints(t *testing.T) {
 			return s.v1("POST", path, body, nil)
 		}
 	}
+	// killWhen runs op and kills hutchd as soon as reached says so.
+	killWhen := func(reached func(), op func() error) {
+		done := goDo(op)
+		reached()
+		remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+		<-done
+		waitForDaemon(t)
+		time.Sleep(8 * time.Second)
+	}
+	// boxAt waits for box to be listed with this much of its create left.
+	boxAt := func(box string, creating ...string) {
+		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(20 * time.Millisecond) {
+			if b, err := s.box(box); err == nil && slices.Contains(creating, b.Creating) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s was never being created (%v)", box, creating)
+			}
+		}
+	}
 	for _, c := range []struct{ op, path string }{{"create", "/v1/boxes"}, {"copy", "/v1/boxes/" + source + "/fork"}} {
 		for _, p := range []struct{ step, file string }{
 			{"dir-made", "/rootfs.ext4"},      // the box's folder is there, nothing in it
 			{"not-recorded", "/box.json.tmp"}, // started, and not yet saved
-			{"setting-up", ""},                // saved, and being set up
+			{"saved", ""},                     // saved by its machine
+			{"setting-up", ""},                // the lead's record made, and being set up
+			{"on-create", ""},                 // set up, and on-create.sh running
 		} {
+			if c.op == "copy" && p.step == "on-create" {
+				continue // a copy runs no script
+			}
 			box := fmt.Sprintf("crash-%s-%s-%s", c.op, p.step, s.nonce)
 			cleanupBox(t, box)
-			create := making(box, map[string]any{"environment": e.ID}, c.path)
-			if c.op == "copy" {
-				create = making(box, map[string]any{}, c.path)
+			body := map[string]any{}
+			if c.op == "create" {
+				body["environment"] = e.ID
 			}
-			var missed error
-			switch {
-			case p.file != "":
-				missed = killAt(t, boxesDir+box+p.file, create)
-			case c.op == "copy":
-				// A copy has no script of its own to stop in: the next point
-				// after the machine saves it is the lead's record.
+			create := making(box, body, c.path)
+			switch p.step {
+			case "dir-made", "not-recorded":
+				if err := killAt(t, boxesDir+box+p.file, create); err != nil {
+					t.Error(err)
+					continue
+				}
+			case "saved":
+				killWhen(func() {
+					remote(t, "sh", "-c", quoteRemote("for i in $(seq 5000); do [ -e "+boxesDir+box+"/box.json ] && exit 0; sleep 0.01; done; exit 1"))
+				}, create)
+			case "setting-up":
+				killWhen(func() { boxAt(box, api.CreatingSetup, api.CreatingOnCreate, "") }, create)
+			case "on-create":
+				killWhen(func() { boxAt(box, api.CreatingOnCreate) }, create)
+				j.report(t, c.op+"/"+p.step, func() error {
+					b, err := s.box(box)
+					if err != nil {
+						return errorf("a box that was set up is gone: %v", err)
+					}
+					if b.Creating != "" || !saysCutOff(b) {
+						return errorf("creating %q, warnings %q", b.Creating, b.Warnings)
+					}
+					return whole(box, false)
+				}())
+				removeBox(t, box)
 				continue
-			default:
-				done := goDo(create)
-				waitFor(t, 2*time.Minute, "box "+box, func() bool { _, err := s.box(box); return err == nil })
-				remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
-				<-done
-				waitForDaemon(t)
-				time.Sleep(8 * time.Second)
 			}
-			if missed != nil {
-				t.Error(missed)
-			} else {
-				j.report(t, c.op+"/"+p.step, finishedOrNothing(box, c.op == "create", create))
-			}
+			// A box listed as still being set up is neither.
+			j.report(t, c.op+"/"+p.step, finishedOrNothing(box, c.op == "create", create))
 			removeBox(t, box)
 		}
 	}

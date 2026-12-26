@@ -133,21 +133,18 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		return r, cancelled(nil)
 	}
 	fmt.Fprintf(stdout, "Restoring on %s...\n", w.info.Name)
-	nb, err := s.callForBox(ctx, w, api.BoxRestore, api.RestoreParams{ID: id, Store: *claimed, Generation: b.Generation})
+	nb, err := s.restoreClaimed(ctx, w, id, claimed, b.Generation)
 	if err != nil {
-		s.abandonClaim(ctx, w.id, id, claimed, b.Generation, err)
 		return r, fmt.Errorf("restore on %s: %w (the box is still on %s)", w.info.Name, err, src.info.Name)
 	}
-	// Recorded first: a stop before the old copy is removed leaves it known.
-	if err := s.store.putMovedCopy(id, src.id, store.Owner, b.Generation); err != nil {
-		return r, err
-	}
-	if err := s.commitClaim(id, claimed); err != nil {
-		return r, err
+	// Over the source's connection as it is now: one it made during the move is
+	// past settling what the move left.
+	if cur, err := s.worker(src.id); err == nil {
+		src = cur
 	}
 	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
 		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's removed when that machine reconnects)\n", src.info.Name, err)
-	} else if err := s.store.dropMovedCopy(id, store.Owner, b.Generation); err != nil {
+	} else if err := s.store.dropIntent(moveID(claimed)); err != nil {
 		log.Printf("move %s: %v", id, err)
 	}
 	r = api.MoveResult{From: src.info.Name, To: w.info.Name, Kind: "warm"}
@@ -254,7 +251,7 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 			return nil, err
 		}
 	}
-	s.resolveClaims(context.WithoutCancel(ctx), "")
+	s.settleLost(context.WithoutCancel(ctx))
 	s.store.event("", "worker removed", w.Name)
 	s.mu.Lock()
 	if c := s.workers[w.ID]; c != nil {
@@ -517,6 +514,9 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 	for _, b := range boxes {
 		if b.Worker != w.ID {
 			continue
+		}
+		if b.Creating == api.CreatingSetup {
+			continue // half made: settleLost removes it
 		}
 		if b.Kind == api.BoxVersion {
 			continue // other machines copy it from the bucket
