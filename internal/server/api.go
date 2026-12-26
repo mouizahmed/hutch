@@ -229,15 +229,14 @@ func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 // callForBox sends a box call to a worker and records the box it returns.
 func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, params any) (api.Box, error) {
 	var b api.Box
-	p, one := params.(api.IDParams)
-	if one {
+	if p, ok := params.(api.IDParams); ok {
 		var done func()
 		ctx, done = s.overtakable(ctx, p.ID)
 		defer done()
 	}
 	if err := rpc.Call(ctx, w.sess, method, params, &b); err != nil {
 		if cause := context.Cause(ctx); errors.Is(cause, errForced) {
-			err = rpc.Errorf(rpc.Conflict, "%s: %w", p.ID, cause)
+			err = rpc.Errorf(rpc.Conflict, "called off, as %w", cause)
 		}
 		return b, err
 	}
