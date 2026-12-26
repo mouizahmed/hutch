@@ -210,7 +210,7 @@ type Server struct {
 
 type workerConn struct {
 	reported []api.Box // its boxes as it said when it connected
-	// unsettled are the moves that couldn't be settled before it was taken in.
+	// unsettled are the moves and creates that couldn't be settled before it was taken in.
 	unsettled []intent
 	id        string
 	sess      *yamux.Session
@@ -545,7 +545,9 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	var copies []string
 	w.reported = info.Boxes
 	info.Boxes, copies = s.reconcile(ctx, w, info.Boxes)
-	if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
+	if err := s.keepMissing(ctx, w, info.Boxes); err != nil {
+		log.Printf("worker %s: boxes it doesn't have any more: %v", id, err)
+	} else if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
 		log.Printf("worker %s: sync boxes: %v", id, err)
 	}
 	for _, b := range info.Boxes {

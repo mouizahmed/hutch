@@ -368,7 +368,7 @@ func TestSecretWritesSync(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
-		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": false, "create-set-up": true, "build-started": true, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
+		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": true, "create-set-up": true, "build-started": true, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}

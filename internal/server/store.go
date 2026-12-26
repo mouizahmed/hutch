@@ -632,6 +632,19 @@ func (s *store) setWorkerGone(id string) error {
 	return err
 }
 
+// setEmptyWorkerGone is setWorkerGone for a machine with nothing left on it but
+// template versions, and nothing begun there.
+func (s *store) setEmptyWorkerGone(id string) (gone bool, err error) {
+	res, err := s.execOnDisk(`UPDATE workers SET gone = 1 WHERE id = ?1
+		AND NOT EXISTS (SELECT 1 FROM boxes LEFT JOIN box_meta ON box_id = id WHERE worker_id = ?1 AND COALESCE(kind, '') != ?2)
+		AND NOT EXISTS (SELECT 1 FROM intents WHERE worker_id = ?1 AND kind NOT IN (?3, ?4, ?5))`, id, api.BoxVersion, intentRemove, intentPurge, intentCopy)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // workerSeen records a worker's capacity as of its connection, and when it was last seen.
 func (s *store) workerSeen(id string, w api.Worker) error {
 	_, err := s.exec(`UPDATE workers SET class = ?, version = ?, cpus = ?, mem_mib = ?, arch = ?, disk_bytes = ?, last_seen = ?, lost_notified = 0 WHERE id = ?`,
@@ -1062,10 +1075,12 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 		now := time.Now().UTC()
 		for _, b := range boxes {
 			// One gone by now was deleted since the machine's list was looked at.
-			if _, err := boxIn(tx, b.ID); rpc.KindOf(err) == rpc.NotFound {
+			if have, err := boxIn(tx, b.ID); rpc.KindOf(err) == rpc.NotFound {
 				continue
 			} else if err != nil {
 				return err
+			} else if have.Worker != workerID && durable.OwnerLess(b.Owner, have.Owner) {
+				continue // and moved off
 			}
 			if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, workerID, now)...); err != nil {
 				return err

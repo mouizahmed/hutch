@@ -102,7 +102,23 @@ const intentInsert = `INSERT OR REPLACE INTO intents (id, kind, target, worker_i
 // putIntent is on disk when it returns, so that a power cut can't keep an
 // effect and lose the record of it.
 func (s *store) putIntent(in intent) error {
-	_, err := s.execOnDisk(intentInsert, in.id, in.kind, in.target, in.worker, in.payload(), time.Now().UTC())
+	err := s.onDisk(func(tx *sql.Tx) error { return in.begin(tx) })
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+// begin refuses a machine that was removed: its removal looks for what is begun
+// there in the transaction that marks it, so one of the two always sees the other.
+func (in intent) begin(tx *sql.Tx) error {
+	var gone bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM workers WHERE id = ? AND gone = 1)`, in.worker).Scan(&gone); err != nil {
+		return err
+	} else if gone {
+		return rpc.Errorf(rpc.Conflict, "the machine chosen for %s was removed meanwhile: try again", in.target)
+	}
+	_, err := tx.Exec(intentInsert, in.id, in.kind, in.target, in.worker, in.payload(), time.Now().UTC())
 	return err
 }
 
@@ -110,11 +126,14 @@ func (s *store) putIntent(in intent) error {
 // when a box or another create has it, or, for a box someone names (own), when
 // an environment's templates do.
 func (s *store) putCreate(in intent, own bool) error {
-	tx, err := s.writeDB.Begin()
-	if err != nil {
-		return err
+	err := s.onDisk(func(tx *sql.Tx) error { return putCreateIn(tx, in, own) })
+	if err == nil {
+		s.changed()
 	}
-	defer tx.Rollback()
+	return err
+}
+
+func putCreateIn(tx *sql.Tx, in intent, own bool) error {
 	var box, begun, environment, gone bool
 	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM boxes WHERE id = ?1),
 		EXISTS (SELECT 1 FROM intents WHERE target = ?1 AND kind IN (?3, ?4)),
@@ -133,14 +152,7 @@ func (s *store) putCreate(in intent, own bool) error {
 	case own && environment:
 		return errNameReserved(in.target, slugTaking(in.target))
 	}
-	if _, err := tx.Exec(intentInsert, in.id, in.kind, in.target, in.worker, in.payload(), time.Now().UTC()); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.changed()
-	return nil
+	return in.begin(tx)
 }
 
 // updateIntent is on disk when it returns: a box that's set up, and may be in
@@ -186,8 +198,12 @@ func takenSlugs(q querier) (map[string]string, error) {
 func (s *store) recordMove(in intent, b api.Box) error {
 	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) {
 		var from, owner string
-		if err := tx.QueryRow(`SELECT worker_id, COALESCE(owner, '') FROM boxes LEFT JOIN box_meta ON box_id = id WHERE id = ?`, in.target).Scan(&from, &owner); err != nil {
+		var lost bool
+		if err := tx.QueryRow(`SELECT worker_id, COALESCE(owner, ''), gone FROM boxes JOIN workers ON workers.id = worker_id
+			LEFT JOIN box_meta ON box_id = boxes.id WHERE boxes.id = ?`, in.target).Scan(&from, &owner, &lost); err != nil {
 			return nil, err
+		} else if in.Relocation && !lost {
+			return nil, rpc.Errorf(rpc.Conflict, "the lost machine of %s is back with it: try again", in.target)
 		}
 		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...); err != nil {
 			return nil, err
@@ -195,7 +211,7 @@ func (s *store) recordMove(in intent, b api.Box) error {
 		if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, in.Owner, in.target); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id); err != nil || from == b.Worker || in.Relocation {
+		if _, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id); err != nil || from == b.Worker || from == unknownMachine || in.Relocation {
 			return nil, err
 		}
 		return []intent{in.moved(from, owner)}, nil
@@ -376,42 +392,39 @@ func (s *Server) settleLost(ctx context.Context) {
 		log.Printf("intents: %v", err)
 		return
 	}
-	for _, in := range append(publishes, left...) {
-		if lost, err := s.workerLost(in.worker); err != nil || !lost {
-			continue
-		}
-		if s.live.has(in.id) {
-			continue
-		}
-		if in.kind == intentCreate && in.UID != "" {
-			if kept, err := s.keepEnded(ctx, in); err != nil {
-				log.Printf("%s, being created on a machine that's lost: it's looked at again in a minute: %v", in.target, err)
-				continue
-			} else if kept {
-				continue
+	left = slices.DeleteFunc(append(publishes, left...), func(in intent) bool {
+		lost, err := s.workerLost(in.worker)
+		return err != nil || !lost || s.live.has(in.id)
+	})
+	for _, w := range s.connectedWorkers() {
+		for _, in := range w.unsettled {
+			if _, found, err := s.store.intent(in.id); in.kind == intentCreate && err == nil && found {
+				left = append(left, in)
 			}
 		}
-		s.giveUp(ctx, in)
+	}
+	for _, in := range left {
+		if kept, err := s.keepEnded(ctx, in); err != nil {
+			log.Printf("%s of %s, cut off: it's looked at again in a minute: %v", in.kind, in.target, err)
+		} else if !kept {
+			s.giveUp(ctx, in)
+		}
 	}
 }
 
-// keepEnded keeps the box of create in, whose machine is lost, if the bucket has a
-// snapshot of it from after its create: the lead lost its record of that. It's
-// then asleep there, as any box of a lost machine.
+// keepEnded keeps the box of create in, whose machine is lost or doesn't have it, if
+// the lead only lost its record of the end: the box is on another machine by now, or
+// the bucket has a snapshot of it from after. It's then asleep there, as any box of a
+// lost machine.
 func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
-	at := s.boxStore(in.Environment, in.UID, "")
-	owner, gen, err := s.latestSnapshot(ctx, at)
-	if errors.Is(err, errNoSnapshot) || errors.Is(err, errNoBucket) {
+	if in.UID == "" || in.kind != intentCreate {
 		return false, nil
-	} else if err != nil {
-		return false, err
 	}
-	st, err := s.bucketStore()
-	if err != nil {
-		return false, err
+	if b, err := boxIn(s.store.writeDB, in.target); err == nil && b.UID == in.UID && b.Worker != in.worker {
+		return true, s.store.dropIntent(in.id)
 	}
-	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, owner, gen))
-	if err != nil {
+	m, owner, gen, err := s.newest(ctx, s.boxStore(in.Environment, in.UID, ""))
+	if err != nil || m == nil {
 		return false, err
 	} else if m.Box == nil {
 		return false, fmt.Errorf("its snapshot %d doesn't say what box it is of", gen)
@@ -448,12 +461,56 @@ func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
 		if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, b.ID); err != nil {
 			return nil, err
 		}
-		return nil, writeBoxNetwork(tx, "INSERT OR IGNORE", b.ID, cmp.Or(m.Box.Egress, keys.EgressOpen), m.Box.Domains, m.Box.Allow, api.InboundProxy)
+		if err := writeBoxNetwork(tx, "INSERT OR IGNORE", b.ID, cmp.Or(m.Box.Egress, keys.EgressOpen), m.Box.Domains, m.Box.Allow, api.InboundProxy); err != nil {
+			return nil, err
+		}
+		return nil, loseBoxIn(tx, b.ID, in.worker)
 	})
 	if err == nil {
 		s.warnBox(in.target, io.Discard, "the lead lost its record of the end of this box's create, so the box may lack its logins, and its branch may not be shown")
 	}
 	return err == nil, err
+}
+
+// keepMissing keeps the boxes the lead has on w, which has just connected with only
+// those named here, if the bucket has them: a lead restored from a backup may have
+// missed that they moved. They're restored when used, unless a machine connects with
+// one first.
+func (s *Server) keepMissing(ctx context.Context, w *workerConn, here []api.Box) error {
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return err
+	}
+	for _, b := range boxes {
+		store, err := s.storeOf(b)
+		if err != nil || b.Worker != w.id || b.Kind != api.BoxWork || b.Creating == api.CreatingSetup ||
+			slices.ContainsFunc(here, func(h api.Box) bool { return h.ID == b.ID }) {
+			continue
+		}
+		if stored, err := s.listSnapshots(ctx, store); err == nil && len(stored) == 0 || errors.Is(err, errNoBucket) {
+			continue // deleted since the backup, maybe
+		}
+		if err := s.store.inTx(func(tx *sql.Tx) error { return loseBoxIn(tx, b.ID, w.id) }); err != nil {
+			return err
+		}
+		s.store.event(b.ID, "lost", fmt.Sprintf("%s doesn't have it any more: it's restored from the bucket when used", w.info.Name))
+	}
+	return nil
+}
+
+// unknownMachine stands for the lost one that has a box the lead can't place.
+const unknownMachine = "unknown"
+
+// loseBoxIn records that box id was lost with worker, or if that isn't lost, with
+// another machine.
+func loseBoxIn(tx *sql.Tx, id, worker string) error {
+	now := time.Now().UTC()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO workers (id, name, created, last_seen, gone) VALUES (?1, ?1, ?2, ?2, 1)`, unknownMachine, now); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE boxes SET state = ?, rev = 0, updated = ?, worker_id = (SELECT CASE gone WHEN 1 THEN id ELSE ? END FROM workers WHERE id = worker_id)
+		WHERE id = ? AND worker_id = ?`, api.BoxAsleep, now, unknownMachine, id, worker)
+	return err
 }
 
 // settlePublishes finishes the publishes that were cut off on machine w, which has
@@ -489,7 +546,7 @@ func (s *Server) settlePublishes(ctx context.Context, w *workerConn, boxes []api
 // settleConnected settles what waits on machine w, which has just connected with
 // boxes and isn't yet taken in: what was cut off is decided, and what's to be
 // removed is. It returns the boxes to leave out of what w has, and keeps in w
-// the moves that have to wait until w takes calls.
+// what can't be settled yet.
 func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api.Box) map[string]bool {
 	out := map[string]bool{}
 	here := func(box string) bool {
@@ -510,7 +567,10 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 				s.undo(in)
 			}
 		} else if in.kind == intentCreate && !live {
-			s.settleCreate(in, boxes)
+			if err := s.settleCreate(ctx, in, boxes); err != nil {
+				log.Printf("%s, whose create was cut off: it's looked at again in a minute: %v", in.target, err)
+				w.unsettled = append(w.unsettled, in)
+			}
 		} else if live || !s.settleMove(ctx, in, w, boxes, false) {
 			// A live create gives itself up.
 			out[in.target] = !here(in.target)
@@ -554,10 +614,10 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 }
 
 // settleLater is for the moves settleConnected couldn't settle: their operation
-// still ran, or something held the box.
+// still ran, or something held the box. Creates wait for the bucket (settleLost).
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
 	for _, in := range w.unsettled {
-		if !s.live.has(in.id) {
+		if in.kind == intentMove && !s.live.has(in.id) {
 			s.settleMove(ctx, in, w, w.reported, true)
 		}
 	}
@@ -567,17 +627,23 @@ func (s *Server) settleLater(ctx context.Context, w *workerConn) {
 // settleCreate decides a create that hutchd stopped during, on its machine's word:
 // that clears its mark only once the create is recorded as ended, so a lead that
 // lost that record to a power cut keeps the box.
-func (s *Server) settleCreate(in intent, boxes []api.Box) {
-	if slices.ContainsFunc(boxes, func(b api.Box) bool { return b.ID == in.target && b.UID == in.UID && b.Creating == "" }) {
-		s.dropIntent(in.id)
-	} else {
-		s.undo(in)
+func (s *Server) settleCreate(ctx context.Context, in intent, boxes []api.Box) error {
+	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.ID == in.target && b.UID == in.UID })
+	if i >= 0 && boxes[i].Creating == "" {
+		return s.store.dropIntent(in.id)
+	} else if i < 0 {
+		if kept, err := s.keepEnded(ctx, in); err != nil || kept {
+			return err
+		}
 	}
+	s.undo(in)
+	return nil
 }
 
 // settleMove decides a move that hutchd stopped during: a destination's copy used
-// since, or one whose source is lost, is the box. wait has it wait for whatever
-// holds the box; else it says whether it could be decided.
+// since is the box, and so is any while its source isn't connected with a copy as
+// good: that may have gone already, by a lead restored from a backup since. wait has it
+// wait for whatever holds the box; else it says whether it could be decided.
 func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes []api.Box, wait bool) bool {
 	if !wait {
 		_, release, busy := s.tryHold(ctx, in.target, holdOpen, "being cleared up")
@@ -599,12 +665,14 @@ func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes
 		return false
 	}
 	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.ID == in.target && b.Owner == in.Owner })
-	if err == nil && b.Worker != w.id && i >= 0 {
+	if err == nil && b.Worker != w.id && i >= 0 && durable.OwnerLess(b.Owner, in.Owner) {
 		lost, err := s.workerLost(b.Worker)
 		if err != nil {
 			return false
 		}
-		if there := boxes[i]; lost || !there.State.Sleeping() || there.Generation != in.Gen {
+		_, away := s.worker(b.Worker)
+		source := away == nil || !b.State.Sleeping() || b.Generation != in.Gen
+		if there := boxes[i]; lost || !in.Relocation && (!source || !there.State.Sleeping() || there.Generation != in.Gen) {
 			there.Worker = w.id
 			if err := s.store.recordMove(in, there); err != nil {
 				log.Printf("intents: %v", err)
