@@ -33,8 +33,9 @@ slow() { # name, where the real one is, what to run
   cat >"$2.new" <<S
 #!/bin/sh
 for f in ` + slowDir + `/$1.[0-9]; do
+  read -r wait verb 2>/dev/null <"\$f" || continue
+  case " \$* " in *" \${verb:-\$1} "*) ;; *) continue ;; esac
   mv "\$f" ` + slowDir + `/taken.\$\$ 2>/dev/null || continue
-  wait=\$(cat ` + slowDir + `/taken.\$\$)
   [ "\$wait" = 0 ] || { : >` + slowDir + `/$1.now; sleep "\$wait"; }
   break
 done

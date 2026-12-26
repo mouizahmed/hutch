@@ -531,9 +531,8 @@ func (c *crashes) known() {
 		name := "rc-" + c.nonce + "-save"
 		c.boxes[name] = &crashBox{made: time.Now(), mem: []int{1024}, egress: []string{netOpen}, states: []held{make(held, 2*heldBlocks)}, cold: true}
 		c.must("POST", "/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}, nil)
-		// The first call a save makes asks for the CPU's features.
-		for i, cell := range []string{"save-paused", "save-left"} {
-			c.slow("runsc", 1+i, 5)
+		for verb, cell := range map[string]string{"pause": "save-paused", "checkpoint": "save-left"} {
+			c.slow("runsc", verb, 0, 5)
 			saving := goDo(c.post("/v1/boxes/"+name+"/snapshot", nil))
 			c.cut("kill", c.hosts()[0], "", after("runsc", 0, ""), 0)
 			<-saving
@@ -545,7 +544,7 @@ func (c *crashes) known() {
 		c.round = "known, jailer:"
 		name := "rc-" + c.nonce + "-jail"
 		c.boxes[name] = &crashBox{touched: time.Now(), mem: []int{1024}, egress: []string{netOpen}, states: []held{make(held, 2*heldBlocks)}, cold: true}
-		c.slow("jailer", 0, 4)
+		c.slow("jailer", "", 0, 4)
 		creating := goDo(c.post("/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}))
 		c.cut("kill", c.hosts()[0], "", after("jailer", 0, ""), 0)
 		<-creating

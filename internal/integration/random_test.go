@@ -291,7 +291,7 @@ func (c *crashes) run(rng *rand.Rand) {
 			skip = rng.IntN(6)
 		}
 		// hutchd is back after two seconds: longer, and the command outlives it.
-		c.slow(child, skip, 2.5+3*rng.Float64())
+		c.slow(child, "", skip, 2.5+3*rng.Float64())
 	}
 	victim := ""
 	if up := c.names(func(b *crashBox) bool { return b.up && !b.leaving }); cut == "kill a VM" {
@@ -343,15 +343,16 @@ func (c *crashes) run(rng *rand.Rand) {
 	c.judge(c.check(cut, victim))
 }
 
-// slow makes one call of a command that hutchd runs wait first, after skip others.
-func (c *crashes) slow(child string, skip int, seconds float64) {
+// slow makes one call of a command that hutchd runs wait first, after skip
+// others. With a verb, only calls that have it among their arguments count.
+func (c *crashes) slow(child, verb string, skip int, seconds float64) {
 	c.t.Helper()
 	script := "cd " + slowDir + "; rm -f *"
 	for i := range skip {
 		script += fmt.Sprintf("; echo 0 >%s.%d", child, i)
 	}
 	for _, host := range c.hosts() {
-		if _, err := onHost(host, fmt.Sprintf("%s; echo %.1f >%s.%d", script, seconds, child, skip)); err != nil {
+		if _, err := onHost(host, fmt.Sprintf("%s; echo %.1f %s >%s.%d", script, seconds, verb, child, skip)); err != nil {
 			c.t.Fatal(err)
 		}
 	}
