@@ -194,16 +194,10 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	on := slices.IndexFunc(machines, func(m *found) bool { return m.Boxes[name].Record != nil })
 	unplugged := power && on >= 0 && c.hosts()[on] == c.cutOn
 	died := unplugged || killed
-	low, coldToo := b.wrote, b.cold
-	if died {
-		low, coldToo = 0, true
-		for _, s := range b.saves {
-			if !unplugged || s.disk || s.at.Before(c.settledAt) {
-				low, coldToo = s.state, b.cold
-			}
-			coldToo = coldToo || s.disk || s.cold
-		}
-	}
+	// Every write was synced before it was answered, so the disk has it, however the
+	// VM ended. Its memory comes back only if it slept, its snapshot on disk.
+	slept := !killed && !b.up && b.touched.Before(c.settledAt)
+	coldToo := b.cold || died && !slept
 	wrong := func(cell, format string, args ...any) *violation {
 		return &violation{cell, errorf("%s: %s", name, fmt.Sprintf(format, args...))}
 	}
@@ -211,20 +205,16 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 		if r := machines[max(on, 0)].Boxes[name].Record; r != nil && r.Problem != "" {
 			return wrong("records", "%s", r.Problem)
 		}
-		// With a save, even one not on disk yet, a box keeps its files.
-		if died && len(b.saves) == 0 {
-			c.say("%s was never saved, and is lost with its VM", name)
-			return &violation{}
-		}
 		if b.made.IsZero() {
 			return &violation{}
 		}
-		return wrong("contents", "it's recorded as failed, with its state %d saved", low)
-	}
-	if !slices.Contains(b.mem, box.MemMiB) {
-		return wrong("records", "it has %d MiB, not one of %v", box.MemMiB, b.mem)
+		return wrong("contents", "it's recorded as failed, with its state %d written", b.wrote)
 	}
 	newBox := c.forgotten(name)
+	// One whose create was never answered may not have its size yet.
+	if !slices.Contains(b.mem, box.MemMiB) && !(newBox && b.made.IsZero()) {
+		return wrong("records", "it has %d MiB, not one of %v", box.MemMiB, b.mem)
+	}
 	if box.Environment != b.env && !newBox {
 		return wrong("records", "it's of the environment %q, not %q", box.Environment, b.env)
 	}
@@ -239,11 +229,11 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	if err != nil {
 		return wrong("unusable", "%v", err)
 	}
-	if !got.fits(b.states[low:], cold) {
-		return wrong("contents", "it holds %s (cold: %v), not one of its states from %d on: %v", got, cold, low, b.states[low:])
+	if !got.fits(b.states[b.wrote:], cold) {
+		return wrong("contents", "it holds %s (cold: %v), not one of its states from %d on: %v", got, cold, b.wrote, b.states[b.wrote:])
 	}
 	if cold && !coldToo {
-		return wrong("memory", "its processes are gone, though its memory was saved")
+		return wrong("memory", "its processes are gone, though it slept or its VM lived on")
 	}
 	// Its machine's word for the policy, now that it runs.
 	for _, m := range machines {
@@ -255,10 +245,10 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	defer c.mu.Unlock()
 	defer func() { b.touched = time.Now() }() // reading it woke it
 	c.say("%s holds %s", name, map[bool]string{true: "what it did, without its memory", false: "what it did"}[cold])
-	b.leaving, b.up, b.held, b.mem, b.egress = false, true, true, []int{box.MemMiB}, []string{network.Egress}
+	b.leaving, b.up, b.held, b.env, b.mem, b.egress = false, true, true, box.Environment, []int{box.MemMiB}, []string{network.Egress}
 	if died {
 		b.cold = cold
-		b.states, b.wrote, b.saves = []held{got}, 0, []save{{at: b.touched, cold: cold}}
+		b.states, b.wrote = []held{got}, 0
 		if b.made.IsZero() || unplugged {
 			b.made = b.touched
 		}
@@ -271,10 +261,6 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	if !slices.Equal(got, b.states[b.wrote]) {
 		b.states = append(b.states, got)
 		b.wrote++
-	}
-	if cold && len(b.saves) > 0 {
-		// A resize or an archive was done, answered or not.
-		b.saves = append(b.saves, save{state: b.wrote, at: b.touched, disk: true})
 	}
 	return nil
 }
@@ -494,14 +480,6 @@ func (c *crashes) known() {
 		c.t.Fatal(err)
 	}
 	c.show(c.check("kill", ""), "kill/publish-left", "lock-left")
-
-	c.round = "known, template:"
-	if _, err := c.cli("template", "build", "--env", c.env.Slug); err != nil {
-		c.t.Fatal(err)
-	}
-	c.cut("kill a VM", c.hosts()[0], c.env.Slug+"-template", "", 0)
-	waitFor(c.t, time.Minute, "the loss of the template box", func() bool { b, err := c.box(c.env.Slug + "-template"); return err == nil && b.State == api.BoxFailed })
-	c.show(c.check("kill a VM", ""), "template-failed")
 
 	if c.j.backend == "gvisor" {
 		c.round = "known, save:"

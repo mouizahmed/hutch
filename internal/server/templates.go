@@ -403,6 +403,11 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	// (each in its own session, started by init) stay.
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", stopLeftovers}}, io.Discard, io.Discard)
 
+	// Verified, it's published as it is, also after a power cut.
+	if err := s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sync"}}, io.Discard, stderr); err != nil {
+		return fail(err)
+	}
+
 	kind := api.BoxTemplate
 	if diagnostic {
 		kind = ""

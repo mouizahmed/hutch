@@ -92,7 +92,7 @@ A command belongs to its box, not to the connection that started it. It ends whe
 | --- | --- |
 | A save, a fork or a backup of the box, or an upgrade of a worker machine | It carries on; you get all its output, once and in order, and its exit code |
 | The box sleeps | It waits with the box. After a warm wake it carries on, and you get the rest |
-| A cold boot, or a rollback to an earlier save | It's gone: you're told so, and a detached command shows `failed` |
+| A cold boot, as after a power cut, or a rollback to an earlier save | It's gone: you're told so, and a detached command shows `failed` |
 | A copy is made (a fork, `--from`) | The copy runs it on as an ordinary program, with no caller; its time limit still applies |
 | `hutchd` restarts on the lead (a restart, or `hutch machine upgrade` of the lead) | Your connection drops with it, and the command is ended a minute later; detached commands are forgotten |
 

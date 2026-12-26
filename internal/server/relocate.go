@@ -310,7 +310,7 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		name = names.Fit(b.ID, fmt.Sprintf("-returned-%d", i), names.Max)
 	}
 	uid := "b-" + randomHex(8)
-	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, "")}
+	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, ""), Archived: true}
 	var nb api.Box
 	if err := rpc.Call(ctx, w.sess, api.BoxRename, p, &nb); err != nil {
 		return b, err
@@ -562,9 +562,13 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 	return s.store.box(b.ID)
 }
 
-// recoverCrash tells you a box's VM died and wakes it from the snapshot it was
-// rolled back to, so its agents carry on from there.
+// recoverCrash tells you a box's VM died and wakes it, with its files as they
+// were or, if its disk couldn't be used, from its last snapshot.
 func (s *Server) recoverCrash(workerID string, c api.Crash) {
+	// Of a copy left on a machine that was away, which isn't the box.
+	if b, err := s.store.box(c.Box); err != nil || b.Worker != workerID {
+		return
+	}
 	if c.State == api.BoxFailed {
 		msg := fmt.Sprintf("%s's VM died on %s (%s) before it had any snapshot; it can't be recovered (its pushed commits are on origin)", c.Box, workerID, c.How)
 		s.store.event(c.Box, "crashed", msg)
@@ -572,18 +576,26 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 		return
 	}
 	if c.Slept {
-		msg := fmt.Sprintf("%s went back to its snapshot of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
+		title, msg := "Box rolled back", fmt.Sprintf("%s went back to its snapshot of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
 		if c.State == api.BoxArchived {
-			msg = fmt.Sprintf("%s kept its files and lost its running programs: %s", c.Box, c.How)
+			title, msg = "Box lost its programs", fmt.Sprintf("%s kept its files and lost its running programs: %s", c.Box, c.How)
 		}
 		s.store.event(c.Box, "crashed", msg)
-		s.notify("crashed", c.Box, "Box rolled back", msg)
+		s.notify("crashed", c.Box, title, msg)
 		return
 	}
 	msg := fmt.Sprintf("%s's VM died on %s (%s); rolled back to its snapshot of %s (%s ago) and waking it",
 		c.Box, workerID, c.How, c.Since.UTC().Format(time.RFC3339), time.Since(c.Since).Round(time.Second))
+	title := "Box rolled back"
+	if c.Kept {
+		title = "Box restarted"
+		msg = fmt.Sprintf("%s's VM died on %s (%s); it's starting again with its files as they were. Its programs ended: open an agent's terminal to resume its conversation", c.Box, workerID, c.How)
+	}
+	if c.Repaired {
+		msg += ". Its disk was damaged and has been repaired, so files may be missing: what was found of them is in /lost+found"
+	}
 	s.store.event(c.Box, "crashed", msg)
-	s.notify("crashed", c.Box, "Box rolled back", msg)
+	s.notify("crashed", c.Box, title, msg)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	if _, err := s.awake(ctx, c.Box); err != nil {

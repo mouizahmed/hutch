@@ -1432,6 +1432,8 @@ type RenameParams struct {
 	ID    string `json:"id"`
 	NewID string `json:"new_id"`
 	Store *Store `json:"store,omitempty"`
+	// Archived: also a box without memory, which a template version can't be.
+	Archived bool `json:"archived,omitempty"`
 }
 
 // SetStoreParams gives box ID, asleep and without one, its place in the bucket.
@@ -1539,6 +1541,10 @@ type Crash struct {
 	How   string    `json:"how"` // how its VM ended, in a few words
 	// Slept: it was asleep, and its last snapshot was lost to a power cut.
 	Slept bool `json:"slept,omitempty"`
+	// Kept: its files are as they were, and only its programs ended.
+	Kept bool `json:"kept,omitempty"`
+	// Repaired: but for what couldn't be saved of a damaged disk.
+	Repaired bool `json:"repaired,omitempty"`
 }
 
 type BoxReport struct {

@@ -258,6 +258,20 @@ func mounted(dir string) bool {
 	return false
 }
 
+// SyncDisk puts what box id's sandbox has written on disk, unless it has ended or
+// something has its folder locked. What mounts or unmounts the disk waits for it.
+func (w *Worker) SyncDisk(id string) error {
+	lock, err := os.Open(w.boxDir(id))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil || !mounted(w.mountDir(id)) {
+		return nil
+	}
+	return w.syncDisk(id)
+}
+
 // syncDisk writes a mounted disk's dirty data into its image file.
 func (w *Worker) syncDisk(id string) error {
 	f, err := os.Open(w.mountDir(id))

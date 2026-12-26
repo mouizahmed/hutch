@@ -16,6 +16,7 @@ import (
 // hungRuntime is of boxes one of which doesn't answer: a call for it returns
 // only once it has been called off and its VM killed.
 type hungRuntime struct {
+	stopped sync.Map // boxes
 	boxRuntime
 	w      *Worker
 	stuck  string        // the IDs of the stuck boxes begin with it
@@ -76,8 +77,8 @@ func (r *hungRuntime) hang(ctx context.Context, b *Box) error {
 	return errors.New("the VM was killed")
 }
 
-func (r *hungRuntime) owns(*Box) bool { return true }
-func (r *hungRuntime) stop(*Box)      {}
+func (r *hungRuntime) owns(b *Box) bool { _, gone := r.stopped.Load(b.ID); return !gone }
+func (r *hungRuntime) stop(b *Box)      { r.stopped.Store(b.ID, true) }
 func (r *hungRuntime) kill(b *Box) {
 	if strings.HasPrefix(b.ID, r.stuck) {
 		r.once.Do(func() { close(r.killed) })
@@ -154,6 +155,9 @@ func TestEndOvertakesAHungOperation(t *testing.T) {
 					}
 				})
 				within(t, op.name, func() { <-returned })
+				if end.name == "force-stop" {
+					w.RecordDeath("a") // by the monitor, unless it slept meanwhile
+				}
 				b, err := w.Get("a")
 				switch {
 				case end.name == "remove":
@@ -200,11 +204,14 @@ func TestFenceWithHungBoxes(t *testing.T) {
 	var err error
 	within(t, "the fence", func() { err = w.Fence(t.Context()) })
 	for _, id := range ids {
+		hung := strings.HasPrefix(id, "hung")
+		if hung {
+			w.RecordDeath(id) // by the monitor, unless it slept meanwhile
+		}
 		b, gerr := w.Get(id)
 		if gerr != nil {
 			t.Fatal(gerr)
 		}
-		hung := strings.HasPrefix(id, "hung")
 		if want := map[bool]int{true: 1, false: 2}[hung]; b.State != Asleep || b.Generation != want {
 			t.Errorf("%s: %s at snapshot %d", id, b.State, b.Generation)
 		}

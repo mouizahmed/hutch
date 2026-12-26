@@ -128,14 +128,13 @@ func (w *Worker) unsynced(id string, gen int) bool {
 }
 
 // dropUnsynced clears the snapshots of b that weren't on disk when the machine
-// lost power, and has its record name the newest that was. With none, the newest
-// keeps its disk: a reflink is made only of what is on disk already.
+// lost power. The newest loses only its memory: a reflink is made only of what is
+// on disk already, and newer files are worth more than an older snapshot's programs.
 func (w *Worker) dropUnsynced(b *Box) error {
 	mount, err := w.mount()
 	if err != nil {
 		return err
 	}
-	var whole bool
 	var lost []int
 	for _, n := range generations(w.snapshots(b.ID)) {
 		mark, err := os.ReadFile(filepath.Join(w.genDir(b.ID, n), unsyncedMark))
@@ -143,13 +142,13 @@ func (w *Worker) dropUnsynced(b *Box) error {
 			return err
 		}
 		if err != nil || string(mark) == mount {
-			whole, lost = true, nil
+			lost = nil
 		} else {
 			lost = append(lost, n)
 		}
 	}
 	for i, n := range lost {
-		if whole || i < len(lost)-1 {
+		if i < len(lost)-1 {
 			if err := os.RemoveAll(w.genDir(b.ID, n)); err != nil {
 				return err
 			}
@@ -193,7 +192,7 @@ func (w *Worker) fallBack(b *Box) error {
 	log.Printf("%s: %s; %s at snapshot %d", b.ID, how, b.State, gen)
 	w.reportMu.Lock()
 	defer w.reportMu.Unlock()
-	w.lostSaves = append(w.lostSaves, api.Crash{Box: b.ID, State: b.State, Since: b.Checkpointed, How: how, Slept: true})
+	w.crashes = append(w.crashes, api.Crash{Box: b.ID, State: b.State, Since: b.Checkpointed, How: how, Slept: true})
 	return nil
 }
 
@@ -206,11 +205,16 @@ func (w *Worker) savedAt(id string, gen int) time.Time {
 	return fi.ModTime().UTC()
 }
 
-// TakeLostSaves drains the sleeping boxes a power cut took the last snapshot of.
-func (w *Worker) TakeLostSaves() []api.Crash {
+// Crashes is the boxes whose VM died, and the sleeping ones a power cut took the
+// last snapshot of, until CrashesTold says that a report took the first n.
+func (w *Worker) Crashes() []api.Crash {
 	w.reportMu.Lock()
 	defer w.reportMu.Unlock()
-	lost := w.lostSaves
-	w.lostSaves = nil
-	return lost
+	return slices.Clone(w.crashes)
+}
+
+func (w *Worker) CrashesTold(n int) {
+	w.reportMu.Lock()
+	defer w.reportMu.Unlock()
+	w.crashes = w.crashes[n:]
 }

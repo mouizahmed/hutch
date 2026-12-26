@@ -59,6 +59,7 @@ type monitor struct {
 	settings atomic.Pointer[api.WorkerSettingsParams] // from the server
 	defaults worker.Idle                              // for boxes created without a policy
 	kicks    chan struct{}
+	dying    sync.Map // boxes whose death is being recorded, by id
 	mu       sync.Mutex
 	seen     map[string]*boxActivity
 	reported map[string]int64
@@ -198,27 +199,34 @@ func (m *monitor) activity(b *worker.Box, now time.Time) *boxActivity {
 	return a
 }
 
+// recordDeath is apart from the checks: a large or damaged disk can take minutes.
+func (m *monitor) recordDeath(id string) {
+	b, death, err := m.w.RecordDeath(id)
+	m.dying.Delete(id)
+	if err != nil {
+		log.Printf("%s's VM died: %v", id, err)
+		return
+	}
+	log.Printf("%s's VM died (%s); it has snapshot %d (%s), its disk as it was left: %v%s", id, death.How, b.Generation, b.State, death.Kept, death.Last)
+	m.kick()
+}
+
 func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Session]) {
+	// Before the boxes are listed, so that their records say it too.
+	report := api.Report{Crashed: m.w.Crashes()}
 	boxes, err := m.w.List()
 	if err != nil {
 		log.Printf("idle: list boxes: %v", err)
 		return
 	}
-	var report api.Report
 	var reportMu sync.Mutex
 	running := map[string]bool{}
 	var g errgroup.Group
 	g.SetLimit(8)
 	for _, b := range boxes {
 		if b.State == worker.Running && !m.w.Alive(b) {
-			if rb, death, err := m.w.RollBack(b.ID); err != nil {
-				log.Printf("roll back %s: %v", b.ID, err)
-			} else {
-				log.Printf("%s's VM died (%s); rolled back to snapshot %d (%s)%s", b.ID, death.How, rb.Generation, rb.State, death.Last)
-				reportMu.Lock()
-				report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, rb)})
-				report.Crashed = append(report.Crashed, api.Crash{Box: b.ID, State: rb.State, Since: b.Checkpointed, How: death.How})
-				reportMu.Unlock()
+			if _, already := m.dying.LoadOrStore(b.ID, true); !already {
+				go m.recordDeath(b.ID)
 			}
 			continue
 		}
@@ -293,11 +301,11 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	report.Uploading = len(due(boxes, nil, time.Now()))
 	if sess := server.Load(); sess != nil {
 		report.WokeCold = m.w.TakeColdWakes()
-		report.Crashed = append(report.Crashed, m.w.TakeLostSaves()...)
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := rpc.Call(rctx, sess, api.WorkerReport, report, nil); err != nil {
 			log.Printf("idle: report: %v", err)
 		} else {
+			m.w.CrashesTold(len(report.Crashed))
 			live := map[string]bool{}
 			for _, b := range boxes {
 				live[b.ID] = true

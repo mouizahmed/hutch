@@ -109,12 +109,14 @@ func TestRecoverCutSteps(t *testing.T) {
 		{name: "checkpoint: committed, not recorded", record: running(1), alive: true, resumed: 1,
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two")},
 			want:  `b/` + "\n" + `b/box.json["b","running",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
-		{name: "sleep: VM stopped, not recorded", record: running(1),
+		{name: "sleep: recorded, its VM not stopped", record: &Box{ID: "b", State: Asleep, PID: 1, Slot: boxSlot, Generation: 2}, alive: true,
 			files: []map[string]string{{"b/rootfs.ext4": "live", "b/base.mem": "m"}, gen("1", "one"), gen("2", "two")},
-			want:  `b/` + "\n" + `b/box.json["b","asleep",2]` + "\nb/rootfs.ext4=two\nb/saved\nb/snapshots/\nb/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two\nb/stopped"},
-		{name: "first sleep: VM stopped, not recorded", record: running(0),
-			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one")},
-			want:  `b/` + "\n" + `b/box.json["b","asleep",1]` + "\nb/rootfs.ext4=one\nb/saved\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one\nb/stopped"},
+			want:  `b/` + "\n" + `b/box.json["b","asleep",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
+		// Not a sleep, which is recorded first: the live disk may be newer.
+		{name: "checkpoint: committed, not recorded, VM gone", record: running(1),
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two")},
+			want: `b/` + "\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one\n" +
+				"b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
 		{name: "sleep: recorded, old snapshot and fork base left", record: asleep(2),
 			files: []map[string]string{{"b/rootfs.ext4": "live", "b/base.mem": "m", "b/base.vmstate": "v", "b/base/pages.img": "p"}, gen("1", "one"), gen("2", "two")},
 			want:  `b/` + "\n" + `b/box.json["b","asleep",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
@@ -144,12 +146,12 @@ func TestRecoverCutSteps(t *testing.T) {
 			want: "b/\n" + `b/box.json["b","failed",0]` + "\nb/rootfs.ext4=work\nb/snapshots/\nb/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
 		{name: "power cut: sleeping, last snapshot not on disk", record: asleep(2),
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
-			want:  "b/\n" + `b/box.json["b","asleep",1]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+			want:  "b/\n" + `b/box.json["b","archived",2]` + "\nb/rootfs.ext4=two\nb/snapshots/\nb/snapshots/2/\nb/snapshots/2/rootfs.ext4=two"},
 		{name: "power cut: the last two not on disk, the mark empty", record: asleep(3),
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", ""), gen("3", "three"), mark("3", "")},
-			want:  "b/\n" + `b/box.json["b","asleep",1]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
-		{name: "power cut: the lost snapshot was uploaded", record: &Box{ID: "b", State: Asleep, Generation: 2, Uploaded: 2},
-			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
+			want:  "b/\n" + `b/box.json["b","archived",3]` + "\nb/rootfs.ext4=three\nb/snapshots/\nb/snapshots/3/\nb/snapshots/3/rootfs.ext4=three"},
+		{name: "power cut: the last snapshot, uploaded, is gone", record: &Box{ID: "b", State: Asleep, Generation: 2, Uploaded: 2},
+			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one")},
 			want:  "b/\n" + `b/box.json["b","asleep",3]` + "\nb/rootfs.ext4=one\nb/snapshots/\nb/snapshots/3/\nb/snapshots/3/mem\nb/snapshots/3/rootfs.ext4=one"},
 		{name: "power cut: no snapshot on disk but the disk's", record: asleep(1),
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), mark("1", "another")},
@@ -157,10 +159,10 @@ func TestRecoverCutSteps(t *testing.T) {
 		// Left for the monitor, as above.
 		{name: "power cut: running, last snapshot not on disk", record: running(2),
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
-			want:  "b/\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+			want:  "b/\n" + `b/box.json["b","running",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/rootfs.ext4=two"},
 		{name: "power cut: committed, not recorded, not on disk", record: running(1),
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "another")},
-			want:  "b/\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one"},
+			want:  "b/\n" + `b/box.json["b","running",1]` + "\n" + ran + "b/snapshots/1/\nb/snapshots/1/mem\nb/snapshots/1/rootfs.ext4=one\nb/snapshots/2/\nb/snapshots/2/rootfs.ext4=two"},
 		{name: "hutchd stopped while a snapshot was on its way to disk", record: asleep(2),
 			files: []map[string]string{{"b/rootfs.ext4": "live"}, gen("1", "one"), gen("2", "two"), mark("2", "this")},
 			want:  "b/\n" + `b/box.json["b","asleep",2]` + "\n" + ran + "b/snapshots/2/\nb/snapshots/2/mem\nb/snapshots/2/rootfs.ext4=two"},
@@ -298,6 +300,10 @@ func TestMountWaitsForACutOne(t *testing.T) {
 	case err := <-done:
 		t.Fatalf("mounted under a mount still going: %v", err)
 	case <-time.After(200 * time.Millisecond):
+	}
+	// Writing the disk out waits for nothing: it would hold up the other boxes'.
+	if err := w.SyncDisk("b"); err != nil {
+		t.Fatal(err)
 	}
 	cut.Close()
 	if err := <-done; err != nil {
@@ -662,7 +668,7 @@ func TestFailedRenameDropsUnusedLock(t *testing.T) {
 	if err := w.save(&Box{ID: id, State: Failed}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Rename(id, target, nil); err == nil || !strings.Contains(err.Error(), "must be asleep") {
+	if _, err := w.Rename(id, target, nil, false); err == nil || !strings.Contains(err.Error(), "must be asleep") {
 		t.Fatalf("expected rename to fail because the source is not asleep, got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "boxes", "."+target+".lock")); !os.IsNotExist(err) {

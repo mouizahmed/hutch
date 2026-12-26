@@ -55,6 +55,9 @@ func applyLayer(tree, layer string) error {
 			return err
 		}
 	}
+	if err := gitSaves(root); err != nil {
+		return err
+	}
 	if err := root.MkdirAll(in("etc/hutch"), 0o755); err != nil {
 		return err
 	}
@@ -82,6 +85,24 @@ func applyLayer(tree, layer string) error {
 		}
 	}
 	return nil
+}
+
+// gitSaves has Git put what it commits on disk, unless the image says otherwise:
+// by default it leaves new objects unsynced, and a power cut then breaks the
+// repository.
+func gitSaves(root *os.Root) error {
+	p := imagePath("etc/gitconfig")
+	have, err := readImageFile(root, p)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if strings.Contains(strings.ToLower(string(have)), "fsync") {
+		return nil
+	}
+	if len(have) > 0 && have[len(have)-1] != '\n' {
+		have = append(have, '\n')
+	}
+	return writeFile(root, p, append(have, "[core]\n\tfsync = all\n\tfsyncMethod = batch\n"...), 0o644)
 }
 
 // addTerminfo installs the layer's terminfo entries the image doesn't have.

@@ -4,10 +4,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"log"
+	"os"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/worker"
 )
 
 // diskCheckEvery is how often the worker reads its disk. A box can write
@@ -44,6 +47,35 @@ func (m *monitor) watchDisk(ctx context.Context) {
 			return
 		case <-t.C:
 			m.guardDisk(ctx, diskUsage(m.w.Root))
+		}
+	}
+}
+
+// syncDisks puts what gVisor boxes write on disk every few seconds, as a Firecracker
+// box's own kernel does (writeSoonArgs): the host's leaves it for 30 s.
+func (m *monitor) syncDisks(ctx context.Context) {
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		boxes, err := m.w.List()
+		if err != nil {
+			log.Printf("write boxes' disks out: %v", err)
+			continue
+		}
+		for _, b := range boxes {
+			if b.State != worker.Running || b.GVisor == "" {
+				continue
+			}
+			go func() {
+				if err := m.w.SyncDisk(b.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
+					log.Printf("%s: write its disk out: %v", b.ID, err)
+				}
+			}()
 		}
 	}
 }

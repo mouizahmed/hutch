@@ -102,3 +102,30 @@ func TestLayerRefusesImageWithoutShell(t *testing.T) {
 		t.Fatalf("applyLayer on an image with no shell = %v", err)
 	}
 }
+
+// Git in a box puts its commits on disk, unless the image has its own say.
+func TestLayerGitSaves(t *testing.T) {
+	for had, want := range map[string]string{
+		"":                              "[core]\n\tfsync = all\n\tfsyncMethod = batch\n",
+		"[user]\n\tname = a":            "[user]\n\tname = a\n[core]\n\tfsync = all\n\tfsyncMethod = batch\n",
+		"[core]\n\tfsync = committed\n": "[core]\n\tfsync = committed\n",
+	} {
+		tree := t.TempDir()
+		root, err := os.OpenRoot(tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if had != "" {
+			if err := writeFile(root, "etc/gitconfig", []byte(had), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := gitSaves(root); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(tree, "etc", "gitconfig")); string(got) != want {
+			t.Errorf("with %q: %q, want %q", had, got, want)
+		}
+	}
+}

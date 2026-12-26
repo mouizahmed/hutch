@@ -62,12 +62,14 @@ type Worker struct {
 	ending map[string]int
 	// exits is how the VMs this hutchd started ended, by process ID (deathOf).
 	exits sync.Map
+	// repairs is how often e2fsck failed on a dead box's disk, by id.
+	repairs sync.Map
 
 	// reportMu guards what waits for the agent's next report: coldWakes are
-	// refused-snapshot fallbacks, and lostSaves what TakeLostSaves returns.
+	// refused-snapshot fallbacks, and crashes what Crashes returns.
 	reportMu  sync.Mutex
 	coldWakes []api.ColdWake
-	lostSaves []api.Crash
+	crashes   []api.Crash
 
 	// uploadMu guards uploads, the uploads in flight by box, and removing, the
 	// boxes being removed, which start none.
