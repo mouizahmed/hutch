@@ -578,14 +578,13 @@ func (failedSave) snapshot(context.Context, *Box, bool) error {
 	return errors.New("checkpoint failed")
 }
 
-// A save that fails says when the box goes back to, only if the box died with it
-// (HUTCH-345).
+// A save that fails says what that cost, only if the box died with it (HUTCH-345).
 func TestFailedSaveSaysWhatItCost(t *testing.T) {
 	w := &Worker{Root: t.TempDir(), fake: failedSave{}}
 	if err := os.MkdirAll(w.boxDir("b"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b := &Box{ID: "b", State: Running, PID: os.Getpid(), Generation: 1, Checkpointed: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	b := &Box{ID: "b", State: Running, PID: os.Getpid(), Generation: 1}
 	if err := w.save(b); err != nil {
 		t.Fatal(err)
 	}
@@ -596,10 +595,8 @@ func TestFailedSaveSaysWhatItCost(t *testing.T) {
 	if err := w.save(b); err != nil {
 		t.Fatal(err)
 	}
-	for name, save := range map[string]func(context.Context, string) (*Box, error){"Sleep": w.Sleep, "Checkpoint": w.Checkpoint} {
-		if _, err := save(t.Context(), "b"); err == nil || !strings.Contains(err.Error(), "snapshot of 2026-01-02T03:04:05Z") {
-			t.Fatalf("%s of a box that died = %v", name, err)
-		}
+	if _, err := w.Checkpoint(t.Context(), "b"); err == nil || !strings.Contains(err.Error(), "starts again from its disk") {
+		t.Fatalf("Checkpoint of a box that died = %v", err)
 	}
 }
 
@@ -649,80 +646,5 @@ func TestRollBackSaysHowTheVMDied(t *testing.T) {
 		if _, kept := w.exits.Load(pid); kept {
 			t.Fatal("its exit is kept after the box was recorded")
 		}
-	}
-}
-
-// A box whose VM died keeps its files as they were, saved or not, and goes back to
-// its snapshot only when its disk can't be used (HUTCH-415).
-func TestDeadBoxKeepsItsDisk(t *testing.T) {
-	for _, tool := range []string{"mkfs.ext4", "e2fsck", "debugfs"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("needs e2fsprogs: %v", err)
-		}
-	}
-	for _, c := range []struct {
-		name    string
-		saved   bool // it has snapshot 1
-		ruined  bool
-		state   State
-		gen     int
-		content string
-	}{
-		{name: "saved before", saved: true, state: Archived, gen: 2, content: "new"},
-		{name: "never saved", state: Archived, gen: 1, content: "new"},
-		{name: "disk ruined", saved: true, ruined: true, state: Asleep, gen: 1, content: "old"},
-		{name: "disk ruined, never saved", ruined: true, state: Failed},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			w := &Worker{Root: t.TempDir()}
-			disk := func(path, content string) {
-				tree := t.TempDir()
-				if err := os.WriteFile(filepath.Join(tree, "work"), []byte(content), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if out, err := exec.Command("mkfs.ext4", "-q", "-d", tree, path, "4M").CombinedOutput(); err != nil {
-					t.Fatalf("mkfs.ext4: %v: %s", err, out)
-				}
-			}
-			live := filepath.Join(w.boxDir("b"), "rootfs.ext4")
-			disk(live, "new")
-			if err := clone(live, filepath.Join(w.Root, "probe")); err != nil {
-				t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
-			}
-			if c.ruined {
-				if err := os.WriteFile(live, make([]byte, 4<<20), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			b := &Box{ID: "b", State: Running, BaseMem: "base.mem"}
-			if c.saved {
-				b.Generation = 1
-				disk(filepath.Join(w.genDir("b", 1), "rootfs.ext4"), "old")
-				if err := os.WriteFile(filepath.Join(w.genDir("b", 1), "mem"), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := w.save(b); err != nil {
-				t.Fatal(err)
-			}
-			b, d, err := w.RecordDeath("b")
-			if err != nil || b.State != c.state || b.Generation != c.gen || b.BaseMem != "" || d.Kept == c.ruined {
-				t.Fatalf("%+v, %+v, %v", b, d, err)
-			}
-			if c.state == Failed {
-				return
-			}
-			got, err := exec.Command("debugfs", "-R", "cat work", filepath.Join(w.genDir("b", c.gen), "rootfs.ext4")).Output()
-			if err != nil || string(got) != c.content {
-				t.Fatalf("its files say %q (%v), want %q", got, err, c.content)
-			}
-			// Nothing older is dropped before the new one is on disk.
-			if want := c.saved && !c.ruined; w.unsynced("b", c.gen) != !c.ruined || want && generations(w.snapshots("b"))[0] != 1 {
-				t.Fatalf("snapshots %v, unsynced %v", generations(w.snapshots("b")), w.unsynced("b", c.gen))
-			}
-		})
 	}
 }

@@ -1541,6 +1541,8 @@ type Crash struct {
 	Slept bool `json:"slept,omitempty"`
 	// Kept: its files are as they were, and only its programs ended.
 	Kept bool `json:"kept,omitempty"`
+	// Repaired: but for what couldn't be saved of a damaged disk.
+	Repaired bool `json:"repaired,omitempty"`
 }
 
 type BoxReport struct {

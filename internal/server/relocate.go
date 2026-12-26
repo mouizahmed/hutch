@@ -565,6 +565,10 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 // recoverCrash tells you a box's VM died and wakes it, with its files as they
 // were or, if its disk couldn't be used, from its last snapshot.
 func (s *Server) recoverCrash(workerID string, c api.Crash) {
+	// Of a copy left on a machine that was away, which isn't the box.
+	if b, err := s.store.box(c.Box); err != nil || b.Worker != workerID {
+		return
+	}
 	if c.State == api.BoxFailed {
 		msg := fmt.Sprintf("%s's VM died on %s (%s) before it had any snapshot; it can't be recovered (its pushed commits are on origin)", c.Box, workerID, c.How)
 		s.store.event(c.Box, "crashed", msg)
@@ -586,6 +590,9 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 	if c.Kept {
 		title = "Box restarted"
 		msg = fmt.Sprintf("%s's VM died on %s (%s); it's starting again with its files as they were. Its programs ended: open an agent's terminal to resume its conversation", c.Box, workerID, c.How)
+	}
+	if c.Repaired {
+		msg += ". Its disk was damaged and has been repaired, so files may be missing: what was found of them is in /lost+found"
 	}
 	s.store.event(c.Box, "crashed", msg)
 	s.notify("crashed", c.Box, title, msg)

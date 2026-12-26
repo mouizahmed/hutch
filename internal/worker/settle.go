@@ -192,7 +192,7 @@ func (w *Worker) fallBack(b *Box) error {
 	log.Printf("%s: %s; %s at snapshot %d", b.ID, how, b.State, gen)
 	w.reportMu.Lock()
 	defer w.reportMu.Unlock()
-	w.lostSaves = append(w.lostSaves, api.Crash{Box: b.ID, State: b.State, Since: b.Checkpointed, How: how, Slept: true})
+	w.crashes = append(w.crashes, api.Crash{Box: b.ID, State: b.State, Since: b.Checkpointed, How: how, Slept: true})
 	return nil
 }
 
@@ -205,11 +205,12 @@ func (w *Worker) savedAt(id string, gen int) time.Time {
 	return fi.ModTime().UTC()
 }
 
-// TakeLostSaves drains the sleeping boxes a power cut took the last snapshot of.
-func (w *Worker) TakeLostSaves() []api.Crash {
+// TakeCrashes drains the boxes whose VM died, and the sleeping ones a power cut took
+// the last snapshot of.
+func (w *Worker) TakeCrashes() []api.Crash {
 	w.reportMu.Lock()
 	defer w.reportMu.Unlock()
-	lost := w.lostSaves
-	w.lostSaves = nil
-	return lost
+	crashes := w.crashes
+	w.crashes = nil
+	return crashes
 }

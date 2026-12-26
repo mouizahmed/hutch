@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/durable"
@@ -518,7 +519,7 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 // RecordDeath records a box whose VM died, with its disk as it was left (keepDisk).
 func (w *Worker) RecordDeath(id string) (*Box, Death, error) {
 	// A box being ended didn't die on its own.
-	_, unlock, err := w.lockVM(context.Background(), id)
+	ctx, unlock, err := w.lockVM(context.Background(), id)
 	if err != nil {
 		return nil, Death{}, err
 	}
@@ -530,43 +531,63 @@ func (w *Worker) RecordDeath(id string) (*Box, Death, error) {
 	if b.State != Running || w.Alive(b) {
 		return nil, Death{}, fmt.Errorf("box %q is %s", id, b.State)
 	}
-	d := w.deathOf(b)
+	d, err := w.recordDeath(ctx, b, false)
+	return b, d, err
+}
+
+// recordDeath is RecordDeath of b, under its lock. asleep has the lead leave it so.
+func (w *Worker) recordDeath(ctx context.Context, b *Box, asleep bool) (Death, error) {
+	d, since := w.deathOf(b), b.Checkpointed
 	w.stop(b)
-	for _, path := range []string{w.FCLogPath(id), w.ConsolePath(id)} {
+	for _, path := range []string{w.FCLogPath(b.ID), w.ConsolePath(b.ID)} {
 		if tail := strings.TrimSpace(fileTail(path, 1024)); tail != "" {
 			d.Last += "\n" + filepath.Base(path) + ": " + tail
 		}
 	}
-	d.Kept, err = w.keepDisk(b)
-	return b, d, err
+	if err := w.keepDisk(ctx, b, &d); err != nil {
+		return d, err
+	}
+	w.reportMu.Lock()
+	defer w.reportMu.Unlock()
+	w.crashes = append(w.crashes, api.Crash{Box: b.ID, State: b.State, Since: since, How: d.How, Slept: asleep, Kept: d.Kept, Repaired: d.Repaired})
+	return d, nil
 }
 
 // keepDisk makes the disk that b's VM left when it stopped b's newest snapshot,
 // without memory: its files, and its agents' conversations among them, are worth
-// more than the programs of an older one. A disk that e2fsck can't repair isn't
-// kept: b goes back to the snapshot it has.
-func (w *Worker) keepDisk(b *Box) (kept bool, err error) {
-	live := filepath.Join(w.boxDir(b.ID), "rootfs.ext4")
+// more than the programs of an older one. Only a disk past repair isn't kept: b
+// goes back to the snapshot it has. The check is of a copy, so however it ends
+// the disk itself is as it was, and any other trouble is an error to try again.
+func (w *Worker) keepDisk(ctx context.Context, b *Box, d *Death) error {
 	if err := w.unmountDisk(b.ID); err != nil {
-		return false, err
+		return err
 	}
-	if err := checkDisk(live); err != nil {
-		log.Printf("%s: its disk can't be used as it was left: %v", b.ID, err)
-		return false, w.rollBackStopped(b)
+	live := filepath.Join(w.boxDir(b.ID), "rootfs.ext4")
+	if _, err := os.Stat(live); errors.Is(err, os.ErrNotExist) {
+		return w.rollBackStopped(b)
 	}
 	w.adopt(b)
 	gen, commit, err := w.stage(b.ID, b.Generation+1)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if err := clone(live, filepath.Join(gen, "rootfs.ext4")); err != nil {
-		return false, err
+	disk := filepath.Join(gen, "rootfs.ext4")
+	if err := clone(live, disk); err != nil {
+		return err
+	}
+	d.Repaired, err = w.repairDisk(ctx, b.ID, disk)
+	if errors.Is(err, errRuined) {
+		log.Printf("%s: its disk can't be used as it was left: %v", b.ID, err)
+		os.RemoveAll(gen)
+		return w.rollBackStopped(b)
+	} else if err != nil {
+		return err
 	}
 	if err := w.markUnsynced(gen); err != nil {
-		return false, err
+		return err
 	}
 	if err := commit(); err != nil {
-		return false, err
+		return err
 	}
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))
@@ -574,10 +595,11 @@ func (w *Worker) keepDisk(b *Box) (kept bool, err error) {
 	b.State, b.Generation, b.Checkpointed = Archived, b.Generation+1, time.Now().UTC()
 	b.Slot, b.PID, b.BaseMem, b.Fresh = 0, 0, "", false
 	if err := w.save(b); err != nil {
-		return false, err
+		return err
 	}
+	d.Kept = true
 	w.settle(b)
-	return true, nil
+	return nil
 }
 
 // Death is what is known of how a box's VM ended.
@@ -585,7 +607,8 @@ type Death struct {
 	OutOfMemory bool   // the kernel killed it when memory ran out
 	How         string // in a few words
 	Last        string // the last lines of its logs
-	Kept        bool   // its disk was usable as it was left, and nothing on it is lost
+	Kept        bool   // its files are as they were left
+	Repaired    bool   // but for what e2fsck couldn't save of a damaged disk
 }
 
 // deathOf reads how b's VM ended, before what it left is cleared away.
@@ -624,16 +647,18 @@ func (w *Worker) rollBackStopped(b *Box) error {
 		b.State = Failed
 		return w.save(b)
 	}
-	if err := resetDisk(disk, filepath.Join(w.boxDir(b.ID), "rootfs.ext4")); err != nil {
-		b.State = Failed
-		_ = w.save(b)
-		return err
-	}
 	b.State = Archived
 	if hasMemory(gen) {
 		b.State = Asleep
 	}
-	return w.save(b)
+	if err := w.save(b); err != nil {
+		return err
+	}
+	// To free what it has no more use for: a wake does this again.
+	if err := resetDisk(disk, filepath.Join(w.boxDir(b.ID), "rootfs.ext4")); err != nil {
+		log.Printf("%s: %v", b.ID, err)
+	}
+	return nil
 }
 
 // hasMemory reports whether the snapshot in gen holds more than the disk.
