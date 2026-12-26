@@ -40,7 +40,7 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 	if _, err := os.Stat(filepath.Join(w.imageDir(image), "rootfs.ext4")); errors.Is(err, os.ErrNotExist) {
 		return nil, rpc.Errorf(rpc.Invalid, "no image %q on this machine; images here: %s", image, w.imageNames())
 	}
-	unlock, err := w.lock(id)
+	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +227,12 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		}
 	}
 	defer unlockID()
+	ctx, done, err := w.begin(ctx, id)
+	if err != nil {
+		unlockSrc()
+		return nil, err
+	}
+	defer done()
 	err = w.free(id)
 	if err == nil {
 		err = os.Mkdir(w.boxDir(id), 0o755)
@@ -341,7 +347,7 @@ func (w *Worker) copyReference(src, b *Box, store *Store) {
 
 // Wake restores a sleeping box from its latest snapshot.
 func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
-	unlock, err := w.lock(id)
+	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -484,7 +490,7 @@ func (w *Worker) SetCreating(id string, creating bool) (*Box, error) {
 // Sleep snapshots a running box and stops its VM. A box asleep already, as one
 // this machine just put to sleep for being idle, is as asked.
 func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
-	unlock, err := w.lock(id)
+	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -514,16 +520,20 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 
 // Checkpoint snapshots a running box and lets it run on: a brief pause.
 func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
-	unlock, err := w.lock(id)
+	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	return w.checkpointLocked(ctx, id)
+	b, err := w.checkpointLocked(ctx, id)
+	if err != nil && errors.Is(context.Cause(ctx), errEnding) {
+		err = fmt.Errorf("%w: %w", errEnding, err)
+	}
+	return b, err
 }
 
 // CheckpointRunning checkpoints every alive running box on this worker,
-// skipping any box that went to sleep since it was listed.
+// skipping any that sleeps or is being removed by then.
 func (w *Worker) CheckpointRunning(ctx context.Context) error {
 	boxes, err := w.List()
 	if err != nil {
@@ -531,7 +541,7 @@ func (w *Worker) CheckpointRunning(ctx context.Context) error {
 	}
 	for _, b := range boxes {
 		if b.State == Running && w.Alive(b) {
-			if _, err := w.Checkpoint(ctx, b.ID); err != nil && !errors.As(err, new(NotRunningError)) {
+			if _, err := w.Checkpoint(ctx, b.ID); err != nil && !errors.As(err, new(NotRunningError)) && !errors.Is(err, errEnding) {
 				return fmt.Errorf("checkpoint %s: %w", b.ID, err)
 			}
 		}
@@ -550,6 +560,11 @@ func (w *Worker) TryCheckpoint(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	defer unlock()
+	ctx, done, err := w.begin(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	return w.checkpointLocked(ctx, id)
 }
 
@@ -662,7 +677,8 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
 		b.BaseMem, b.Fresh = "", false // as the record already says
-		if rerr := m.api.Resume(ctx); rerr != nil {
+		// Called off or not, the VM runs on, as after a hutchd killed here.
+		if rerr := m.resume(ctx); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
 		w.saved(b.ID)
@@ -709,12 +725,11 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 // slot, and rolls it back to its last snapshot (asleep/archived) or marks it failed
 // if none exists.
 func (w *Worker) ForceStop(id string) error {
-	w.stopRecovering(id)
-	unlock, err := w.lock(id)
+	release, err := w.end(id)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer release()
 	b, err := w.load(id)
 	if err != nil {
 		return err
@@ -730,12 +745,11 @@ func (w *Worker) ForceStop(id string) error {
 // is gone, and its name free, once its folder is renamed out of the way.
 func (w *Worker) Remove(id string) error {
 	defer w.stopUploads(id)()
-	w.stopRecovering(id)
-	unlock, err := w.lock(id)
+	release, err := w.end(id)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer release()
 	lockFile := filepath.Join(w.Root, "boxes", "."+id+".lock")
 	b, err := w.load(id)
 	if rpc.KindOf(err) == rpc.NotFound {
@@ -748,7 +762,6 @@ func (w *Worker) Remove(id string) error {
 	} else if err != nil {
 		return err
 	}
-	w.disconnect(id)
 	trash := filepath.Join(w.Root, "boxes", fmt.Sprintf("%s%d-%s", trashPrefix, time.Now().UnixNano(), id))
 	if err := os.Rename(w.boxDir(id), trash); err != nil {
 		return err
@@ -796,7 +809,7 @@ func (w *Worker) DiskPaused(id string) bool {
 // is filling up. A pause writes nothing, unlike a sleep, which needs room for a
 // snapshot. It reports whether the box was frozen now.
 func (w *Worker) PauseForDisk(ctx context.Context, id string) (bool, error) {
-	unlock, err := w.lock(id)
+	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -817,7 +830,7 @@ func (w *Worker) PauseForDisk(ctx context.Context, id string) (bool, error) {
 
 // ResumeFromDisk runs a box PauseForDisk froze. It reports whether it was frozen.
 func (w *Worker) ResumeFromDisk(ctx context.Context, id string) (bool, error) {
-	unlock, err := w.lock(id)
+	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
 		return false, err
 	}

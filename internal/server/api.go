@@ -229,7 +229,15 @@ func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 // callForBox sends a box call to a worker and records the box it returns.
 func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, params any) (api.Box, error) {
 	var b api.Box
+	if p, ok := params.(api.IDParams); ok {
+		var done func()
+		ctx, done = s.overtakable(ctx, p.ID)
+		defer done()
+	}
 	if err := rpc.Call(ctx, w.sess, method, params, &b); err != nil {
+		if cause := context.Cause(ctx); errors.Is(cause, errForced) {
+			err = rpc.Errorf(rpc.Conflict, "called off, as %w", cause)
+		}
 		return b, err
 	}
 	b.Worker, b.Environment = w.id, userEnvironment(b.Environment)
@@ -651,7 +659,11 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out
 		}
 	}
 	_, stderr := out.Writers()
-	ctx, release, err := s.holdBox(ctx, p.ID, errRemoved, holdRemove, "being deleted", stderr)
+	why := errRemoved
+	if p.Force {
+		why = errForced
+	}
+	ctx, release, err := s.holdBox(ctx, p.ID, why, holdRemove, "being deleted", stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -796,6 +808,8 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 		return nil, err
 	}
 	defer release()
+	ctx, done := s.overtakable(ctx, id)
+	defer done()
 	if b, err = s.store.box(id); err != nil {
 		return nil, err
 	}

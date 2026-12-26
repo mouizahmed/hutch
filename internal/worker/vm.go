@@ -277,12 +277,20 @@ func (m *vm) createFullSnapshot(ctx context.Context, statePath, memPath string) 
 	return nil
 }
 
+// resume runs the VM on, whatever ended ctx: a VM left paused is of no use. One
+// still writing its memory out answers only after that.
+func (m *vm) resume(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoverResume)
+	defer cancel()
+	return m.api.Resume(ctx)
+}
+
 func (m *vm) kill() { m.w.killFirecracker(m.box) }
 
 // killFirecracker stops the box's Firecracker and removes its jail and cgroup.
 // It kills what is in the box's cgroup, and b.PID only when that is the box's VM.
 func (w *Worker) killFirecracker(b *Box) {
-	killProcesses(w.fcCgroup(b.ID), b.PID, b.PID > 0 && isVM(b.PID, b.ID))
+	(microVM{w}).kill(b)
 	w.exits.Delete(b.PID)
 	b.PID = 0
 	w.saveFCLog(b.ID)
