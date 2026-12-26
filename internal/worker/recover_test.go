@@ -299,6 +299,10 @@ func TestMountWaitsForACutOne(t *testing.T) {
 		t.Fatalf("mounted under a mount still going: %v", err)
 	case <-time.After(200 * time.Millisecond):
 	}
+	// Writing the disk out waits for nothing: it would hold up the other boxes'.
+	if err := w.SyncDisk("b"); err != nil {
+		t.Fatal(err)
+	}
 	cut.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
