@@ -112,51 +112,63 @@ func TestFailedCleanupIsTriedHourly(t *testing.T) {
 	})
 }
 
-// A backup.interval longer than the machine stays up still backs up.
-func TestLongBackupIntervalSurvivesRestarts(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mem := bucket.NewMem()
-		restarted(t, t.TempDir(), mem, 30*time.Minute, 1, func(s *Server, ctx context.Context) {
-			if _, _, err := s.store.putConfig("machine", 0, "[backup]\ninterval = \"1h\"\n"); err != nil {
-				t.Fatal(err)
-			}
-			s.backupLoop(ctx)
-		})
-		if objs, err := mem.List(t.Context(), "server/backups/"); err != nil || len(objs) == 0 {
-			t.Fatalf("no backup: %v", err)
-		}
-	})
+// The loops below stay out of a bubble: yamux's timers and zstd's encoder are
+// shared by every test, and can't be made in one.
+func TestArchivingRunsSoonAfterAStart(t *testing.T) {
+	s := newTestServer(t)
+	s.startWait = 10 * time.Millisecond
+	if err := s.store.ensureWorker("w", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "b", Worker: "w", State: api.BoxAsleep, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.exec(`UPDATE boxes SET state_since = ?`, time.Now().Add(-31*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	left, right := net.Pipe()
+	lead, _ := yamux.Client(left, nil)
+	worker, _ := yamux.Server(right, nil)
+	t.Cleanup(func() { lead.Close(); worker.Close() })
+	archived := make(chan struct{}, 1)
+	go rpc.Serve(t.Context(), worker, rpc.Mux{api.BoxArchive: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+		archived <- struct{}{}
+		return api.Box{ID: "b", State: api.BoxAsleep}, nil
+	}}, nil)
+	s.workers["w"] = &workerConn{id: "w", sess: lead}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.archiveLoop(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	select {
+	case <-archived:
+	case <-time.After(30 * time.Second):
+		t.Fatal("not archived")
+	}
 }
 
-func TestArchivingSurvivesRestarts(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		archived, dir := 0, t.TempDir()
-		restarted(t, dir, bucket.NewMem(), time.Minute, 1, func(s *Server, _ context.Context) {
-			if err := s.store.ensureWorker("w", "w"); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.store.putBox(api.Box{ID: "b", Worker: "w", State: api.BoxAsleep, Created: time.Now()}); err != nil {
-				t.Fatal(err)
-			}
-		})
-		time.Sleep(31 * 24 * time.Hour)
-		restarted(t, dir, bucket.NewMem(), 30*time.Minute, 1, func(s *Server, ctx context.Context) {
-			left, right := net.Pipe()
-			lead, _ := yamux.Client(left, nil)
-			worker, _ := yamux.Server(right, nil)
-			defer worker.Close()
-			defer lead.Close()
-			go rpc.Serve(ctx, worker, rpc.Mux{api.BoxArchive: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-				archived++
-				return api.Box{ID: "b", State: api.BoxAsleep}, nil
-			}}, nil)
-			s.workers["w"] = &workerConn{id: "w", sess: lead}
-			s.archiveLoop(ctx)
-		})
-		if archived != 1 {
-			t.Fatalf("archived %d times", archived)
+// A backup.interval longer than the machine stays up still backs up.
+func TestLongBackupIntervalBacksUpSoonAfterAStart(t *testing.T) {
+	s := newTestServer(t)
+	s.startWait = 10 * time.Millisecond
+	mem := bucket.NewMem()
+	s.vault.Store(&vault{bucket: mem})
+	if _, _, err := s.store.putConfig("machine", 0, "[backup]\ninterval = \"1h\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.backupLoop(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if objs, err := mem.List(t.Context(), "server/backups/"); err != nil {
+			t.Fatal(err)
+		} else if len(objs) > 0 {
+			return
+		} else if time.Now().After(end) {
+			t.Fatal("no backup")
 		}
-	})
+	}
 }
 
 func TestCleanupWarning(t *testing.T) {
