@@ -4,6 +4,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -15,9 +16,7 @@ import (
 
 type operation struct{ cancel context.CancelFunc }
 
-func endingError(id string) error {
-	return rpc.Errorf(rpc.Conflict, "box %q is being removed or force-stopped", id)
-}
+var errEnding = errors.New("it is being removed or force-stopped")
 
 // lockVM is lock for an operation that talks to the box's VM: the context
 // returned ends when the box is ended.
@@ -39,7 +38,7 @@ func (w *Worker) begin(ctx context.Context, id string) (context.Context, func(),
 	w.opsMu.Lock()
 	defer w.opsMu.Unlock()
 	if w.ending[id] > 0 {
-		return nil, nil, endingError(id)
+		return nil, nil, rpc.Errorf(rpc.Conflict, "box %q: %w", id, errEnding)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	if w.ops == nil {

@@ -537,7 +537,7 @@ func (w *Worker) CheckpointRunning(ctx context.Context) error {
 	}
 	for _, b := range boxes {
 		if b.State == Running && w.Alive(b) {
-			if _, err := w.Checkpoint(ctx, b.ID); err != nil && !errors.As(err, new(NotRunningError)) && rpc.KindOf(err) != rpc.Conflict {
+			if _, err := w.Checkpoint(ctx, b.ID); err != nil && !errors.As(err, new(NotRunningError)) && !errors.Is(err, errEnding) {
 				return fmt.Errorf("checkpoint %s: %w", b.ID, err)
 			}
 		}
