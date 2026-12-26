@@ -90,6 +90,12 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	}
 	format := set.HeadlessFormat(p.Agent)
 
+	stderr := writerFunc(func(b []byte) (int, error) {
+		return len(b), emit(headless.Event{Type: headless.EventStderr, Text: string(b)})
+	})
+	if err := s.settled(ctx, p.ID, stderr); err != nil {
+		return err
+	}
 	w, err := s.awake(ctx, p.ID)
 	if err != nil {
 		return err
@@ -121,9 +127,7 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	}
 	code, err := s.exec(ctx, w, api.ExecParams{ID: p.ID, Argv: argv, User: "dev"}, strings.NewReader(""),
 		writerFunc(func(b []byte) (int, error) { return len(b), emitAll(scanner.Write(b)) }),
-		writerFunc(func(b []byte) (int, error) {
-			return len(b), emit(headless.Event{Type: headless.EventStderr, Text: string(b)})
-		}))
+		stderr)
 	if ferr := emitAll(scanner.Flush()); err == nil {
 		err = ferr
 	}

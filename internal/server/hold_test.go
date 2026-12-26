@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -372,5 +373,34 @@ func TestBoxPutToSleepAsItWakes(t *testing.T) {
 		if err := ends(t, background(write)); rpc.KindOf(err) != rpc.Conflict {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestRunHeadlessTellsWhyItWaits(t *testing.T) {
+	f := newMovingFixture(t)
+	_, release, _ := f.s.tryHold(t.Context(), "x", holdSleep, "being put to sleep")
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	got := make(chan string, 1)
+	done := background(func() error {
+		return f.s.runHeadless(ctx, api.RunParams{ID: "x", Agent: "claude", Prompt: "hi"}, func(ev headless.Event) error {
+			if ev.Type == headless.EventStderr && strings.Contains(ev.Text, "x is being put to sleep") {
+				select {
+				case got <- ev.Text:
+				default:
+				}
+			}
+			return nil
+		})
+	})
+	select {
+	case <-got:
+		cancel()
+		_ = ends(t, done)
+	case <-time.After(2 * time.Second):
+		cancel()
+		_ = ends(t, done)
+		t.Fatal("runHeadless waited without saying why")
 	}
 }
