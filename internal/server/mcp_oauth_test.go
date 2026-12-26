@@ -21,6 +21,8 @@ import (
 func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	var revokedServer atomic.Bool
 	var invalidGrant atomic.Bool
+	var atProvider atomic.Value
+	atProvider.Store(func() {})
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -46,6 +48,7 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 		case "/oauth/token":
 			_ = r.ParseForm()
 			if r.Form.Get("grant_type") == "refresh_token" {
+				atProvider.Load().(func())()
 				if invalidGrant.Load() {
 					w.WriteHeader(http.StatusBadRequest)
 					_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
@@ -162,14 +165,43 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	if got := stored(); !strings.Contains(got, "mcp-rt-old") {
 		t.Fatalf("saved although it couldn't be: %s", got)
 	}
+	// Until then the next refresh gets it, without asking the provider with a
+	// token it ended, and a handover would lose it.
+	invalidGrant.Store(true)
+	if tok, err := s.refreshMCPOAuth(ctx, "default:mcp/track"); err != nil || tok != "mcp-at-refreshed-1234" {
+		t.Fatalf("a refresh after one that wasn't saved: tok=%q err=%v", tok, err)
+	}
+	invalidGrant.Store(false)
+	if err := s.saveMCPRefreshes(); err == nil {
+		t.Fatal("a handover would lose the token")
+	}
 	if _, err := s.store.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(10 * time.Second); !strings.Contains(stored(), "mcp-rt-refreshed-1234"); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the rotated token was never saved: %s", stored())
+	// Whatever its profile is called by now.
+	for _, to := range [][2]string{{"default", "moved"}, {"moved", "default"}} {
+		if _, err := s.updateProfile(ctx, api.ProfileParams{Name: to[0], Rename: to[1]}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.saveMCPRefreshes(); err != nil {
+			t.Fatal(err)
+		}
+		secs, err := s.mcpOAuthSecrets(to[1], "track")
+		if err != nil || refreshToken(secs) != "mcp-rt-refreshed-1234" {
+			t.Fatalf("in %s: %v, %v", to[1], secs, err)
+		}
+		if rec, err := s.mcpOAuthRecord(to[1], "track"); err != nil || rec == nil || rec.TokenURL == "" || rec.ClientID == "" || rec.Profile != to[1] {
+			t.Fatalf("a rename to %s left the sign-in %+v, %v", to[1], rec, err)
 		}
 	}
+
+	// A caller that gives up doesn't lose a token the provider has rotated.
+	gone, giveUp := context.WithCancel(ctx)
+	atProvider.Store(func() { giveUp(); time.Sleep(50 * time.Millisecond) })
+	if tok, err := s.refreshMCPOAuth(gone, "default:mcp/track"); err != nil || tok != "mcp-at-refreshed-1234" {
+		t.Fatalf("a refresh whose caller gave up: tok=%q err=%v", tok, err)
+	}
+	atProvider.Store(func() {})
 
 	// Signed out while a token waits to be saved: it stays signed out.
 	if err := s.store.putLayerParts(map[string][]byte{mcpOAuthKeysPart("default", "gone"): []byte(`[{"key":"refreshtoken","real":"mcp-rt-old"}]`),
@@ -188,7 +220,9 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	if _, err := s.store.writeDB.Exec(`DROP TRIGGER fail_refresh`); err != nil {
 		t.Fatal(err)
 	}
-	s.mcpRefreshLocks.lock("default:mcp/gone")()
+	if err := s.saveMCPRefreshes(); err != nil || len(s.mcpUnsaved) != 0 {
+		t.Fatalf("a signed-out login still waits to be saved: %v", err)
+	}
 	if secs, err := s.mcpOAuthSecrets("default", "gone"); err != nil || len(secs) != 0 {
 		t.Fatalf("signed out, then saved again: %v %v", secs, err)
 	}

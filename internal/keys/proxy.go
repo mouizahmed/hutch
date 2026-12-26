@@ -1012,14 +1012,11 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	if st.view == l.Name && st.answer.Body != nil && time.Since(st.at) < reuse && st.refresh == current {
 		return st.answer, nil
 	}
-	p.mu.Lock()
-	if p.draining {
-		p.mu.Unlock()
-		return RefreshAnswer{}, errors.New("the lead is handing over; try again in a minute")
+	done, err := p.Refreshing()
+	if err != nil {
+		return RefreshAnswer{}, err
 	}
-	p.busy++
-	p.mu.Unlock()
-	defer p.done()
+	defer done()
 	// Only the refresh token becomes real, as sent (JSON or form-encoded).
 	swaps := map[string]string{}
 	for _, ph := range sec.Placeholders {
@@ -1133,14 +1130,11 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	if !ok || sec.Real == "" {
 		return time.Time{}, fmt.Errorf("login %q has no refresh_token", loginName)
 	}
-	p.mu.Lock()
-	if p.draining {
-		p.mu.Unlock()
-		return time.Time{}, errors.New("the lead is handing over")
+	done, err := p.Refreshing()
+	if err != nil {
+		return time.Time{}, err
 	}
-	p.busy++
-	p.mu.Unlock()
-	defer p.done()
+	defer done()
 
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
@@ -1545,6 +1539,17 @@ func (p *Proxy) done() {
 	p.mu.Lock()
 	p.busy--
 	p.mu.Unlock()
+}
+
+// Refreshing counts a refresh that Drain waits for until done, or refuses it.
+func (p *Proxy) Refreshing() (done func(), err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.draining {
+		return nil, errors.New("the lead is handing over; try again in a minute")
+	}
+	p.busy++
+	return p.done, nil
 }
 
 // Drain refuses new refreshes and waits until those under way are stored: the

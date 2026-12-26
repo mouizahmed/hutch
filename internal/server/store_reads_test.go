@@ -308,6 +308,12 @@ func TestSecretWritesSync(t *testing.T) {
 		write("environment-removed", func() error { return st.deleteEnvironment("env_a") })
 		write("box-network", func() error { return st.setBoxNetwork("b", keys.EgressDeny, nil, "") })
 		write("box-logins", func() error { return st.switchBoxCredentials("b", nil) })
+		write("environment-profile", func() error {
+			_, err := st.addEnvironment(api.Environment{ID: "env_b", Slug: "b"})
+			return errors.Join(err, st.setEnvironmentProfile("env_b", "p"))
+		})
+		write("profile-removed", func() error { return st.removeProfile("p", []byte("{}"), nil) })
+		write("box-removed", func() error { return st.deleteBox("b", "") })
 		write("machine-removed", func() error { return st.setWorkerGone("w") })
 		write("config", func() error {
 			_, conflict, err := st.putConfig("machine", 0, "")
@@ -351,9 +357,48 @@ func TestSecretWritesSync(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
-		"box-network": true, "box-logins": true, "machine-removed": true, "config": true, "plain-after": false} {
+		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}
+	}
+}
+
+// Requests that always overlap keep SQLite from starting the WAL over.
+func TestWALIsTrimmedUnderConstantReads(t *testing.T) {
+	st := newTestServer(t).store
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 * readConns {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					var n sql.NullInt64
+					if err := st.readDB.QueryRow(`SELECT sum(length(message)) FROM events`).Scan(&n); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}
+		})
+	}
+	defer wg.Wait()
+	defer close(stop)
+	size := func() int64 {
+		fi, err := os.Stat(st.path + "-wal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	for size() < 1<<20 {
+		st.event("", "load", strings.Repeat("x", 4000))
+	}
+	st.trimWAL(1 << 20)
+	if n := size(); n != 0 {
+		t.Fatalf("the WAL is still %d bytes", n)
 	}
 }

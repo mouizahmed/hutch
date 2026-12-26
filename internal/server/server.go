@@ -115,7 +115,10 @@ type Server struct {
 	// its environment: whoever writes last has read its latest profile.
 	loginWrites, envWrites keyedMutex // box ID
 	mcpRefreshLocks        keyedMutex // "<profile>:mcp/<name>"
-	githubMissed           sync.Map   // box ID -> true
+	// mcpUnsaved are refreshes the database couldn't take, by the refresh token
+	// each replaces; keysMu guards it.
+	mcpUnsaved   map[string]*mcpRefresh
+	githubMissed sync.Map // box ID -> true
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
 	superseded atomic.Pointer[link.Record]
@@ -337,6 +340,10 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.resolveClaims(ctx, "")
 	go s.backupLoop(ctx)
 	go s.gcLoop(ctx)
+	go s.recur(ctx, nil, time.Minute, func() time.Duration {
+		s.store.trimWAL(16 << 20)
+		return time.Minute
+	})
 	go s.renewBucketURLs(ctx)
 	go s.archiveLoop(ctx)
 	go s.maxAwakeLoop(ctx)

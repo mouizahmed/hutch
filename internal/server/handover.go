@@ -189,6 +189,9 @@ func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout i
 	dctx, cancel := context.WithTimeout(ctx, cfg.Duration("keys.refresh_timeout"))
 	err = s.keyProxy.Drain(dctx)
 	cancel()
+	if err == nil {
+		err = s.saveMCPRefreshes()
+	}
 	if err != nil {
 		return fmt.Errorf("handover called off, nothing changed: %w", err)
 	}

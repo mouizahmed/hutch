@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -394,6 +395,17 @@ func (s *store) close() error {
 	return errors.Join(s.readDB.db.Close(), s.writeDB.Close())
 }
 
+// trimWAL empties a WAL longer than limit. SQLite starts it over by itself only
+// at a moment when nothing reads.
+func (s *store) trimWAL(limit int64) {
+	if fi, err := os.Stat(s.path + "-wal"); err != nil || fi.Size() < limit {
+		return
+	}
+	if _, err := s.writeDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		log.Printf("database: trim its WAL: %v", err)
+	}
+}
+
 func (s *store) exec(query string, args ...any) (sql.Result, error) {
 	res, err := s.writeDB.Exec(query, args...)
 	if err == nil {
@@ -414,8 +426,8 @@ func (s *store) inTx(write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// onDisk is for secrets that can't be had again by asking, and for changes that
-// take access away. Its commit syncs the WAL, and with it every commit before.
+// onDisk is for secrets that can't be had again by asking, and for removals and
+// changes that take access away. Its commit syncs the WAL, and with it every commit before.
 func (s *store) onDisk(write func(*sql.Tx) error) error {
 	ctx := context.Background()
 	// SQLite can't change the pragma inside a transaction, and it's the
@@ -456,7 +468,7 @@ func secretPart(part string) bool {
 		_, rest, _ := strings.Cut(p, "/")
 		return !strings.HasPrefix(rest, "models/") && !strings.HasPrefix(rest, "default-provider/")
 	}
-	return strings.HasPrefix(part, credentialsPrefix) || part == githubPart ||
+	return strings.HasPrefix(part, credentialsPrefix) || part == githubPart || part == profilesPart ||
 		strings.HasPrefix(part, keysPrefix) && !strings.HasSuffix(part, "/mcp-source")
 }
 
@@ -902,31 +914,23 @@ func (s *store) statesSince() (map[string]time.Time, error) {
 // deleteBox forgets a box, saying why in its events; a worker's report about it
 // sent before then is ignored (removed), so it can't come back without its meta.
 func (s *store) deleteBox(id, why string) error {
-	tx, err := s.writeDB.Begin()
+	err := s.onDisk(func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM version_copies WHERE box_id = ?`,
+			`DELETE FROM boxes WHERE id = ?`,
+			`DELETE FROM box_creating WHERE box_id = ?`,
+			`DELETE FROM box_warnings WHERE box_id = ?`,
+		} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
+			return err
+		}
+		return addEvent(tx, id, api.BoxRm, why)
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM version_copies WHERE box_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM boxes WHERE id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM box_creating WHERE box_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM box_warnings WHERE box_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`,
-		time.Now().UTC(), id, api.BoxRm, why); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.maybePruneEvents()
@@ -1513,7 +1517,7 @@ func (s *store) setEnvironmentGitHub(id, login string) error {
 
 // setEnvironment sets column and counts the change, if it is one.
 func (s *store) setEnvironment(id, column, value string) error {
-	return s.editEnvironment(id, func(tx *sql.Tx) ([]string, error) {
+	return s.editEnvironmentIn(s.onDisk, id, func(tx *sql.Tx) ([]string, error) {
 		res, err := tx.Exec(`UPDATE environments SET `+column+` = ? WHERE id = ? AND `+column+` != ?`, value, id, value)
 		if err != nil {
 			return nil, err

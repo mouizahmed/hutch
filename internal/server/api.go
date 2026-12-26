@@ -965,7 +965,7 @@ func (s *Server) relayBoxStream(ctx context.Context, boxID, method string, param
 	if err != nil {
 		return err
 	}
-	go s.store.event(boxID, eventKind, eventMsg)
+	s.store.event(boxID, eventKind, eventMsg)
 	rpc.Splice(conn, wc)
 	return nil
 }
