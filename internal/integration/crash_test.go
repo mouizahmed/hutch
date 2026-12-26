@@ -340,7 +340,6 @@ func TestCrashPoints(t *testing.T) {
 		return nil
 	}()
 	j.report(t, "delete/folder-going", err)
-	s.deleteEnvironmentCells(t, j)
 	j.finish(t)
 }
 

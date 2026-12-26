@@ -47,9 +47,12 @@ func (s *suite) work(e *testEnv, kind string) <-chan error {
 	}[kind])
 }
 
-// deleteEnvironmentCells deletes an environment at moments of each kind of work, and
+// TestEnvironmentDeletes deletes an environment at moments of each kind of work, and
 // kills hutchd in some of those deletes.
-func (s *suite) deleteEnvironmentCells(t *testing.T, j *judge) {
+func TestEnvironmentDeletes(t *testing.T) {
+	s := newSuite(t)
+	j := s.judge("environment-delete")
+	setConfig(t, "user", noAgents)
 	recipe := map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n", "on-create.sh": "sleep 3\n"}
 	for n, c := range []struct {
 		kind  string
@@ -69,8 +72,8 @@ func (s *suite) deleteEnvironmentCells(t *testing.T, j *judge) {
 		{"refresh", 0, ""},
 		{"refresh", 0, "50ms"},
 	} {
-		cell := fmt.Sprintf("environment-delete/%s-%d", c.kind, n)
-		t.Run(cell[len("environment-"):], func(t *testing.T) {
+		cell := fmt.Sprintf("%s-%d", c.kind, n)
+		t.Run(cell, func(t *testing.T) {
 			defer s.under(t)()
 			if c.kind == "refresh" {
 				setConfig(t, "user", noAgents)
@@ -132,6 +135,7 @@ func (s *suite) deleteEnvironmentCells(t *testing.T, j *judge) {
 			}())
 		})
 	}
+	j.finish(t)
 }
 
 // finishDelete is that e is whole, and can then be deleted, or gone; and that nothing
