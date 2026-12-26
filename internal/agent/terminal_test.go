@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
@@ -88,6 +90,55 @@ func TestRelayTerminalAcrossASave(t *testing.T) {
 		case <-done:
 		case <-time.After(5 * time.Second):
 			t.Fatal("the relay didn't end")
+		}
+	}
+}
+
+// A terminal of a box that was deleted says so, not that it went to sleep.
+func TestRelayTerminalOfARemovedBox(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		saved := filepath.Join(t.TempDir(), "saved")
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var req guestproto.Request
+			guestproto.ReadLine(conn)
+			io.WriteString(conn, "OK 1\n")
+			wire.Read(conn, &req)
+			wire.Write(conn, guestproto.Response{Type: guestproto.RespOK})
+			wire.Read(conn, &req)
+		}()
+		c := &guestproto.Client{Addr: ln.Addr().String(), Token: "t", Saved: saved}
+		var removed atomic.Bool
+		dial := func(ctx context.Context) (net.Conn, error) {
+			if removed.Load() {
+				return nil, rpc.Errorf(rpc.NotFound, "no box")
+			}
+			return c.Dial(ctx)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		host, caller := net.Pipe()
+		go relayTerminal(ctx, host, dial, guestproto.Request{Type: guestproto.TypePTY}, again)
+		caller.SetDeadline(time.Now().Add(10 * time.Second))
+		var r guestproto.Response
+		if err := wire.Read(caller, &r); err != nil || r.Type != guestproto.RespOK {
+			t.Fatal(r, err)
+		}
+		removed.Store(true)
+		if err := os.WriteFile(saved, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.Read(caller, &r); err != nil || !strings.Contains(r.Error, "was removed") {
+			t.Fatalf("again=%v: %+v, %v", again, r, err)
 		}
 	}
 }

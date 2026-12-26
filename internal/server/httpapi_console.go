@@ -950,13 +950,11 @@ func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.
 		writeErr(w, err)
 		return
 	}
-	var updated api.Box
-	if err := rpc.Call(ctx, wk.sess, api.BoxSnapshot, api.IDParams{ID: id}, &updated); err != nil {
+	updated, err := s.callForBox(ctx, wk, api.BoxSnapshot, api.IDParams{ID: id})
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	updated.Worker, updated.Environment = wk.id, userEnvironment(updated.Environment)
-	_ = s.store.putBox(updated)
 	writeJSON(w, http.StatusCreated, boxSnapshotView(updated))
 }
 

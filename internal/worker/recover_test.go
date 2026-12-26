@@ -30,6 +30,7 @@ type cutRuntime struct {
 func (r *cutRuntime) owns(*Box) bool               { return r.alive }
 func (r *cutRuntime) resume(context.Context, *Box) { r.resumed++ }
 func (r *cutRuntime) stop(*Box)                    {}
+func (r *cutRuntime) kill(*Box)                    {}
 
 // closedKeys records the networks whose proxy was closed: those torn down.
 type closedKeys struct{ closed []string }

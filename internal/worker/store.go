@@ -517,7 +517,8 @@ func (w *Worker) Resize(id string, vcpus, memMiB int, diskBytes int64) (*Box, er
 // snapshotted can't be rolled back and is marked failed. The newest snapshot is
 // the newest completely written, recorded or not.
 func (w *Worker) RollBack(id string) (*Box, Death, error) {
-	unlock, err := w.lock(id)
+	// A box being ended didn't die on its own.
+	_, unlock, err := w.lockVM(context.Background(), id)
 	if err != nil {
 		return nil, Death{}, err
 	}

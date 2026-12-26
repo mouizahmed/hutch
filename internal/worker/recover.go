@@ -81,12 +81,15 @@ func (w *Worker) Recover(ctx context.Context) {
 			log.Printf("recover %s: left as it is: %v", id, err)
 			continue
 		}
-		ctx, cancel := context.WithCancel(ctx)
-		w.recovering.Store(id, cancel)
+		ctx, done, err := w.begin(ctx, id)
+		if err != nil {
+			unlock()
+			log.Printf("recover %s: left as it is: %v", id, err)
+			continue
+		}
 		boxes.Go(func() {
 			defer unlock()
-			defer cancel()
-			defer w.recovering.Delete(id)
+			defer done()
 			for _, name := range names {
 				if err := w.recoverFolder(ctx, id, name); err != nil {
 					log.Printf("recover %s: %v", name, err)
@@ -106,17 +109,11 @@ func (w *Worker) Recover(ctx context.Context) {
 	select {
 	case <-done:
 	case <-time.After(recoverWait):
-		w.recovering.Range(func(id, _ any) bool {
+		w.opsMu.Lock()
+		defer w.opsMu.Unlock()
+		for id := range w.ops {
 			log.Printf("recover %s: not done after %v: starting without it", id, recoverWait)
-			return true
-		})
-	}
-}
-
-// stopRecovering gives up on resuming box id, for a caller about to stop its VM.
-func (w *Worker) stopRecovering(id string) {
-	if cancel, ok := w.recovering.Load(id); ok {
-		cancel.(context.CancelFunc)()
+		}
 	}
 }
 

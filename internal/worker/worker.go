@@ -54,8 +54,11 @@ type Worker struct {
 
 	// diskPaused is the boxes PauseForDisk froze, by id.
 	diskPaused sync.Map
-	// recovering is the cancel of each recovery under way, by box id.
-	recovering sync.Map
+	// opsMu guards ops, the operations talking to each box's VM, and ending, the
+	// boxes being ended (lockVM, end).
+	opsMu  sync.Mutex
+	ops    map[string]map[*operation]bool
+	ending map[string]int
 	// exits is how the VMs this hutchd started ended, by process ID (deathOf).
 	exits sync.Map
 
