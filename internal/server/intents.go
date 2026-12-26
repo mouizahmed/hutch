@@ -117,8 +117,10 @@ func (s *store) putCreate(in intent, own bool) error {
 	return nil
 }
 
+// updateIntent is on disk when it returns: a box that's set up, and may be in
+// use, would be removed if a power cut brought back that it's being made.
 func (s *store) updateIntent(in intent) error {
-	_, err := s.exec(`UPDATE intents SET kind = ?, worker_id = ?, payload = ? WHERE id = ?`, in.kind, in.worker, in.payload(), in.id)
+	_, err := s.execOnDisk(`UPDATE intents SET kind = ?, worker_id = ?, payload = ? WHERE id = ?`, in.kind, in.worker, in.payload(), in.id)
 	return err
 }
 

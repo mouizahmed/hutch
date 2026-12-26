@@ -316,6 +316,7 @@ func TestSecretWritesSync(t *testing.T) {
 		write("create-intent", func() error {
 			return st.putCreate(intent{id: "c", kind: intentCreate, target: "new", worker: "w"}, true)
 		})
+		write("create-set-up", func() error { return st.updateIntent(intent{id: "c", kind: intentOnCreate, worker: "w"}) })
 		// A lost move leaves a copy in the bucket above the box's own, and a
 		// lost record of one leaves a restart to remove the only copy left.
 		move := intent{id: "m", kind: intentMove, target: "b", worker: "w"}
@@ -365,7 +366,7 @@ func TestSecretWritesSync(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{"plain": false, "layer-plain": false, "layer-secret": true, "environment-secret": true, "token": true, "session": false, "environment-removed": true,
-		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": false, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
+		"box-network": true, "box-logins": true, "environment-profile": true, "profile-removed": true, "box-removed": true, "create-intent": false, "create-set-up": true, "move-intent": true, "move-recorded": true, "machine-removed": true, "config": true, "plain-after": false} {
 		if synced[name] != want {
 			t.Errorf("%s: synced %v, want %v", name, synced[name], want)
 		}
