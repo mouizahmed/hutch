@@ -58,7 +58,6 @@ func scanIntent(rows rowScanner) (in intent, err error) {
 	return in, json.Unmarshal([]byte(p), &in.intentData)
 }
 
-// intents lists the intents, oldest first; with kinds, those of them only.
 func (s *store) intents(kinds ...string) ([]intent, error) {
 	all, err := queryAll(s.db, intentSelect+` ORDER BY created, rowid`, func(rows *sql.Rows) (intent, error) { return scanIntent(rows) })
 	if len(kinds) > 0 {
@@ -67,7 +66,6 @@ func (s *store) intents(kinds ...string) ([]intent, error) {
 	return all, err
 }
 
-// intent returns the intent with this ID, and false for one that's settled.
 func (s *store) intent(id string) (intent, bool, error) {
 	in, err := scanIntent(s.db.QueryRow(intentSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -150,16 +148,12 @@ func takenSlugs(q interface {
 	return taken, rows.Err()
 }
 
-// creatingOn reports whether a create of box on worker is not yet recorded.
 func (s *store) creatingOn(box, worker string) bool {
 	var n int
 	err := s.db.QueryRow(`SELECT count(*) FROM intents WHERE kind = ? AND target = ? AND worker_id = ?`, intentCreate, box, worker).Scan(&n)
 	return err == nil && n > 0
 }
 
-// recordMove records in one transaction that move in's restore happened: b, as
-// its new machine has it, at the move's ownership number, and the old copy left
-// to be removed.
 func (s *store) recordMove(in intent, b api.Box) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -197,8 +191,6 @@ func (s *store) recordMove(in intent, b api.Box) error {
 	return nil
 }
 
-// warnCutOff settles the boxes whose on-create.sh, or agents' install, a stop of
-// hutchd cut off: each is kept, and says so.
 func (s *Server) warnCutOff() {
 	cut, err := s.store.intents(intentOnCreate)
 	if err != nil {
@@ -217,8 +209,6 @@ func (s *Server) warnCutOff() {
 	}
 }
 
-// settleLost settles what waits on a machine that is lost, and so will never
-// connect again.
 func (s *Server) settleLost(ctx context.Context) {
 	left, err := s.store.intents(intentCreate, intentMove)
 	if err != nil {
@@ -329,7 +319,6 @@ func (s *Server) settleIntent(ctx context.Context, in intent, w *workerConn, box
 	return false, false
 }
 
-// settleCreate removes a box whose setup was cut off, and frees its name.
 func (s *Server) settleCreate(ctx context.Context, in intent, w *workerConn, reported *api.Box, lost bool) (skip bool) {
 	other := false
 	if !lost {
@@ -357,8 +346,6 @@ func (s *Server) settleCreate(ctx context.Context, in intent, w *workerConn, rep
 	return !other
 }
 
-// forgetCreate drops the lead's side of a create: its place in the bucket, and,
-// unless another box has the name (other), the box's record.
 func (s *Server) forgetCreate(ctx context.Context, in intent, other bool) {
 	if in.UID != "" {
 		store := s.boxStore(in.Environment, in.UID, "")
@@ -379,8 +366,6 @@ func (s *Server) forgetCreate(ctx context.Context, in intent, other bool) {
 	}
 }
 
-// settleMove leaves a box on one machine. A move that wasn't recorded is
-// cancelled, unless the destination's copy is all there is, or has been used.
 func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, reported *api.Box, destLost bool) (skip bool) {
 	claimed := &api.Store{Prefix: in.Prefix, Owner: in.Owner}
 	b, err := s.store.box(in.target)
@@ -429,8 +414,7 @@ func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, repor
 	return false
 }
 
-// settleDeleteCopy removes a moved box's old copy from w, as it was moved: one
-// used since is kept as -returned.
+// One used since it was moved isn't removed: reconcile keeps it as -returned.
 func (s *Server) settleDeleteCopy(ctx context.Context, in intent, w *workerConn, reported *api.Box) (skip bool) {
 	gone := reported == nil && w.id == in.worker
 	if !gone {

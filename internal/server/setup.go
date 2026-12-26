@@ -367,7 +367,6 @@ func (s *Server) beginCreate(ctx context.Context, n *newBox, w *workerConn) (hct
 	return hctx, cctx, done, nil
 }
 
-// created ends n's create, leaving its box as it is.
 func (s *Server) created(ctx context.Context, n *newBox) {
 	s.dropIntent(n.intent.id)
 	s.tellCreated(ctx, n.ID)
