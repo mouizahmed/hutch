@@ -56,7 +56,7 @@ hutch env github octocat                # the account this repository's environm
 
 GitHub signs you in as whichever account your browser is signed in to, so switch there before adding another. Signing in to the same account again replaces its login. The first account is the main one, until `hutch github main <account>` chooses another.
 
-An environment's boxes clone, build templates, push, run `gh` and commit as its account. Boxes without an environment use the main account. The name and email for commits start as your global Git identity for the first account, and as the account's GitHub name and no-reply address for others; `hutch github set` changes them. Your global Git identity (from `hutch user sync`, or the console's Config tab) is used only by boxes without a GitHub account: when none is signed in, or when a box's project isn't linked to one.
+An environment's boxes clone, build templates, push, run `gh` and commit as its account. Boxes without an environment use the main account. The name and email for commits start as your global Git identity for the first account, and as the account's GitHub name and no-reply address for others; `hutch github set` changes them. Your global Git identity (from `hutch user sync`, or the console's Config tab) is used only by boxes without a GitHub account: when none is signed in, or when a box's environment isn't linked to one.
 
 A new environment uses the account you name, in the console's **Add environment** dialog or with `--github`, else the main one. The account has to be able to see every one of the environment's repositories. If it can't, Hutch makes nothing and says which of your accounts can. If it can read a repository but not push to it, as with someone else's public one, the environment is made and Hutch says so. To use repositories of two accounts together, invite one account to the other's repository on GitHub. `hutch env ls` shows each environment's account. [Isolated environments](templates.md#isolated-environments) never have one.
 
@@ -127,7 +127,7 @@ An agent that's already running keeps the login it started with, and its request
 
 If the move fails after the box has changed profile, nothing of the first profile works in it; run the command again, or let the box sleep and wake, to write its logins. A box made without logins has no profile to change. An environment's template box can't be moved: it takes its environment's profile when it's built.
 
-Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile. Neither are GitHub logins and Git identities that were part of a profile: run `hutch login gh`, and existing projects are linked as above.
+Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile. Neither are GitHub logins and Git identities that were part of a profile: run `hutch login gh`, and existing environments are linked as above.
 
 ### Antigravity CLI
 

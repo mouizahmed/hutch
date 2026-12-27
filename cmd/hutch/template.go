@@ -186,7 +186,7 @@ func environmentCommands() *cobra.Command {
 	var yes bool
 	rm := &cobra.Command{
 		Use:   "rm [<environment>]",
-		Short: "Remove an environment's templates and secrets, stopping what runs in it (default: this repository)",
+		Short: "Remove an environment's templates, recipe and secrets, stopping what runs in it (default: this repository)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			id := ""

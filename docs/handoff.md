@@ -8,7 +8,7 @@ You can start work on your computer and move it into a box, or bring a box's wor
 
 ## Send your work to a box
 
-In a checkout of an environment's repository, with a built template and with an agent conversation you'd like to carry on in a box:
+In a checkout of an environment's repository, with a published template and with an agent conversation you'd like to carry on in a box:
 
 ```sh
 hutch cloud
@@ -32,7 +32,7 @@ Last, it stashes your local changes, as `hutch cloud <box>`, since the box has t
 
 Ignored files, like `node_modules` or `.env`, don't move: the box has the template's. Files a box needs but Git mustn't have are the environment's [secret files](templates.md#files-outside-git). Changes and conversations are limited to 32 MB; commit and push large files first.
 
-`hutch cloud` requires an environment with a built template. Set one up first with `hutch init` in the Git repository, then `hutch template build`, as in [environments and templates](templates.md). Outside an environment or before its first template build, it stops with those steps to follow.
+`hutch cloud` needs an environment with a published template: set one up with `hutch init` in the Git repository, then `hutch template publish`, as in [environments and templates](templates.md). Without one, it stops and says so.
 
 ## Bring work back from a box
 

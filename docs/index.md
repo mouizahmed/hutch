@@ -26,7 +26,7 @@ See [install and requirements](install.md) for the details.
 
 ## How it fits together
 
-You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your environments and boxes. The CLI talks to it over SSH. An environment is zero or more Git repositories plus a recipe, secrets and settings; building the recipe and publishing it makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
+You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your environments and boxes. The CLI talks to it over SSH. An environment is zero or more Git repositories plus a recipe, secrets and settings; building the recipe and publishing it makes a template version, and a new box of the environment starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
 
 ## Releases
 

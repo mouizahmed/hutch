@@ -3,7 +3,7 @@ title: "Environments and templates"
 description: "Describe a box once, build it into a template, and start every box from it."
 ---
 
-An environment is a reusable description of a box: the [repositories](#repositories) it checks out, its [recipe](#the-recipe), its [secret files](#files-outside-git), and its settings. Every box of an environment starts from its template: a saved VM where your environment is built, dependencies are installed, and services are running. This page covers setting up an environment, its recipe, and building, updating, and checking templates. For each recipe file's exact behavior, see the [recipe reference](reference/recipe.md).
+An environment is a reusable description of a box: the [repositories](#repositories) it checks out, its [recipe](#the-recipe), its [secret files](#files-outside-git), and its settings. Every new box of an environment starts from its template, or from a copy of such a box. The template is a saved VM where your environment is built, dependencies are installed, and services are running. This page covers setting up an environment, its recipe, and building, updating, and checking templates. For each recipe file's exact behavior, see the [recipe reference](reference/recipe.md).
 
 ## Set up an environment
 
@@ -58,7 +58,7 @@ Two environments can share a repository, such as `myapp-dev` and `myapp-staging`
 
 `hutch new --env <slug>` and `hutch template ... --env <slug>` name the environment, which you need outside its checkout or when several share the repository. The [CLI reference](reference/cli.md) has each command's arguments and flags.
 
-Remove the environment's existing boxes before changing its slug. The new slug determines the names Hutch gives future boxes and the name of its next template box.
+Remove the environment's boxes and [snapshots](boxes.md#snapshots) before changing its slug. The new slug determines the names Hutch gives future boxes and the name of its next template box.
 
 ## The recipe
 
@@ -68,7 +68,7 @@ An environment has one recipe, a small set of files that Hutch keeps. Builds rea
 | --- | --- |
 | `Dockerfile` | The environment: system packages, runtimes, databases. Built on the machine with the recipe as its context, so it can copy other files you add to the recipe. Start from `ghcr.io/mouizahmed/hutch-default`. |
 | `services` | One command per line for services every box runs, started as `dev` and restarted if they exit. |
-| `on-create.sh` | Runs as `dev` in `/workspace` after checkout, in the template and again in each new box: install the project's dependencies here. |
+| `on-create.sh` | Runs as `dev` in `/workspace` after checkout, in the template and again in each box [made from the template](how-boxes-are-made.md): install the project's dependencies here. |
 | `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. Boxes run it again after an agent's turns too: see [checking an agent's work](#checking-agent-work). |
 | `hutch.toml` | Environment settings: box size, disk, idle timeout, and requests like private network targets. |
 
@@ -85,7 +85,7 @@ disk.size = "50G"                   # node_modules and a seed database
 idle_timeout = "10m"
 ```
 
-Every box of the environment gets this size, so keep it modest. `hutch sizes` shows the options and how many of each fit on your machines. See [configuration](configuration.md) for the other settings.
+Every box made from the template gets this size, so keep it modest. `hutch sizes` shows the options and how many of each fit on your machines. See [configuration](configuration.md) for the other settings.
 
 ### Revisions
 
@@ -136,9 +136,28 @@ Without `--env <slug>`, they build the environment of the repository you're in. 
 
 A build runs, in order: the image, the checkout, the agents' CLIs, [submodules](#new-boxes-start-on-the-latest-code), the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`. If there was no template box before and the build stops before the checkout (a ref that isn't on the remote, a repository it can't clone), it leaves none.
 
+`publish` builds first when needed, waits for the services to be up, and saves the next version. Building and publishing the same commit again reuses the build. Publishing puts the new version in use: new boxes start from it, and boxes that exist already keep their own environment.
+
+```sh
+hutch template versions
+```
+
+Hutch keeps the newest `retention.template_versions` versions (3 by default), the one in use, and any version a box was forked from.
+
+### Go back to an earlier version
+
+If a new version is bad, put an earlier kept one in use, with **Use this version** in the environment's **Template versions** card, or:
+
+```sh
+hutch template use v2                  # asks about the recipe at a terminal
+hutch template use v2 --restore-recipe
+```
+
+New boxes start from it until the next publish, with the environment's current [secret files](#files-outside-git). Nothing is built, and no box or version changes. If the version was built from another [recipe](#the-recipe) than the current one, you can restore that revision too; otherwise the recipe stays, so the next build still uses it. `hutch template versions` marks the version in use, and it can't be removed. When Hutch [publishes it again](install.md#upgrading) for a newer guest, the copy takes its place.
+
 ### New boxes start on the latest code
 
-A new box fetches its repositories and checks out each one's base branch as it is on origin now, or its default branch, also after that was renamed. The checkout is forced: changes the build left to files Git tracks are dropped, so put what every box needs in `on-create.sh`, which runs after it. Repository hooks don't run. A base branch that's gone from origin fails the create.
+A box made from the template fetches its repositories and checks out each one's base branch as it is on origin now, or its default branch, also after that was renamed. The checkout is forced: changes the build left to files Git tracks are dropped, so put what every box needs in `on-create.sh`, which runs after it. Repository hooks don't run. A base branch that's gone from origin fails the create.
 
 Submodules are initialised in builds and new boxes, with the box's own GitHub login (their SSH addresses on GitHub are fetched over HTTPS) and under the box's network limit: in a `deny` or `allowlist` environment, list any other host they're on in `network.domains`. They're fetched over HTTPS or SSH only, and one that can't be fetched fails the build or the create.
 
@@ -163,25 +182,6 @@ When the agent's branch has an open pull request, the round goes on after `verif
 - **`verify.sh` gates the wait, not the push.** Hutch can't stop an agent's `git push`; it only waits for CI once `verify.sh` has passed, so a turn that breaks `verify.sh` goes back to the agent without anyone waiting on CI. Have your agent run `verify.sh` before it pushes if a failed CI run costs you something.
 
 There's nothing to wait for, and the round ends as before, without an open pull request, or when the environment has no [GitHub account](agents.md#github-accounts). `verify.ci = false` turns this part off and keeps `verify.sh`. A message you send, or attaching to the terminal, ends the wait.
-
-`publish` builds first when needed, waits for the services to be up, and saves the next version. Building and publishing the same commit again reuses the build. Publishing puts the new version in use: new boxes start from it, and boxes that exist already keep their own environment.
-
-```sh
-hutch template versions
-```
-
-Hutch keeps the newest `retention.template_versions` versions (3 by default), the one in use, and any version a box was forked from.
-
-### Go back to an earlier version
-
-If a new version is bad, put an earlier kept one in use, with **Use this version** in the environment's **Template versions** card, or:
-
-```sh
-hutch template use v2                  # asks about the recipe at a terminal
-hutch template use v2 --restore-recipe
-```
-
-New boxes start from it until the next publish, with the environment's current [secret files](#files-outside-git). Nothing is built, and no box or version changes. If the version was built from another [recipe](#the-recipe) than the current one, you can restore that revision too; otherwise the recipe stays, so the next build still uses it. `hutch template versions` marks the version in use, and it can't be removed. When Hutch [publishes it again](install.md#upgrading) for a newer guest, the copy takes its place.
 
 ## Seeing what agents build
 
@@ -227,7 +227,7 @@ hutch terminal template "Add Redis 7 and start it as a service"
 
 It works in the template box, tries commands there, and changes the recipe in `/var/lib/hutch/recipe/`. Review it and save it with `hutch env recipe import <slug> --template-box`, then build. Anything else changed in the template box is thrown away at the build.
 
-`on-create.sh` runs again in every new box, whose branch may be newer than the template. Keep it incremental, like `npm install --prefer-offline` or pending migrations, so new boxes stay fast while the template does the slow first run. If it fails in a new box, the box is created anyway and [says so from then on](boxes.md#setup-problems).
+`on-create.sh` runs again in every new box made from the template, whose branch may be newer than it. Keep it incremental, like `npm install --prefer-offline` or pending migrations, so new boxes stay fast while the template does the slow first run. If it fails in a new box, the box is created anyway and [says so from then on](boxes.md#setup-problems).
 
 ## Files outside Git
 
@@ -240,12 +240,7 @@ hutch env secrets ls <slug>
 
 They're stored encrypted on the machine, and written into each template build and each new box. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box of the environment, and in its backups: treat them as visible to every agent in the environment.
 
-A new box gets the secret files the environment has when it's made, whatever its template was built with:
-
-| New box | Secret files |
-| --- | --- |
-| From the template, `hutch cloud` or `--work-from` | the current ones, written before `on-create.sh` runs |
-| Fork or `--from` a box | its source's. It counts as outdated when they are, and Apply config updates it |
+A new box gets the secret files the environment has when it's made, whatever its template was built with, written before `on-create.sh`. A fork, or `--from` a box, keeps its source's instead: it counts as outdated when they are, and Apply config updates it. See [what a new box gets](how-boxes-are-made.md).
 
 When the current files differ from the template's, Hutch also deletes the ones removed since and restarts the recipe's `services`, so none runs on old values. Containers or processes that `on-create.sh` or you started aren't restarted. If the files can't be written, the box isn't created. A template with other secrets still counts as out of date, since what its build made may hold old values: rebuild it to be rid of them.
 
@@ -296,6 +291,6 @@ Each change to what boxes are set up with raises the environment's `config_versi
 hutch env rm <environment>
 ```
 
-This removes the environment's template versions and uploaded files from the machine. It stops what still runs in it and waits up to a minute for that to end: a build, a publish, a refresh, the doctor, a box that isn't set up yet. Nothing new starts in it meanwhile. It doesn't touch your repositories.
+This removes the environment's template box and versions, its recipe with every revision, its secret files and its history. `hutch env rm` asks first. It stops what still runs in it and waits up to a minute for that to end: a build, a publish, a refresh, the doctor, a box that isn't set up yet. Nothing new starts in it meanwhile. It doesn't touch your repositories.
 
 It's refused while it has boxes, also ones whose `on-create.sh` still runs, or [snapshots](boxes.md#snapshots): remove them first. A box whose create was cut off on a machine that's away counts too, since it may hold work: start that machine, or remove it with `hutch machine rm <name> --lost` if it's gone for good. The box is then kept if the bucket has a backup of it from after its create.

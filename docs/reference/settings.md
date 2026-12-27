@@ -16,12 +16,12 @@ Each box's size, and when it sleeps. The server applies these however a box is m
 | --- | --- | --- | --- |
 | `default_agent` | none | environment | Agent for the environment's new threads without `--agent` or `--cmd` (empty: the credential profile's default agent). *text.* |
 | `agents` | none | user, environment | Agents to install into templates (empty: every built-in agent). *list.* |
-| `size.cpu` | `4` | user, environment | vCPUs of every new box. *whole number, 1 to 64.* |
-| `size.memory` | `8G` | user, environment | Memory of every new box. *size, 1G to 512G.* |
-| `disk.size` | `50G` | environment | Disk of every new box (sparse). *size, 8G to 16T.* |
+| `size.cpu` | `4` | user, environment | vCPUs of a template and its boxes, and of a box from an image. *whole number, 1 to 64.* |
+| `size.memory` | `8G` | user, environment | Memory of a template and its boxes, and of a box from an image. *size, 1G to 512G.* |
+| `disk.size` | `50G` | environment | Disk of a template and its boxes (sparse). *size, 8G to 16T.* |
 | `idle_timeout` | `10m` | environment | A box sleeps after this long without activity. *duration, 1m to 7d.* |
 | `idle.cpu_threshold` | `5%` | environment | CPU use of a box's vCPUs above which it counts as active. *percentage, 0% to 100%.* |
-| `base` | none | environment | Branch new boxes start from; empty means the repo's default branch. *text.* |
+| `base` | none | environment | Branch a box made from the template starts from; empty means the repo's default branch. *text.* |
 | `idle.check_interval` | `15s` | machine | How often the machine checks boxes for activity. *duration, 1s to 5m.* |
 | `limits.awake_boxes` | `8` | machine, user | Boxes awake at once; past it, boxes queue (the machine's value caps yours). *whole number, 0 to 10000.* |
 | `limits.box_max_awake` | `8h` | machine, user | A box awake this long without a break is put to sleep, even mid-task (the machine's value caps yours). *duration, 1m to 365d.* |

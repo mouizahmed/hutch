@@ -749,6 +749,174 @@ func TestEveryInterfaceDoesTheSame(t *testing.T) {
 	}
 }
 
+// console is, for each route that takes a body, where the console declares what
+// it sends there and which of the route's fields it leaves out. A declaration is
+// a file of web/src and what leads to the braces that list the fields. Without
+// one, the console builds the body with no type, or doesn't send it.
+var console = map[string][2]string{
+	"post /v1/boxes":                                     {"lib/api.ts|interface CreateBoxRequest", "disk_bytes dry_run"},
+	"post /v1/boxes/{id}/fork":                           {"lib/api.ts|forkBox(|body:", "egress domains credentials"},
+	"patch /v1/boxes/{id}/network":                       {"lib/api.ts|patchNetwork(|body:", ""},
+	"post /v1/boxes/{id}/exec":                           {"lib/api.ts|interface ExecBody", "argv stdin detach"},
+	"post /v1/boxes/{id}/threads":                        {"lib/api.ts|createThread(|body:", "autonomy box environment files model profile provider resume"},
+	"patch /v1/boxes/{id}/threads/{n}":                   {"lib/api.ts|renameThread(|JSON.stringify(", ""},
+	"post /v1/boxes/{id}/threads/{n}/send":               {"lib/api.ts|sendToThread(|JSON.stringify(", ""},
+	"put /v1/boxes/{id}/profile":                         {"lib/api.ts|setBoxProfile(|JSON.stringify(", ""},
+	"post /v1/boxes/{id}/ports/{port}/shares":            {"lib/api.ts|createShare(|JSON.stringify(", ""},
+	"post /v1/boxes/{id}/resize":                         {"components/BoxOps.tsx|onSubmit: (body:", ""},
+	"post /v1/boxes/{id}/move":                           {"components/BoxOps.tsx|onSubmit: (body:|onSubmit: (body:", ""},
+	"post /v1/boxes/{id}/git/apply":                      {"lib/api.ts|gitApply(|body:", ""},
+	"post /v1/boxes/{id}/git/{op}":                       {"lib/api.ts|interface GitActionBody", ""},
+	"post /v1/boxes/{id}/git/worktrees":                  {"lib/api.ts|addGitWorktree(|body:", ""},
+	"post /v1/boxes/{id}/git/worktrees/remove":           {"lib/api.ts|removeGitWorktree(|body:", ""},
+	"post /v1/boxes/{id}/workspace/mkdir":                {"lib/api.ts|mkdirWorkspace(|JSON.stringify(", "from to"},
+	"post /v1/boxes/{id}/workspace/rename":               {"lib/api.ts|renameWorkspace(|JSON.stringify(", "path"},
+	"put /v1/boxes/{id}/workspace/file":                  {"lib/api.ts|writeWorkspaceFile(|body:", ""},
+	"post /v1/run":                                       {"lib/api.ts|runOnce(body:", "archive argv credentials dir disk_bytes domains egress env files from keep mem_mib profile timeout vcpus worker"},
+	"post /v1/snapshots":                                 {"lib/api.ts|saveSnapshot(|JSON.stringify(", ""},
+	"post /v1/environments":                              {"lib/api.ts|interface CreateEnvironment", ""},
+	"patch /v1/environments/{id}":                        {"lib/api.ts|updateEnvironment(|body:", ""},
+	"post /v1/environments/{id}/repos":                   {"lib/api.ts|interface EnvironmentRepo ", ""},
+	"post /v1/environments/{id}/secrets/file":            {"lib/api.ts|upsertEnvironmentSecret(|...body }:", ""},
+	"post /v1/environments/{id}/apply-config":            {"lib/api.ts|applyEnvironmentConfig(|JSON.stringify(boxes ?", ""},
+	"post /v1/environments/{id}/recipe/import":           {"lib/api.ts|type RecipeImportSource =;lib/api.ts|type RecipeImportSource =|;lib/api.ts|importRecipe(|opts:", "contents"},
+	"put /v1/environments/{id}/recipe/file":              {"lib/api.ts|saveEnvironmentRecipeFile(|body:", ""},
+	"post /v1/environments/{id}/recipe/restore":          {"lib/api.ts|restoreRecipe(|JSON.stringify(", ""},
+	"put /v1/environments/{id}/repos":                    {"lib/api.ts|setEnvironmentRepos(|JSON.stringify(", ""},
+	"post /v1/environments/{id}/templates/{version}/use": {"lib/api.ts|useTemplateVersion(|JSON.stringify(", ""},
+	"post /v1/boxes/batch":                               {},
+	"post /v1/boxes/{id}/pr":                             {},
+	"post /v1/boxes/{id}/run":                            {},
+	"put /v1/boxes/{id}/files":                           {},
+	"put /v1/environments/{id}/secrets":                  {},
+	"post /v1/environments/{id}/doctor":                  {},
+	"post /v1/environments/{id}/template-box":            {},
+	"post /v1/environments/{id}/template-build":          {},
+	"post /v1/environments/{id}/template-publish":        {},
+}
+
+var (
+	tsComment = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
+	tsNested  = regexp.MustCompile(`\{[^{}]*\}|<[^<>]*>|\([^()]*\)`)
+	tsField   = regexp.MustCompile(`(?:^|[;,\n])\s*(\w+)\??\s*(?:[:;,\n]|$)`)
+)
+
+// tsFields are the names in the braces that source leads to.
+func tsFields(t *testing.T, source string) (fields []string) {
+	t.Helper()
+	file, markers, _ := strings.Cut(source, "|")
+	raw, err := os.ReadFile("../../web/src/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest := tsComment.ReplaceAllString(string(raw), "")
+	for marker := range strings.SplitSeq(markers, "|") {
+		i := strings.Index(rest, marker)
+		if i < 0 {
+			t.Fatalf("%s has no %q: say where the console declares this body now", file, marker)
+		}
+		rest = rest[i+len(marker):]
+		// An empty marker steps past the braces just found.
+		if marker == "" {
+			rest = rest[strings.Index(rest, "}")+1:]
+		}
+	}
+	start := strings.Index(rest, "{")
+	for depth, i := 0, start; ; i++ {
+		switch rest[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				inner := rest[start+1 : i]
+				for tsNested.MatchString(inner) {
+					inner = tsNested.ReplaceAllString(inner, "")
+				}
+				// One field to a part, so that two on a line are both seen.
+				for _, part := range strings.FieldsFunc(inner, func(r rune) bool { return r == ';' || r == ',' || r == '\n' }) {
+					if m := tsField.FindStringSubmatch(part); m != nil {
+						fields = append(fields, m[1])
+					}
+				}
+				return fields
+			}
+		}
+	}
+}
+
+// What the console sends is what /v1 takes: a field renamed or missing on
+// either side fails here.
+func TestConsoleSendsWhatV1Takes(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type schema struct {
+		Ref        string `json:"$ref"`
+		Properties map[string]any
+	}
+	var spec struct {
+		Paths map[string]map[string]struct {
+			RequestBody struct {
+				Content map[string]struct{ Schema schema }
+			}
+		}
+		Components struct{ Schemas map[string]schema }
+	}
+	w := httptest.NewRecorder()
+	s.HTTPHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/v1/openapi.json", nil))
+	if err := json.Unmarshal(w.Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for path, methods := range spec.Paths {
+		for method, op := range methods {
+			body := op.RequestBody.Content["application/json"].Schema
+			if body.Ref != "" {
+				body = spec.Components.Schemas[body.Ref[strings.LastIndex(body.Ref, "/")+1:]]
+			}
+			route := method + " " + path
+			if body.Properties == nil || !onBoxes.MatchString(path) {
+				continue
+			}
+			declared, ok := console[route]
+			if !ok {
+				t.Errorf("%s takes a body: say in console where it's declared", route)
+				continue
+			}
+			seen++
+			if declared[0] == "" {
+				continue
+			}
+			takes := body.Properties
+			var sent []string
+			for source := range strings.SplitSeq(declared[0], ";") {
+				sent = append(sent, tsFields(t, source)...)
+			}
+			for _, field := range sent {
+				// The route has the environment in its path, not in the body.
+				if _, ok := takes[field]; !ok && !(field == "environment" && strings.Contains(path, "/environments/")) {
+					t.Errorf("%s: the console sends %q, which it doesn't take", route, field)
+				}
+			}
+			unsent := strings.Fields(declared[1])
+			for field := range takes {
+				if !slices.Contains(sent, field) && !slices.Contains(unsent, field) {
+					t.Errorf("%s takes %q, which the console doesn't declare", route, field)
+				}
+			}
+			for _, field := range unsent {
+				if _, ok := takes[field]; !ok || slices.Contains(sent, field) {
+					t.Errorf("%s: %q is listed as not sent, and is sent or isn't taken", route, field)
+				}
+			}
+		}
+	}
+	if seen != len(console) {
+		t.Errorf("the spec has %d of the %d routes the console is checked on", seen, len(console))
+	}
+}
+
 // A default-image box keeps the default template's size, and so starts from its
 // memory, until you set one.
 func TestDefaultImageSize(t *testing.T) {

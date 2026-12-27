@@ -72,7 +72,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **`hutch new` fails, and the box is gone.** It booted, but setting it up (your agent config and logins, its branch) failed, so it was removed rather than left half made; the error says which step. A box whose VM didn't boot at all stays, `failed`, so you can read its console.
 
-**An agent exits at once in a box made with `--image`.** Image boxes don't have the agents installed: use `--cmd bash`, or make the box from an environment's template, which installs them.
+**An agent is missing in a box made with `--image`.** The image lacked what installing it needs, and the box [says so](boxes.md#setup-problems). Add it to the image, use `--cmd bash`, or make the box from an environment's template.
 
 ## Logins and MCP servers
 
