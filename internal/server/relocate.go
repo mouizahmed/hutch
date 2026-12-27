@@ -197,8 +197,10 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		if _, going, err := s.store.removalOf(w.id, b); err != nil || going {
 			continue
 		}
-		// Another build that had the number, from before the lead was restored.
-		another := err == nil && known.Kind == api.BoxVersion && b.UID != known.UID
+		// Another that had the name, from before the lead was restored: a build with a
+		// version's number, or a box where there's a snapshot now.
+		snapshot := known.Kind == api.BoxSnapshot || known.Kind == api.BoxWork && b.Kind == api.BoxSnapshot
+		another := err == nil && b.UID != known.UID && (known.Kind == api.BoxVersion || snapshot)
 		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion && !another {
 			copies = append(copies, b.ID)
 			continue
@@ -273,7 +275,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			}
 			keep = append(keep, b)
 			continue
-		case err == nil && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
+		case err == nil && !another && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
 			returned):
 			if b.Owner != known.Owner {
 				s.store.setOwner(b.ID, b.Owner)
@@ -283,7 +285,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		}
 		why := "it was removed"
 		if another {
-			why = "that template version is another build now"
+			why = "the name is another's now"
 		} else if err == nil {
 			why = fmt.Sprintf("the box is on %s at a higher ownership number", known.Worker)
 		}

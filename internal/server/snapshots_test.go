@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -527,6 +528,73 @@ func TestSnapshotStaysUntilDeleted(t *testing.T) {
 	}
 	if _, there := w1.named("s"); there || backupsOf(d, b.UID) != 0 || backupsOf(d, "b-x") != 1 {
 		t.Fatalf("left on w1: %v, %d of its backups, %d of its box's", there, backupsOf(d, b.UID), backupsOf(d, "b-x"))
+	}
+}
+
+// A box deleted as it's being saved goes once it's saved, and the snapshot has what
+// was the box's.
+func TestBoxDeletedWhileItIsSaved(t *testing.T) {
+	for i := range 12 {
+		d, _, _ := two(t)
+		d.must(d.s.store.recordBoxNetwork("x", keys.EgressDeny, nil, nil, api.InboundProxy), d.s.store.setBoxCredentials("x", []string{"gh"}))
+		saved := background(func() error { _, err := d.s.saveSnapshot(t.Context(), "x", "s"); return err })
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		_, rmErr := d.s.boxRm(t.Context(), mustJSON(api.RmParams{ID: "x", Force: true}), nil)
+		err := ends(t, saved)
+		if rpc.KindOf(err) == rpc.NotFound && rmErr == nil {
+			continue // it was gone before
+		}
+		d.must(err, rmErr)
+		if creds, err := d.s.store.boxCredentials("s"); err != nil || !slices.Equal(creds, []string{"gh"}) {
+			t.Fatalf("the snapshot's logins = %v, %v", creds, err)
+		}
+		if sn, err := d.s.snapshot("s"); err != nil || sn.Box != "x" {
+			t.Fatalf("snapshot = %+v, %v", sn, err)
+		}
+	}
+}
+
+// A lead restored from when a name was a snapshot's keeps the box that has it now, and
+// the other way round, under a name of its own.
+func TestNameReusedSinceTheLeadsBackup(t *testing.T) {
+	for _, was := range []api.BoxKind{api.BoxSnapshot, api.BoxWork} {
+		t.Run("was "+cmp.Or(string(was), "a box"), func(t *testing.T) {
+			d, w1, _ := savedOn(t)
+			older := filepath.Join(d.s.cfg.Dir, "older.db")
+			d.must(d.s.store.copyTo(t.Context(), older))
+			w1.mu.Lock()
+			for i, b := range w1.has {
+				if b.ID == "s" {
+					w1.has[i].UID, w1.has[i].Kind = "b-another", was
+				}
+			}
+			w1.mu.Unlock()
+			if was == api.BoxWork { // the lead knows a snapshot, and the machine has a box
+				d.backTo(older)
+			} else {
+				d.must(d.s.store.putMeta("s", boxMeta{}))
+				_, err := d.s.store.exec(`UPDATE box_meta SET kind = '' WHERE box_id = 's'`)
+				d.must(err, d.s.store.copyTo(t.Context(), older+"2"))
+				d.backTo(older + "2")
+			}
+			w1.join(t, d.s)
+			eventually(t, "the one on the machine isn't listed", func() bool { _, err := d.s.store.box("s-returned"); return err == nil })
+			b, err := d.s.store.box("s-returned")
+			if err != nil || b.Kind != was {
+				t.Fatalf("s-returned = %+v, %v, want kind %q", b, err, was)
+			}
+		})
+	}
+}
+
+// A version whose machine is lost isn't restored for a copy that's refused.
+func TestCopyOfALostVersionRestoresNothing(t *testing.T) {
+	d, m, _ := newPublishing(t, "")
+	m.close()
+	eventually(t, "w1 is connected", func() bool { _, err := d.s.worker("w1"); return err != nil })
+	_, err := d.s.boxFork(t.Context(), mustJSON(api.ForkParams{Source: "app-v1", ID: "y"}), nil)
+	if err == nil || !strings.Contains(err.Error(), "is a template") {
+		t.Fatalf("copying a version: %v", err)
 	}
 }
 

@@ -576,7 +576,7 @@ func (s *Server) nameCopy(next rpc.Handler) rpc.Handler {
 // a copy of it, which doesn't wake it.
 func (s *Server) bringBack(ctx context.Context, id string, out io.Writer) error {
 	b, err := s.store.box(id)
-	if err != nil {
+	if err != nil || !b.Kind.Yours() {
 		return err
 	}
 	if _, err := s.worker(b.Worker); err == nil {

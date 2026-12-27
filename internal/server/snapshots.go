@@ -68,7 +68,7 @@ func (s *Server) saveSnapshot(ctx context.Context, box, name string) (api.Snapsh
 	}
 	n.Allow = s.store.boxAllow(box)
 	n.then = func(_ context.Context, _ *workerConn, b api.Box) error {
-		return s.store.recordSnapshot(name, box, b.Size)
+		return s.store.recordSnapshot(name, src, had, b.Size)
 	}
 	if _, _, err := s.makeBox(ctx, n, io.Discard, io.Discard); err != nil {
 		return none, err
@@ -76,23 +76,25 @@ func (s *Server) saveSnapshot(ctx context.Context, box, name string) (api.Snapsh
 	return s.snapshot(name)
 }
 
-// recordSnapshot records what the snapshot name keeps of box besides what every
-// new box records.
-func (s *store) recordSnapshot(name, box string, size int64) error {
+// recordSnapshot records what the snapshot name keeps of box src, with its logins,
+// besides what every new box records. src may be deleted by now.
+func (s *store) recordSnapshot(name string, src api.Box, logins []string, size int64) error {
 	err := s.inTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO snapshots (box_id, source, size_bytes) VALUES (?, ?, ?)`, name, box, size); err != nil {
+		if _, err := tx.Exec(`INSERT INTO snapshots (box_id, source, size_bytes) VALUES (?, ?, ?)`, name, src.ID, size); err != nil {
 			return err
 		}
-		for _, q := range []string{
-			`INSERT INTO box_credentials (box_id, credentials) SELECT ?, credentials FROM box_credentials WHERE box_id = ?`,
-			`INSERT OR REPLACE INTO box_git (box_id, branch, base) SELECT ?, branch, base FROM box_git WHERE box_id = ?`,
-			`UPDATE boxes SET path = (SELECT path FROM boxes WHERE id = ?2) WHERE id = ?1`,
-		} {
-			if _, err := tx.Exec(q, name, box); err != nil {
+		if logins != nil { // else it's unknown which its disk may hold
+			if err := grantBox(tx.Exec, name, logins); err != nil {
 				return err
 			}
 		}
-		return nil
+		if src.Branch != "" {
+			if err := setBoxGit(tx, name, src.Branch, src.Base); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`UPDATE boxes SET path = ? WHERE id = ?`, src.Path, name)
+		return err
 	})
 	if err == nil {
 		s.changed()
