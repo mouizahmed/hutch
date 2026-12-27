@@ -524,3 +524,22 @@ func TestMoveWaitsForTheBoxsOwnSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// A source that lost the save in a power cut never uploads it.
+func TestMoveOfASaveThatWasLost(t *testing.T) {
+	d, _, _ := two(t)
+	x, err := d.s.store.box("x")
+	d.must(err)
+	x.Generation = 2 // saved for the move
+	d.must(d.s.store.putBox(x))
+	done := background(func() error {
+		return d.s.waitStored(t.Context(), "x", d.at, 2, 30*time.Minute)
+	})
+	x.Generation = 1 // its machine is back, without it
+	d.must(d.s.store.putBox(x))
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waits for generation 2, 10s after its machine said it has generation 1")
+	}
+}

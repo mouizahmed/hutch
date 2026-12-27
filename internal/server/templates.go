@@ -786,7 +786,7 @@ func (s *Server) tryBuild(ctx context.Context, w *workerConn, environment api.En
 		return err
 	})
 	if err == nil || ctx.Err() != nil {
-		return err
+		return cmp.Or(err, context.Cause(ctx))
 	}
 	// So the next publish builds again, rather than take this build as it is.
 	_, uerr := s.store.exec(`UPDATE box_meta SET verified = 0 WHERE box_id = ?`, build.ID)
@@ -1541,8 +1541,9 @@ func (s *Server) boxesToGo(environment api.Environment) (own []string, err error
 	begun, err := beingMade(s.store.writeDB, environment.ID)
 	for _, in := range begun {
 		if in.UID != "" && !s.live.has(in.id) {
-			if lost, err := s.workerLost(in.worker); err != nil || lost {
-				return nil, cmp.Or(err, rpc.Errorf(rpc.Conflict, "%s was being made in it on a machine that's lost, and may hold work: the bucket, which can't be read, says whether it does, and is asked every minute", in.target))
+			lost, err := s.workerLost(in.worker)
+			if _, away := s.worker(in.worker); err != nil || lost || away == nil {
+				return nil, cmp.Or(err, rpc.Errorf(rpc.Conflict, "%s was being made in it when hutchd stopped, and may hold work: the bucket says whether it does, and is asked every minute until it answers", in.target))
 			}
 			w := s.workerName(in.worker)
 			return nil, rpc.Errorf(rpc.Conflict, "%s was being made in it on %s when hutchd stopped, and may hold work: start %s, or if it's gone for good, run hutch machine rm %s --lost", in.target, w, w, w)

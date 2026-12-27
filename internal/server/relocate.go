@@ -121,27 +121,24 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	return s.boxStore(b.Environment, uid, b.Owner), nil
 }
 
-// storedAs returns the manifest of the newest snapshot the bucket holds of box b, as
-// its machine has it, readable with the key of its namespace (its environment, or
-// for a box outside one its own), or nil.
-func (s *Server) storedAs(ctx context.Context, b api.Box) *durable.Manifest {
-	store, err := s.storeOf(b)
-	if err != nil || b.UID == "" {
-		return nil
+// newest returns the newest snapshot the bucket holds at a place, readable with the
+// key of its namespace, or nil when there is none or no bucket.
+func (s *Server) newest(ctx context.Context, at *api.Store) (m *durable.Manifest, owner string, gen int, err error) {
+	stored, err := s.listSnapshots(ctx, at)
+	if err == nil && len(stored) > 0 {
+		owner, gen, err = s.latestSnapshot(ctx, at)
 	}
-	owner, gen, err := s.latestSnapshot(ctx, store)
-	if err != nil {
-		return nil
+	if gen == 0 || err != nil {
+		if errors.Is(err, errNoSnapshot) || errors.Is(err, errNoBucket) {
+			err = nil
+		}
+		return nil, "", 0, err
 	}
 	st, err := s.bucketStore()
-	if err != nil {
-		return nil
+	if err == nil {
+		m, err = st.GetManifest(ctx, s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, owner, gen))
 	}
-	m, err := st.GetManifest(ctx, s.master.EnvironmentKey(store.Environment), durable.ManifestName(store.Prefix, owner, gen))
-	if err != nil {
-		return nil
-	}
-	return m
+	return m, owner, gen, err
 }
 
 // needsStore reports whether a box, as the lead has it and as its worker
@@ -221,8 +218,11 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				ns = "" // another box's, or no uid
 			}
 			var stored *durable.Manifest
-			if ns != "" {
-				stored = s.storedAs(ctx, b)
+			if store, err := s.storeOf(b); ns != "" && b.UID != "" && err == nil {
+				// The machine isn't taken in until it's answered.
+				actx, cancel := context.WithTimeout(ctx, askLimit)
+				stored, _, _, _ = s.newest(actx, store)
+				cancel()
 			}
 			if ns != "" && stored == nil {
 				log.Printf("worker %s: adopting %s without its claimed environment %s: no snapshot of it there", w.id, b.ID, ns)

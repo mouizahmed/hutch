@@ -1132,6 +1132,7 @@ func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, 
 		err = s.store.recordMove(in, b)
 	}
 	if err != nil {
+		s.abandonMove(ctx, claimed)
 		return b, err
 	}
 	s.store.event(box, api.BoxRestore, string(b.State))

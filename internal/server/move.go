@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -188,6 +189,13 @@ func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, ge
 		if s.stored(ctx, id, store, gen) {
 			return nil
 		}
+		b, err := s.store.box(id)
+		if err != nil {
+			return err
+		}
+		if lost, err := s.workerLost(b.Worker); err == nil && lost || b.Generation < gen {
+			return fmt.Errorf("snapshot %d of %s was lost before it reached the bucket: try again", gen, id)
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("snapshot %d didn't reach the bucket within %s", gen, timeout)
@@ -229,9 +237,6 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 		if err := s.drain(ctx, w, out); err != nil {
 			return nil, err
 		}
-		if err := s.store.setWorkerGone(w.ID); err != nil {
-			return nil, err
-		}
 	case !p.Lost:
 		return nil, fmt.Errorf("%s is offline, so its boxes can't move off it: wait for it, or if it's gone for good, hutch machine rm --lost %s brings them back elsewhere from the bucket", w.Name, w.Name)
 	default:
@@ -261,8 +266,9 @@ func (s *Server) workerDrain(_ context.Context, p api.MachineDrainParams, _ *rpc
 	return nil, s.store.setDraining(p.ID, p.Draining)
 }
 
-// drain moves every box off a worker. It takes no new boxes meanwhile; a box
-// that can't move stops the drain, and the worker takes boxes again.
+// drain moves every box off a worker until none is left, and marks it gone. It takes
+// no new boxes meanwhile, but for copies of its own and what was on its way; a box that
+// can't move stops the drain, and the worker takes boxes again.
 func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err error) {
 	stdout, stderr := out.Writers()
 	if err := s.store.setDraining(w.ID, true); err != nil {
@@ -273,6 +279,45 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			s.store.setDraining(w.ID, false)
 		}
 	}()
+	for told := false; ; {
+		if err := s.moveOff(ctx, w, stdout, stderr); err != nil {
+			return err
+		}
+		// What is still being placed there has no record yet.
+		s.mu.Lock()
+		placing := s.placing[w.ID] > 0
+		s.mu.Unlock()
+		if !placing {
+			if gone, err := s.store.setEmptyWorkerGone(w.ID); err != nil || gone {
+				return err
+			}
+		}
+		if !told {
+			told = true
+			begun, err := s.store.intents(intentCreate, intentOnCreate, intentMove, intentBuild, intentPublish)
+			if err != nil {
+				return err
+			}
+			what := "what is being placed on it"
+			for _, in := range begun {
+				if in.worker == w.ID {
+					what = fmt.Sprintf("%s, whose %s isn't settled", in.target, strings.ReplaceAll(in.kind, "_", "-"))
+				}
+			}
+			fmt.Fprintf(stdout, "Waiting for %s, and anything else begun on %s...\n", what, w.Name)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(drainPoll):
+		}
+	}
+}
+
+var drainPoll = time.Second
+
+// moveOff moves the boxes a worker has now to others.
+func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Writer) error {
 	boxes, err := s.store.boxes()
 	if err != nil {
 		return err

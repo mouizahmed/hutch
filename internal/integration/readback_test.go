@@ -220,7 +220,7 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 		}
 		return wrong("contents", "it's recorded as failed, with its state %d written", b.wrote)
 	}
-	newBox := c.forgotten(name)
+	newBox := c.forgotten(name) || c.wentBack
 	// One whose create was never answered may not have its size yet.
 	if !slices.Contains(b.mem, box.MemMiB) && !(newBox && b.made.IsZero()) {
 		return wrong("records", "it has %d MiB, not one of %v", box.MemMiB, b.mem)
@@ -244,6 +244,9 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	}
 	if cold && !coldToo {
 		return wrong("memory", "its processes are gone, though it slept or its VM lived on")
+	}
+	if c.wentBack && box.UID == "" {
+		return &violation{} // never uploaded: it has its files, and no place in the bucket
 	}
 	// Its machine's word for the policy, now that it runs.
 	for _, m := range machines {
@@ -348,6 +351,7 @@ func (c *crashes) online() error {
 		var workers []api.Worker
 		err := call(ctx, api.WorkerList, struct{}{}, &workers)
 		cancel()
+		workers = slices.DeleteFunc(workers, func(w api.Worker) bool { return w.Gone })
 		if err == nil && len(workers) == len(c.hosts()) && !slices.ContainsFunc(workers, func(w api.Worker) bool { return !w.Online }) {
 			return nil
 		}

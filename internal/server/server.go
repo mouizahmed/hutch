@@ -82,12 +82,14 @@ type Server struct {
 	moves         map[string]*movingBox // boxes moving, by ID (moving.go)
 	// networks is held while a box's network policy is changed, or read to be
 	// sent to its worker, so an older one never follows a newer one.
-	networks  keyedMutex // box ID
-	mirrors   keyedMutex // mirror directory, held while one is fetched and read
-	live      underWay   // what this process is doing (intents.go)
-	finishing keyedMutex // "<box>@<worker>", held while a removal is carried out
-	copying   keyedMutex // "<version>@<worker>", held while a template copies there
-	building  keyedMutex // box ID of a template build, held while it's made and published (lockBuild)
+	networks  keyedMutex   // box ID
+	mirrors   keyedMutex   // mirror directory, held while one is fetched and read
+	live      underWay     // what this process is doing (intents.go)
+	asking    sync.Mutex   // held while settleLost asks the bucket
+	taking    sync.RWMutex // shared while a machine's boxes are taken in, held as a missing one is dropped
+	finishing keyedMutex   // "<box>@<worker>", held while a removal is carried out
+	copying   keyedMutex   // "<version>@<worker>", held while a template copies there
+	building  keyedMutex   // box ID of a template build, held while it's made and published (lockBuild)
 
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
 	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered
@@ -210,7 +212,7 @@ type Server struct {
 
 type workerConn struct {
 	reported []api.Box // its boxes as it said when it connected
-	// unsettled are the moves that couldn't be settled before it was taken in.
+	// unsettled are the cut-off creates whose box it didn't have as it connected.
 	unsettled []intent
 	id        string
 	sess      *yamux.Session
@@ -357,7 +359,6 @@ func (s *Server) Run(ctx context.Context) error {
 			s.settleLost(ctx)
 			s.gate.leave()
 		}
-		s.finishRemovals(ctx)
 		return time.Minute
 	})
 	go s.renewBucketURLs(ctx)
@@ -544,10 +545,14 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		load: cloneLoad(info.Load), memPressure: clonePressure(info.MemPressure)}
 	var copies []string
 	w.reported = info.Boxes
+	s.taking.RLock()
 	info.Boxes, copies = s.reconcile(ctx, w, info.Boxes)
-	if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
+	if err := s.loseMissing(w, info.Boxes); err != nil {
+		log.Printf("worker %s: boxes it doesn't have any more: %v", id, err)
+	} else if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
 		log.Printf("worker %s: sync boxes: %v", id, err)
 	}
+	s.taking.RUnlock()
 	for _, b := range info.Boxes {
 		for _, problem := range b.Warnings {
 			if err := s.store.addWarning(b.ID, problem); err != nil {

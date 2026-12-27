@@ -594,7 +594,8 @@ func TestMoveSettledAgain(t *testing.T) {
 	if err := s.store.setWorkerGone("w-dst"); err != nil {
 		t.Fatal(err)
 	}
-	s.settleLost(t.Context())
+	connect(t, s, "w-src", []api.Box{{ID: "x", State: api.BoxAsleep, Environment: "p", UID: "b-x", Generation: 3}})
+	eventually(t, "the claim isn't given up", func() bool { return claimRows(t, s) == 0 })
 	if !hasManifest(t, mem, store, claimed.Owner, 3) {
 		t.Fatal("the bucket isn't down")
 	}

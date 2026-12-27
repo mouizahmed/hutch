@@ -167,7 +167,12 @@ func (d Dir) Bucket() (bucket.Config, bool, error) {
 	return cfg, true, json.Unmarshal(data, &cfg)
 }
 
+// followLimit keeps a bucket that doesn't answer from holding up the next dial.
+var followLimit = 10 * time.Second
+
 func follow(ctx context.Context, d Dir, b bucket.Bucket) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, followLimit)
+	defer cancel()
 	caPEM, err := os.ReadFile(d.path("ca.pem"))
 	if err != nil {
 		return false, err

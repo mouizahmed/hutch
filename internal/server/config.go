@@ -388,12 +388,14 @@ func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerS
 		s.mu.Lock()
 		environments := maps.Clone(w.environments)
 		s.mu.Unlock()
+		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
 		for environment := range environments {
 			k := s.master.EnvironmentKey(environment)
 			p.Keys[environment] = k[:]
 			// A removed template's record isn't written again.
 			if !strings.HasPrefix(environment, durable.SharedPrefix) || s.templateRecorded(environment) {
-				s.environmentRecord(ctx, environment)
+				s.environmentRecord(rctx, environment)
 			}
 		}
 	}

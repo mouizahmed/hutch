@@ -675,7 +675,7 @@ func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 			var snapshot string
 			var busy atomic.Bool
 			busy.Store(fails)
-			d.m.connect(t, d.s, []api.Box{onMachine("y", env, "b-y", "")}, rpc.Mux{api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			d.m.connect(t, d.s, []api.Box{d.x(), onMachine("y", env, "b-y", "")}, rpc.Mux{api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 				if busy.Load() {
 					return nil, errors.New("busy")
 				}
