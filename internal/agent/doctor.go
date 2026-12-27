@@ -22,7 +22,6 @@ import (
 
 const xfsMagic = 0x58465342
 
-// doctor checks what a worker needs to run boxes.
 func doctor(w *worker.Worker) []api.Check {
 	var out []api.Check
 	add := func(name string, ok bool, detail, fix string) {
@@ -104,8 +103,6 @@ func checkReflink(root string) bool {
 	return unix.IoctlFileClone(int(dst.Fd()), int(src.Fd())) == nil
 }
 
-// placeChecks are a machine's checks of its place among several: the bucket
-// read with the credentials it was given, and lead state it keeps aside.
 func placeChecks(w *worker.Worker, p *api.WorkerSettingsParams) []api.Check {
 	var out []api.Check
 	if p != nil && (p.Bucket != nil || p.BucketURLs != nil) {

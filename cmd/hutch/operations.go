@@ -20,9 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// callOperation is v1Operation for what has no route that follows its operation:
-// creates and the machine's gc. Ctrl-C gives up a create waiting for room. Otherwise it stops following
-// and the error says how to check the operation.
+// callOperation is v1Operation for what has no route that follows its operation: creates and the machine's gc.
 func callOperation(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
 	var id string
 	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
@@ -73,8 +71,7 @@ func createdName(ctx context.Context, sess *yamux.Session, name string, err erro
 	return op.Box
 }
 
-// callOperationOrCancel is callOperation for work nobody wants once its caller
-// has gone, such as a throwaway box: Ctrl-C cancels the operation.
+// callOperation for work nobody wants once its caller has gone, such as a throwaway box.
 func callOperationOrCancel(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
 	var id string
 	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
@@ -174,7 +171,6 @@ it was.`,
 	return cmd
 }
 
-// operationSubject is what an operation does, and to what.
 func operationSubject(op api.Operation) string {
 	if op.Box == "" {
 		return op.Kind
@@ -204,8 +200,6 @@ func printOperation(op api.Operation) {
 	}
 }
 
-// waitForOperations waits until hutchd runs no operation, printing each one it
-// waits for and as it finishes.
 func waitForOperations(ctx context.Context, sess *yamux.Session) error {
 	seen := map[string]api.Operation{}
 	for {

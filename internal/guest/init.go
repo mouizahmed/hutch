@@ -227,7 +227,6 @@ func (s *service) backoff(now time.Time) {
 	s.next = now.Add(min(d, time.Minute))
 }
 
-// reap collects every exited child, supervised or not; supervised ones restart.
 func reap(running map[int]*service) {
 	for {
 		var ws syscall.WaitStatus
@@ -242,7 +241,7 @@ func reap(running map[int]*service) {
 		delete(running, pid)
 		s.pid = 0
 		if s.argv == nil {
-			continue // removed from the services file
+			continue
 		}
 		log.Printf("%s exited (%s); restarting", s.name, describe(ws))
 		if time.Since(s.since) > time.Minute {
@@ -259,7 +258,6 @@ func describe(ws syscall.WaitStatus) string {
 	return fmt.Sprintf("status %d", ws.ExitStatus())
 }
 
-// readServices parses the services file; lines already running keep their process.
 func readServices(prev []*service) []*service {
 	byLine := map[string]*service{}
 	for _, s := range prev {
@@ -292,7 +290,6 @@ func readServices(prev []*service) []*service {
 	return out
 }
 
-// stopRemoved stops running services that are no longer listed.
 func stopRemoved(running map[int]*service, all []*service) {
 	keep := map[*service]bool{}
 	for _, s := range all {

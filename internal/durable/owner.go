@@ -11,8 +11,6 @@ import (
 // copies of one box never write the same object. Before the first claim an empty
 // owner represents 0.0, and manifests are named by generation alone.
 
-// ManifestName is where generation gen of a box (or template version) with
-// prefix and owner is in the bucket.
 func ManifestName(prefix, owner string, gen int) string {
 	if owner == "" {
 		return fmt.Sprintf("%s/%010d", prefix, gen)
@@ -20,8 +18,6 @@ func ManifestName(prefix, owner string, gen int) string {
 	return fmt.Sprintf("%s/%s-%010d", prefix, owner, gen)
 }
 
-// ParseManifestName reads the owner and generation from a manifest's name after
-// its prefix.
 func ParseManifestName(rest string) (owner string, gen int, ok bool) {
 	g := rest
 	if o, after, found := strings.Cut(rest, "-"); found {
@@ -44,14 +40,12 @@ func parseOwner(s string) (term, n int64, ok bool) {
 	return term, n, found && err1 == nil && err2 == nil && term >= 0 && n > 0
 }
 
-// OwnerLess compares ownership numbers, term first.
 func OwnerLess(a, b string) bool {
 	at, an, _ := parseOwner(a)
 	bt, bn, _ := parseOwner(b)
 	return at < bt || at == bt && an < bn
 }
 
-// Owner formats an ownership number.
 func Owner(term, n int64) string { return fmt.Sprintf("%d.%d", term, n) }
 
 // Newer orders two manifests of one box: the higher owner, then generation.

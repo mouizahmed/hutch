@@ -19,8 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
-// A sleeping box is reported once for each change of its record, by this hutchd
-// or another (hutchd box …), uploaded or not.
 func TestSleepingBoxReportedOnChange(t *testing.T) {
 	w := &worker.Worker{Root: t.TempDir()}
 	dir := filepath.Join(w.Root, "boxes", "x")

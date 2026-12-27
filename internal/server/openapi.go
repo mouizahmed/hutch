@@ -753,7 +753,6 @@ var apiOps = map[string]map[string]apiOp{
 
 var pathParamRE = regexp.MustCompile(`\{([^}]+)\}`)
 
-// openAPISpec builds /v1/openapi.json from apiOps, its schemas in s.
 func openAPISpec(s *schemaSet) map[string]any {
 	paths := slices.Sorted(maps.Keys(apiOps))
 	built := map[string]map[string]map[string]any{}
@@ -810,7 +809,6 @@ func openAPISpec(s *schemaSet) map[string]any {
 	}
 }
 
-// operation is op as an OpenAPI operation object, without its request body.
 func (op apiOp) operation(s *schemaSet, path string) map[string]any {
 	o := map[string]any{"summary": op.summary}
 	if op.description != "" {

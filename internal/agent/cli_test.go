@@ -73,7 +73,6 @@ func TestWorkerRefusesCLIWhileLinked(t *testing.T) {
 	if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{ID: "x"}, nil); err == nil || !strings.Contains(err.Error(), "unknown method") {
 		t.Errorf("a lead-only call: %v", err)
 	}
-	// A fenced worker refuses too, with its lead gone.
 	ag.server.Store(nil)
 	why := "another machine took over its boxes"
 	ag.fenced.Store(&why)

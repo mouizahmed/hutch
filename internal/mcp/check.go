@@ -1,6 +1,5 @@
 //go:build linux
 
-// Package mcp performs bounded, model-free readiness checks inside a box.
 package mcp
 
 import (

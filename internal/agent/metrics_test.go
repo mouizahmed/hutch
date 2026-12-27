@@ -40,7 +40,6 @@ func TestParseMemoryPressure(t *testing.T) {
 		t.Fatalf("some-only: got %+v ok=%v", got, ok)
 	}
 
-	// Unavailable or malformed PSI returns ok=false.
 	for _, bad := range []string{"", "garbage", "some avg60=1.00\n", "some avg10=NaN\n", "some avg10=-1.0\n"} {
 		if got, ok := parseMemoryPressure(bad); ok {
 			t.Errorf("parseMemoryPressure(%q) = %+v, ok=true; want ok=false", bad, got)

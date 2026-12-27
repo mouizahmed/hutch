@@ -33,7 +33,6 @@ func ParseEgressMode(s string) (EgressMode, error) {
 // leaving only what the proxy lets through.
 func (m EgressMode) Restricted() bool { return m == EgressAllowlist || m == EgressDeny }
 
-// EgressPolicy controls which outbound hosts a box may reach through the proxy.
 type EgressPolicy struct {
 	Mode    EgressMode `json:"mode,omitempty"`
 	Domains []string   `json:"domains,omitempty"`

@@ -24,7 +24,6 @@ const (
 	Port    = 1024
 )
 
-// RequestType names what a Request asks the guest for.
 type RequestType string
 
 const (
@@ -39,7 +38,6 @@ const (
 	TypeAttach  RequestType = "attach"
 )
 
-// ResponseType names what a Response carries.
 type ResponseType string
 
 const (
@@ -66,7 +64,6 @@ type Request struct {
 	Attach  *Attach       `json:"attach,omitempty"`
 }
 
-// ThreadOpKind is what a ThreadOp does to a thread.
 type ThreadOpKind string
 
 const (
@@ -77,7 +74,6 @@ const (
 	ThreadSend   ThreadOpKind = "send"
 )
 
-// ThreadOp manages persistent PTY threads owned directly by hutch-guest.
 type ThreadOp struct {
 	Op       ThreadOpKind    `json:"op"`
 	N        int             `json:"n,omitempty"`
@@ -191,7 +187,6 @@ type PTY struct {
 	Cols int      `json:"cols"`
 }
 
-// InputType names what an Input to a PTY carries.
 type InputType string
 
 const (
@@ -251,13 +246,11 @@ type GitStatus struct {
 	Removed  int    `json:"removed,omitempty"`
 }
 
-// ListenPort is a listening TCP socket in the guest.
 type ListenPort struct {
 	Port     int  `json:"port"`
 	Loopback bool `json:"loopback"` // bound to 127.0.0.1 or ::1 only
 }
 
-// ThreadStatus is what a thread's terminal shows, the same for every agent.
 type ThreadStatus struct {
 	N          int   `json:"n"`
 	Dead       bool  `json:"dead"`
@@ -298,7 +291,6 @@ const HiddenAway = "away"
 // its init; a SIGHUP to PID 1 applies changes.
 const ServicesPath = "/etc/hutch/services"
 
-// RecipeDir is where a box has its environment's recipe.
 const RecipeDir = "/var/lib/hutch/recipe"
 
 // EnvPath holds KEY=VALUE lines every process in the box gets: the machine's keys
@@ -316,7 +308,6 @@ type ServiceStatus struct {
 	Fails int       `json:"fails"`
 }
 
-// Err is the error a RespError carries, with its kind.
 func (r Response) Err() error {
 	if r.Code != "" {
 		return rpc.Errorf(r.Code, "%s", r.Error)

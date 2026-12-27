@@ -62,14 +62,12 @@ func (s *Server) handoverGate(next http.Handler) http.Handler {
 func (s *Server) apiRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// Unauthenticated health, OpenAPI spec, and browser session endpoints.
 	mux.HandleFunc("GET /v1/health", s.httpHealth)
 	mux.HandleFunc("GET /v1/openapi.json", s.httpOpenAPI)
 	mux.HandleFunc("POST /v1/session", s.httpSessionCreate)
 	mux.HandleFunc("GET /v1/session", s.withAuth("", s.httpSessionGet))
 	mux.HandleFunc("DELETE /v1/session", s.httpSessionDelete)
 
-	// Workers, environments, agents.
 	mux.HandleFunc("GET /v1/sizes", s.withMachineAuth("boxes:read", s.httpSizes))
 	mux.HandleFunc("GET /v1/workers", s.withMachineAuth("boxes:read", s.httpWorkers))
 	mux.HandleFunc("POST /v1/workers/enroll", s.withMachineAuth("admin", s.httpWorkerEnroll))
@@ -114,7 +112,6 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/agents", s.withMachineAuth("boxes:read", s.httpListAgents))
 	mux.HandleFunc("GET /v1/models", s.withMachineAuth("boxes:read", s.httpListModels))
 
-	// Boxes CRUD & lifecycle.
 	mux.HandleFunc("GET /v1/boxes", s.withAuth("boxes:read", s.httpListBoxes))
 	mux.HandleFunc("POST /v1/boxes", s.withAuth("boxes:write", s.httpCreateBox))
 	mux.HandleFunc("POST /v1/boxes/batch", s.withAuth("boxes:write", s.httpCreateBoxes))
@@ -131,7 +128,6 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/boxes/{id}/network", s.withBoxAuth("boxes:read", s.httpBoxNetworkGet))
 	mux.HandleFunc("PATCH /v1/boxes/{id}/network", s.withBoxAuth("boxes:write", s.httpBoxNetworkPatch))
 
-	// Execution, headless agent runs, files, git diff, threads.
 	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.withRunningBox(s.httpExecBox)))
 	mux.HandleFunc("GET /v1/boxes/{id}/commands/{cid}", s.withBoxAuth("exec", s.httpGetCommand))
 	mux.HandleFunc("POST /v1/boxes/{id}/run", s.withBoxAuth("run", s.withRunningBox(s.httpRunBox)))
@@ -150,15 +146,14 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	s.registerWorkspaceRoutes(mux)
 	s.registerGitRoutes(mux)
 
-	// WebSocket PTY attach and HTTP port preview proxy (supports ?token= for browsers).
+	// Browsers can't set headers, so this route takes ?token=.
 	mux.HandleFunc("GET /v1/boxes/{id}/attach", s.withBoxAuthQuery("exec", s.httpAttachBox))
 	mux.HandleFunc("/v1/boxes/{id}/ports/{port}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
 	mux.HandleFunc("/v1/boxes/{id}/ports/{port}/{rest...}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
 
-	// Live SSE event stream.
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
 
-	// Config, bucket, garbage collection, auth health, and token management (admin only, never environment-scoped).
+	// Admin only, never environment-scoped.
 	mux.HandleFunc("GET /v1/bucket", s.withMachineAuth("admin", s.httpBucketGet))
 	mux.HandleFunc("POST /v1/gc", s.withMachineAuth("admin", s.httpGC))
 	mux.HandleFunc("GET /v1/config", s.withMachineAuth("admin", s.httpConfigGet))
@@ -196,7 +191,6 @@ func (s *Server) apiRoutes() *http.ServeMux {
 func (s *Server) HTTPHandler() http.Handler {
 	mux := s.apiRoutes()
 
-	// Mounted MCP Streamable HTTP endpoint (token-scoped backend).
 	mux.HandleFunc("POST /mcp", s.httpMCP)
 	mux.HandleFunc("GET /mcp", s.httpMCP)
 	mux.HandleFunc("DELETE /mcp", s.httpMCP)
@@ -473,7 +467,6 @@ func (s *Server) withBoxAuth(scope string, fn authedHandler) http.HandlerFunc {
 	return s.auth(scope, true, false, fn)
 }
 
-// withBoxAuthQuery is withBoxAuth that also takes ?token=.
 func (s *Server) withBoxAuthQuery(scope string, fn authedHandler) http.HandlerFunc {
 	return s.auth(scope, true, true, fn)
 }
@@ -571,19 +564,14 @@ type createBoxHTTPRequest struct {
 	Egress       string   `json:"egress"`
 	Domains      []string `json:"domains"`
 	// Credentials are the logins the box is granted; defaults depend on the token.
-	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
-	// Profile is the credential profile the logins come from.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the environment's, else the default profile. A box takes one profile's logins, never a mix."`
-	// TTL, like "1h", is how long the box lives before the lead removes it.
-	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its backups, when that passes; the box's expires field says when."`
-	// Thread starts a terminal (an agent or a command) once the box exists.
-	Thread *createThreadOpts `json:"thread,omitempty"`
-	// DryRun returns the placement plan for an environment box and starts nothing.
-	DryRun bool `json:"dry_run,omitempty"`
+	Credentials []string          `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
+	Profile     string            `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the environment's, else the default profile. A box takes one profile's logins, never a mix."`
+	TTL         string            `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its backups, when that passes; the box's expires field says when."`
+	Thread      *createThreadOpts `json:"thread,omitempty"`
+	DryRun      bool              `json:"dry_run,omitempty"`
 }
 
-// createBoxHTTPResponse is the created box, plus the terminal started in it
-// when the request asked for one. A failed terminal leaves the box in place.
+// A failed terminal leaves the box in place.
 type createBoxHTTPResponse struct {
 	api.Box
 	Thread      *api.Thread `json:"thread,omitempty"`
@@ -798,7 +786,6 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if err := req.checkFields(); err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
-	// A copy is fork's, with its options.
 	if req.From != "" {
 		b, status, err := s.forkBoxFromReq(ctx, tok, req.From, forkHTTPRequest{Name: id, Branch: req.Branch, Worker: req.Worker,
 			VCPUs: req.VCPUs, MemMiB: req.MemMiB, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile, TTL: req.TTL})
@@ -1025,9 +1012,8 @@ type execHTTPRequest struct {
 	// Stdin is the command's input. Env and Stdin are never stored or logged.
 	Stdin string `json:"stdin" doc:"The command's input"`
 	// Timeout is seconds; see bound.
-	Timeout int `json:"timeout" doc:"Seconds before the command is killed: 300 by default, at most 3600"`
-	// Detach returns a command ID at once; the command is read with GET .../commands/{id}.
-	Detach bool `json:"detach" doc:"Return a command ID at once instead of waiting"`
+	Timeout int  `json:"timeout" doc:"Seconds before the command is killed: 300 by default, at most 3600"`
+	Detach  bool `json:"detach" doc:"Return a command ID at once instead of waiting"`
 }
 
 type execHTTPResponse struct {
@@ -1044,7 +1030,6 @@ const (
 	execMaxTimeout     = 3600
 )
 
-// bound gives a request without a timeout the default and refuses one past the maximum.
 func (req *execHTTPRequest) bound() error {
 	if req.Timeout == 0 {
 		req.Timeout = execDefaultTimeout
@@ -1055,8 +1040,6 @@ func (req *execHTTPRequest) bound() error {
 	return nil
 }
 
-// params is what to run in box id: the argv (the command through sh -lc, in
-// dir) as the user, with env.
 func (req execHTTPRequest) params(id string) (api.ExecParams, error) {
 	argv := req.Argv
 	if len(argv) > 0 && strings.TrimSpace(req.Command) != "" {
@@ -1240,7 +1223,6 @@ func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHT
 				resp.IsError = true
 			}
 		case headless.EventSession, headless.EventThinking, headless.EventToolResult:
-			// Nothing to do for these.
 		}
 		return nil
 	})

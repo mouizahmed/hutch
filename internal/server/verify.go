@@ -26,7 +26,7 @@ import (
 // the agent.
 const verifyOutputMax = 6000
 
-// verifyRun is the loop's state for one thread, guarded by s.mu.
+// Guarded by s.mu.
 type verifyRun struct {
 	running bool // verify.sh is running now
 	// active: the thread is in a round, from its turn ending until verify
@@ -53,8 +53,7 @@ func verifyTurn(prev, t api.ThreadState, known bool) bool {
 		t.State == api.ThreadWaiting && t.Bell.After(prev.Bell)
 }
 
-// noteVerify updates a thread's round from its report, with s.mu held. It
-// reports whether its alert, if any, is held, and whether verify should start.
+// Called with s.mu held. It reports whether its alert, if any, is held, and whether verify should start.
 func (s *Server) noteVerify(box string, prev, t api.ThreadState, known bool) (hold, start bool) {
 	k := verifyKey(box, t.N)
 	if s.verifies == nil {
@@ -82,8 +81,7 @@ func (s *Server) noteVerify(box string, prev, t api.ThreadState, known bool) (ho
 	return v != nil && v.active, start
 }
 
-// showVerifying marks threads whose verify.sh runs, in a list of boxes, with
-// s.mu held: busy, and not yet unread.
+// Marks a thread busy, and not yet unread, while its verify.sh runs.
 func (s *Server) showVerifying(b *api.Box) {
 	for j := range b.Threads {
 		if v := s.verifies[verifyKey(b.ID, b.Threads[j].N)]; v != nil && v.running {
@@ -103,8 +101,6 @@ func (s *Server) resetVerify(box string, n int) {
 	s.mu.Unlock()
 }
 
-// verifySettings resolves verify.* for a box: machine and user settings, with
-// the hutch.toml the box was built with over them.
 func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir string) (*config.Config, error) {
 	base, err := s.settings()
 	if err != nil {
@@ -123,7 +119,6 @@ func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir str
 	return config.New(base.Doc(config.Machine), base.Doc(config.User), pdoc), nil
 }
 
-// verifyDir is where a thread's checkout is: its worktree, or /workspace.
 func verifyDir(t api.Thread) string {
 	if t.Dir == workspace || strings.HasPrefix(t.Dir, workspace+"/") {
 		return t.Dir
@@ -138,8 +133,7 @@ const fingerprintScript = boxgit.ReadOnlyShell + `test -f "$1" || exit 3
 git rev-parse --git-dir >/dev/null 2>&1 || { date +%s%N; exit; }
 { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD; } 2>/dev/null | sha256sum | cut -c1-64`
 
-// runVerify runs one round's check after a thread's turn ended: verify.sh,
-// then the checks of the branch's pull request (verify_ci.go).
+// It runs verify.sh, then the checks of the branch's pull request (verify_ci.go).
 func (s *Server) runVerify(t api.Thread) {
 	k := verifyKey(t.Box, t.N)
 	s.changed() // shows the thread as verifying
@@ -280,8 +274,6 @@ func (s *Server) endRound(t api.Thread, verify string, checked bool, also func(v
 	}
 }
 
-// finished tells clients an agent's task ended, and keeps how as the thread's
-// last finish until a new task starts.
 func (s *Server) finished(t api.Thread, f api.Finished) {
 	s.mu.Lock()
 	s.noteFinish(t.Box, t.N, f)
@@ -291,7 +283,7 @@ func (s *Server) finished(t api.Thread, f api.Finished) {
 	s.events.send(api.Event{Type: api.EventFinished, Thread: &t, Finished: &f})
 }
 
-// noteFinish keeps a thread's last finish, with s.mu held.
+// Called with s.mu held.
 func (s *Server) noteFinish(box string, n int, f api.Finished) {
 	if s.finishes == nil {
 		s.finishes = map[string]map[int]api.Finished{}
@@ -305,7 +297,7 @@ func (s *Server) noteFinish(box string, n int, f api.Finished) {
 	s.finishes[box][n] = f
 }
 
-// clearFinish forgets a thread's last finish, with s.mu held.
+// Called with s.mu held.
 func (s *Server) clearFinish(box string, n int) {
 	if err := s.store.deleteFinish(box, n); err != nil {
 		log.Printf("clear finish %s/%d: %v", box, n, err)
@@ -313,7 +305,6 @@ func (s *Server) clearFinish(box string, n int) {
 	delete(s.finishes[box], n)
 }
 
-// lastFinish is how a thread's task last ended, if it hasn't worked since.
 func (s *Server) lastFinish(box string, n int) (api.Finished, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -321,7 +312,6 @@ func (s *Server) lastFinish(box string, n int) (api.Finished, bool) {
 	return f, ok
 }
 
-// verifyOutcome records how a round's check went: it's no longer running.
 func (s *Server) verifyOutcome(k string, f func(v *verifyRun)) {
 	s.mu.Lock()
 	if v := s.verifies[k]; v != nil {
@@ -332,7 +322,6 @@ func (s *Server) verifyOutcome(k string, f func(v *verifyRun)) {
 	s.changed()
 }
 
-// verifyFailure is a failed check: verify.sh or CI.
 type verifyFailure struct {
 	what, why string
 	// msg is what goes to the agent, given the fix's number and the attempts.
@@ -340,8 +329,6 @@ type verifyFailure struct {
 	head string // CI: the pull request's head commit the checks failed on
 }
 
-// verifyFailed sends a failure back to the agent, or gives up when the round's
-// attempts are spent.
 func (s *Server) verifyFailed(t api.Thread, w *workerConn, attempts int, f verifyFailure) {
 	k := verifyKey(t.Box, t.N)
 	var fails int
@@ -382,13 +369,11 @@ func (s *Server) verifyFailed(t api.Thread, w *workerConn, attempts int, f verif
 	})
 }
 
-// verifyAlert ends a round with its verdict: the agent wants you now.
 func (s *Server) verifyAlert(t api.Thread, event, title, message string) {
 	s.events.send(api.Event{Type: api.EventAlert, Thread: &t})
 	s.notify(event, t.Box, title, message)
 }
 
-// tailBuffer keeps the last max bytes written to it, from stdout and stderr at once.
 type tailBuffer struct {
 	mu  sync.Mutex
 	max int

@@ -54,7 +54,6 @@ func TestChangesFindsEveryWrite(t *testing.T) {
 	}
 	check([]durable.Change{durable.Same, durable.Same, durable.Hole, durable.Same, durable.Same})
 
-	// One byte in chunk 1, data in the hole, and a rewrite of chunk 4 with the same bytes.
 	f, _ = os.OpenFile(path, os.O_WRONLY, 0)
 	f.WriteAt([]byte{1}, cs+12345)
 	f.WriteAt([]byte{1}, 2*cs+7)

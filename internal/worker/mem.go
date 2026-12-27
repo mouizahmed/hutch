@@ -104,7 +104,6 @@ func applyDiff(mem, diff string) error {
 				return err
 			}
 		}
-		// Runs of data or zero pages are one write or one hole punch.
 		for i := 0; i < len(block); {
 			zero := isZeroPage(block[i:min(i+pageSize, len(block))])
 			j := i + pageSize

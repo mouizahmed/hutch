@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// HostMemory returns the worker's memory and how much of it is available, in MiB.
 func HostMemory() (total, available int) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {

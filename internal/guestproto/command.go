@@ -24,8 +24,7 @@ const (
 	// attemptsPerCommand how many in a row may fail before the box counts as lost.
 	handshakeTimeout = 10 * time.Second
 	attempts         = 90
-	// callTimeout bounds every other request to a guest.
-	callTimeout = 2 * time.Minute
+	callTimeout      = 2 * time.Minute
 )
 
 // RunCommand runs e in a box over connections from dial and returns its exit
@@ -244,8 +243,6 @@ type writer func([]byte) (int, error)
 
 func (w writer) Write(b []byte) (int, error) { return w(b) }
 
-// hostStdin is the input the command hasn't taken yet: chunks, the first of
-// which starts at offset base, size bytes in all.
 type hostStdin struct {
 	mu          sync.Mutex
 	cond        *sync.Cond
@@ -285,8 +282,6 @@ func (s *hostStdin) taken(offset int64) {
 	}
 }
 
-// at is the input from offset, at most a chunk of it, or nil when none has
-// arrived. s.mu is held.
 func (s *hostStdin) at(offset int64) []byte {
 	at := s.base
 	for _, c := range s.chunks {

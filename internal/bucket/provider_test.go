@@ -65,7 +65,6 @@ func TestProviderProtection(t *testing.T) {
 
 // TestProviderLock checks Locker against a real bucket created with Object
 // Lock, given like HUTCH_TEST_BUCKET in HUTCH_TEST_LOCK_BUCKET: a locked version
-// can't be deleted, a plain delete only hides it, and it stays listed and readable.
 func TestProviderLock(t *testing.T) {
 	raw := os.Getenv("HUTCH_TEST_LOCK_BUCKET")
 	if raw == "" {

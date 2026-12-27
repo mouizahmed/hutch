@@ -39,8 +39,6 @@ const onCreateTimeout = time.Hour
 
 var errNoTemplate = errors.New("this environment has no template yet: publish the template first, or make a box from the base image, without the checkout")
 
-// addEnvironment makes an environment with its credential profile and GitHub
-// account, the main one when none is named.
 func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (api.Environment, error) {
 	add, err := s.newEnvironment(p)
 	if err != nil {
@@ -85,7 +83,6 @@ func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (a
 	return environment, err
 }
 
-// environment is an environment with the credential profile its boxes take.
 func (s *Server) environment(id string) (api.Environment, error) {
 	p, err := s.store.environment(id)
 	if err == nil {
@@ -123,7 +120,6 @@ func slugTaking(name string) string {
 	return ""
 }
 
-// checkBoxName is whether someone may give a new box this name.
 func (s *Server) checkBoxName(name string) error {
 	if !names.Valid(name) {
 		return rpc.Errorf(rpc.Invalid, "invalid box name %q: use up to %d lowercase letters, digits and hyphens, starting with a letter or digit", name, names.Max)
@@ -140,7 +136,6 @@ func (s *Server) checkBoxName(name string) error {
 	return errNameReserved(name, slug)
 }
 
-// checkNewName is whether someone may make a box or a snapshot called name.
 func (s *Server) checkNewName(name string) error {
 	if b, err := s.store.box(name); err == nil && b.Kind == api.BoxSnapshot {
 		return rpc.Errorf(rpc.Conflict, "a snapshot called %q already exists", name)
@@ -154,7 +149,6 @@ func errNameReserved(name, slug string) error {
 	return rpc.Errorf(rpc.Conflict, "the box name %q is reserved for the templates of environment %s: choose another name", name, slug)
 }
 
-// checkSlugFree refuses a slug whose environment would name a box there is.
 func (s *Server) checkSlugFree(slug string) error {
 	taken, err := takenSlugs(s.store.writeDB)
 	if box := taken[slug]; err == nil && box != "" {
@@ -167,7 +161,6 @@ func errSlugTaken(slug, box string) error {
 	return rpc.Errorf(rpc.Conflict, "the slug %q would take the name of box %s for its templates: remove that box or choose another slug", slug, box)
 }
 
-// step prints a heading for one build step.
 func step(out io.Writer, format string, args ...any) {
 	fmt.Fprintf(out, "\n==> "+format+"\n", args...)
 }
@@ -180,11 +173,8 @@ var stepStall = 5 * time.Minute
 // prints nothing. It leaves a silent fetch its whole fetchTimeout.
 var setupStall = fetchTimeout + 5*time.Minute
 
-// errStalled is what ends a step that made no progress.
 var errStalled = errors.New("so it was stopped")
 
-// bounded runs one step of making a box, and stops it once it has written
-// nothing to stdout or stderr for limit.
 func bounded(ctx context.Context, limit time.Duration, stdout, stderr io.Writer, do func(ctx context.Context, stdout, stderr io.Writer) error) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -204,14 +194,12 @@ func bounded(ctx context.Context, limit time.Duration, stdout, stderr io.Writer,
 	return err
 }
 
-// runStep is run, limited by stepStall.
 func (s *Server) runStep(ctx context.Context, w *workerConn, box string, e api.ExecParams, stdout, stderr io.Writer) error {
 	return bounded(ctx, stepStall, stdout, stderr, func(ctx context.Context, stdout, stderr io.Writer) error {
 		return s.run(ctx, w, box, e, stdout, stderr)
 	})
 }
 
-// run runs argv in a box, streaming its output, and fails on a non-zero exit.
 func (s *Server) run(ctx context.Context, w *workerConn, box string, e api.ExecParams, stdout, stderr io.Writer) error {
 	e.ID = box
 	code, err := s.exec(ctx, w, e, nil, stdout, stderr)
@@ -243,7 +231,6 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 	return s.buildBox(ctx, environment, p, id, stdout, stderr, false)
 }
 
-// templateParams is the environment a template call names, and what it asks for.
 func (s *Server) templateParams(params json.RawMessage) (environment api.Environment, p api.TemplateParams, err error) {
 	if err := rpc.Decode(params, &p); err != nil {
 		return environment, p, err
@@ -272,9 +259,7 @@ func (s *Server) writeRecipe(ctx context.Context, w *workerConn, box string, p a
 	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
-// buildBox runs the recipe at p's commits in a fresh VM, the environment's template box
-// (or a diagnostic box when diagnostic is true), replacing any template box there
-// was. A failed build leaves the box to inspect.
+// A failed build leaves the box to inspect.
 func (s *Server) buildBox(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.BuildTimeout)
 	defer cancel()
@@ -443,22 +428,15 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	return b, nil
 }
 
-// limitNote explains a failure of a recipe script that the box's network may
-// have caused.
 func limitNote(egress keys.EgressMode) string {
 	return fmt.Sprintf("\n  it ran with network.egress = %s, which refuses a download from any host that isn't allowed (curl and git report 403): add the host to network.domains in hutch.toml, or download it in the Dockerfile", egress)
 }
 
-// servicePIDs prints the process of each running service of the recipe.
 const servicePIDs = `sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | grep -vx 0`
 
-// stopLeftovers kills dev's processes outside the sessions of init's services.
 const stopLeftovers = `keep=" $(` + servicePIDs + ` | tr '\n' ' ') "
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
 
-// bootTemplateBuild cold boots the environment's template box from its image (built
-// first when the recipe changed) with its repositories cloned under /workspace
-// and its recipe in recipeDir.
 func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
 	n := templateBoxFrom(buildingTemplate, environment, &p, id)
 	n.meta = boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated}
@@ -470,8 +448,7 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 	return s.makeBox(ctx, n, stdout, stderr)
 }
 
-// lockDown gives freshly booted box b the limit on its network that p asks for,
-// on the running VM: anything less is an error.
+// Anything less on the running VM is an error.
 func (s *Server) lockDown(ctx context.Context, b api.Box, p api.TemplateParams) error {
 	if !p.Egress.Restricted() || b.State != api.BoxRunning {
 		return nil
@@ -805,7 +782,6 @@ func (s *Server) tryBuild(ctx context.Context, w *workerConn, environment api.En
 
 var errVersionRemoved = rpc.Errorf(rpc.Conflict, "the template version was removed while it was being built")
 
-// beginPublish settles what build b on w becomes, and records that it's becoming that.
 func (s *Server) beginPublish(ctx context.Context, w *workerConn, environment api.Environment, b api.Box, p api.TemplateParams, v publishing, after int) (intent, error) {
 	defer s.templateNumber.lock(environment.ID)()
 	built, err := s.store.meta(b.ID)
@@ -872,8 +848,7 @@ func (s *Server) beginPublish(ctx context.Context, w *workerConn, environment ap
 	return in, s.store.putIntent(in)
 }
 
-// finishPublish has w rename the build, which does nothing when it has, and records
-// the version. If w refuses, or the version can't be recorded, it's given up and the
+// If w refuses, or the version can't be recorded, it's given up and the build stays;
 // build stays; if w is lost first, settlePublishes or finishRemovals does this again.
 func (s *Server) finishPublish(ctx context.Context, w *workerConn, in intent) (b api.Box, err error) {
 	v := in.Publish
@@ -1125,9 +1100,6 @@ func (s *Server) forksInFlight() map[string]int {
 	return maps.Clone(s.templateForks)
 }
 
-// templateBox returns the environment's template box, starting one when there is none:
-// a fork of the version in use, or before the first version a fresh VM with the
-// repository cloned.
 func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	environment, p, err := s.templateParams(params)
 	if err != nil {
@@ -1169,8 +1141,6 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	return b, err
 }
 
-// templateBoxFrom is a build or template box of e, as row, with the settings p
-// has for it.
 func templateBoxFrom(row boxRow, e api.Environment, p *api.TemplateParams, id string) *newBox {
 	return &newBox{
 		row:        row,
@@ -1179,12 +1149,8 @@ func templateBoxFrom(row boxRow, e api.Environment, p *api.TemplateParams, id st
 	}
 }
 
-// templateBranchName is the branch a new template box's checkouts are on.
 const templateBranchName = "hutch/template"
 
-// templateBranches puts each repository of a new template box on
-// templateBranchName, started from its ref in p. It returns the root one's branch
-// and base.
 func (s *Server) templateBranches(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, p api.TemplateParams, stderr io.Writer) (branch, base string, err error) {
 	if err := s.fetchOrigins(ctx, w, id, repos); err != nil {
 		return "", "", err
@@ -1210,8 +1176,6 @@ func (s *Server) templateBranches(ctx context.Context, w *workerConn, id string,
 	return branch, base, nil
 }
 
-// templateBranch puts the checkout at dir on templateBranchName, started from ref if
-// there is one, else as checkoutDir does.
 func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref string, stderr io.Writer) (base string, err error) {
 	base, err = s.checkoutDir(ctx, w, id, dir, templateBranchName, "", false, stderr)
 	if err != nil || ref == "" {
@@ -1234,9 +1198,7 @@ func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref
 	return base, nil
 }
 
-// branchFork puts a fork's checkout at dir on its own branch at the commit it
-// was forked at, keeping uncommitted changes. It returns the source's base
-// (empty: the default branch).
+// It returns the source's base (empty: the default branch).
 func (s *Server) branchFork(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
 	var out bytes.Buffer
 	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", gitShell + `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
@@ -1247,7 +1209,6 @@ echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/
 	return strings.TrimSpace(out.String()), nil
 }
 
-// samplePeaks reads the guest's memory and CPU use every two seconds until ctx ends.
 func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api.Peaks {
 	var peak api.Peaks
 	var lastBusy, lastTotal, cores float64
@@ -1290,9 +1251,7 @@ func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api
 	}
 }
 
-// pruneVersions removes an environment's old template versions beyond the newest
-// retention.template_versions, keeping the one in use and any a box was forked
-// from. Forks share nothing with a version that removing it would break (their
+// Forks share nothing with a version that removing it would break (their
 // files are reflinks and hard links), but moves and handoffs later build on it.
 func (s *Server) pruneVersions(ctx context.Context, environment string) {
 	defer s.templateRemoval.lock(environment)()
@@ -1326,8 +1285,6 @@ func (s *Server) pruneVersions(ctx context.Context, environment string) {
 	}
 }
 
-// removeVersion removes a template version, with its builds for other classes and
-// every machine's copies.
 func (s *Server) removeVersion(ctx context.Context, v api.Template) (still string, err error) {
 	builds, err := s.store.templateBuilds(v.Environment, v.Version)
 	if err != nil {
@@ -1394,8 +1351,6 @@ func (s *Server) templateForRemoval(environment string, version int) (api.Templa
 	return api.Template{}, rpc.Errorf(rpc.NotFound, "%s has no template v%d", s.environmentSlug(environment), version)
 }
 
-// useTemplateVersion puts a kept version in use, and if asked restores the recipe it
-// was built from.
 func (s *Server) useTemplateVersion(p api.TemplateUseParams) (out api.TemplateUseResult, err error) {
 	if p.Version <= 0 {
 		return out, rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
@@ -1442,7 +1397,6 @@ func (s *Server) useTemplateVersion(p api.TemplateUseParams) (out api.TemplateUs
 	return out, nil
 }
 
-// pruneAll applies template retention to every environment, as workers connect.
 func (s *Server) pruneAll(ctx context.Context) {
 	ids, err := s.store.environments()
 	if err != nil {

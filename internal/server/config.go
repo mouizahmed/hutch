@@ -43,10 +43,8 @@ func (s *Server) configGet() (api.Configs, error) {
 	return c, nil
 }
 
-// machineDoc names the config holding one machine's own machine-layer values.
 func machineDoc(workerID string) string { return "machine/" + workerID }
 
-// machineNamed finds a machine by name (or ID).
 func (s *Server) machineNamed(name string) (api.Worker, error) {
 	ws, err := s.store.listedWorkers()
 	if err != nil {
@@ -152,9 +150,7 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 	return api.ConfigDoc{}, errors.New("your config kept changing; try again")
 }
 
-// configExplain resolves the effective configuration across machine, optional
-// per-machine override, user, and optional environment layers, using the same
-// resolution and output shape as `hutch config explain --json`.
+// Same resolution and output shape as `hutch config explain --json`.
 func (s *Server) configExplain(environment, machine string) (api.ConfigExplainResult, error) {
 	mDoc, err := s.store.config("machine")
 	if err != nil {
@@ -213,7 +209,6 @@ func (s *Server) configExplain(environment, machine string) (api.ConfigExplainRe
 	return api.ExplainConfig(c, machineName), nil
 }
 
-// localID is this machine's worker ID.
 func (s *Server) localID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -235,9 +230,6 @@ func (s *Server) ownAddress(id string) string {
 	return strings.TrimSpace(config.New(doc).String("machine.address"))
 }
 
-// syncLinkAddress gives the lead record this machine's own machine.address
-// once it's set or changed, so hutch config set --on <lead> machine.address
-// moves where workers dial.
 func (s *Server) syncLinkAddress() {
 	addr := s.ownAddress(s.localID())
 	l, err := s.store.link()
@@ -258,8 +250,6 @@ func (s *Server) syncLinkAddress() {
 	}()
 }
 
-// settings resolves the machine and user layers as this machine has them, the
-// config the server acts on.
 func (s *Server) settings() (*config.Config, error) {
 	s.mu.Lock()
 	local := s.local
@@ -267,8 +257,6 @@ func (s *Server) settings() (*config.Config, error) {
 	return s.settingsOn(local)
 }
 
-// settingsOn resolves the config for one machine: its own machine-layer values
-// over every machine's.
 func (s *Server) settingsOn(workerID string) (*config.Config, error) {
 	gen := s.store.configGen.Load()
 	if c, ok := s.settingsCache.Load(workerID); ok && c.(cachedSettings).gen == gen {
@@ -281,7 +269,6 @@ func (s *Server) settingsOn(workerID string) (*config.Config, error) {
 	return cfg, err
 }
 
-// machineSettings resolves the shared machine layer alone (cached by configGen).
 func (s *Server) machineSettings() (*config.Config, error) {
 	const cacheKey = "\x00machine"
 	gen := s.store.configGen.Load()
@@ -306,7 +293,6 @@ type cachedSettings struct {
 	cfg *config.Config
 }
 
-// readSettings parses the config documents for one machine.
 func (s *Server) readSettings(workerID string) (*config.Config, error) {
 	var docs []*config.Doc
 	for name, layer := range configLayers {
@@ -333,8 +319,6 @@ func (s *Server) readSettings(workerID string) (*config.Config, error) {
 	return config.New(docs...), nil
 }
 
-// sendWorkerSettings sends a worker the server settings it uses, the bucket, and
-// the keys of the environments whose boxes it hosts.
 func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
 	p, err := s.workerSettings(ctx, w)
 	if err != nil {
@@ -351,9 +335,7 @@ func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
 	}
 }
 
-// workerSettings are a worker's settings. Only the lead's own worker gets the
-// bucket's key; the others get URLs for what they do in the bucket without the
-// lead, and ask the lead for the rest.
+// Only the lead's own worker gets the bucket's key; the others get URLs for what they do without the lead, and ask the lead for the rest.
 func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerSettingsParams, error) {
 	c, err := s.settingsOn(w.id)
 	if err != nil {

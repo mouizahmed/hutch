@@ -1,4 +1,3 @@
-// Package sigv4 signs requests to AWS and S3-compatible APIs (Signature Version 4).
 package sigv4
 
 import (
@@ -63,7 +62,6 @@ func scope(date, region, service string) string {
 	return date + "/" + region + "/" + service + "/aws4_request"
 }
 
-// canonicalHeaders are the headers of req that are signed, by lowercase name.
 func canonicalHeaders(req *http.Request) map[string]string {
 	headers := map[string]string{"host": req.URL.Host}
 	for k, v := range req.Header {
@@ -85,7 +83,6 @@ func signedHeaders(req *http.Request) string {
 	return strings.Join(signed, ";")
 }
 
-// signature is the signed header list and the signature of req as it stands.
 func signature(req *http.Request, payloadHex, service, region string, c Credentials, amzDate string) (string, string) {
 	headers := canonicalHeaders(req)
 	signed := strings.Split(signedHeaders(req), ";")
@@ -169,7 +166,6 @@ func Query(q map[string][]string) string {
 	return strings.Join(parts, "&")
 }
 
-// EscapePath escapes each segment of a path.
 func EscapePath(p string) string {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {
@@ -214,8 +210,6 @@ func VerifyPresigned(req *http.Request, service, region string, c Credentials, n
 	if q.Get("X-Amz-Credential") != c.AccessKey+"/"+scope(amzDate[:8], region, service) {
 		return fmt.Errorf("wrong credential")
 	}
-	// Rebuild the request as signed: only the signed headers, the query without
-	// the signature.
 	signed := &http.Request{Method: req.Method, URL: &url.URL{Host: req.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}, Header: http.Header{}}
 	for _, h := range strings.Split(q.Get("X-Amz-SignedHeaders"), ";") {
 		if h == "host" {

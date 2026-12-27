@@ -39,7 +39,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/version"
 )
 
-// The Firecracker release hutchd runs, and its published checksums.
 const fcVersion = "v1.17.0"
 
 var fcSHA256 = map[string]string{
@@ -55,7 +54,6 @@ var gvisorSHA256 = map[string]string{
 	"aarch64": "bc76435fe7ca56f918d9a61aa27013989fee26d5731ee0ed82b99bb1241faa20",
 }
 
-// BuildKit builds images from Dockerfiles on the machine.
 const buildkitVersion = "v0.34.0"
 
 var buildkitSHA256 = map[string]string{
@@ -82,9 +80,7 @@ TimeoutStopSec=6min
 WantedBy=multi-user.target
 `
 
-// restartHutchd restarts hutchd and ends the script: once it answers, or with its
-// log when it exits (systemd then starts it again, which it counts) or isn't up
-// in two minutes, as on a busy disk.
+// It waits two minutes, as on a busy disk.
 const restartHutchd = `sudo systemctl restart hutchd
 restarts() { systemctl show -p NRestarts --value hutchd; }
 n=$(restarts); end=$((SECONDS+120))
@@ -94,7 +90,6 @@ while [ $SECONDS -lt $end ] && [ "$(restarts)" = "$n" ]; do
 done
 echo 'hutchd did not start:'; sudo journalctl -u hutchd -n 20 --no-pager; exit 1`
 
-// remote runs commands on a machine over SSH, as its SSH user, with sudo where needed.
 type remote struct{ host string }
 
 func (r remote) cmd(script string) *exec.Cmd {
@@ -117,7 +112,6 @@ func (r remote) run(script string) error {
 	return nil
 }
 
-// upload streams a local file to path on the machine, compressed on the way.
 func (r remote) upload(local, dst string, mode os.FileMode) error {
 	f, err := os.Open(local)
 	if err != nil {
@@ -242,12 +236,10 @@ func (r remote) probe() (probe, error) {
 	return p, nil
 }
 
-// minBlankDisk is the smallest disk setup will format for /var/lib/hutch, the
-// same floor as an image file on /.
+// The same floor as an image file on /.
 const minBlankDisk = 20 << 30
 
-// blankDisk is a whole disk with no filesystem and no partitions that setup can
-// format for /var/lib/hutch.
+// A whole disk with no filesystem and no partitions.
 type blankDisk struct {
 	name string
 	size int64
@@ -315,7 +307,6 @@ func (p probe) blankDisks() []blankDisk {
 	return out
 }
 
-// check prints a setup check; a failure ends setup with its fix.
 func check(ok bool, name, detail, fix string, fatal bool) error {
 	mark := "✓"
 	if !ok {
@@ -348,7 +339,6 @@ func kernelAtLeast(release string, major, minor int) bool {
 	return ma > major || (ma == major && mi >= minor)
 }
 
-// checkMachine prints what the machine has and fails on what Hutch can't run without.
 func checkMachine(p probe) error {
 	fmt.Println("\nMachine")
 	if err := check(p.get("sudo") != "no", "sudo", p.get("user"), "connect as root, or give "+p.get("user")+" passwordless sudo", true); err != nil {
@@ -387,8 +377,6 @@ type storagePlan struct {
 	imageSize int64  // or make an image file of this many GB
 }
 
-// planStorage decides where /var/lib/hutch lives: an XFS mount that's there, a
-// blank disk, or an XFS image file on the root filesystem.
 func planStorage(p probe, disk string, imageGB int64, yes bool) (storagePlan, error) {
 	fmt.Println("\nStorage")
 	if fs := p.get("hutch_fs"); fs != "" {
@@ -441,8 +429,6 @@ func planStorage(p probe, disk string, imageGB int64, yes bool) (storagePlan, er
 	return storagePlan{imageSize: imageGB}, nil
 }
 
-// artifacts are what setup puts on the machine from this computer, built for its
-// architecture: hutchd, the Firecracker guest kernel, and Hutch's image layer.
 type artifacts struct {
 	hutchd, guest, kernel, terminfo string
 	downloadDir                     string
@@ -502,9 +488,7 @@ func findArtifacts(ctx context.Context, arch, hutchd, images string) (artifacts,
 	return a, nil
 }
 
-// sameCommit refuses a local build of a machine binary from another commit than
-// this CLI: a stale make linux would install an older hutchd than the version
-// this CLI checked the machine against.
+// A stale make linux would install an older hutchd than this CLI checked the machine against.
 func sameCommit(path string) error {
 	revision := func(settings []debug.BuildSetting) string {
 		for _, s := range settings {
@@ -525,8 +509,6 @@ func sameCommit(path string) error {
 	return nil
 }
 
-// step reports a setup step: done as a ✓ line, or an error saying that doing
-// it failed.
 func step(done, doing string, err error) error {
 	if err != nil {
 		return fmt.Errorf("%s failed: %w", doing, err)
@@ -535,8 +517,6 @@ func step(done, doing string, err error) error {
 	return nil
 }
 
-// install puts hutchd on the machine as a service: packages, storage, Firecracker,
-// hutchd, the base image, and the hutch group. It starts hutchd unless told not to.
 func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 	arch := p.get("arch")
 	fmt.Println("\nInstalling")
@@ -633,7 +613,6 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 			}
 			guestChanged = guestChanged || filepath.Base(f.path) == "hutch-guest"
 		}
-		// Machines installed before terminals moved into hutch-guest still have its tmux.
 		if err := r.cmd("sudo rm -f /var/lib/hutch/layer/tmux-x86_64").Run(); err != nil {
 			return err
 		}
@@ -690,7 +669,6 @@ func (f *installFlags) register(c *cobra.Command, setup bool) {
 	}
 }
 
-// prepare probes and checks a machine and plans its storage and files.
 func prepare(ctx context.Context, host string, f installFlags) (remote, probe, artifacts, storagePlan, error) {
 	r := remote{host}
 	fmt.Printf("Connecting to %s...\n", host)
@@ -715,7 +693,7 @@ func prepare(ctx context.Context, host string, f installFlags) (remote, probe, a
 		return r, p, a, storagePlan{}, err
 	}
 	if p.get("noboxes") == "yes" {
-		return r, p, a, storagePlan{}, nil // no box disk to plan
+		return r, p, a, storagePlan{}, nil
 	}
 	disk := f.disk
 	if disk == "none" {
@@ -995,7 +973,6 @@ func waitForIdleLead(ctx context.Context, host string) error {
 	return nil
 }
 
-// waitOnline waits for a worker to reconnect to the lead running version.
 func waitOnline(ctx context.Context, sess *yamux.Session, id, version string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -1093,8 +1070,6 @@ func saveRecovery(cfg bucket.Config, pass string) error {
 	return writeFileAtomic(recoveryPath(), durable.WrapBytes(recoveryAAD, plain, pass).Marshal())
 }
 
-// recoverBucket asks for the passphrase and opens the saved bucket details, or
-// asks for everything when this computer has none.
 func recoverBucket() (bucket.Config, string, error) {
 	data, err := os.ReadFile(recoveryPath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -1133,8 +1108,6 @@ func recoverBucket() (bucket.Config, string, error) {
 	return cfg, pass, nil
 }
 
-// saveExistingBucket saves the details of the bucket the machine already uses on
-// this computer, once they and the passphrase open the machine's keys in it.
 func saveExistingBucket(cmd *cobra.Command, name string) error {
 	cfg, pass, err := bucketForm(false)
 	if err != nil {
@@ -1153,8 +1126,7 @@ func saveExistingBucket(cmd *cobra.Command, name string) error {
 	return nil
 }
 
-// adoptMachine makes host this computer's machine: its copy of your config, with
-// machine set to host, is the one to keep.
+// Its config, with the machine set to host, is the one to keep.
 func adoptMachine(cmd *cobra.Command, host string) error {
 	sess, err := client.DialFresh(host, client.Socket)
 	if err != nil {
@@ -1173,8 +1145,7 @@ func adoptMachine(cmd *cobra.Command, host string) error {
 	return syncUserConfig(cmd.Context(), sess, host, "mine")
 }
 
-// machineAddress is the machine's SSH target as another computer can use it: the
-// user, host, and port an SSH alias stands for.
+// The user, host, and port an SSH alias stands for.
 func machineAddress(target string) string {
 	out, err := exec.Command("ssh", "-G", target).Output()
 	if err != nil {
@@ -1268,7 +1239,6 @@ func joinCommand() *cobra.Command {
 	}
 }
 
-// publicKey is this computer's SSH public key, if it has one.
 func publicKey() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1282,9 +1252,7 @@ func publicKey() string {
 	return ""
 }
 
-// saveBucketFrom saves the machine's bucket details on this computer, read from the
-// machine over SSH, once the passphrase opens the machine's keys in the bucket; or
-// typed, when this SSH user can't read them.
+// The details are typed in when this SSH user can't read them.
 func saveBucketFrom(cmd *cobra.Command, r remote, name string) error {
 	c := r.cmd("sudo -n cat /var/lib/hutch/state/bucket.json")
 	out, err := c.Output()
@@ -1313,7 +1281,6 @@ func saveBucketFrom(cmd *cobra.Command, r remote, name string) error {
 	return nil
 }
 
-// checkPassphrase opens the machine's keys in the bucket with pass.
 func checkPassphrase(ctx context.Context, cfg bucket.Config, pass string) error {
 	b, err := bucket.New(cfg)
 	if err != nil {
@@ -1352,8 +1319,7 @@ func lastLines(s string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// raisesFormat reports whether upgrading hutchd from have to want raises the
-// bucket's format, which v0.1 refuses to read: from v0.1 to any v0.2 build,
+// The bucket's format is raised from v0.1 to any v0.2 build, which v0.1 refuses to read;
 // release candidates included (v0.2.0-0 is the earliest).
 func raisesFormat(have, want string) bool {
 	return version.Older(have, "v0.2.0-0") && !version.Older(want, "v0.2.0-0")

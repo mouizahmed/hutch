@@ -12,7 +12,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// savedThreads is the box's agent threads as kept on its disk.
 type savedThreads struct {
 	Last    int                       `json:"last"`
 	Threads []guestproto.ThreadStatus `json:"threads"`

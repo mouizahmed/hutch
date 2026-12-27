@@ -16,11 +16,11 @@ import (
 // hungRuntime is of boxes one of which doesn't answer: a call for it returns
 // only once it has been called off and its VM killed.
 type hungRuntime struct {
-	stopped sync.Map // boxes
+	stopped sync.Map
 	boxRuntime
 	w      *Worker
-	stuck  string        // the IDs of the stuck boxes begin with it
-	in     chan struct{} // the stuck call has begun
+	stuck  string
+	in     chan struct{}
 	killed chan struct{}
 	once   sync.Once
 }
@@ -115,7 +115,6 @@ func within(t *testing.T, what string, f func()) {
 	}
 }
 
-// Removing or force-stopping a box overtakes whatever hangs on its VM.
 func TestEndOvertakesAHungOperation(t *testing.T) {
 	drop := func(_ any, err error) { _ = err }
 	for _, op := range []struct {
@@ -174,7 +173,6 @@ func TestEndOvertakesAHungOperation(t *testing.T) {
 	}
 }
 
-// While a box is being ended nothing new starts on its VM.
 func TestNothingStartsOnABoxBeingEnded(t *testing.T) {
 	w, _ := newHung(t, Running, "a")
 	release, err := w.end("a")
@@ -197,8 +195,6 @@ func TestNothingStartsOnABoxBeingEnded(t *testing.T) {
 	done()
 }
 
-// A fence saves the healthy boxes beside one that doesn't answer, force-stops
-// that one at the deadline, and says so.
 func TestFenceWithHungBoxes(t *testing.T) {
 	turn, wait := fenceTurn, fenceWait
 	fenceTurn, fenceWait = 50*time.Millisecond, time.Second
@@ -226,7 +222,6 @@ func TestFenceWithHungBoxes(t *testing.T) {
 	}
 }
 
-// Boxes removed while an upgrade saves them all don't fail it.
 func TestCheckpointAllSkipsABoxBeingRemoved(t *testing.T) {
 	w, r := newHung(t, Running, "hung", "a", "b")
 	saved := make(chan error, 1)

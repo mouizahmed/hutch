@@ -41,7 +41,6 @@ func TestMergeFileDeleteJSON(t *testing.T) {
 		t.Fatalf("patched server missing: %+v", servers)
 	}
 
-	// Empty patch still applies deletes and preserves everything else.
 	out, err = mergeFile(p, []byte(`{}`), [][]string{{"mcpServers", "added"}})
 	if err != nil {
 		t.Fatal(err)

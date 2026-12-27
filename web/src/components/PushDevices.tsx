@@ -17,11 +17,6 @@ function when(iso: string | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "never";
 }
 
-/**
- * Web Push, in the Notifications section of the Config page: subscribe or
- * unsubscribe this device, and the devices subscribed. Attention and finished
- * alerts, and Send test, go to every one of them.
- */
 export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => void; refresh: number }) {
   const [load, reload] = useLoad(() => api.getPush(), [refresh], "Failed to read the push devices");
   const info = load.data;
@@ -30,7 +25,6 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Which listed device, if any, is this browser.
   useEffect(() => {
     if (support !== "ok") return;
     let live = true;

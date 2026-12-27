@@ -49,7 +49,6 @@ func TestTailscaleAllowAccepts(t *testing.T) {
 	}
 }
 
-// allowlist is enforced and loads cleanly from both user and environment layers.
 func TestAllowlistSupported(t *testing.T) {
 	c := New(mustParse(t, User, `network.egress = "allowlist"`))
 	if err := c.Unsupported(); err != nil {
@@ -83,7 +82,6 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
-// A cloned repo must not get more than the user allows or has granted.
 func TestRequestsLimitedByGrants(t *testing.T) {
 	environment := mustParse(t, Environment, `autonomy = "full"
 credentials = ["claude", "gh"]
@@ -107,7 +105,6 @@ network.allow = ["10.0.5.20:5432"]`
 		}
 	}
 
-	// Another environment gets nothing from this environment's grants.
 	c.EnvironmentID = "github.com/evil/app"
 	if s, _ := c.Get("network.allow"); s.String() != "[]" {
 		t.Errorf("grant leaked to another environment: %s", s)
@@ -176,7 +173,6 @@ autonomy = "full"
 	}
 }
 
-// The setup prompt has agents write size as an inline table with a reason.
 func TestEditInlineTable(t *testing.T) {
 	text := []byte("version = 1\nsize = { cpu = 4, memory = \"8G\" }   # Next.js + Postgres\n")
 	out, err := Set(text, []string{"size", "memory"}, "16G")
@@ -196,7 +192,6 @@ func TestNormalizeRemote(t *testing.T) {
 	}
 }
 
-// A list given as a TOML array is that list, not one item holding it.
 func TestListFromString(t *testing.T) {
 	k := Lookup([]string{"keys", "identity_hosts"})
 	for _, in := range []string{`["a.example", "b.example"]`, "a.example, b.example"} {
@@ -267,7 +262,6 @@ func TestParseSizeAndDurationLimits(t *testing.T) {
 	}
 }
 
-// Named keys a three-segment wildcard by its middle segment.
 func TestNamedSchedules(t *testing.T) {
 	c := New(mustParse(t, User, `
 [schedules.nightly]
@@ -298,8 +292,8 @@ func TestCredentialsCannotNameAProfile(t *testing.T) {
 		{``, ``, true},
 		{``, `credentials = ["gh", "claude"]`, true},
 		{``, `credentials = ["work:gh"]`, false},
-		{`credentials = ["gh"]`, `credentials = ["work:*"]`, false}, // withheld, and not offered
-		{``, `credentials = ["github/octocat:gh"]`, false},          // nor a GitHub account
+		{`credentials = ["gh"]`, `credentials = ["work:*"]`, false},
+		{``, `credentials = ["github/octocat:gh"]`, false},
 		{`credentials = ["work:*"]`, ``, false},
 	} {
 		u, err := Parse(User, "user config", []byte(tc.user))
@@ -316,7 +310,6 @@ func TestCredentialsCannotNameAProfile(t *testing.T) {
 	}
 }
 
-// A config that has them still works.
 func TestRemovedUserSettingsAreIgnored(t *testing.T) {
 	c := New(mustParse(t, User, "version = 1\ndefault_agent = \"codex\"\n\n[tui]\nlist_width = 44\n\n[models]\ncodex = \"x\"\n"))
 	if got := c.String("default_agent"); got != "" {

@@ -37,8 +37,6 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// NewCA makes the machine's CA: the proxy signs a certificate for each login
-// host with it, and boxes trust it.
 func NewCA() (cert, key []byte, err error) {
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -65,14 +63,12 @@ func NewCA() (cert, key []byte, err error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), nil
 }
 
-// Proxy serves every box's HTTPS_PROXY.
 type Proxy struct {
 	// Refreshed stores a refresh's new real values and placeholders, and the
 	// expiry the provider gave them (zero if it gave none). Writes are retried
 	// in refresh order; the server pushes the new table with Set.
 	Refreshed func(ctx context.Context, login string, changes []Change, expiresAt time.Time) error
-	// Lead, on a worker, signs and refreshes for it.
-	Lead Lead
+	Lead      Lead
 	// Revoked is told of a login whose refresh the provider refused outright
 	// (invalid_grant): it needs hutch login.
 	Revoked func(login string)
@@ -86,9 +82,9 @@ type Proxy struct {
 	caCert        *x509.Certificate
 	certs         map[string]*tls.Certificate
 	certGroup     singleflight.Group
-	listeners     map[string]net.Listener                     // by netns path
-	listen        func(ns, addr string) (net.Listener, error) // listenIn, but in tests
-	listenerBoxes map[string]string                           // netns path → box
+	listeners     map[string]net.Listener
+	listen        func(ns, addr string) (net.Listener, error)
+	listenerBoxes map[string]string
 	refreshes     map[string]*refreshState
 	transport     *http.Transport
 	// pending holds refreshes not yet in a table from the server, by login: they
@@ -109,11 +105,10 @@ type Proxy struct {
 // the handshake, so it stays on the account they named.
 type upgrade struct {
 	login   string
-	headers map[string]string // the login's SetHeaders then
+	headers map[string]string
 	close   context.CancelFunc
 }
 
-// refreshState is a login's last refresh, answered again within the reuse window.
 type pendingChange struct {
 	Change
 	source string
@@ -156,7 +151,6 @@ func NewProxy() *Proxy {
 	return p
 }
 
-// Set replaces the table.
 func (p *Proxy) Set(t Table) error {
 	if len(t.IdentitySeed) != 0 && len(t.IdentitySeed) != ed25519.SeedSize {
 		return fmt.Errorf("keys proxy: invalid identity seed")
@@ -216,8 +210,6 @@ func (p *Proxy) closeSwitched() {
 	}
 }
 
-// applyPending puts refreshes the server hasn't confirmed over the table, and
-// forgets those it has. Called with mu held.
 func (p *Proxy) applyPending() {
 	for name, changes := range p.pending {
 		latest := map[string]Change{}
@@ -231,7 +223,6 @@ func (p *Proxy) applyPending() {
 			}
 			loginConfirmed := true
 			for _, c := range latest {
-				// The table may omit some tokens, such as Google's ID token.
 				if !slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key }) {
 					continue
 				}
@@ -305,7 +296,6 @@ func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) err
 	return nil
 }
 
-// served is a box's listener; closing it also drops the connections to it.
 type served struct {
 	net.Listener
 	srv *http.Server
@@ -318,7 +308,6 @@ func (s served) Close() error {
 	return err
 }
 
-// Close stops the proxy of the box in ns.
 func (p *Proxy) Close(ns string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -336,7 +325,6 @@ func (p *Proxy) Close(ns string) {
 	}
 }
 
-// Shutdown stops all listeners and background refresh-store retries.
 func (p *Proxy) Shutdown() {
 	p.stopOnce.Do(func() {
 		if p.stopCh != nil {
@@ -356,7 +344,6 @@ func (p *Proxy) Shutdown() {
 	}
 }
 
-// logins returns the logins box may use, and the reuse window.
 func (p *Proxy) logins(box string) ([]Login, time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -467,7 +454,6 @@ func tunnel(conn, up net.Conn) {
 	io.Copy(conn, up)
 }
 
-// intercept terminates the box's TLS for a login host and serves its requests.
 func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []string) {
 	_, port, _ := net.SplitHostPort(hostport)
 	tc := tls.Server(conn, &tls.Config{
@@ -590,8 +576,6 @@ type requestLoginKey struct{}
 // so a box could otherwise grow it without end.
 const maxCerts = 1024
 
-// cert returns a certificate for host signed by the machine's CA, by the lead
-// on a worker.
 func (p *Proxy) cert(ctx context.Context, host string) (*tls.Certificate, error) {
 	p.mu.Lock()
 	c := p.certs[host]
@@ -651,7 +635,6 @@ func (p *Proxy) cert(ctx context.Context, host string) (*tls.Certificate, error)
 	}
 }
 
-// realOf maps each of logins' placeholders to its real value.
 func realOf(logins []Login) map[string]string {
 	m := map[string]string{}
 	for _, l := range logins {
@@ -680,8 +663,6 @@ func hasSwapPlaceholders(logins []Login) bool {
 	return false
 }
 
-// pickInjectedLogin returns the matching Inject login with the longest path
-// prefix, if any.
 func pickInjectedLogin(logins []Login, host, port, path string) (Login, bool) {
 	var best Login
 	bestLen := -1
@@ -697,8 +678,6 @@ func pickInjectedLogin(logins []Login, host, port, path string) (Login, bool) {
 	return best, bestLen >= 0
 }
 
-// serveInjectedWithRetry proxies an injected MCP request and, on a 401, asks
-// the lead to refresh the token once and retries the request with the new one.
 func (p *Proxy) serveInjectedWithRetry(w http.ResponseWriter, r *http.Request, rp *httputil.ReverseProxy, injected Login) {
 	var bodyBytes []byte
 	if r.Body != nil && r.GetBody == nil && r.ContentLength <= 1<<20 {
@@ -785,7 +764,6 @@ func (u *unauthorizedCatcher) Flush() {
 	}
 }
 
-// flush sends the held 401 when no retry happens.
 func (u *unauthorizedCatcher) flush() {
 	if !u.caught401 {
 		return
@@ -886,8 +864,6 @@ func swapHeaders(h http.Header, logins []Login) string {
 	return matched
 }
 
-// setLoginHeaders sets the SetHeaders of the login named name on h, where h
-// already has them.
 func setLoginHeaders(h http.Header, logins []Login, name string) {
 	if name == "" {
 		return
@@ -1504,7 +1480,6 @@ type prefixConn struct {
 
 func (c *prefixConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 
-// oneListener yields one connection, then waits for it to close.
 type oneListener struct {
 	c    net.Conn
 	once sync.Once

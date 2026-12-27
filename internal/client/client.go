@@ -1,4 +1,3 @@
-// Package client connects the CLI to hutchd, locally or over SSH.
 package client
 
 import (
@@ -18,11 +17,8 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-// Socket is hutchd's API socket on its machine.
 const Socket = "/run/hutch/api.sock"
 
-// Dial connects to hutchd on this machine through its socket, or, when sshTarget
-// is set, by running `hutchd api` on that host over SSH.
 func Dial(sshTarget, socketPath string) (*yamux.Session, error) {
 	return dial(sshTarget, socketPath, false)
 }
@@ -55,7 +51,6 @@ func dial(sshTarget, socketPath string, fresh bool) (*yamux.Session, error) {
 	return yamux.Client(conn, cfg)
 }
 
-// SSHKeyPath is Hutch's key for reaching boxes over SSH (hutch ssh-config).
 func SSHKeyPath() string {
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
 		return filepath.Join(d, "hutch", "ssh", "id_ed25519")
@@ -127,7 +122,6 @@ func SSHError() string {
 	return strings.TrimSpace(sshStderr.b.String())
 }
 
-// pipeConn presents an SSH child process's stdio as an io.ReadWriteCloser for yamux.
 type pipeConn struct {
 	r         io.ReadCloser
 	w         io.WriteCloser
@@ -157,10 +151,8 @@ var starting = func() bool {
 	return s == "active" || s == "activating" || s == "reloading"
 }
 
-// dialRetry is how long Bridge waits for a starting hutchd's socket.
 var dialRetry = 15 * time.Second
 
-// Bridge connects stdin/stdout to hutchd's socket; it is what `hutchd api` runs.
 func Bridge(socketPath string) error { return bridge(socketPath, os.Stdin, os.Stdout) }
 
 func bridge(socketPath string, in io.Reader, out io.Writer) error {

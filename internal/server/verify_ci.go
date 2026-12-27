@@ -18,14 +18,12 @@ import (
 // box under its GitHub login, and sends a failed check's log to the agent.
 
 const (
-	// ciPollEvery is how often a round re-reads a pull request's checks.
 	ciPollEvery = 20 * time.Second
 	// ciNoChecksGrace is how long a round waits for checks to show up on a
 	// pull request that has none yet, as after a push, before it takes the
 	// pull request to have no CI.
 	ciNoChecksGrace = 90 * time.Second
-	// ciLogsMax is how many failed checks' logs go to the agent.
-	ciLogsMax = 3
+	ciLogsMax       = 3
 )
 
 // ciResult is how a round's wait for CI ended. The zero value is no CI to wait

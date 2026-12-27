@@ -55,7 +55,6 @@ func (c *Config) request(name string, k *Key) Setting {
 			s.Withheld = anyList(withheld)
 		}
 	case String, Bool, Int, Duration, Size, Percent, Float, Cron:
-		// Nothing to do for these.
 	}
 	return s
 }
@@ -163,7 +162,6 @@ func (c *Config) Unsupported() error {
 	return nil
 }
 
-// Withheld lists the environment's requests that its grants don't cover.
 func (c *Config) Withheld() []Setting {
 	var out []Setting
 	for _, k := range Keys {
@@ -176,7 +174,6 @@ func (c *Config) Withheld() []Setting {
 	return out
 }
 
-// Grant adds grants covering the given withheld requests to the user config text.
 func (c *Config) Grant(userText []byte, withheld []Setting) ([]byte, error) {
 	if c.EnvironmentID == "" {
 		return nil, errors.New("no environment to grant to")
@@ -210,7 +207,6 @@ func (c *Config) grantValue(path []string) any {
 	return nil
 }
 
-// Repo is the environment repository a command runs in.
 type Repo struct {
 	Root string
 	// ID names the environment in grants: its origin remote without scheme, user, or
@@ -218,7 +214,6 @@ type Repo struct {
 	ID string
 }
 
-// FindRepo walks up from dir to the root of a Git repository; nil if there is none.
 func FindRepo(dir string) (*Repo, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -242,7 +237,6 @@ func environmentID(root string) string {
 	return "local:" + root
 }
 
-// NormalizeRemote turns any form of a Git remote URL into host/path.
 func NormalizeRemote(url string) string {
 	if i := strings.Index(url, "://"); i >= 0 {
 		url = url[i+3:]

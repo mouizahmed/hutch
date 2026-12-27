@@ -42,12 +42,10 @@ func TestParseCARejectsInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Mismatched key.
 	if _, err := ParseCA(ca1.PEM, keyPEM2); err == nil {
 		t.Fatal("ParseCA accepted mismatched private key")
 	}
 
-	// Non-CA certificate.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +72,6 @@ func TestParseCARejectsInvalid(t *testing.T) {
 		t.Fatal("ParseCA accepted non-CA certificate")
 	}
 
-	// CA certificate without KeyUsageCertSign.
 	noCertSignTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(2),
 		Subject:               pkix.Name{CommonName: "ca-no-sign"},

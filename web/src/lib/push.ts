@@ -1,7 +1,3 @@
-/**
- * Web Push in this browser: the service worker (public/sw.js), this device's
- * subscription, and whether the browser can have one at all.
- */
 
 /**
  * Where this browser stands: ok, or why it can't subscribe. insecure: the page

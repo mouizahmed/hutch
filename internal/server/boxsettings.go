@@ -32,7 +32,6 @@ func (s *Server) settingsWith(e api.Environment, text []byte) (*config.Config, e
 	return cfg, nil
 }
 
-// environmentSettings is settingsWith e's hutch.toml as it is now.
 func (s *Server) environmentSettings(e api.Environment) (*config.Config, error) {
 	var text []byte
 	if e.ID != "" {
@@ -44,7 +43,6 @@ func (s *Server) environmentSettings(e api.Environment) (*config.Config, error) 
 	return s.settingsWith(e, text)
 }
 
-// boxSettings is environmentSettings of the environment box id is in.
 func (s *Server) boxSettings(id string) (*config.Config, error) {
 	b, err := s.store.box(id)
 	if err != nil {

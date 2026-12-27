@@ -19,7 +19,6 @@ import (
 	"time"
 )
 
-// sent is a request a tool made.
 type sent struct {
 	request, key, contentType, body string
 }
@@ -27,12 +26,12 @@ type sent struct {
 type fakeBackend struct {
 	mu            sync.Mutex
 	boxes         map[string]BoxInfo
-	files         map[string]string // request query -> content
+	files         map[string]string
 	sent          []sent
-	status        int    // what Route answers, when not 200
-	reply         string // and with what, when not the box asked for
+	status        int // what Route answers, when not 200
+	reply         string
 	threads       map[string][]ThreadInfo
-	watchCanceled chan struct{} // notified when Watch returns due to ctx cancellation
+	watchCanceled chan struct{}
 }
 
 func newFakeBackend() *fakeBackend {
@@ -337,7 +336,6 @@ func TestToolsCallAllTools(t *testing.T) {
 	}
 }
 
-// A tool that is a route sends it what its arguments say.
 func TestToolsSendTheirRoutes(t *testing.T) {
 	const env = "/v1/environments/github.com%2Facme%2Fdemo"
 	for _, c := range []struct{ tool, args, request, body string }{
@@ -439,7 +437,6 @@ func TestToolAnswers(t *testing.T) {
 		want              string
 		failed            bool
 	}{
-		// Fields an agent has no use for are cut.
 		{200, `{"id":"b","state":"running","uid":"u","threads":[{"n":1}]}`, "hutch_get_box", `{"box":"b"}`, `{"id":"b","state":"running"}`, false},
 		{201, `{"id":"b","state":"running","class":"c","thread":{"n":1,"box":"b","title":"t"}}`, "hutch_create_box", `{}`, `{"id":"b","state":"running","thread":{"n":1,"title":"t"}}`, false},
 		{200, `{"machine":"m","vcpus":2}`, "hutch_create_box", `{"dry_run":true}`, `{"machine":"m","vcpus":2}`, false},
@@ -577,7 +574,7 @@ func TestServeStdioAndLargePayload(t *testing.T) {
 	}
 	lines := serve(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
-		"\n" + // blank line should be skipped
+		"\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":` + string(writeParams) + `}` + "\n")
 	if len(lines) != 2 {
 		t.Fatalf("got %d responses, want 2", len(lines))
@@ -593,7 +590,6 @@ func TestServeStdioAndLargePayload(t *testing.T) {
 		}
 	}
 
-	// Verify response #3 (hutch_read_file) round-tripped the entire 192 KiB payload.
 	var readResp decodedRPCResponse
 	if err := json.Unmarshal([]byte(lines[0]), &readResp); err != nil {
 		t.Fatalf("unmarshal read response: %v", err)
@@ -914,7 +910,6 @@ func TestProxyLocalTools(t *testing.T) {
 	}
 }
 
-// A long call doesn't hold up the others, and a cancelled one gets no reply.
 func TestServeStdioConcurrentAndCancel(t *testing.T) {
 	fb := newFakeBackend()
 	fb.watchCanceled = make(chan struct{}, 2)
@@ -987,7 +982,6 @@ func TestWriteFileBase64(t *testing.T) {
 	}
 }
 
-// Every tool refuses an argument it doesn't have, by name.
 func TestEveryToolRefusesAnUnknownArgument(t *testing.T) {
 	s := New(&fakeBackend{}, "test")
 	for _, tool := range toolDefinitions() {

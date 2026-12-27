@@ -8,10 +8,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// ProtocolVersion is the MCP protocol version implemented by this server.
 const ProtocolVersion = "2025-03-26"
 
-// MachineInfo describes a placement target and its last known capacity.
 type MachineInfo struct {
 	ID                string   `json:"id"`
 	Name              string   `json:"name"`
@@ -26,7 +24,6 @@ type MachineInfo struct {
 	MemPressureSome10 *float64 `json:"mem_pressure_some10,omitempty"`
 }
 
-// BoxInfo describes a Hutch sandbox.
 type BoxInfo struct {
 	ID          string `json:"id"`
 	State       string `json:"state"`
@@ -62,7 +59,6 @@ type CreateBoxesResult struct {
 	Boxes []CreatedBoxResult `json:"boxes"`
 }
 
-// CreatedBoxResult is one sandbox of a CreateBoxesResult.
 type CreatedBoxResult struct {
 	Name        string           `json:"name"`
 	Box         *CreateBoxResult `json:"box,omitempty"`
@@ -81,7 +77,6 @@ type CreateBoxResult struct {
 	Withheld []api.ConfigSetting `json:"withheld,omitempty"`
 }
 
-// RunAgentResult holds the output of a headless agent invocation.
 type RunAgentResult struct {
 	SessionID string   `json:"session_id,omitempty"`
 	Text      string   `json:"text"`
@@ -91,7 +86,6 @@ type RunAgentResult struct {
 	Stderr    string   `json:"stderr,omitempty"`
 }
 
-// FileContent represents the contents of a file or directory listing in a sandbox.
 type FileContent struct {
 	Path    string   `json:"path"`
 	IsDir   bool     `json:"is_dir,omitempty"`
@@ -99,7 +93,6 @@ type FileContent struct {
 	Entries []string `json:"entries,omitempty"`
 }
 
-// GitDiffResult holds git branch, status, and diff output for a sandbox.
 type GitDiffResult struct {
 	Branch string `json:"branch,omitempty"`
 	Status string `json:"status"`
@@ -127,7 +120,6 @@ type FinishedInfo struct {
 	Attempts int    `json:"attempts"`
 }
 
-// Thread states, as hutchd reports them.
 const (
 	ThreadWorking   = "working"
 	ThreadWaiting   = "waiting"
@@ -135,7 +127,6 @@ const (
 	ThreadVerifying = "verifying"
 )
 
-// What hutch_wait waits for.
 const (
 	UntilIdle   = "idle"   // the thread, or every agent thread, has stopped working
 	UntilExited = "exited" // the thread, or every agent thread, has exited
@@ -155,7 +146,6 @@ type WaitRequest struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 
-// WaitResult is the box and its threads when the wait ended.
 type WaitResult struct {
 	Box      BoxInfo      `json:"box"`
 	Threads  []ThreadInfo `json:"threads"`
@@ -164,7 +154,6 @@ type WaitResult struct {
 	TimedOut bool         `json:"timed_out,omitempty"`
 }
 
-// Backend is what the MCP server asks of Hutch.
 type Backend interface {
 	// Route answers a /v1 request as the caller; one that starts an operation
 	// answers with its ID at once.

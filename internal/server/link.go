@@ -54,8 +54,6 @@ func (s *store) link() (*linkState, error) {
 	return &l, nil
 }
 
-// ensureLink returns the link's state, making the CA on first use and recording
-// the address workers dial.
 func (s *store) ensureLink(address string) (*linkState, error) {
 	l, err := s.link()
 	if err != nil {
@@ -88,8 +86,7 @@ func (s *store) addToken(secret string, expires time.Time, ssh string) error {
 	return err
 }
 
-// useToken marks a token used, and returns its SSH host; each token enrolls one
-// worker, before it expires.
+// Each token enrolls one worker, before it expires.
 func (s *store) useToken(secret string) (string, error) {
 	var ssh string
 	err := s.writeDB.QueryRow(`UPDATE link_tokens SET used = ? WHERE hash = ? AND used IS NULL AND expires > ? RETURNING ssh`,
@@ -103,7 +100,6 @@ func (s *store) useToken(secret string) (string, error) {
 	return ssh, err
 }
 
-// enrollWorker records a new linked worker, refusing a name another machine has.
 func (s *store) enrollWorker(id, name, ssh string) error {
 	now := time.Now().UTC()
 	res, err := s.exec(`INSERT INTO workers (id, name, created, last_seen, linked, ssh)
@@ -123,8 +119,6 @@ func (s *store) linkedWorker(id string) (name string, ok bool) {
 	return name, err == nil
 }
 
-// wantLink reports whether the link port should listen: there are workers, or
-// one is about to enroll.
 func (s *store) wantLink() (bool, error) {
 	var n int
 	err := s.readDB.QueryRow(`SELECT (SELECT count(*) FROM workers WHERE linked = 1 AND gone = 0)
@@ -164,8 +158,7 @@ func (s *Server) wakeLink() {
 	}
 }
 
-// linkLoop keeps the link port listening while there are workers or tokens, and
-// closed otherwise, so a single machine never opens it.
+// The port is closed otherwise, so a single machine never opens it.
 func (s *Server) linkLoop(ctx context.Context) {
 	var stop context.CancelFunc
 	for {
@@ -262,8 +255,6 @@ func (s *Server) listenLink(ctx context.Context, addr string) (net.Addr, error) 
 		ClientAuth: tls.VerifyClientCertIfGiven,
 		ClientCAs:  pool,
 		MinVersion: tls.VersionTLS13,
-		// Issued for the address workers dial, again if it changes, the CA
-		// changes, or the certificate nears expiry.
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			l, err := s.store.link()
 			if err != nil {
@@ -366,8 +357,6 @@ func (s *Server) enroll(conn net.Conn) {
 	wire.Write(conn, resp)
 }
 
-// linkYamux is yamux for a worker link: a worker silent past
-// machines.unreachable_after is dropped.
 func (s *Server) linkYamux() *yamux.Config {
 	c := yamuxConfig()
 	if cfg, err := s.settings(); err == nil {
@@ -377,7 +366,6 @@ func (s *Server) linkYamux() *yamux.Config {
 	return c
 }
 
-// nameFree refuses a name another current machine has.
 func (s *store) nameFree(name string) error {
 	var n int
 	if err := s.readDB.QueryRow(`SELECT count(*) FROM workers WHERE name = ? AND gone = 0`, name).Scan(&n); err != nil {

@@ -79,8 +79,6 @@ func (s *Server) pushProviderKeyBoxes(ctx context.Context, profile, provider str
 	}
 }
 
-// providerLogins are the keys table's logins for every profile's built-in
-// provider keys.
 func (s *Server) providerLogins() ([]keys.Login, error) {
 	names, err := s.profileNames()
 	if err != nil {
@@ -124,9 +122,6 @@ func (s *Server) agentUsesKey(profile string, a *agents.Adapter, provider string
 	return !signIn, err
 }
 
-// grantedProviders are the built-in providers whose keys creds give a box, in
-// creds' profile: those it's granted by name and those an agent it's granted
-// works from natively.
 func (s *Server) grantedProviders(creds []string, set agents.Set) (string, []string, error) {
 	profile := keys.GrantProfile(creds)
 	if profile == "" {
@@ -151,8 +146,6 @@ func (s *Server) grantedProviders(creds []string, set agents.Set) (string, []str
 	return profile, out, nil
 }
 
-// withProviderGrants is creds and the providers they give a box, for the keys
-// table.
 func (s *Server) withProviderGrants(creds []string, set agents.Set) ([]string, error) {
 	profile, ids, err := s.grantedProviders(creds, set)
 	if err != nil {
@@ -210,7 +203,6 @@ func modelProvider(a *agents.Adapter, model string) string {
 	return prefix
 }
 
-// providerChoice is where a thread's model requests go.
 type providerChoice struct {
 	id string
 	// native: the agent reaches the provider itself, with the key or sign-in
@@ -350,8 +342,7 @@ func endpointProtocol(a *agents.Adapter, bp agents.BuiltinProvider, model string
 	return ""
 }
 
-// customProvider checks a user-defined provider suits the agent. Called with
-// keysMu held.
+// Called with keysMu held.
 func (s *Server) customProvider(profile string, a *agents.Adapter, name string, rec *authRecord, model string, allowModelLater bool) (providerChoice, error) {
 	if rec.Protocol == "http" {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "provider %s has protocol http and cannot be used by agents", name)
@@ -376,7 +367,6 @@ func (s *Server) customProvider(profile string, a *agents.Adapter, name string, 
 	return providerChoice{id: name, custom: true, rec: rec, ph: secs[0].Placeholders[0]}, nil
 }
 
-// usableProviders are the providers a can be pointed at in profile.
 func (s *Server) usableProviders(profile string, a *agents.Adapter) []string {
 	var out []string
 	for id, bp := range builtinProviderSpecs {
@@ -409,7 +399,7 @@ func (s *Server) defaultProvider(profile, agent string) string {
 	return sel.Provider
 }
 
-// agentCredential reports the default route. Called with keysMu held.
+// Called with keysMu held.
 func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCredential, error) {
 	result := api.AgentCredential{Name: a.Name}
 	model := s.profileModel(profile, a.Name)
@@ -459,7 +449,6 @@ func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCr
 	return result, nil
 }
 
-// nativeLaunch points a multi-provider agent at provider with its own flags.
 func nativeLaunch(a *agents.Adapter, c providerChoice, model string) (providerLaunch, error) {
 	if len(a.Providers) < 2 {
 		return providerLaunch{model: model}, nil
@@ -484,7 +473,6 @@ func nativeLaunch(a *agents.Adapter, c providerChoice, model string) (providerLa
 	return providerLaunch{model: model}, nil
 }
 
-// grantProvider gives a box the provider's key if its grants don't already.
 func (s *Server) grantProvider(ctx context.Context, box, profile, provider string, creds []string, set agents.Set) error {
 	_, ids, err := s.grantedProviders(creds, set)
 	if err != nil || slices.Contains(ids, provider) {

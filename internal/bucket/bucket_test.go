@@ -156,7 +156,6 @@ func TestPresign(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || string(body) != "data" {
 		t.Fatalf("presigned GET: %s %q", resp.Status, body)
 	}
-	// The signature covers the method, the key, and the expiry.
 	for name, u := range map[string]string{
 		"other key": strings.Replace(get, "a%20b", "a%20c", 1),
 		"expired":   s.Presign(http.MethodGet, "chunks/a b", nil, -time.Minute),

@@ -25,7 +25,6 @@ import (
 // ChunkSize is part of the bucket format: files are cut into chunks of this size.
 const ChunkSize = 4 << 20
 
-// Format is the bucket format version.
 const Format = 2
 
 const parallel = 8
@@ -42,7 +41,6 @@ var (
 	}
 )
 
-// Store reads and writes chunks and manifests in a bucket.
 type Store struct {
 	Bucket bucket.Bucket
 	// Cache, when set, keeps downloaded chunks on local disk.
@@ -58,7 +56,6 @@ type Store struct {
 	KeyOf  func(namespace string) (Key, bool)
 }
 
-// ErrUnsupportedFormat means the bucket or manifest uses a different format.
 var ErrUnsupportedFormat = errors.New("unsupported bucket format")
 
 func ChunkKey(id string) string { return "chunks/" + id }
@@ -87,7 +84,6 @@ type Manifest struct {
 	Shared string `json:"shared,omitempty"`
 }
 
-// BoxInfo describes the VM a box manifest restores.
 type BoxInfo struct {
 	Image          string   `json:"image"`
 	VCPUs          int      `json:"vcpus"`
@@ -147,7 +143,6 @@ func (m *Manifest) Reference(all bool) {
 	}
 }
 
-// Chunks returns every chunk id the manifest uses.
 func (m *Manifest) Chunks() []string {
 	var ids []string
 	for _, f := range m.Files {
@@ -160,7 +155,6 @@ func (m *Manifest) Chunks() []string {
 	return ids
 }
 
-// Init writes the bucket's format file, or checks that this build can read it.
 func (s *Store) Init(ctx context.Context) error {
 	data, _ := json.Marshal(map[string]int{"format": Format})
 	err := s.Bucket.Put(ctx, "format", data, true)
@@ -170,7 +164,6 @@ func (s *Store) Init(ctx context.Context) error {
 	return s.CheckFormat(ctx)
 }
 
-// CheckFormat checks the bucket's format marker.
 func (s *Store) CheckFormat(ctx context.Context) error {
 	data, err := s.Bucket.Get(ctx, "format")
 	if err != nil {
@@ -186,12 +179,10 @@ func (s *Store) CheckFormat(ctx context.Context) error {
 	return nil
 }
 
-// PutManifest stores m as name, where nothing is yet.
 func (s *Store) PutManifest(ctx context.Context, k Key, name string, m *Manifest) error {
 	return s.putManifest(ctx, k, name, m, true)
 }
 
-// ReplaceManifest stores m as name, in place of what's there.
 func (s *Store) ReplaceManifest(ctx context.Context, k Key, name string, m *Manifest) error {
 	return s.putManifest(ctx, k, name, m, false)
 }
@@ -232,7 +223,6 @@ func OpenManifest(k Key, name string, sealed []byte) (*Manifest, error) {
 	return &m, nil
 }
 
-// PutObject and GetObject store one small sealed object, like an environment's name record.
 func (s *Store) PutObject(ctx context.Context, k Key, name string, data []byte) error {
 	return s.Bucket.Put(ctx, name, k.Seal(name, data), false)
 }
@@ -245,7 +235,6 @@ func (s *Store) GetObject(ctx context.Context, k Key, name string) ([]byte, erro
 	return k.Open(name, sealed)
 }
 
-// Change is what a caller knows about one chunk of a file before reading it.
 type Change int
 
 const (
@@ -254,12 +243,11 @@ const (
 	Hole                  // all zeros, without reading
 )
 
-// Stats counts what a PutFile did.
 type Stats struct {
-	Chunks   int   // chunks in the file
-	Read     int   // chunks read and hashed
-	Uploaded int   // chunks written to the bucket
-	Bytes    int64 // bytes written to the bucket
+	Chunks   int
+	Read     int
+	Uploaded int
+	Bytes    int64
 }
 
 // PutFile stores a file's chunks under k and returns its manifest entry. change
@@ -296,7 +284,6 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 			}
 			continue
 		case Changed:
-			// Nothing to do for these.
 		}
 		g.Go(func() error {
 			bp := chunkBufPool.Get().(*[]byte)
@@ -397,7 +384,6 @@ type Preparer interface {
 	Prepare(ctx context.Context, keys []string) error
 }
 
-// GetFile writes a file from its manifest entry into dst, leaving zero chunks as holes.
 func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error {
 	if p, ok := s.Bucket.(Preparer); ok {
 		var keys []string
@@ -441,7 +427,6 @@ func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error
 	return g.Wait()
 }
 
-// GetChunk reads a chunk, from the cache when it has it, and checks it against its id.
 func (s *Store) GetChunk(ctx context.Context, k Key, id string) ([]byte, error) {
 	if s.Cache != nil {
 		if body := s.Cache.get(id); body != nil {
@@ -465,7 +450,6 @@ func (s *Store) GetChunk(ctx context.Context, k Key, id string) ([]byte, error) 
 	return plain, nil
 }
 
-// OpenChunk opens a sealed chunk and checks its contents against its id.
 func OpenChunk(k Key, id string, body []byte) ([]byte, error) {
 	z, err := k.Open(id, body)
 	if err != nil {
@@ -597,7 +581,6 @@ func (c *Cache) put(id string, body []byte) {
 	}
 }
 
-// Evict removes the least recently used chunks until the cache fits its limit.
 func (c *Cache) Evict() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

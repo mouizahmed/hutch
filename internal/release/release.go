@@ -1,4 +1,3 @@
-// Package release downloads the machine files matching a released Hutch CLI.
 package release
 
 import (
@@ -38,8 +37,7 @@ var MachineSHA256 = ""
 type Client struct {
 	BaseURL string
 	HTTP    *http.Client
-	// Sums are the machine bundles' SHA-256 by architecture.
-	Sums map[string]string
+	Sums    map[string]string
 }
 
 func NewClient() *Client {
@@ -80,8 +78,6 @@ func (c *Client) get(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// Checksum fetches checksums.txt for version and returns the SHA-256 hex
-// digest for asset.
 func (c *Client) Checksum(ctx context.Context, version, asset string) (string, error) {
 	if !IsVersion(version) {
 		return "", fmt.Errorf("no release checksums for %q", version)
@@ -199,8 +195,6 @@ func (c *Client) downloadAndExtract(ctx context.Context, version, asset, sum str
 	return ExtractBundle(bundlePath, sum, asset)
 }
 
-// ExtractBundle verifies bundlePath's SHA-256 against sum and extracts the
-// four known machine files into a private temporary directory.
 func ExtractBundle(bundlePath, sum, asset string) (dir string, err error) {
 	f, err := os.Open(bundlePath)
 	if err != nil {

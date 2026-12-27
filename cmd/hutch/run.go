@@ -152,7 +152,6 @@ func newHeadlessFormatter(stdout, stderr io.Writer, jsonOut bool) *headlessForma
 	}
 }
 
-// WriteEvent formats a single headless.Event in either JSONL or human-readable mode.
 func (f *headlessFormatter) WriteEvent(ev headless.Event) error {
 	if ev.SessionID != "" {
 		f.sessionID = ev.SessionID
@@ -248,8 +247,7 @@ func (f *headlessFormatter) WriteEvent(ev headless.Event) error {
 	return nil
 }
 
-// termSafe drops escape sequences and control characters other than newline
-// and tab, so box-made text can't drive the terminal it's printed on.
+// Box-made text must not drive the terminal it's printed on.
 func termSafe(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {

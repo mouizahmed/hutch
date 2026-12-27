@@ -36,7 +36,6 @@ func TestWebSocketRoundTripTextBinaryPingAndLarge(t *testing.T) {
 	}
 	defer c.Close()
 
-	// Text frame
 	if err := c.WriteText([]byte(`{"type":"resize","rows":40,"cols":120}`)); err != nil {
 		t.Fatalf("WriteText: %v", err)
 	}
@@ -45,11 +44,10 @@ func TestWebSocketRoundTripTextBinaryPingAndLarge(t *testing.T) {
 		t.Fatalf("text echo = (%d, %q, %v)", op, got, err)
 	}
 
-	// Ping (handled transparently by server) + large >64 KiB binary frame
 	if err := c.WriteFrame(OpPing, []byte("ping")); err != nil {
 		t.Fatalf("WriteFrame ping: %v", err)
 	}
-	large := bytes.Repeat([]byte{0x41, 0x00, 0xff, 0x1b}, 25000) // 100 KiB
+	large := bytes.Repeat([]byte{0x41, 0x00, 0xff, 0x1b}, 25000)
 	if err := c.WriteBinary(large); err != nil {
 		t.Fatalf("WriteBinary: %v", err)
 	}
@@ -58,7 +56,6 @@ func TestWebSocketRoundTripTextBinaryPingAndLarge(t *testing.T) {
 		t.Fatalf("binary echo failed: op=%d len=%d err=%v", op, len(got), err)
 	}
 
-	// Clean close
 	_ = c.Close()
 	if _, _, err := c.ReadMessage(); err == nil {
 		t.Fatal("expected error after close")

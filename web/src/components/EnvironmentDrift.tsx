@@ -5,7 +5,6 @@ import { PixelWarning as AlertTriangle } from "./PixelIcons";
 
 const banner = "flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn px-4 py-3 text-ui-body text-ink";
 
-/** The heading over what applying a config did to each box. */
 function appliedSummary(version: number, boxes: number, failed: number): string {
   if (!failed) return `Applied config v${version}`;
   if (failed === boxes) return `Couldn't apply config v${version}`;

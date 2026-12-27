@@ -41,7 +41,6 @@ func sshEnvPAM(path, pathConf string) error {
 	line := "session optional pam_env.so envfile=" + guestproto.EnvPath + " conffile=" + pathConf
 	var keep []string
 	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
-		// An earlier Hutch's line, without conffile, is replaced.
 		if t := strings.TrimSpace(l); t == line {
 			return nil
 		} else if strings.Contains(t, "envfile="+guestproto.EnvPath) || strings.HasPrefix(t, "# Hutch: the keys proxy") {

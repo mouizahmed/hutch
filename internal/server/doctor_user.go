@@ -15,8 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/userlayer"
 )
 
-// doctorUser checks every credential profile's logins, the default one's agent,
-// and the user layer without waking boxes, starting an agent, or contacting a provider. Its
+// It checks without waking boxes, starting an agent, or contacting a provider.
 // output never includes credential values.
 func (s *Server) doctorUser(defaultAgent string) []api.Check {
 	prof, err := s.resolveProfile("")
@@ -68,7 +67,6 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 			add("GitHub account "+a.Login, "ok", "signed in; its boxes get a placeholder", "")
 		}
 	}
-	// Check that no synced remote gateway config file leaks plaintext secrets.
 	var leakyGateways []string
 	var sealedGateways int
 	for _, a := range set.Sorted() {
@@ -116,7 +114,6 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 	} else if len(proxied) > 0 {
 		add("MCP keys", "ok", fmt.Sprintf("%d server(s) have HTTPS targets for token substitution", len(proxied)), "")
 	}
-	// Warn about old in-box MCP OAuth caches left in synced agent files.
 	for _, a := range set.Sorted() {
 		for _, f := range layer.Files[a.Name] {
 			if strings.HasSuffix(f.Path, ".credentials.json") && strings.Contains(string(f.Data), `"mcpOAuth"`) {
@@ -124,7 +121,6 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 			}
 		}
 	}
-	// Note shared MCP servers that also appear in an agent's own synced config.
 	if dups := s.duplicateMCPServers(prof, set, layer); len(dups) > 0 {
 		names := make([]string, 0, len(dups))
 		for name := range dups {

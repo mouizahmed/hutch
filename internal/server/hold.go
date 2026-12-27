@@ -13,9 +13,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A box has one holder at a time (HUTCH-346): whatever changes it, or needs it
+// A box has one holder at a time: whatever changes it, or needs it to stay as it is, holds it first.
 // to stay as it is, holds it first. Copies share it. Reads never take it.
-//
 // Lock order: environmentEdit and templateRemoval, then a box's hold, then
 // networks and templateNumber for it, then s.mu, s.movesMu and s.holdsMu, which
 // are held for no I/O. An environment's delete waits for the work in it before it
@@ -27,7 +26,6 @@ import (
 // nobody has it. What a holder calls gets the holder's
 // context, so taking the box again costs nothing.
 
-// holdKind says what using a box does while it is held.
 type holdKind int
 
 const (
@@ -37,7 +35,6 @@ const (
 	holdRemove                  // is being deleted: waits
 )
 
-// Why what a holder is doing is called off.
 var (
 	errWoken   = errors.New("it was woken")
 	errSlept   = errors.New("it was put to sleep")
@@ -88,7 +85,6 @@ func withoutWake(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, unwaking(id), true)
 }
 
-// held is the hold on id that ctx carries, if it still is one.
 func (s *Server) held(ctx context.Context, id string) *holding {
 	h, _ := ctx.Value(heldKey(id)).(*holding)
 	s.holdsMu.Lock()
@@ -104,7 +100,7 @@ func (e *boxHold) notify() {
 	e.changed = make(chan struct{})
 }
 
-// entry is id's, with one more reference. s.holdsMu is held.
+// s.holdsMu is held.
 func (s *Server) entry(id string) *boxHold {
 	e := s.holds[id]
 	if e == nil {
@@ -115,7 +111,7 @@ func (s *Server) entry(id string) *boxHold {
 	return e
 }
 
-// drop gives up a reference to id's entry. s.holdsMu is held.
+// s.holdsMu is held.
 func (s *Server) drop(id string, e *boxHold) {
 	e.notify()
 	if e.refs--; e.refs == 0 {
@@ -123,8 +119,6 @@ func (s *Server) drop(id string, e *boxHold) {
 	}
 }
 
-// take waits until box id can be held, or shared when h is nil, telling out and
-// the operation running what it waits for. It gives up when ctx ends.
 func (s *Server) take(ctx context.Context, id string, h *holding, doing string, out io.Writer) (release func(), err error) {
 	s.holdsMu.Lock()
 	e := s.entry(id)
@@ -192,8 +186,6 @@ func (s *Server) tellWaiting(ctx context.Context, id, busy string, out io.Writer
 	s.setWaiting(ctx, msg)
 }
 
-// hold makes the caller box id's holder until release. The context returned
-// carries the hold.
 func (s *Server) hold(ctx context.Context, id string, kind holdKind, doing string, out io.Writer) (context.Context, func(), error) {
 	if s.held(ctx, id) != nil {
 		return ctx, func() {}, nil
@@ -206,7 +198,6 @@ func (s *Server) hold(ctx context.Context, id string, kind holdKind, doing strin
 	return context.WithValue(ctx, heldKey(id), h), release, nil
 }
 
-// share holds box id for a copy of it, along with any other copies.
 func (s *Server) share(ctx context.Context, id string, out io.Writer) (context.Context, func(), error) {
 	if s.held(ctx, id) != nil {
 		return ctx, func() {}, nil
@@ -215,7 +206,6 @@ func (s *Server) share(ctx context.Context, id string, out io.Writer) (context.C
 	return withoutWake(ctx, id), release, err
 }
 
-// markCreating says that ctx, which holds box id, is creating it.
 func (s *Server) markCreating(ctx context.Context, id string) {
 	if h := s.held(ctx, id); h != nil {
 		s.holdsMu.Lock()
@@ -224,8 +214,6 @@ func (s *Server) markCreating(ctx context.Context, id string) {
 	}
 }
 
-// tryHold is hold for a box nobody has or waits for; else busy says what is
-// being done to it.
 func (s *Server) tryHold(ctx context.Context, id string, kind holdKind, doing string) (_ context.Context, release func(), busy string) {
 	s.holdsMu.Lock()
 	defer s.holdsMu.Unlock()
@@ -238,8 +226,6 @@ func (s *Server) tryHold(ctx context.Context, id string, kind holdKind, doing st
 	return context.WithValue(ctx, heldKey(id), h), s.releaser(id, e, h), ""
 }
 
-// holdBox is hold for what a sleep, a wake or a removal does: it calls off what
-// the holder, or a move, can still leave undone.
 func (s *Server) holdBox(ctx context.Context, id string, why error, kind holdKind, doing string, out io.Writer) (context.Context, func(), error) {
 	if s.held(ctx, id) != nil {
 		return ctx, func() {}, nil
@@ -285,8 +271,6 @@ func (s *Server) holdBox(ctx context.Context, id string, why error, kind holdKin
 	return s.hold(ctx, id, kind, doing, out)
 }
 
-// callable returns a context that ends when the holder of id, which ctx is, is
-// called off; done ends that.
 func (s *Server) callable(ctx context.Context, id string, create bool) (_ context.Context, done func()) {
 	h := s.held(ctx, id)
 	if h == nil {
@@ -302,8 +286,6 @@ func (s *Server) callable(ctx context.Context, id string, create bool) (_ contex
 	return cctx, func() { cancel(nil) }
 }
 
-// overtakable returns a context that a forced delete of box id ends, for what
-// is waited for from the box's machine while the box is held.
 func (s *Server) overtakable(ctx context.Context, id string) (_ context.Context, done func()) {
 	h := s.held(ctx, id)
 	s.holdsMu.Lock()
@@ -326,8 +308,7 @@ func (s *Server) overtakable(ctx context.Context, id string) (_ context.Context,
 	}
 }
 
-// commit ends the waits of id's holder that could be called off: what follows is
-// done to the end.
+// Past this point the holder's waits can't be called off: what follows is done to the end.
 func (s *Server) commit(ctx context.Context, id string) error {
 	if h := s.held(ctx, id); h != nil {
 		s.holdsMu.Lock()
@@ -340,7 +321,6 @@ func (s *Server) commit(ctx context.Context, id string) error {
 	return context.Cause(ctx)
 }
 
-// setKind changes what using a held box does, until restore.
 func (s *Server) setKind(ctx context.Context, id string, kind holdKind) (restore func()) {
 	h := s.held(ctx, id)
 	if h == nil {
@@ -359,7 +339,6 @@ func (s *Server) setKind(ctx context.Context, id string, kind holdKind) (restore
 	return func() { set(was) }
 }
 
-// kindOf is what using box id does right now.
 func (s *Server) kindOf(id string) (holdKind, <-chan struct{}) {
 	s.holdsMu.Lock()
 	defer s.holdsMu.Unlock()
@@ -369,7 +348,6 @@ func (s *Server) kindOf(id string) (holdKind, <-chan struct{}) {
 	return holdOpen, nil
 }
 
-// settled waits until box id isn't being stopped, unless ctx holds it.
 func (s *Server) settled(ctx context.Context, id string, out io.Writer) error {
 	if s.held(ctx, id) != nil {
 		return nil
@@ -426,7 +404,6 @@ func (s *Server) refuseCreating(ctx context.Context, id string) error {
 	return nil
 }
 
-// usable refuses to use b while Hutch sets it up.
 func (s *Server) usable(ctx context.Context, b api.Box) error {
 	if b.Creating == api.CreatingSetup && s.held(ctx, b.ID) == nil {
 		return stillCreating(b.ID)

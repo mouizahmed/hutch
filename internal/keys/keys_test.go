@@ -22,12 +22,10 @@ func TestEscapedCredentialFileSubstitution(t *testing.T) {
 	if json.Unmarshal(got, &doc) != nil || string(doc["access_token"]) != `"placeholder"` || string(doc["number"]) != "9007199254740993" {
 		t.Fatal("escaped token was retained or credential metadata was changed")
 	}
-	// Extensionless JSON credential files (like agy's antigravity-oauth-token) use JSON substitution too.
 	gotExt, err := ReplaceFile("~/.gemini/antigravity-cli/antigravity-oauth-token", data, map[string]string{real: "placeholder"})
 	if err != nil || json.Unmarshal(gotExt, &doc) != nil || string(doc["access_token"]) != `"placeholder"` || string(doc["number"]) != "9007199254740993" {
 		t.Fatalf("extensionless JSON substitution failed: %s err=%v", gotExt, err)
 	}
-	// TOML basic strings have escaping too; literal strings retain backslashes.
 	for _, data := range []string{
 		"access_token = \"synthetic-\\\"quoted\\\\token<value>\"\nnumber = 9007199254740993\n",
 		"access_token = 'synthetic-\"quoted\\token<value>'\nnumber = 9007199254740993\n",
@@ -189,7 +187,6 @@ func TestLooksSecret(t *testing.T) {
 
 // A host entry with a path covers only requests under it, so agy's Google token
 // reaches www.googleapis.com/oauth2/ and none of the other APIs on that host
-// (HUTCH-208).
 func TestForRequestPathPrefix(t *testing.T) {
 	l := Login{Hosts: []string{"cloudcode-pa.googleapis.com", "www.googleapis.com/oauth2/"}}
 	if !l.ForTarget("www.googleapis.com", "443") {

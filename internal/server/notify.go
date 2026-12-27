@@ -17,7 +17,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// notify runs the user's notify command for an event, if they set one.
 func (s *Server) notify(event, box, title, message string) {
 	cfg, err := s.settings()
 	if err != nil {
@@ -46,8 +45,6 @@ func runNotify(cmd, event, box, title, message string) error {
 	return nil
 }
 
-// diskEvents records, and notifies about, the boxes a worker froze because its
-// disk is nearly full, and the ones it let run again.
 func (s *Server) diskEvents(w *workerConn, workerID string, r api.Report) {
 	if len(r.DiskPaused)+len(r.DiskResumed) == 0 {
 		return
@@ -72,7 +69,6 @@ func (s *Server) diskEvents(w *workerConn, workerID string, r api.Report) {
 	}
 }
 
-// coldWakeEvents tells the user why a wake lost its running processes.
 func (s *Server) coldWakeEvents(w *workerConn, workerID string, r api.Report) {
 	machine := workerID
 	if w != nil {
@@ -85,8 +81,6 @@ func (s *Server) coldWakeEvents(w *workerConn, workerID string, r api.Report) {
 	}
 }
 
-// testNotify sends a test notification everywhere one goes: notify.command,
-// when set, and every device subscribed to Web Push.
 func (s *Server) testNotify(ctx context.Context) (api.NotifyTestResult, error) {
 	cfg, err := s.settings()
 	if err != nil {
@@ -153,8 +147,6 @@ func (s *Server) httpNotifyTest(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
-// alert tells you an agent wants you or finished: the user's notify command,
-// every device subscribed to Web Push, and the event stream.
 func (s *Server) alert(t api.Thread) {
 	s.events.send(api.Event{Type: api.EventAlert, Thread: &t})
 	title, msg := "Agent wants you", fmt.Sprintf("%s/%d: %s", t.Box, t.N, t.Title)

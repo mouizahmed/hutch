@@ -86,7 +86,6 @@ func relayTerminal(ctx context.Context, conn net.Conn, dial func(context.Context
 			return wire.Write(conn, guestproto.Response{Type: guestproto.RespError, Error: why})
 		}
 		if reattached && r.Type == guestproto.RespOK {
-			// Clear the screen: the scrollback comes again.
 			reattached = false
 			r = guestproto.Response{Type: guestproto.RespStdout, Data: []byte("\x1bc")}
 		}

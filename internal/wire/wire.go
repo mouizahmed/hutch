@@ -48,8 +48,6 @@ var readBufPool = sync.Pool{
 	},
 }
 
-// Write sends v as one frame: a 4-byte big-endian length, then JSON or, for a
-// message that has one, its raw form.
 func Write(w io.Writer, v any) error { return WriteMax(w, v, MaxFrame) }
 
 func Read(r io.Reader, v any) error { return ReadMax(r, v, MaxFrame) }

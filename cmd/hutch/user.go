@@ -40,7 +40,6 @@ const maxConfigBytes = 50 << 20
 
 const boxHome = "/home/dev"
 
-// collected is what `hutch user sync` reads from this machine.
 type collected struct {
 	layer          api.UserLayer
 	secrets        map[string][]guestproto.File
@@ -261,7 +260,6 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 	return out
 }
 
-// skipLocal applies to both the source path and the resolved symlink target.
 func skipLocal(name string, excluded []string) bool {
 	for component := range strings.SplitSeq(name, "/") {
 		if component == ".trash" || component == ".in_use" {
@@ -291,8 +289,6 @@ func uniquePaths(paths []string) []string {
 	return slices.Compact(paths)
 }
 
-// readLocal reads an adapter source, keeping the original paths of symlinked
-// entries while copying their content from inside home.
 func readLocal(root *os.Root, src agents.Source, excluded []string, referenced bool, warnings *[]string) ([]guestproto.File, error) {
 	name := path.Clean(strings.TrimPrefix(src.File, "~/"))
 	var files []guestproto.File
@@ -375,7 +371,6 @@ func readLocal(root *os.Root, src agents.Source, excluded []string, referenced b
 	return files, err
 }
 
-// The secret splitting is shared with hutchd's user layer editor.
 func splitSecrets(f guestproto.File, key string, fields []string) (guestproto.File, *guestproto.File, error) {
 	return userlayer.SplitMCPSecrets(f, key, fields)
 }
@@ -399,7 +394,7 @@ func fileKey(adapter string, f guestproto.File) string { return adapter + " " + 
 
 func sumBytes(b []byte) [32]byte { return sha256.Sum256(b) }
 
-// layerDiff describes how next differs from cur, one line per change.
+// One line per change.
 func layerDiff(cur, next api.UserLayer) []string {
 	var lines []string
 	old := map[string][32]byte{}
@@ -544,7 +539,7 @@ func userCommands() *cobra.Command {
 			for _, c := range st.Credentials {
 				logins[c.Part] = c
 			}
-			delete(set, "gh") // hutch github ls
+			delete(set, "gh")
 			for _, a := range set.Sorted() {
 				line := fmt.Sprintf("%-8s config: %d files", a.Name, len(st.Layer.Files[a.Name]))
 				if a.OAuth != nil {
@@ -673,7 +668,6 @@ func serveForwardTo(ctx context.Context, sess *yamux.Session, box string, port i
 	}
 }
 
-// sayAsleep says why a connection to a box closed, when the box went to sleep.
 func sayAsleep(ctx context.Context, sess *yamux.Session, box string, errOut io.Writer) {
 	// The box's record follows the close by a moment.
 	for range 4 {

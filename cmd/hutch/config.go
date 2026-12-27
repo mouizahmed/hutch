@@ -26,17 +26,14 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// loadConfig resolves every layer for the environment in the current directory.
 func loadConfig(ctx context.Context, sess *yamux.Session) (*config.Config, error) {
 	return loadConfigIn(ctx, sess, "", ".")
 }
 
-// loadConfigOn resolves them with one machine's own machine config, when on names one.
 func loadConfigOn(ctx context.Context, sess *yamux.Session, on string) (*config.Config, error) {
 	return loadConfigIn(ctx, sess, on, ".")
 }
 
-// loadConfigIn is loadConfigOn for the repository at dir.
 func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*config.Config, error) {
 	repo, err := config.FindRepo(dir)
 	if err != nil {
@@ -44,7 +41,6 @@ func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*co
 	}
 	var e *api.Environment
 	if repo != nil && !strings.HasPrefix(repo.ID, "local:") {
-		// Without one environment of its own, a repository adds no settings.
 		found, err := environmentFor(ctx, sess, repo.ID)
 		if err == nil {
 			e = &found
@@ -55,7 +51,7 @@ func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*co
 	return loadConfigFor(ctx, sess, on, e)
 }
 
-// loadConfigFor is loadConfigOn with e's hutch.toml, none when nil.
+// A nil e has no hutch.toml.
 func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, e *api.Environment) (*config.Config, error) {
 	var docs api.Configs
 	if err := v1Do(ctx, sess, http.MethodGet, "/v1/config", nil, &docs); err != nil {
@@ -96,15 +92,12 @@ func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, e *api.E
 	return c, nil
 }
 
-// offerGrants asks about what environment ref's hutch.toml asks for beyond your
-// grants; declined or unattended, hutchd gives its boxes the granted part. It
-// reports whether ref names an environment, whose requests were so shown.
+// Declined or unattended, hutchd gives its boxes only the granted part.
 func offerGrants(ctx context.Context, sess *yamux.Session, ref string) (bool, error) {
 	if ref == "" || strings.HasPrefix(ref, "local:") {
 		return false, nil
 	}
 	var r api.ConfigExplainResult
-	// A repository without one environment of its own asks for nothing.
 	if err := v1Do(ctx, sess, http.MethodGet, "/v1/config/explain?environment="+url.QueryEscape(ref), nil, &r); err != nil {
 		if rpc.KindOf(err) == "" {
 			return false, err
@@ -124,7 +117,6 @@ func offerGrants(ctx context.Context, sess *yamux.Session, ref string) (bool, er
 		}
 		shown = append(shown, s)
 		asked = append(asked, config.Setting{Path: s.Key, Key: config.Lookup(path), Requested: s.Withheld})
-		// A login named with its profile is refused, granted or not.
 		grantable = grantable && !(s.Key == "credentials" && strings.Contains(config.Display(s.Withheld), ":"))
 	}
 	printWithheld(r.Environment, shown)
@@ -151,7 +143,6 @@ func offerGrants(ctx context.Context, sess *yamux.Session, ref string) (bool, er
 	return true, syncUserConfig(ctx, sess, machineTarget(), "")
 }
 
-// printWithheld says what an environment asked for and its box didn't get.
 func printWithheld(environment string, withheld []api.ConfigSetting) {
 	if len(withheld) == 0 {
 		return
@@ -228,10 +219,7 @@ func sum(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// syncUserConfig reconciles the working copy with the machine's authoritative copy:
-// whichever side changed since the last sync wins; if both did, it refuses with a diff
-// unless resolve is "mine" or "theirs". The machine key stays on each computer, which
-// may reach the machine by its own address.
+// The machine key stays on each computer, which may reach the machine by its own address.
 func syncUserConfig(ctx context.Context, sess *yamux.Session, target, resolve string) error {
 	path := config.UserPath()
 	full, err := readOptional(path)
@@ -263,7 +251,6 @@ func syncUserConfig(ctx context.Context, sess *yamux.Session, target, resolve st
 	if !known {
 		localChanged = len(local) > 0
 	}
-	// A new machine's empty copy takes this computer's.
 	newMachine := strings.TrimSpace(srv.Content) == ""
 	serverChanged := srv.Version != st.Version && !newMachine
 	if newMachine && len(local) > 0 {
@@ -313,7 +300,7 @@ func syncUserConfig(ctx context.Context, sess *yamux.Session, target, resolve st
 		lineDiff(srv.Content, string(local)))
 }
 
-// lineDiff shows lines only on the machine (-) or only here (+).
+// "-" lines are only on the machine, "+" only here.
 func lineDiff(machine, local string) string {
 	a, b := strings.Split(machine, "\n"), strings.Split(local, "\n")
 	lcs := make([][]int, len(a)+1)
@@ -359,8 +346,6 @@ func (f *layerFlags) register(c *cobra.Command) {
 	c.MarkFlagsMutuallyExclusive("env", "user", "machine", "on")
 }
 
-// layer picks the layer to edit: the flag, else user if the key allows it, else the
-// key's only layer.
 func (f *layerFlags) layer(k *config.Key) config.Layer {
 	switch {
 	case f.environment:
@@ -378,8 +363,6 @@ func (f *layerFlags) layer(k *config.Key) config.Layer {
 	return k.Layers[0]
 }
 
-// editLayer reads a layer's text (with on, one machine's own machine config),
-// applies change, checks the result, and saves it.
 func editLayer(ctx context.Context, sess *yamux.Session, layer config.Layer, on string, change func([]byte) ([]byte, error)) error {
 	switch layer {
 	case config.Machine:
@@ -439,7 +422,6 @@ func withVersion(text []byte) []byte {
 	return text
 }
 
-// editInEditor opens text in $VISUAL or $EDITOR until it parses or the user gives up.
 func editInEditor(text []byte, layer config.Layer, name string) ([]byte, error) {
 	editor := os.Getenv("VISUAL")
 	if editor == "" {
@@ -759,7 +741,6 @@ func from(s config.Setting) string {
 	return s.Layer.String() + ": " + s.Source
 }
 
-// setUserMachine points this computer's user config at a machine.
 func setUserMachine(target string) error {
 	path := config.UserPath()
 	text, err := readOptional(path)

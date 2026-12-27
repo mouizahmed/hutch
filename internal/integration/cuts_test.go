@@ -2,9 +2,6 @@
 
 package integration
 
-// What TestRandomCrashes does to a machine, and what it lists of one: every
-// folder, process, network, mount and lock a box has there.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -237,7 +234,6 @@ func (f *found) strays() error {
 	if len(f.Helpers) > 0 {
 		return errorf("still under way: %q", f.Helpers)
 	}
-	// What a late jailer left is reported by leftovers.
 	left := func(id string) bool {
 		return slices.ContainsFunc(f.leftovers(), func(l leftover) bool { return strings.HasPrefix(l.what, jailsDir+id+" ") })
 	}

@@ -108,7 +108,6 @@ func forwardCommands() []*cobra.Command {
 						}
 					}
 					sort.Ints(ports)
-					// A local port in use is tried again on the next pass.
 					for _, p := range ports {
 						done[p] = add(p, p)
 					}
@@ -242,7 +241,6 @@ Host *.hutch
 `, exe, key, nullFile)
 }
 
-// ensureAwake wakes a sleeping box.
 func ensureAwake(ctx context.Context, sess *yamux.Session, box string) error {
 	b, err := findBox(ctx, sess, box)
 	if err != nil {
@@ -255,7 +253,6 @@ func ensureAwake(ctx context.Context, sess *yamux.Session, box string) error {
 	return nil
 }
 
-// sshKey returns Hutch's SSH public key, creating the key pair the first time.
 func sshKey() ([]byte, error) {
 	path := client.SSHKeyPath()
 	if pub, err := os.ReadFile(path + ".pub"); err == nil {

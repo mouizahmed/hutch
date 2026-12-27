@@ -178,7 +178,6 @@ print(json.dumps({'counter':counter}))`, id, box.ReachIP)
 		}
 	}
 
-	// One VM that no longer answers holds up neither hutchd's start nor its own removal.
 	remotePython(t, `import json,os,pathlib,signal,sys
 os.kill(json.loads(pathlib.Path('/var/lib/hutch/boxes',sys.argv[1],'box.json').read_text())['pid'],signal.SIGSTOP)`, id)
 	remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
@@ -471,7 +470,6 @@ func TestSaveNearlyFull(t *testing.T) {
 while (1) { if (!-e "/var/tmp/sum") { open O, ">", "/var/tmp/sum.new"; print O md5_hex($x); close O; rename "/var/tmp/sum.new", "/var/tmp/sum" } select undef, undef, undef, 0.1 }' >/dev/null 2>&1 </dev/null &
 i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; done; cat /var/tmp/sum`)
 	}
-	// The process still running, its memory summed again.
 	whole := func(id, after string) {
 		t.Helper()
 		if got := inBox(t, id, `rm /var/tmp/sum; i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; done; cat /var/tmp/sum`); got != sums[id] {

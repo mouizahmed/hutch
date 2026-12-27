@@ -52,7 +52,6 @@ func (u *uploader) kick() {
 	}
 }
 
-// configure applies the bucket settings from the server.
 func (u *uploader) configure(p *api.WorkerSettingsParams) {
 	v := &vault{cache: &durable.Cache{Dir: filepath.Join(u.w.Root, "cache", "chunks"), Limit: cacheLimit(u.w.Root, p.ChunkCache)},
 		keys: map[string]durable.Key{}}
@@ -130,7 +129,7 @@ func (u *uploader) run(ctx context.Context) {
 				log.Printf("upload %s: %v", b.ID, err)
 				failed[b.Store.Prefix] = failure{time.Now(), failed[b.Store.Prefix].tries + 1}
 				if strings.HasPrefix(b.Store.Environment, durable.SharedPrefix) {
-					u.kick() // which boxes are due has changed
+					u.kick()
 					break
 				}
 				continue
@@ -150,7 +149,6 @@ func (u *uploader) run(ctx context.Context) {
 	}
 }
 
-// failure is when a box last failed to upload, and how many times in a row.
 type failure struct {
 	at    time.Time
 	tries int
@@ -172,7 +170,7 @@ func due(boxes []*worker.Box, failed map[string]failure, now time.Time) []*worke
 		}
 	}
 	var templates, rest []*worker.Box
-	waiting := map[string]bool{} // templates whose boxes wait for them
+	waiting := map[string]bool{}
 	for _, b := range boxes {
 		// A snapshot is uploaded once, and its backup says whether it was finished.
 		if !b.Pending() || b.Snapshot && b.Creating {

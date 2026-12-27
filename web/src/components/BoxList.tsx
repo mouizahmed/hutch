@@ -101,7 +101,6 @@ export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box
   );
 }
 
-/** One line on what the box's threads are doing, most urgent first. */
 function threadSummary(threads: Thread[]) {
   const n = (s: Thread["state"]) => threads.filter((t) => t.state === s).length;
   const parts = [

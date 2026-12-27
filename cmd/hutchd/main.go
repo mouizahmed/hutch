@@ -337,8 +337,6 @@ func buildImage(ctx context.Context, root string, args []string) error {
 	return nil
 }
 
-// run is the machine's one daemon: the server's state and scheduling, and the
-// worker that runs the boxes, joined in memory.
 func run(ctx context.Context, root, fcVersion, socket string, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	host, _ := os.Hostname()
@@ -475,7 +473,6 @@ func join(ctx context.Context, root string, args []string) error {
 	return nil
 }
 
-// workerID is this machine's worker ID, made on first start.
 func workerID(root string) (string, error) {
 	path := filepath.Join(root, "worker-id")
 	if b, err := os.ReadFile(path); err == nil {

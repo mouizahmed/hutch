@@ -17,14 +17,11 @@ type URLs struct {
 	Gets  map[string]string `json:"get,omitempty"`
 	Heads map[string]string `json:"head,omitempty"`
 	// Put URLs that were signed with If-None-Match only create.
-	Puts map[string]string `json:"put,omitempty"`
-	// List URLs list a prefix's first page, up to a thousand objects.
-	Lists map[string]string `json:"list,omitempty"`
-	// Expires is when the first of them stops working.
-	Expires time.Time `json:"expires"`
+	Puts    map[string]string `json:"put,omitempty"`
+	Lists   map[string]string `json:"list,omitempty"`
+	Expires time.Time         `json:"expires"`
 }
 
-// ErrNoURL is an operation a URLs bucket wasn't given a URL for.
 var ErrNoURL = errors.New("no presigned URL for it")
 
 var urlClient = &http.Client{Transport: &http.Transport{
@@ -34,7 +31,6 @@ var urlClient = &http.Client{Transport: &http.Transport{
 	ForceAttemptHTTP2:   true,
 }, Timeout: 5 * time.Minute}
 
-// SendURL sends method to a presigned URL for key, with header and body.
 func SendURL(ctx context.Context, method, u, key string, header http.Header, body []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
@@ -84,7 +80,6 @@ func (u *URLs) Fetch(ctx context.Context, key string) ([]byte, Object, error) {
 	return FetchURL(ctx, s, key)
 }
 
-// FetchURL reads key through a presigned GET.
 func FetchURL(ctx context.Context, u, key string) ([]byte, Object, error) {
 	resp, err := SendURL(ctx, http.MethodGet, u, key, nil, nil)
 	if err != nil {
@@ -93,7 +88,6 @@ func FetchURL(ctx context.Context, u, key string) ([]byte, Object, error) {
 	return readObject(resp, key)
 }
 
-// HeadURL reads key's details through a presigned HEAD.
 func HeadURL(ctx context.Context, u, key string) (Object, error) {
 	resp, err := SendURL(ctx, http.MethodHead, u, key, nil, nil)
 	if err != nil {

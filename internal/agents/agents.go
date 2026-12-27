@@ -1,6 +1,3 @@
-// Package agents loads Hutch's built-in adapters: declarative TOML files in
-// builtin/*.toml that tell Hutch how to install, start, resume, and log in to
-// an agent, and which of its files are config and which are credentials.
 package agents
 
 import (
@@ -24,13 +21,10 @@ import (
 type Autonomy string
 
 const (
-	// AutonomyFull: the agent runs its tools without asking (the default).
 	AutonomyFull Autonomy = "full"
-	// AutonomyAsk: the agent asks before it acts.
-	AutonomyAsk Autonomy = "ask"
+	AutonomyAsk  Autonomy = "ask"
 )
 
-// ParseAutonomy checks a requested mode; empty is the default, full.
 func ParseAutonomy(s Autonomy) (Autonomy, error) {
 	switch s {
 	case "":
@@ -96,11 +90,9 @@ type Adapter struct {
 	Hosts []string `toml:"hosts"`
 	// TokenURL is where its login refreshes (OAuth 2, grant_type=refresh_token);
 	// the keys proxy handles refreshes there, and only there.
-	TokenURL string `toml:"token_url"`
-	// APIKey declares first-class API-key / env-var auth for this adapter.
-	APIKey *APIKeySpec `toml:"api_key"`
-	// OAuth declares native host-side OAuth (device or pkce) on hutchd.
-	OAuth *OAuthSpec `toml:"oauth"`
+	TokenURL string      `toml:"token_url"`
+	APIKey   *APIKeySpec `toml:"api_key"`
+	OAuth    *OAuthSpec  `toml:"oauth"`
 	// Providers maps native provider IDs to the credential kinds this agent accepts.
 	Providers map[string][]CredentialKind `toml:"providers"`
 	// Protocols names the LLM wire protocols this agent speaks ("anthropic", "openai").
@@ -123,7 +115,6 @@ type Adapter struct {
 	ProviderNeedsModel bool `toml:"provider_needs_model"`
 }
 
-// CredentialKind identifies how an agent can authenticate to a native provider.
 type CredentialKind string
 
 const (
@@ -131,22 +122,17 @@ const (
 	CredentialSignIn CredentialKind = "sign-in"
 )
 
-// ModelsFrom names the agents whose own model lists another agent's comes from,
-// and the prefix those lists give its models.
 type ModelsFrom struct {
 	Agents []string `toml:"agents"`
 	Prefix string   `toml:"prefix"`
 }
 
-// APIKeySpec declares env-var API key auth for an adapter, keeping real keys
-// sealed on hutchd while boxes receive shape-preserving placeholders in /etc/hutch/env.
 type APIKeySpec struct {
 	Env    string   `toml:"env"`
 	Hosts  []string `toml:"hosts"`
 	Header string   `toml:"header"`
 }
 
-// OAuthFlow is how hutchd signs in to a provider on your behalf.
 type OAuthFlow string
 
 const (
@@ -156,8 +142,6 @@ const (
 	OAuthPKCE OAuthFlow = "pkce"
 )
 
-// OAuthSpec declares native host-side OAuth 2.0/2.1 parameters (device or pkce)
-// executed directly on hutchd without booting a scratch login VM.
 type OAuthSpec struct {
 	Flow         OAuthFlow `toml:"flow"`
 	ClientID     string    `toml:"client_id"`
@@ -168,9 +152,8 @@ type OAuthSpec struct {
 	Scope        string    `toml:"scope"`
 	// RedirectURI is where a PKCE sign-in ends; a provider page that shows the
 	// code to paste back works without a listener.
-	RedirectURI string `toml:"redirect_uri"`
-	// Params are extra authorize-link parameters the provider expects.
-	Params map[string]string `toml:"params"`
+	RedirectURI string            `toml:"redirect_uri"`
+	Params      map[string]string `toml:"params"`
 	// TokenBody is "json" when the token endpoint takes a JSON body rather
 	// than a form.
 	TokenBody string `toml:"token_body"`
@@ -222,7 +205,6 @@ func (m MCP) SecretFields() []string {
 	return append(append([]string{}, m.Secrets...), m.RawSecrets...)
 }
 
-// MCPField reads a dotted path inside one server's configuration.
 func MCPField(server map[string]any, path string) (any, bool) {
 	parts := strings.Split(path, ".")
 	for _, part := range parts[:len(parts)-1] {
@@ -324,11 +306,8 @@ func (s *Source) UnmarshalTOML(v any) error {
 	return nil
 }
 
-// Dir reports whether the source is a whole directory.
 func (s Source) Dir() bool { return strings.HasSuffix(s.File, "/") }
 
-// MCP is where an agent keeps its MCP servers. Secrets are the fields of a
-// server that hold keys; sync moves them into the credentials part.
 type MCP struct {
 	AlternateFiles []string `toml:"alternate_files"`
 	File           string   `toml:"file"`
@@ -373,7 +352,6 @@ type Seed struct {
 	BelowGuest int `toml:"below_guest"`
 }
 
-// For reports whether the seed applies to a box whose hutch-guest speaks guest.
 func (s Seed) For(guest int) bool {
 	return guest >= s.MinGuest && (s.BelowGuest == 0 || guest < s.BelowGuest)
 }
@@ -404,7 +382,6 @@ var builtins = func() map[string]*Adapter {
 	return m
 }()
 
-// parse reads an adapter file; unknown keys are errors.
 func parse(source string, data []byte) (*Adapter, error) {
 	var a Adapter
 	md, err := toml.Decode(string(data), &a)
@@ -554,8 +531,6 @@ func ValidEnvName(name string) bool {
 	return true
 }
 
-// EffectiveHosts is every host the adapter's logins and keys are for: its own,
-// its api_key's, and those of the built-in providers it uses.
 func (a *Adapter) EffectiveHosts() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -578,15 +553,12 @@ func (a *Adapter) EffectiveHosts() []string {
 	return out
 }
 
-// Set is the built-in adapters, keyed by name.
 type Set map[string]*Adapter
 
-// Builtin returns a fresh copy of the built-in adapter set.
 func Builtin() Set {
 	return maps.Clone(builtins)
 }
 
-// Names lists the adapters that start threads.
 func (s Set) Names() []string {
 	var names []string
 	for n, a := range s {
@@ -598,7 +570,6 @@ func (s Set) Names() []string {
 	return names
 }
 
-// Sorted lists every adapter by name.
 func (s Set) Sorted() []*Adapter {
 	var out []*Adapter
 	for _, a := range s {
@@ -618,8 +589,6 @@ func (a *Adapter) ProviderFlags(protocol, name, baseURL string) []string {
 	return out
 }
 
-// Argv returns a thread's command: the agent with its autonomy flags, model,
-// extra flags and prompt, or a generic command run by bash when cmd is set.
 func (s Set) Argv(agent, cmd, prompt string, autonomy Autonomy, model string, extra ...string) ([]string, error) {
 	if cmd != "" {
 		return []string{"bash", "-lc", cmd}, nil
@@ -658,7 +627,6 @@ func (s Set) PickArgv(agent string, autonomy Autonomy) ([]string, error) {
 	return fill(cmd, a.Autonomy[autonomy], "", ""), nil
 }
 
-// ResumeArgv continues one session by id: hutch cloud's, from the laptop.
 func (s Set) ResumeArgv(agent string, autonomy Autonomy, sessionID string) ([]string, error) {
 	a, err := s.agent(agent)
 	if err != nil {
@@ -698,8 +666,6 @@ func (s Set) HeadlessArgv(agent, prompt string, autonomy Autonomy, model, sessio
 	return fill(tmpl, flags, prompt, sessionID), nil
 }
 
-// HeadlessFormat returns the structured output parser format identifier for
-// agent, or "" if unknown or unset.
 func (s Set) HeadlessFormat(agent string) string {
 	a, ok := s[agent]
 	if !ok {
@@ -780,13 +746,11 @@ func Title(agent, cmd, prompt string) string {
 	return t
 }
 
-// MCPServers reads the servers under key in an MCP config file, by name.
 func MCPServers(path string, data []byte, key string) map[string]map[string]any {
 	servers, _ := ParseMCPServers(path, data, key)
 	return servers
 }
 
-// DecodeConfig reads an adapter config document.
 func DecodeConfig(path string, data []byte) (map[string]any, error) {
 	var doc map[string]any
 	switch filepath.Ext(path) {

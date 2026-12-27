@@ -31,10 +31,8 @@ type Record struct {
 	Sig      []byte `json:"sig,omitempty"`
 }
 
-// RecordPrefix is where lead records are in the bucket.
 const RecordPrefix = "lead/"
 
-// RecordKey is where term's lead record is.
 func RecordKey(term int64) string { return fmt.Sprintf("%s%020d", RecordPrefix, term) }
 
 func (r Record) digest() []byte {
@@ -55,8 +53,6 @@ func PutRecord(ctx context.Context, b bucket.Bucket, ca *pki.CA, r Record, repla
 	return b.Put(ctx, RecordKey(r.Term), data, !replace)
 }
 
-// HighestRecord is the validly signed record of the highest term, and whether
-// there is one.
 func HighestRecord(ctx context.Context, b bucket.Bucket, ca *x509.Certificate) (Record, bool, error) {
 	pub, ok := ca.PublicKey.(*ecdsa.PublicKey)
 	if !ok {
@@ -154,7 +150,6 @@ func (d Dir) SavedBucket() (bucket.Bucket, error) {
 	return bucket.New(cfg)
 }
 
-// Bucket is the bucket's settings as an older lead last sent them, with its key.
 func (d Dir) Bucket() (bucket.Config, bool, error) {
 	var cfg bucket.Config
 	data, err := os.ReadFile(d.path("bucket.json"))
@@ -188,7 +183,6 @@ func follow(ctx context.Context, d Dir, b bucket.Bucket) (bool, error) {
 	return true, d.SetLead(r.Address)
 }
 
-// Term is the highest lead term this worker has seen.
 func (d Dir) Term() int64 {
 	b, _ := os.ReadFile(d.path("term"))
 	t, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
@@ -202,10 +196,8 @@ type heartbeat struct {
 	Every time.Duration `json:"every"`
 }
 
-// AliveKey is where machine id's heartbeat is.
 func AliveKey(id string) string { return "alive/" + id }
 
-// PutAlive writes machine id's heartbeat, to be written again within every.
 func PutAlive(ctx context.Context, b bucket.Bucket, id string, every time.Duration) error {
 	data, _ := json.Marshal(heartbeat{Every: every})
 	return b.Put(ctx, AliveKey(id), data, false)

@@ -29,7 +29,7 @@ import (
 //	profile/<p>/mcp-servers/<name>/record
 //	profile/<p>/mcp-servers/<name>/secrets
 //
-// Their grant name is "mcp/<name>", matching HUTCH-284's OAuth sign-in name.
+// Their grant name is "mcp/<name>", as an OAuth sign-in's is.
 const mcpServersSubdir = "mcp-servers/"
 
 type sharedMCPRecord struct {
@@ -354,9 +354,8 @@ func (s *Server) mcpSharedRm(ctx context.Context, profile, name string) error {
 	return nil
 }
 
-// sharedMCPLogins builds keys.Login entries for shared MCP servers across all
-// profiles. Servers signed in under HUTCH-284 are skipped because 284's proxy
-// entry owns their token and grant. Caller holds keysMu.
+// Servers signed in as MCP OAuth are skipped, because their proxy entry owns their token and grant.
+// Caller holds keysMu.
 func (s *Server) sharedMCPLogins() ([]keys.Login, error) {
 	names, err := s.profileNames()
 	if err != nil {
@@ -409,8 +408,7 @@ func (s *Server) sharedMCPLogins() ([]keys.Login, error) {
 	return out, nil
 }
 
-// renderSharedMCPEntry builds one agent's config map for a shared MCP server,
-// driven purely by the adapter's MCPFields.
+// Driven purely by the adapter's MCPFields.
 func renderSharedMCPEntry(fields agents.MCPFields, r sharedMCPRecord, secs []keys.Secret, hasHosts, signedIn bool) map[string]any {
 	urlKey := cmp.Or(fields.URL, "url")
 	headersKey := cmp.Or(fields.Headers, "headers")
@@ -486,8 +484,7 @@ func encodeMCPDoc(filePath string, doc map[string]any) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-// mcpDoc decodes an adapter's MCP config file and returns its document and
-// server map (nil if the file cannot be decoded or has no server map).
+// The server map is nil if the file cannot be decoded or has none.
 func mcpDoc(a *agents.Adapter, f guestproto.File) (doc, col map[string]any) {
 	if a.MCP == nil || !a.MCP.Matches(f.Path) {
 		return nil, nil
@@ -501,8 +498,7 @@ func mcpDoc(a *agents.Adapter, f guestproto.File) (doc, col map[string]any) {
 	return doc, col
 }
 
-// stripMCPServers removes named servers from an adapter's synced MCP config
-// file so shared servers fully replace duplicates (no leftover auth fields).
+// So shared servers fully replace duplicates, with no leftover auth fields.
 func stripMCPServers(a *agents.Adapter, f guestproto.File, names map[string]bool) guestproto.File {
 	if len(names) == 0 {
 		return f
@@ -527,8 +523,7 @@ func stripMCPServers(a *agents.Adapter, f guestproto.File, names map[string]bool
 	return f
 }
 
-// syncedMCPEntry returns a named server merged across sets of config files
-// (later sets override earlier ones, including nested maps like headers/env).
+// Later sets override earlier ones, including nested maps like headers/env.
 func syncedMCPEntry(a *agents.Adapter, name string, sets ...[]guestproto.File) map[string]any {
 	var merge func(dst, src map[string]any)
 	merge = func(dst, src map[string]any) {
@@ -563,9 +558,6 @@ func syncedMCPEntry(a *agents.Adapter, name string, sets ...[]guestproto.File) m
 	return out
 }
 
-// sharedMCPFiles returns the Merge:true config files carrying all applicable
-// shared MCP servers for a box's profile and environment, plus the set of server
-// names for stripping duplicates from synced agent configs.
 func (s *Server) sharedMCPFiles(prof, environment string, set agents.Set) ([]guestproto.File, map[string]bool, error) {
 	if prof == "" {
 		return nil, nil, nil
@@ -622,8 +614,7 @@ func (s *Server) sharedMCPFiles(prof, environment string, set agents.Set) ([]gue
 	return files, names, nil
 }
 
-// pushSharedMCP live-syncs shared MCP servers to all running boxes. Each name
-// in removed is deleted before merging, and its synced user-layer entry
+// Each name in removed is deleted before merging, and its synced user-layer entry
 // (placeholdered as at box start) is restored when no shared server replaces it.
 func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 	boxes, err := s.store.boxes()
@@ -710,8 +701,7 @@ func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 	}
 }
 
-// parseFoundServer extracts an MCPFoundServer from a synced agent config entry
-// using the adapter's MCPFields. It never reads or returns secret values.
+// It never reads or returns secret values.
 func parseFoundServer(a *agents.Adapter, filePath, name string, cfg map[string]any, sealed map[string]any) (api.MCPFoundServer, bool) {
 	fields := a.MCP.Fields
 	urlKey := cmp.Or(fields.URL, "url")
@@ -942,8 +932,6 @@ func (s *Server) mcpPromote(ctx context.Context, p api.MCPPromoteParams) (api.MC
 	return api.MCPPromoteResult{Server: srv, OAuthHint: found.OAuth}, nil
 }
 
-// duplicateMCPServers reports shared server names that also appear in one or
-// more agents' own synced MCP configs.
 func (s *Server) duplicateMCPServers(prof string, set agents.Set, layer api.UserLayer) map[string][]string {
 	recs, err := s.sharedMCPRecords(prof)
 	if err != nil || len(recs) == 0 {

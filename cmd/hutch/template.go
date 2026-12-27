@@ -31,7 +31,6 @@ func git(root string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// templateDone is what an operation on an environment's template ends with.
 type templateDone struct {
 	Environment api.Environment `json:"environment"`
 	Box         api.Box         `json:"box"`
@@ -103,7 +102,6 @@ func initCommand() *cobra.Command {
 	return cmd
 }
 
-// printGitHubNote says which GitHub account an environment just added uses.
 func printGitHubNote(p api.Environment) {
 	if p.GitHubNote != "" {
 		fmt.Println(p.Slug, p.GitHubNote)
@@ -147,7 +145,6 @@ func templateVersions(ctx context.Context, sess *yamux.Session, ref string) ([]a
 	return detail.Templates, err
 }
 
-// profileSource says where an environment's credential profile comes from.
 func profileSource(p api.Environment) string {
 	switch p.ProfileFrom {
 	case api.ProfileFromDefault:
@@ -157,8 +154,6 @@ func profileSource(p api.Environment) string {
 	return "its own"
 }
 
-// environmentProfileCommand shows, sets or clears the credential profile a
-// environment's boxes take.
 func environmentProfileCommand() *cobra.Command {
 	var ref string
 	var unset bool
@@ -242,7 +237,6 @@ func (f *buildFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.disk, "disk", "", "disk of the template and its boxes, like 50G, instead of hutch.toml's")
 }
 
-// run has the server build the environment's recipe with its pushed code.
 func (f *buildFlags) run(ctx context.Context, sess *yamux.Session, route string, out *templateDone) (api.Environment, error) {
 	e, err := environmentFor(ctx, sess, f.env)
 	if err != nil {
@@ -474,7 +468,6 @@ from another recipe than the current one, it asks whether to restore that revisi
 	return tmpl
 }
 
-// templateBox is the template box of the environment ref names, booted if needed.
 func templateBox(ctx context.Context, sess *yamux.Session, ref string) (api.Box, error) {
 	e, err := environmentFor(ctx, sess, ref)
 	if err != nil {
@@ -485,12 +478,10 @@ func templateBox(ctx context.Context, sess *yamux.Session, ref string) (api.Box,
 	return done.Box, err
 }
 
-// templatePrompt tells an agent on the template box what its changes are for.
 const templatePrompt = `You are in this environment's template box. Hutch builds every box of the environment from its recipe, which is in ` + guestproto.RecipeDir + `/ here: an image from Dockerfile (its build context is that folder), services from services, then on-create.sh and verify.sh as dev in /workspace; on-create.sh also runs in each new box. Make this change in the recipe there and try the commands here. The user reviews the files and saves them to the environment; anything changed elsewhere in this box is thrown away at the next build.
 
 `
 
-// templateThread starts a thread on this repository's template box.
 func templateThread(ctx context.Context, sess *yamux.Session, agent agentFlags, args []string) error {
 	b, err := templateBox(ctx, sess, "")
 	if err != nil {
@@ -507,8 +498,6 @@ func templateThread(ctx context.Context, sess *yamux.Session, agent agentFlags, 
 	return nil
 }
 
-// templateEnvironment is the environment a template command is about: the one
-// --env names, else this repository, for the server to find.
 func templateEnvironment(ctx context.Context, sess *yamux.Session, ref string) (string, error) {
 	if ref != "" {
 		e, err := environmentFor(ctx, sess, ref)
@@ -577,7 +566,6 @@ func versionArg(arg string) (int, error) {
 	return n, nil
 }
 
-// shortImage abbreviates the digests in "ref@sha256:…, ref@sha256:…".
 func shortImage(image string) string {
 	if image == "" {
 		return "-"

@@ -58,7 +58,6 @@ type userView struct {
 	Adapters  []userAdapterView `json:"adapters"`
 }
 
-// layerSecrets reads every adapter's sealed MCP and gateway files.
 func (s *Server) layerSecrets() (mcp, gateway map[string][]guestproto.File, err error) {
 	parts, err := s.store.layerParts(credentialsPrefix)
 	if err != nil {
@@ -92,8 +91,6 @@ func fileAt(files []guestproto.File, p string) int {
 	return -1
 }
 
-// sourceFor finds the adapter config source a path belongs to: the file
-// itself, or a file under one of its directories.
 func sourceFor(a *agents.Adapter, p string) agents.Source {
 	if !strings.HasPrefix(p, "~/") || strings.HasSuffix(p, "/") || path.Clean(p) != p || strings.Contains(p, "/../") {
 		return agents.Source{}
@@ -119,7 +116,6 @@ func fileKind(a *agents.Adapter, src agents.Source) string {
 	return "file"
 }
 
-// sealedFields names which of fields hold a value in doc.
 func sealedFields(doc map[string]any, fields []string) []string {
 	var out []string
 	for _, f := range fields {
@@ -130,7 +126,6 @@ func sealedFields(doc map[string]any, fields []string) []string {
 	return out
 }
 
-// mcpConfigFile selects the synced MCP config file to summarize for an adapter.
 func mcpConfigFile(mcp *agents.MCP, files []guestproto.File) string {
 	if fileAt(files, mcp.File) < 0 {
 		for _, path := range mcp.AlternateFiles {

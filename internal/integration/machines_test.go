@@ -22,7 +22,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/bucket"
 )
 
-// connectSecond connects the bucket and the second machine to the lead.
 func connectSecond(t *testing.T) (lead, second api.Worker) {
 	t.Helper()
 	host := os.Getenv("HUTCH_TEST_WORKER")
@@ -83,7 +82,6 @@ func TestMachines(t *testing.T) {
 	j := s.judge("machines")
 	loginLayer(t)
 	setConfig(t, "user", noAgents)
-	// Everything is made on the lead; the second machine takes it by a move.
 	placing := func(on bool) {
 		s.must("POST", "/v1/workers/"+second.ID+"/"+map[bool]string{true: "undrain", false: "drain"}[on], nil, nil)
 	}
@@ -198,7 +196,6 @@ func TestMachines(t *testing.T) {
 		return nil
 	})
 
-	// A move paired with every operation, on one box, both ways round.
 	s.second = host
 	placing(true)
 	o := s.overlapping("moving")

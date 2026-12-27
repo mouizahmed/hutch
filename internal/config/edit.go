@@ -20,9 +20,9 @@ var (
 
 type line struct {
 	text   string
-	table  []string // table the line is in
-	key    []string // full path of a key line
-	header []string // table a header line opens
+	table  []string
+	key    []string
+	header []string
 }
 
 func scan(text []byte) ([]line, error) {
@@ -56,7 +56,6 @@ func scan(text []byte) ([]line, error) {
 				return nil, fmt.Errorf("line %d: %w", i+1, err)
 			}
 			l.key = append(slices.Clone(table), p...)
-			// Multi-line arrays: continue until brackets balance.
 			depth := brackets(t[eq+1:])
 			for depth > 0 && i+1 < len(raw) {
 				i++
@@ -69,7 +68,6 @@ func scan(text []byte) ([]line, error) {
 	return lines, nil
 }
 
-// keyEnd finds the "=" after a key, skipping quoted segments.
 func keyEnd(s string) int {
 	var quote byte
 	for i := 0; i < len(s); i++ {
@@ -90,7 +88,6 @@ func keyEnd(s string) int {
 	return -1
 }
 
-// brackets counts open minus closed brackets outside strings and comments.
 func brackets(s string) int {
 	n := 0
 	var quote byte
@@ -129,7 +126,6 @@ func join(lines []line) []byte {
 	return []byte(b.String())
 }
 
-// Set sets path to raw in a file's text. A key inside an inline table can't be edited.
 func Set(text []byte, path []string, raw any) ([]byte, error) {
 	lines, err := scan(text)
 	if err != nil {
@@ -155,7 +151,6 @@ func Set(text []byte, path []string, raw any) ([]byte, error) {
 		}
 	}
 
-	// Insert into the deepest existing table that contains path, after its last key.
 	best, at := -1, -1
 	var bestTable []string
 	for i, l := range lines {
@@ -175,7 +170,6 @@ func Set(text []byte, path []string, raw any) ([]byte, error) {
 		return check(join(lines))
 	}
 
-	// Keys under a named entry (grants.<environment>.…, mcp_hosts.<name>) get a table of their own at the end.
 	if k := Lookup(path); k != nil {
 		if star := slices.Index(strings.Split(k.Path, "."), "*"); star >= 0 && len(path) > 1 {
 			split := max(1, min(star+1, len(path)-1))
@@ -203,7 +197,6 @@ func Set(text []byte, path []string, raw any) ([]byte, error) {
 	return check(join(lines))
 }
 
-// setInline sets rest inside a one-line inline table, keeping the line's comment.
 func setInline(l line, rest []string, raw any) (string, error) {
 	eq := keyEnd(l.text)
 	value, comment := splitComment(l.text[eq+1:])
@@ -250,7 +243,6 @@ func inline(m map[string]any) string {
 	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
-// splitComment splits a value from a trailing "# comment" outside strings.
 func splitComment(s string) (value, comment string) {
 	var quote byte
 	for i := 0; i < len(s); i++ {
@@ -271,7 +263,6 @@ func splitComment(s string) (value, comment string) {
 	return s, ""
 }
 
-// Remove deletes every key under prefix, and tables under it.
 func Remove(text []byte, prefix []string) ([]byte, error) {
 	lines, err := scan(text)
 	if err != nil {

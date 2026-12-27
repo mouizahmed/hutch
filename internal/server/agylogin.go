@@ -14,9 +14,7 @@ import (
 
 const agyTokenPath = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 
-// agyLoginFiles is the ~/.gemini/antigravity-cli/antigravity-oauth-token file
-// `agy login` leaves after a Google sign-in, built from a token hutchd got
-// itself. Boxes get it with placeholders for both tokens.
+// Boxes get it with placeholders for both tokens.
 func agyLoginFiles(tok *auth.Token) ([]guestproto.File, error) {
 	if tok.AccessToken == "" || tok.RefreshToken == "" {
 		return nil, errors.New("the token response from Google has no access or refresh token")

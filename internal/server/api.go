@@ -148,7 +148,6 @@ func (s *Server) workerList() ([]api.Worker, error) {
 	return ws, nil
 }
 
-// callForBox sends a box call to a worker and records the box it returns.
 func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, params any) (api.Box, error) {
 	var b api.Box
 	if p, ok := params.(api.IDParams); ok {
@@ -182,9 +181,6 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 	return b, s.recordNewNetwork(ctx, b, params)
 }
 
-// recordNewNetwork records the network policy of a box just booted or forked
-// (params; other calls make no box): the one its worker says it has, else the
-// one asked for. A box whose policy can't be recorded is removed.
 func (s *Server) recordNewNetwork(ctx context.Context, b api.Box, params any) error {
 	var egress keys.EgressMode
 	var domains, allow []string
@@ -223,7 +219,7 @@ func (s *Server) bootFailed(w *workerConn, p api.BootParams, err error) error {
 	return err
 }
 
-// finish runs a new box's setup. A box exists only when making it worked: if
+// A box exists only when making it worked: if
 // setup fails, or its caller gives up, the box is removed, and the failure kept
 // in its events.
 func (s *Server) finish(ctx context.Context, id, method string, setup func() error) error {
@@ -246,8 +242,6 @@ func (s *Server) finish(ctx context.Context, id, method string, setup func() err
 	return err
 }
 
-// deletedWhileCreating is the answer of a create, whose context ctx is, that a
-// delete called off.
 func deletedWhileCreating(ctx context.Context, id string) error {
 	if !errors.Is(context.Cause(ctx), errRemoved) {
 		return nil
@@ -255,9 +249,7 @@ func deletedWhileCreating(ctx context.Context, id string) error {
 	return rpc.Errorf(rpc.Conflict, "%s was deleted while it was being created", id)
 }
 
-// pendingExpiry is the ttl a create asked for, carried in its context to
-// callForBox, which starts it when the box named id first exists, not when the
-// create began (it may wait for room).
+// It starts when the box exists, not when the create began (it may wait for room).
 type pendingExpiry struct {
 	id  string
 	ttl time.Duration
@@ -265,9 +257,6 @@ type pendingExpiry struct {
 
 type pendingExpiryKey struct{}
 
-// createWithExpiry reserves the name while create runs, first choosing one for a
-// box given none: a copy's after source, the box it copies. If ttl is set, the
-// expiry is recorded as the box appears, or after create returns.
 func (s *Server) createWithExpiry(ctx context.Context, name *string, source, ttl string, create func(context.Context) (any, error)) (any, error) {
 	d, err := parseTokenTTL(ttl)
 	if err != nil {
@@ -406,8 +395,7 @@ func (s *Server) forkBox(ctx context.Context, p api.ForkParams, out *rpc.Out) (a
 	return b, nil
 }
 
-// newFromTemplate makes n a box of its environment's template version in use,
-// which stays pinned until n records it or the caller unpins.
+// The version stays pinned until n records it or the caller unpins.
 func (s *Server) newFromTemplate(n *newBox) (unpin func(), err error) {
 	v, unpin, err := s.selectTemplate(n.Environment)
 	if err != nil {
@@ -429,8 +417,6 @@ func (s *Server) newFromTemplate(n *newBox) (unpin func(), err error) {
 	return unpin, nil
 }
 
-// newCopy makes n a copy of box n.Source. A copy of a box someone works in is
-// in its environment too.
 func (s *Server) newCopy(n *newBox) error {
 	src, err := s.store.box(n.Source)
 	if err != nil {
@@ -473,8 +459,6 @@ func (s *Server) newCopy(n *newBox) error {
 	return nil
 }
 
-// bringBack restores box id from the bucket when the machine it was on is lost, for
-// a copy of it, which doesn't wake it.
 func (s *Server) bringBack(ctx context.Context, id string, out io.Writer) error {
 	b, err := s.store.box(id)
 	if err != nil || !b.Kind.Yours() {
@@ -492,8 +476,6 @@ func (s *Server) bringBack(ctx context.Context, id string, out io.Writer) error 
 	return err
 }
 
-// reserveName is a free name for a box given none, held in creatingNames: a
-// new one like quiet-fox, a copy of source after it.
 func (s *Server) reserveName(source string) (name string, err error) {
 	free := func(n string) bool {
 		if _, taken := s.creatingNames.LoadOrStore(n, struct{}{}); taken {
@@ -549,7 +531,6 @@ func (s *Server) boxSleep(ctx context.Context, params json.RawMessage, out *rpc.
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
-	// Asleep already, as after another sleep or the move it interrupted.
 	if b.State.Sleeping() {
 		return b, nil
 	}
@@ -689,7 +670,6 @@ func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 	return w, nil
 }
 
-// wakeShared wakes b once for all who ask while it sleeps.
 func (s *Server) wakeShared(ctx context.Context, b api.Box) (*workerConn, error) {
 	id := b.ID
 	// A holder wakes it itself: a wake shared with others would wait for it.
@@ -846,8 +826,7 @@ func (s *Server) apiStreams() rpc.Streams {
 	}
 }
 
-// dialBoxPort opens a TCP stream to port inside boxID, waking the box if asleep
-// up to ports.wake_wait (bounded by ports.parked_max).
+// Waits up to ports.wake_wait (bounded by ports.parked_max).
 func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.Conn, error) {
 	b, err := s.store.box(boxID)
 	if err != nil {
@@ -856,7 +835,6 @@ func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.C
 	if err := s.usable(ctx, b); err != nil {
 		return nil, err
 	}
-	// One being slept or resized is waited for as a sleeping one is.
 	if kind, _ := s.kindOf(boxID); b.State != api.BoxRunning || kind != holdOpen {
 		c, err := s.settings()
 		if err != nil {
@@ -891,8 +869,7 @@ func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.C
 	return rpc.OpenStream(ctx, w.sess, api.BoxDial, api.DialParams{ID: boxID, Port: port})
 }
 
-// boxDial connects to a port in a box, waking it if it sleeps: the connection
-// waits up to ports.wake_wait, with at most ports.parked_max waiting on the machine.
+// Waits up to ports.wake_wait, with at most ports.parked_max waiting on the machine.
 func (s *Server) boxDial(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 	var p api.DialParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -949,7 +926,6 @@ func (s *Server) boxSerial(ctx context.Context, params json.RawMessage, conn net
 	return s.relayBoxStream(ctx, p.ID, api.BoxSerial, p, conn, false, "")
 }
 
-// boxExecIn is exec with the caller's input: Input frames in, Response out.
 func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 	var p api.ExecParams
 	if err := rpc.Decode(params, &p); err != nil {

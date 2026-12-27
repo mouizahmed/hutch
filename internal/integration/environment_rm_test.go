@@ -23,7 +23,6 @@ ps -eo args= | grep -E "(firecracker|runsc).*%[1]s" | grep -v grep; true`, e.Slu
 	return strings.Join(out, "\n"), err
 }
 
-// work starts one kind of work in e. It ends when the work does.
 func (s *suite) work(e *testEnv, kind string) <-chan error {
 	post := func(path string) func() error {
 		return func() error { return s.v1("POST", "/v1/environments/"+e.ID+path, map[string]any{}, nil) }
@@ -47,8 +46,6 @@ func (s *suite) work(e *testEnv, kind string) <-chan error {
 	}[kind])
 }
 
-// TestEnvironmentDeletes deletes an environment at moments of each kind of work, and
-// kills hutchd in some of those deletes.
 func TestEnvironmentDeletes(t *testing.T) {
 	s := newSuite(t)
 	j := s.judge("environment-delete")

@@ -50,7 +50,6 @@ export function EnvironmentsPage({
   /** The first fleet load has come back; until then the list is a skeleton. */
   loaded: boolean;
   environments: Environment[];
-  /** The ones running. */
   operations: OperationInfo[];
   onAddEnvironment: () => void;
   onOpenEnvironment: (environmentId: string) => void;

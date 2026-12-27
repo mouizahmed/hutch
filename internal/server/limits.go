@@ -67,8 +67,6 @@ type waitLimits struct {
 // defaultWaits is what a new server gets. A test changes it before it makes its server.
 var defaultWaits = waitLimits{room: 10 * time.Second, ask: 30 * time.Second, stop: time.Minute, remove: 20 * time.Second}
 
-// placeWait places a box, waiting (queued, with a notification) while a limit is
-// reached or the workers (or the one requested) are full. It returns when the box can start, or ctx ends.
 func (s *Server) placeWait(ctx context.Context, n need, requested, box string, out io.Writer) (worker *workerConn, reservation func(), err error) {
 	if requested != "" {
 		if err := s.checkFits(n, requested); err != nil {

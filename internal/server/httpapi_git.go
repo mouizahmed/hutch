@@ -16,10 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// The console's Git panel: structured status, per-file diffs, and the manual
-// actions (stage, unstage, discard, commit, branch, switch, fetch, pull, push)
-// on the box's /workspace checkout, as dev. Paths and names are passed to git as
-// arguments, never spliced into shell; paths are literal pathspecs after "--".
+// Paths and names are passed to git as arguments, never spliced into shell; paths are literal pathspecs after "--".
 // Nothing here forces, rewrites history or contacts a remote unless asked.
 const (
 	maxGitFiles      = 2000
@@ -27,9 +24,7 @@ const (
 	maxCommitMessage = 64 << 10
 )
 
-// gitCd goes to /workspace, or to the worktree $HUTCH_WT or else the repository
-// $HUTCH_REPO names, a folder within it; one that resolves outside /workspace,
-// or isn't a checkout's top, is refused. $ws is /workspace itself.
+// $ws is /workspace itself.
 const gitCd = `cd /workspace 2>/dev/null || { echo "this box has no /workspace" >&2; exit 44; }
 ws=$(pwd -P)
 at=${HUTCH_WT:-${HUTCH_REPO-}}
@@ -64,7 +59,6 @@ exec git revert --no-edit "$1"`
 	gitCherryPickScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
 if git rev-parse -q --verify "$1^2" >/dev/null; then exec git cherry-pick -m 1 "$1"; fi
 exec git cherry-pick "$1"`
-	// Everything that changed between two commits.
 	gitCompareScript = gitPrefix + `for c in "$1" "$2"; do git cat-file -e "$c^{commit}" 2>/dev/null || { echo "no commit $c" >&2; exit 2; }; done
 git diff --no-ext-diff --no-textconv -M --stat --patch "$1" "$2" | head -c 2097152`
 	gitSwitchScript = gitPrefix + `git show-ref -q --verify "refs/heads/$1" || { echo "no local branch $1" >&2; exit 2; }
@@ -133,7 +127,6 @@ exec git branch -m "$1" "$2"`
 	gitDeleteBranchScript = gitPrefix + `git show-ref -q --verify "refs/heads/$1" || { echo "no local branch $1" >&2; exit 2; }
 [ "$(git symbolic-ref -q --short HEAD)" != "$1" ] || { echo "$1 is the current branch; switch to another first" >&2; exit 2; }
 exec git branch "$2" "$1"`
-	// A local branch tracking a branch that exists only on origin.
 	gitCheckoutRemoteScript = gitPrefix + `git show-ref -q --verify "refs/remotes/$1" || { echo "no remote branch $1" >&2; exit 2; }
 local=${1#*/}
 git show-ref -q --verify "refs/heads/$local" && { echo "a local branch $local already exists; switch to it instead" >&2; exit 2; }
@@ -213,7 +206,6 @@ type gitStatus struct {
 	Repos []string `json:"repos,omitempty"`
 }
 
-// parseGitStatus reads git status --porcelain=v2 --branch -z.
 func parseGitStatus(out string) gitStatus {
 	st := gitStatus{Files: []gitFile{}}
 	recs := strings.Split(out, "\x00")
@@ -271,7 +263,6 @@ func parseGitStatus(out string) gitStatus {
 	return st
 }
 
-// gitError is a git command's failure, shown to the user as git's own words.
 type gitError struct {
 	status int
 	msg    string
@@ -382,7 +373,6 @@ func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) 
 	return st, nil
 }
 
-// boxEnvironment is the environment box id was made in.
 func (s *Server) boxEnvironment(id string) (api.Environment, error) {
 	m, err := s.store.meta(id)
 	if err != nil {
@@ -455,7 +445,6 @@ func (s *Server) httpGitDiff(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	writeJSON(w, http.StatusOK, gitDiffHTTPResponse{Diff: res.Stdout, Truncated: len(res.Stdout) >= maxGitDiffBytes})
 }
 
-// gitDiffHTTPResponse is a unified diff, cut at maxGitDiffBytes when truncated.
 type gitDiffHTTPResponse struct {
 	Diff      string `json:"diff"`
 	Truncated bool   `json:"truncated"`
@@ -481,7 +470,6 @@ func (s *Server) httpGitBranches(w http.ResponseWriter, r *http.Request, _ *api.
 	writeJSON(w, http.StatusOK, parseBranches(res.Stdout))
 }
 
-// gitPath checks a repository-relative path from the browser.
 func gitPath(p string) (string, error) {
 	if p == "" {
 		return "", rpc.Errorf(rpc.Invalid, "path is required")
@@ -559,7 +547,6 @@ func commitArg(c string, optional bool) (string, error) {
 	return c, nil
 }
 
-// gitPlain are the actions that are one fixed git command.
 var gitPlain = map[string][]string{
 	"fetch": {"fetch", "-q", "--prune"},
 	"pull":  {"pull", "-q", "--ff-only"},
@@ -609,7 +596,6 @@ func (s *Server) gitAction(ctx context.Context, id, op string, req gitActionRequ
 	plain := func(stdin []byte, args ...string) (execHTTPResponse, error) {
 		return s.runGit(ctx, id, gitPlainScript, stdin, args...)
 	}
-	// unpushedHead refuses to rewrite a commit a remote has.
 	unpushedHead := func(verb string) error {
 		st, err := s.gitStatusOf(ctx, id)
 		if err == nil && (!st.HeadUnpushed || st.Operation != "") {
@@ -670,7 +656,6 @@ func (s *Server) gitAction(ctx context.Context, id, op string, req gitActionRequ
 		}
 		return res, err
 	case "update":
-		// Bring origin's base branch into this one.
 		strategy := gitOperation(req.Strategy)
 		if strategy != gitMerge && strategy != gitRebase {
 			return none, rpc.Errorf(rpc.Invalid, "strategy is merge or rebase")
@@ -741,8 +726,6 @@ func (s *Server) gitAction(ctx context.Context, id, op string, req gitActionRequ
 	return none, rpc.Errorf(rpc.NotFound, "unknown git action %q", op)
 }
 
-// gitPathAction stages, unstages, discards, or resolves (taking side whole)
-// the paths.
 func (s *Server) gitPathAction(ctx context.Context, id, op, side string, ps []string) (execHTTPResponse, error) {
 	plain := func(args ...string) (execHTTPResponse, error) {
 		return s.runGit(ctx, id, gitPlainScript, nil, append(args, ps...)...)
@@ -860,7 +843,6 @@ type gitLogHTTPResponse struct {
 	More    bool        `json:"more"`
 }
 
-// parseGitLog reads gitLogScript's output.
 func parseGitLog(out string) []gitCommit {
 	commits := []gitCommit{}
 	log, rest, _ := strings.Cut(out, "\x1d")
@@ -976,7 +958,6 @@ func hasConflicts(st gitStatus) bool {
 	return false
 }
 
-// gitPRScript asks gh about the pull request for the current branch.
 const gitPRScript = gitPrefix + `export GH_PROMPT_DISABLED=1 NO_COLOR=1
 command -v gh >/dev/null 2>&1 || { echo "gh is not installed in this box" >&2; exit 3; }
 exec gh pr view --json number,url,state,title,isDraft,baseRefName,headRefName,reviewDecision,statusCheckRollup`
@@ -1139,8 +1120,6 @@ func (s *Server) httpGitPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 	writeJSON(w, http.StatusOK, a)
 }
 
-// parseBranches reads gitBranchesScript: local branches, then origin's that no
-// local branch tracks or shares a name with.
 func parseBranches(out string) []gitBranch {
 	local := []gitBranch{}
 	var remote []string
@@ -1233,7 +1212,6 @@ func (s *Server) httpGitStashShow(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusOK, gitDiffHTTPResponse{Diff: res.Stdout, Truncated: len(res.Stdout) >= maxGitDiffBytes})
 }
 
-// maxBlobBytes bounds an image shown in a diff.
 const maxBlobBytes = 10 << 20
 
 // gitBlobScript prints the blob $1 (rev:path) when it is no larger than $2.
@@ -1407,7 +1385,6 @@ type gitTextHTTPResponse struct {
 	TooLarge bool    `json:"too_large,omitempty"`
 }
 
-// maxTextVersion bounds a whole file fetched to colour a diff.
 const maxTextVersion = 1 << 20
 
 // httpGitText is a text file as one version of the repository has it, so the
@@ -1481,8 +1458,6 @@ type gitApplyRequest struct {
 // line, so a patch made from a diff that's since gone stale is refused whole.
 const gitApplyScript = gitPrefix + `exec git apply $1 $2 --recount --whitespace=nowarn -`
 
-// httpGitApply stages, unstages or discards part of a file: the hunks or lines
-// the browser picked, as a patch built from the diff it showed.
 func (s *Server) httpGitApply(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	req, err := decodeBody[gitApplyRequest](r, false)
@@ -1549,7 +1524,6 @@ func isCommitHash(s string) bool {
 	return len(s) >= 4 && len(s) <= 64 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
-// httpGitCompare is the diff between two commits, from (older) to to.
 func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")

@@ -1,7 +1,6 @@
 /** The open modals' close functions, newest last. Escape closes only the newest. */
 const open: (() => void)[] = [];
 
-/** openModal registers a modal as open and returns the call that unregisters it. */
 export function openModal(close: () => void): () => void {
   open.push(close);
   return () => {

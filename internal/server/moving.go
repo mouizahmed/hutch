@@ -10,7 +10,7 @@ import (
 
 // A box that is moving is in s.moves, and its mover holds it (hold.go). A wake,
 // a sleep or a removal cancels a move that hasn't begun restoring the box
-// (HUTCH-324); a second move is refused.
+// A second move is refused.
 
 type movingBox struct {
 	to        string // the destination's name, once chosen

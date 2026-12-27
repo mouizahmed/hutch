@@ -32,13 +32,11 @@ type compiledScrubber struct {
 	maxLen       int
 }
 
-// scrubber replaces real values with their placeholders in what reaches a box.
 type scrubber struct {
-	reals    map[string]string // real → placeholder
+	reals    map[string]string
 	compiled *compiledScrubber
 }
 
-// scrubberOf scrubs every real value in logins.
 func scrubberOf(logins []Login) *scrubber {
 	s := &scrubber{reals: map[string]string{}}
 	s.include(logins)

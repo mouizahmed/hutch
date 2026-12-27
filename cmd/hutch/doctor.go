@@ -123,9 +123,7 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 	return c
 }
 
-// linkFromWorkers tries the lead's link port from each worker that isn't
-// connected, over SSH: a firewall or security group between them is the usual
-// reason. Its result goes with that machine's checks.
+// Over SSH, a firewall or security group between them is the usual reason.
 func linkFromWorkers(ctx context.Context, sess *yamux.Session, checks []api.Check) []api.Check {
 	ws, err := listWorkers(ctx, sess)
 	if err != nil {
@@ -166,8 +164,6 @@ func linkFromWorkers(ctx context.Context, sess *yamux.Session, checks []api.Chec
 	return checks
 }
 
-// linkProbe prints the lead address a worker dials, and fails, printing
-// "unreachable <address>", when it can't open a connection to it.
 const linkProbe = `lead=$(sudo -n cat /var/lib/hutch/link/lead 2>/dev/null || true)
 [ -n "$lead" ] || { echo "no lead address recorded in /var/lib/hutch/link/lead"; exit 2; }
 host=${lead%:*}; host=${host#[}; host=${host%]}

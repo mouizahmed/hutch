@@ -7,7 +7,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// registerProfileRoutes serves profiles and the resources that use them.
 func (s *Server) registerProfileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/credential-profiles", s.withMachineAuth("admin", s.httpProfileList))
 	mux.HandleFunc("POST /v1/credential-profiles", s.withMachineAuth("admin", s.httpProfileCreate))
@@ -40,7 +39,6 @@ func (s *Server) httpProfileCreate(w http.ResponseWriter, r *http.Request, _ *ap
 	writeJSON(w, http.StatusCreated, prof)
 }
 
-// profileUpdateHTTPRequest is a PATCH of a profile: the fields it names change.
 type profileUpdateHTTPRequest struct {
 	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes and environments that take the profile move with it"`
 	DefaultAgent *string           `json:"default_agent,omitempty" doc:"Agent its boxes run when a thread names none; empty is claude"`
@@ -103,8 +101,7 @@ func (s *Server) httpBoxProfile(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
-// setEnvironmentProfile sets the profile an environment's boxes take: "" is its GitHub
-// account's, else the default one, whichever that is when a box is made.
+// "" takes the GitHub account's profile, else the default one, when a box is made.
 func (s *Server) setEnvironmentProfile(environment, profile string) (api.Environment, error) {
 	// So the profile can't be deleted in between.
 	s.keysMu.Lock()

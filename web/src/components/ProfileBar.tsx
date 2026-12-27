@@ -16,11 +16,6 @@ const iconButton =
   "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink disabled:opacity-45";
 const field = "ui-input w-full";
 
-/**
- * ProfileBar is the Agents page's credential profile switcher: which profile's
- * logins, keys, providers and defaults the page below configures. It adds (+),
- * renames, deletes and stars (makes default) profiles.
- */
 export function ProfileBar({
   profiles,
   selected,

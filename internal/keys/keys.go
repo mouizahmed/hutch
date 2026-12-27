@@ -24,13 +24,11 @@ import (
 // It's part of what a box's saved memory remembers, so it doesn't change.
 const Port = 3128
 
-// Gateway is a box's gateway address, the same in every box.
 const Gateway = "169.254.0.21"
 
 // CAPath is where a box keeps the machine's CA, which signs the proxy's certificates.
 const CAPath = "/usr/local/share/ca-certificates/hutch.crt"
 
-// Table is everything the proxy needs, from the server.
 type Table struct {
 	Logins []Login `json:"logins"`
 	// Grants lists, per box, the logins it may use; "*" means all of them.
@@ -87,7 +85,6 @@ type Login struct {
 // AuthHeaders are the headers every login's placeholders are swapped in.
 var AuthHeaders = []string{"Authorization", "X-Api-Key"}
 
-// Refreshes reports whether the login refreshes its tokens through the proxy.
 func (l Login) Refreshes() bool { return l.TokenURL != "" }
 
 func (l Login) refreshName() string {
@@ -97,7 +94,6 @@ func (l Login) refreshName() string {
 	return l.Name
 }
 
-// refreshStoreName carries the view that owns the newly issued placeholders.
 func (l Login) refreshStoreName() string {
 	if l.RefreshGroup == "" {
 		return l.Name
@@ -106,7 +102,6 @@ func (l Login) refreshStoreName() string {
 	return l.RefreshGroup + ":" + view
 }
 
-// refreshSecret is the login's refresh token, if it has one.
 func (l Login) refreshSecret() (Secret, bool) {
 	for _, s := range l.Secrets {
 		if s.Key == Norm("refresh_token") {
@@ -243,7 +238,6 @@ func (l Login) ForRequest(host, port, path string) bool {
 	return ok
 }
 
-// accessToken returns the login's real access token value, if present.
 func (l Login) accessToken() string {
 	for _, s := range l.Secrets {
 		if s.Key == Norm("access_token") && s.Real != "" {
@@ -290,7 +284,6 @@ func Granted(grants []string, adapter string) bool {
 	return false
 }
 
-// GrantProfile is the credential profile grants name, or "" for none.
 func GrantProfile(grants []string) string {
 	for _, g := range grants {
 		if p, _, ok := strings.Cut(g, ":"); ok {
@@ -326,10 +319,8 @@ func Placeholder(real string) string {
 	return prefix + "hutch" + random(max(len(real)-len(prefix)-5, 16))
 }
 
-// IsPlaceholder reports whether a login's value is a [Placeholder].
 func IsPlaceholder(v string) bool { return strings.Contains(v, "hutch") }
 
-// IsJWT reports whether a value is a JWT, whose placeholder carries its claims.
 func IsJWT(s string) bool {
 	p := strings.Split(s, ".")
 	if len(p) != 3 || len(p[2]) <= 5 {
@@ -401,7 +392,6 @@ func Find(path string, data []byte, keys []string) map[string]string {
 
 var yamlLine = regexp.MustCompile(`(?m)^[ \t-]*([A-Za-z0-9_-]+):[ \t]*["']?([^\s"'#]+)`)
 
-// Replace swaps every old value in data for its new one.
 func Replace(data []byte, swaps map[string]string) []byte {
 	var old []string
 	for value := range swaps {

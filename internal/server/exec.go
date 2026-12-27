@@ -11,22 +11,15 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// commandUnreachable is how long a command waits for a running box it can't
-// reach before its caller is told.
 const commandUnreachable = 5 * time.Minute
 
-// exec runs p in its box, which is awake on w, with stdin as its input (nil for
-// none). Every command the lead runs goes through here. It belongs to the box:
-// it carries on through a save, a sleep or a restart of the box's machine, and
-// ends when it exits or ctx is canceled.
+// Every command the lead runs goes through here.
 func (s *Server) exec(ctx context.Context, w *workerConn, p api.ExecParams, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	e := guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env, Timeout: p.Timeout}
 	return guestproto.RunCommand(ctx, s.commandConn(w, p.ID), e, stdin, stdout, stderr)
 }
 
-// commandConn dials box's hutch-guest for one command: on w first, then on
-// whichever machine has the box. It waits while the box is asleep, without
-// waking it, and fails once the command can't be there any more.
+// It waits while the box is asleep, without waking it.
 func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (net.Conn, error) {
 	// The box the command is for: a later one given its name has another Created,
 	// while a move keeps it.

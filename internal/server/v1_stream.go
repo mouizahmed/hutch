@@ -38,12 +38,10 @@ func (s *Server) v1Stream(ctx context.Context, _ json.RawMessage, conn net.Conn)
 			}
 		},
 	}
-	// Serve returns once the one connection has closed.
 	_ = srv.Serve(l)
 	return nil
 }
 
-// oneConn is a listener of a single connection.
 type oneConn struct {
 	conn     net.Conn
 	accepted bool

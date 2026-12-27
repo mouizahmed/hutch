@@ -80,7 +80,6 @@ func writeFiles(req guestproto.Files) error {
 	return nil
 }
 
-// mkdirAllOwned creates missing directories owned by the user.
 func mkdirAllOwned(dir string, uid, gid int) error {
 	if _, err := os.Stat(dir); err == nil {
 		return nil
@@ -94,8 +93,6 @@ func mkdirAllOwned(dir string, uid, gid int) error {
 	return os.Chown(dir, uid, gid)
 }
 
-// mergeFile deep-merges patch into the file at path (missing means empty),
-// deleting any paths in deletes first.
 func mergeFile(path string, patch []byte, deletes [][]string) ([]byte, error) {
 	cur, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -178,7 +175,6 @@ func merge(base, patch map[string]any) map[string]any {
 	return base
 }
 
-// dial connects the host to a port on the guest's loopback.
 func dial(conn net.Conn, d guestproto.Dial) {
 	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", d.Port))
 	if err != nil {

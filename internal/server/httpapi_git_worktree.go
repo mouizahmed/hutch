@@ -40,7 +40,6 @@ func repoOf(ctx context.Context) string {
 	return repo
 }
 
-// checkoutOf is the folder under /workspace a Git request works in.
 func checkoutOf(ctx context.Context) string { return cmp.Or(worktreeOf(ctx), repoOf(ctx)) }
 
 // worktreeArgv runs argv with $HUTCH_WT and $HUTCH_REPO set as the request
@@ -80,8 +79,6 @@ func folderParam(what, v string) (string, error) {
 	return c, nil
 }
 
-// gitAuth is withBoxAuth plus the request's worktree (?wt=) and repository
-// (?repo=).
 func (s *Server) gitAuth(scope string, fn authedHandler) http.HandlerFunc {
 	return s.withBoxAuth(scope, func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 		wt, err := folderParam("wt", r.URL.Query().Get("wt"))
@@ -173,8 +170,6 @@ printf '%s' "${HUTCH_REPO:+$HUTCH_REPO/}$d"`
 exec git worktree remove ${2:+--force} "$ws/$1"`
 )
 
-// parseWorktrees reads git worktree list --porcelain, with each one's change
-// count, naming folders relative to the roots /workspace goes by.
 func parseWorktrees(list, counts string, roots []string) []gitWorktree {
 	var out []gitWorktree
 	var cur *gitWorktree
@@ -260,7 +255,6 @@ func (s *Server) httpGitWorktrees(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusOK, list)
 }
 
-// worktreeFolder names a worktree's folder after its branch.
 func worktreeFolder(branch string) string {
 	var b strings.Builder
 	for _, r := range branch {

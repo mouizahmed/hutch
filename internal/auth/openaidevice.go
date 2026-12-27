@@ -110,7 +110,7 @@ func pollOpenAIDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession
 			}
 			return tok, false, nil
 		case http.StatusForbidden, http.StatusNotFound:
-			return nil, false, nil // still pending
+			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("device sign-in failed (%d): %s", status, strings.TrimSpace(string(body)))
 	})

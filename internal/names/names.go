@@ -1,4 +1,3 @@
-// Package names says which box names are allowed and makes them, like quiet-fox.
 package names
 
 import (
@@ -21,7 +20,6 @@ var nouns = []string{
 	"yak", "zebra", "beetle", "dingo", "egret", "ferret", "gopher", "hedgehog", "jackal", "magpie",
 }
 
-// New returns a name free accepts.
 func New(free func(string) bool) string {
 	for i := 0; ; i++ {
 		n := adjectives[rand.IntN(len(adjectives))] + "-" + nouns[rand.IntN(len(nouns))]
@@ -39,7 +37,6 @@ const Max = 63
 
 var valid = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// Valid says name may name a box.
 func Valid(name string) bool { return valid.MatchString(name) }
 
 // Fit is base followed by suffix, base cut so that the whole has at most max

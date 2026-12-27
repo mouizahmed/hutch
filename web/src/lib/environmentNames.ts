@@ -1,7 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Environment } from "./api";
 
-/** Environment ID → environment, for what boxes show about theirs. */
 export const Environments = createContext<ReadonlyMap<string, Environment>>(new Map());
 
 export function useEnvironments() {

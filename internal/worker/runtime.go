@@ -23,12 +23,8 @@ import (
 type boxRuntime interface {
 	// coldStart boots b from its disk alone.
 	coldStart(ctx context.Context, b *Box) error
-	// linkBase links a snapshot generation's memory into a fork's directory,
-	// as the base the fork starts from.
 	linkBase(b *Box, gen, dir string) error
-	// startFork starts a fork from the base linkBase left.
 	startFork(ctx context.Context, b *Box) error
-	// wake starts b from its snapshot generation gen.
 	wake(ctx context.Context, b *Box, gen string) error
 	// snapshot writes b's next generation. Without leaveRunning, b is left
 	// paused for its caller to stop. The caller saves b, then calls settle.
@@ -37,7 +33,6 @@ type boxRuntime interface {
 	resume(ctx context.Context, b *Box)
 	// pause freezes b's guest, so it writes nothing more to its disk.
 	pause(ctx context.Context, b *Box) error
-	// paused reports whether b's guest is frozen.
 	paused(ctx context.Context, b *Box) bool
 	stop(b *Box)
 	// kill ends b's processes, and nothing more of it.
@@ -91,7 +86,6 @@ func (w *Worker) sameStart(b *Box) func() error {
 	}
 }
 
-// removedError: the box asked for is gone, though another may have its name.
 func removedError(id string) error {
 	return rpc.Errorf(rpc.NotFound, "no box %q: it was removed", id)
 }
@@ -99,7 +93,6 @@ func removedError(id string) error {
 func (w *Worker) savedPath(id string) string   { return filepath.Join(w.boxDir(id), "saved") }
 func (w *Worker) stoppedPath(id string) string { return filepath.Join(w.boxDir(id), "stopped") }
 
-// tcpGuest is a box's hutch-guest over TCP, through the address DNATed to it.
 func tcpGuest(b *Box) *guestproto.Client {
 	return &guestproto.Client{Addr: net.JoinHostPort(b.ReachIP(), fmt.Sprint(guestproto.Port)), Token: b.Token}
 }
@@ -117,7 +110,6 @@ func (w *Worker) portGuest(b *Box) *guestproto.Client {
 // the guest's side only.
 func (w *Worker) saved(id string) { w.rewrite(id, w.savedPath(id)) }
 
-// rewrite ends the connections that watch path.
 func (w *Worker) rewrite(id, path string) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("%s: end the connections to it: %v", id, err)
@@ -132,17 +124,14 @@ func (w *Worker) disconnect(id string) {
 	w.rewrite(id, w.stoppedPath(id))
 }
 
-// stop ends a box's VM or sandbox.
 func (w *Worker) stop(b *Box) {
 	w.diskPaused.Delete(b.ID)
 	w.disconnect(b.ID)
 	w.runtime(b).stop(b)
 }
 
-// CPUTime returns the total CPU time a running box has used.
 func (w *Worker) CPUTime(b *Box) (time.Duration, error) { return w.runtime(b).cpuTime(b) }
 
-// MemUse returns the host memory a running box holds, in MiB.
 func (w *Worker) MemUse(b *Box) (int, error) { return w.runtime(b).memUse(b) }
 
 // Reclaim takes the memory a running box's guest doesn't need, keeping
@@ -158,7 +147,6 @@ func (w *Worker) Release(ctx context.Context, b *Box) error { return w.runtime(b
 // with a cold page cache can take >6 s (HUTCH-213).
 const restoreGuestTimeout = 30 * time.Second
 
-// microVM runs boxes as Firecracker microVMs.
 type microVM struct{ w *Worker }
 
 func (r microVM) coldStart(ctx context.Context, b *Box) error {
@@ -170,8 +158,6 @@ func (r microVM) coldStart(ctx context.Context, b *Box) error {
 	}, func(m *vm) error { return m.coldBoot(ctx, w.vendor) }, 60*time.Second)
 }
 
-// start starts Firecracker in a jail with links to the box's files, and runs boot
-// (cold boot or restore) in it.
 func (r microVM) start(ctx context.Context, b *Box, links map[string]string, boot func(*vm) error, guestTimeout time.Duration) error {
 	return r.w.start(ctx, b, guestTimeout, func(s slot) error {
 		m, err := r.w.startJailer(ctx, b, s, links)
@@ -241,12 +227,10 @@ func (r microVM) kill(b *Box) {
 }
 func (r microVM) owns(b *Box) bool { return isVM(b.PID, b.ID) }
 
-// guest is the box's hutch-guest over vsock.
 func (r microVM) guest(b *Box) *guestproto.Client {
 	return &guestproto.Client{UDSPath: r.w.vsockPath(b.ID)}
 }
 
-// cpuTime is the Firecracker process's.
 func (r microVM) cpuTime(b *Box) (time.Duration, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", b.PID))
 	if err != nil {
@@ -281,7 +265,6 @@ func (r microVM) memUse(b *Box) (int, error) {
 	return 0, fmt.Errorf("no Pss for box %s", b.ID)
 }
 
-// reclaim inflates the VM's balloon.
 func (r microVM) reclaim(ctx context.Context, b *Box, headroomMiB int) (int, error) {
 	c := r.w.running(b).api
 	st, err := c.BalloonStats(ctx)
@@ -299,7 +282,6 @@ func (r microVM) release(ctx context.Context, b *Box) error {
 	return r.w.running(b).api.SetBalloon(ctx, 0)
 }
 
-// sandbox runs boxes as gVisor sandboxes.
 type sandbox struct{ w *Worker }
 
 func (r sandbox) coldStart(ctx context.Context, b *Box) error {
@@ -361,7 +343,6 @@ func (r sandbox) owns(b *Box) bool { return slices.Contains(cmdline(b.PID), sand
 // the address DNATed to it.
 func (r sandbox) guest(b *Box) *guestproto.Client { return tcpGuest(b) }
 
-// cpuTime is the sandbox cgroup's.
 func (r sandbox) cpuTime(b *Box) (time.Duration, error) {
 	us, err := r.w.cgroupStat(b, "cpu.stat", "usage_usec")
 	return time.Duration(us) * time.Microsecond, err

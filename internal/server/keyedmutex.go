@@ -5,8 +5,7 @@ import (
 	"sync"
 )
 
-// keyedMutex is a mutex per key. A key's entry exists only while someone holds
-// or waits for it, so the map doesn't grow with every key ever locked.
+// An entry exists only while someone holds or waits for a key, so the map doesn't grow with every key ever locked.
 type keyedMutex struct {
 	mu      sync.Mutex
 	entries map[string]*keyedEntry
@@ -17,13 +16,11 @@ type keyedEntry struct {
 	refs int           // holders and waiters; guarded by keyedMutex.mu
 }
 
-// lock locks key and returns its unlock.
 func (k *keyedMutex) lock(key string) (unlock func()) {
 	unlock, _ = k.lockContext(context.Background(), key)
 	return unlock
 }
 
-// lockContext is lock for a caller that gives up when ctx ends.
 func (k *keyedMutex) lockContext(ctx context.Context, key string) (unlock func(), err error) {
 	k.mu.Lock()
 	if k.entries == nil {

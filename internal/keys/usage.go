@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// Usage summarizes proxied HTTPS requests and token usage for one (box, login) pair.
 type Usage struct {
 	Box          string    `json:"box"`
 	Login        string    `json:"login"`
@@ -88,7 +87,6 @@ func (u *usageTracker) snapshot() []Usage {
 	return out
 }
 
-// Usage returns per-box, per-login proxied request and token usage counters.
 func (p *Proxy) Usage() []Usage {
 	return p.usage.snapshot()
 }

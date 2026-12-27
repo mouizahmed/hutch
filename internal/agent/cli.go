@@ -99,7 +99,6 @@ func (a *Agent) ServeCLI(ctx context.Context, socket string, dir link.Dir) error
 	return rpc.ServeSocket(ctx, socket, mux, streams)
 }
 
-// awake wakes the box a call names, as the lead does before a session.
 func (a *Agent) awake(ctx context.Context, params json.RawMessage, guard func() error) error {
 	if err := guard(); err != nil {
 		return err

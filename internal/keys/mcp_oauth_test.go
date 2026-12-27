@@ -112,7 +112,6 @@ func TestInjectReplacesHeaderScrubsAndRetries401(t *testing.T) {
 		Secrets:   []Secret{{Key: Norm("access_token"), Real: oldTok}},
 	}
 
-	// Drive serveInjectedWithRetry directly using an httputil reverse proxy.
 	req := httptest.NewRequest(http.MethodPost, up.URL+"/mcp", bytes.NewBufferString("hello"))
 	req.Header.Set("Authorization", "Bearer box-stale-token")
 	req.Header.Set("Authorization", "Bearer "+oldTok)

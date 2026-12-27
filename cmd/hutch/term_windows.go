@@ -11,8 +11,7 @@ import (
 	"golang.org/x/term"
 )
 
-// resized signals each change of the terminal's size until stop. Windows has no
-// SIGWINCH, so the size is polled.
+// Windows has no SIGWINCH, so the size is polled.
 func resized() (<-chan os.Signal, func()) {
 	ch := make(chan os.Signal, 1)
 	done := make(chan struct{})
@@ -39,8 +38,7 @@ func resized() (<-chan os.Signal, func()) {
 	return ch, func() { close(done) }
 }
 
-// prepareTerminal turns on the console's handling of escape sequences, which a
-// box's terminal output is made of; Windows Terminal has it on already.
+// A box's terminal output is made of escape sequences, which the console ignores until this is on.
 func prepareTerminal() {
 	h := windows.Handle(os.Stdout.Fd())
 	var mode uint32
@@ -49,7 +47,7 @@ func prepareTerminal() {
 	}
 }
 
-// editorCommand opens file in editor, a command line for cmd.exe.
+// editor is a command line for cmd.exe.
 func editorCommand(editor, file string) *exec.Cmd {
 	cmd := exec.Command("cmd.exe")
 	cmd.SysProcAttr = &windows.SysProcAttr{CmdLine: `cmd.exe /c ` + editor + ` "` + file + `"`}
@@ -58,11 +56,9 @@ func editorCommand(editor, file string) *exec.Cmd {
 
 const defaultEditor = "notepad"
 
-// laptopPath is where a laptop directory appears in a box: a Windows path has no
-// place in Linux, so boxes work in /workspace.
+// A Windows path has no place in Linux, so boxes work in /workspace.
 func laptopPath(string) string { return "" }
 
-// nullFile is the system's empty file, for ssh's config.
 const nullFile = "NUL"
 
 // movesSessions: hutch cloud and local carry agent sessions, whose paths are the

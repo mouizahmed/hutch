@@ -20,7 +20,6 @@ function definitionKey(s: FoundMCPServer): string {
   ]);
 }
 
-/** Group identical found MCP server definitions so each is shown once with a tag per agent. */
 export function groupFoundMCPServers(found: FoundMCPServer[]): FoundMCPGroup[] {
   const groups = new Map<string, FoundMCPGroup>();
   for (const s of found) {
@@ -48,7 +47,6 @@ export function groupFoundMCPServers(found: FoundMCPServer[]): FoundMCPGroup[] {
   return [...groups.values()];
 }
 
-/** Splits a command line into arguments, keeping quoted text ("a b" or 'a b') as one. */
 export function splitArgs(raw: string): string[] {
   const out: string[] = [];
   let cur = "";
@@ -74,7 +72,6 @@ export function splitArgs(raw: string): string[] {
   return out;
 }
 
-/** Joins arguments into a line splitArgs reads back, quoting those with spaces or quotes. */
 export function joinArgs(args: string[]): string {
   return args
     .map((a) => (a !== "" && !/[\s"']/.test(a) ? a : a.includes('"') ? `'${a}'` : `"${a}"`))

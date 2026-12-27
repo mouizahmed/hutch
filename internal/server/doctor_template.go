@@ -91,7 +91,6 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		add("verification", "warn", "the recipe has no verify.sh; environment behavior is not checked", "add a deterministic verify.sh to the recipe")
 	}
 	var first map[string]string
-	// compare fingerprints build n in box id, and the second against the first.
 	compare := func(n int, id string, w *workerConn) error {
 		timeout := cfg.Duration("doctor.fingerprint_timeout")
 		cctx, cancel := context.WithTimeout(ctx, 2*timeout)

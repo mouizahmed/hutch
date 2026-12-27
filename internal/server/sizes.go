@@ -10,7 +10,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// imageBoxSize is what a box from image gets when none is asked for.
 func (s *Server) imageBoxSize(image string) (api.BoxSize, error) {
 	cfg, err := s.settings()
 	if err != nil {
@@ -24,8 +23,6 @@ func (s *Server) imageBoxSize(image string) (api.BoxSize, error) {
 	return api.BoxSize{CPU: cmp.Or(vcpus, template.vcpus), MemMiB: cmp.Or(memMiB, template.memMiB)}, err
 }
 
-// sizeFits lists the sizes with current marked, or when none is given, the size
-// of a new box from image, else your configured size.
 func (s *Server) sizeFits(current api.BoxSize, image string) ([]api.SizeFit, error) {
 	if current == (api.BoxSize{}) {
 		cfg, err := s.settings()

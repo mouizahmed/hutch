@@ -14,8 +14,6 @@ import (
 	"github.com/creack/pty"
 )
 
-// claudeBellHooks is the command of each hook Claude Code's seeds give it, by
-// event.
 func claudeBellHooks(t *testing.T) map[string]string {
 	t.Helper()
 	var managed map[string]any
@@ -27,7 +25,6 @@ func claudeBellHooks(t *testing.T) map[string]string {
 	if managed == nil {
 		t.Fatal("no managed-settings seed for claude")
 	}
-	// As the box gets it: JSON.
 	data, err := json.Marshal(managed)
 	if err != nil {
 		t.Fatal(err)

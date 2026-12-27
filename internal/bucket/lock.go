@@ -135,7 +135,6 @@ type lockedVersion struct {
 
 func NewLockMem() *LockMem { return &LockMem{Mem: NewMem()} }
 
-// Protection reports Object Lock on, as a bucket created with it does.
 func (m *LockMem) Protection(context.Context) (Protection, error) {
 	return Protection{Versioning: "Enabled", ObjectLock: true}, nil
 }

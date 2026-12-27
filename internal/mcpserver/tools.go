@@ -884,8 +884,6 @@ func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*to
 	return toolJSONResult(profiles, map[string]any{"profiles": profiles}, false), nil
 }
 
-// withCreateBoxes adds hutch_create_boxes, which takes hutch_create_box's
-// arguments, but for dry_run, and a count.
 func withCreateBoxes(tools []toolDefinition) []toolDefinition {
 	i := slices.IndexFunc(tools, func(t toolDefinition) bool { return t.Name == "hutch_create_box" })
 	schema := maps.Clone(tools[i].InputSchema)

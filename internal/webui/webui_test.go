@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// The installable console: the service worker is checked for updates on
-// every visit, the manifest has its media type, and the icons it names exist.
 func TestPWAFiles(t *testing.T) {
 	h := Handler()
 	get := func(path string) (*http.Response, string) {

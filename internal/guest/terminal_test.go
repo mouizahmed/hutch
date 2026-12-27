@@ -12,9 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The pty library once handed the kernel the address of a variable as an integer.
-// A collection that shrank the stack before the call left it pointing at the old
-// one, so a new terminal was named /dev/pts/0 and its size was lost (HUTCH-380).
 func TestTerminalAsTheStackShrinks(t *testing.T) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	defer func() { close(stop); <-done }()

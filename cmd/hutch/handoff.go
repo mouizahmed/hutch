@@ -26,7 +26,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// What hutch cloud carries in one call to the server, which takes up to 64 MB.
+// What hutch cloud carries in one call: half of what the server takes, as base64 grows it.
 const maxHandoff = 32 << 20
 
 func handoffCommands() []*cobra.Command {
@@ -65,15 +65,12 @@ func handoffCommands() []*cobra.Command {
 	return []*cobra.Command{cloud, local}
 }
 
-// cloudOpts are hutch cloud's flags: the box's name and credential profile, and
-// which agent's session goes with the work (agent), or none.
+// agent is empty when no session goes with the work.
 type cloudOpts struct {
 	name, agent, profile, environment string
 	noSession                         bool
 }
 
-// movedToBox is where hutch cloud put the work: the box, and the thread running
-// its agent, resumed from the session found here or new.
 type movedToBox struct {
 	Box     string `json:"box"`
 	Thread  int    `json:"thread"`
@@ -82,9 +79,6 @@ type movedToBox struct {
 	Stash   string `json:"stash,omitempty"`
 }
 
-// moveToBox is hutch cloud: it forks the environment's template into a new box with
-// the Git work in dir that origin lacks, and resumes the newest agent session
-// recorded for dir in a thread there. It writes its progress to out.
 func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts, out io.Writer) (movedToBox, error) {
 	var res movedToBox
 	// Agents record the resolved directory they ran in.
@@ -237,8 +231,6 @@ func openCodeUpgrade(home string) string {
 	return ""
 }
 
-// broughtBack is what hutch local checked out, and how to continue each agent's
-// sessions here.
 type broughtBack struct {
 	Box      string            `json:"box"`
 	Branch   string            `json:"branch"`
@@ -249,9 +241,6 @@ type broughtBack struct {
 	Continue map[string]string `json:"continue,omitempty"`
 }
 
-// bringBack is hutch local: it commits box id's work, checks its branch out in
-// the clean checkout at dir, copies its agents' sessions here, and puts it to
-// sleep. It writes its progress to out.
 func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.Writer) (broughtBack, error) {
 	res := broughtBack{Box: id}
 	b, err := boxBranch(ctx, sess, id)
@@ -326,8 +315,8 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	if err != nil {
 		return res, err
 	}
-	openCodeHere := 0     // OpenCode's major version here, once a session needs it
-	upgradeShown := false // the OpenCode upgrade hint, printed once
+	openCodeHere := 0 // OpenCode's major version here, once a session needs it
+	upgradeShown := false
 	for _, f := range sessions {
 		if f.transcript == "opencode" {
 			if openCodeHere == 0 {
@@ -380,8 +369,6 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	return res, nil
 }
 
-// gitDelta fills in what a box needs to continue the current branch: HEAD, the
-// commits origin lacks, staged and unstaged changes, and untracked files.
 func gitDelta(root string, p *api.ForkParams, out io.Writer) error {
 	branch, _ := git(root, "symbolic-ref", "--short", "-q", "HEAD")
 	if branch == "" {
@@ -462,7 +449,6 @@ func splitNul(b []byte) []string {
 	return out
 }
 
-// tarFiles archives files and symlinks under root; anything else is skipped.
 func tarFiles(root string, files []string) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := dirtar.Write(&buf, root, files); err != nil {
@@ -476,10 +462,6 @@ type sessionFile struct {
 	data            []byte
 }
 
-// boxSessions copies the agents' session files out of a box, with the transcript
-// format of each: everything under each agent's sessions directory, since a box
-// works on one checkout.
-// boxDir is where dir, in the checkout at root, is in a box.
 func boxDir(root, dir string) string {
 	if laptopPath(root) != "" {
 		return dir
@@ -491,6 +473,7 @@ func boxDir(root, dir string) string {
 	return "/workspace/" + filepath.ToSlash(rel)
 }
 
+// Everything under each agent's sessions directory is copied, since a box works on one checkout.
 func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agents.Set, names []string, warn io.Writer) ([]sessionFile, error) {
 	var out []sessionFile
 	for _, name := range names {
@@ -545,8 +528,7 @@ func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agent
 	return out, nil
 }
 
-// commitBox commits a box's uncommitted work as WIP, the one commit Hutch makes,
-// and returns its branch and head.
+// The one commit Hutch makes itself, as WIP.
 func commitBox(ctx context.Context, sess *yamux.Session, box string) (branch, head string, wip bool, err error) {
 	// A box made before it had a git identity commits as this computer's.
 	script := `set -e
@@ -574,9 +556,7 @@ echo "$branch $(git rev-parse HEAD) $wip"`
 	return f[0], f[1], f[2] == "yes", nil
 }
 
-// fetchBox brings a box's commits up to head, at ref there, into the repository at
-// root as a git bundle over Hutch's connection, so no remote is needed: everything
-// since the commits this repository's branches already have.
+// Over Hutch's connection, as a git bundle, so no remote is needed.
 func fetchBox(ctx context.Context, sess *yamux.Session, box, root, ref, head string) error {
 	if _, err := git(root, "cat-file", "-e", head+"^{commit}"); err == nil {
 		return nil
@@ -608,8 +588,6 @@ git bundle create -q - "$0" $not`
 	return nil
 }
 
-// checkoutHere checks out branch at head in the clean checkout at root: a new
-// branch, or a fast-forward of the one here. One that has diverged is left alone.
 func checkoutHere(root, branch, head string) error {
 	if _, err := git(root, "rev-parse", "-q", "--verify", "refs/heads/"+branch); err != nil {
 		_, err := git(root, "checkout", "-q", "--no-track", "-b", branch, head)
@@ -645,7 +623,6 @@ func plural(n, word string) string {
 	return n + " " + word + "s"
 }
 
-// openCodeInBox runs agents.OpenCodeScript in a box as dev, with in as its input.
 func openCodeInBox(ctx context.Context, sess *yamux.Session, box string, in []byte, args ...string) ([]byte, error) {
 	var out, stderr bytes.Buffer
 	code, err := execWithInput(ctx, sess, api.ExecParams{ID: box, User: "dev", Argv: append([]string{"sh", "-c", agents.OpenCodeScript, "sh"}, args...)},
@@ -659,8 +636,6 @@ func openCodeInBox(ctx context.Context, sess *yamux.Session, box string, in []by
 	return out.Bytes(), err
 }
 
-// importOpenCode puts a session's export into a box's OpenCode, its directory
-// from becoming to.
 func importOpenCode(ctx context.Context, sess *yamux.Session, box string, export []byte, from, to string) error {
 	v, err := openCodeInBox(ctx, sess, box, nil, "version")
 	if err != nil {
@@ -674,8 +649,6 @@ func importOpenCode(ctx context.Context, sess *yamux.Session, box string, export
 	return err
 }
 
-// boxOpenCodeSessions exports every top-level OpenCode session in a box, each as
-// a sessionFile whose data is its export.
 func boxOpenCodeSessions(ctx context.Context, sess *yamux.Session, box string) ([]sessionFile, error) {
 	list, err := openCodeInBox(ctx, sess, box, nil, "list", "/workspace")
 	if errors.Is(err, agents.ErrNoOpenCode) {

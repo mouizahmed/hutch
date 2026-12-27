@@ -74,7 +74,6 @@ func TestWorkingFileFingerprint(t *testing.T) {
 	}
 }
 
-// A workspace that is no checkout is walked, its checkouts left to Git.
 func TestFingerprintWithoutRootRepository(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "lib")

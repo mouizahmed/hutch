@@ -16,7 +16,6 @@ import (
 // schemaSet turns Go types into OpenAPI 3.1 schemas by reading their JSON
 // tags, so the spec says what encoding/json reads and writes. A named struct
 // becomes a component and is referred to by $ref; the rest are inlined.
-//
 // A response schema lists the fields without omitempty as required. A request
 // schema lists none: decoding leaves a missing field at its zero value, and
 // the handler says which it needs. A type used both ways gets one component of
@@ -62,7 +61,6 @@ func componentName(t reflect.Type) string {
 	return string(r)
 }
 
-// schema is t's schema, registering the named structs it reaches.
 func (s *schemaSet) schema(t reflect.Type) map[string]any {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -108,7 +106,6 @@ func (s *schemaSet) schema(t reflect.Type) map[string]any {
 	}
 }
 
-// register adds the named struct t to the components, once, and returns its name.
 func (s *schemaSet) register(t reflect.Type) string {
 	name := componentName(t)
 	if s.request && s.responses[t] {
@@ -129,8 +126,6 @@ func (s *schemaSet) register(t reflect.Type) string {
 	return name
 }
 
-// object is struct t's schema: one property per field encoding/json writes,
-// with an embedded struct's fields promoted.
 func (s *schemaSet) object(t reflect.Type) map[string]any {
 	props := map[string]any{}
 	var required []string

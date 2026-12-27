@@ -1,4 +1,3 @@
-// Package boxgittest checks that looking at a repository leaves its index alone.
 package boxgittest
 
 import (
@@ -10,8 +9,6 @@ import (
 	"time"
 )
 
-// Repo is a checkout on a branch with a commit origin/main lacks, a staged, an
-// unstaged and an untracked file, and same.txt, which OnlyReads only touches.
 func Repo(t *testing.T) string {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")

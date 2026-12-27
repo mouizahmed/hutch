@@ -5,8 +5,6 @@ import (
 	"errors"
 )
 
-// Output and input travel as raw frames (wire.Write): one byte says what they
-// are, and input's offset follows it.
 const (
 	rawStdout = 'o'
 	rawStderr = 'e'
@@ -15,7 +13,6 @@ const (
 
 var errRawFrame = errors.New("malformed data frame")
 
-// RawFrame makes output a raw frame.
 func (r Response) RawFrame() (head, data []byte) {
 	switch r.Type {
 	case RespStdout:
@@ -27,7 +24,6 @@ func (r Response) RawFrame() (head, data []byte) {
 	return nil, nil
 }
 
-// ParseFrame reads output's raw frame.
 func (r *Response) ParseFrame(b []byte) error {
 	if len(b) == 0 || b[0] != rawStdout && b[0] != rawStderr {
 		return errRawFrame
@@ -39,7 +35,6 @@ func (r *Response) ParseFrame(b []byte) error {
 	return nil
 }
 
-// RawFrame makes input a raw frame.
 func (in Input) RawFrame() (head, data []byte) {
 	if in.Type != InputStdin {
 		return nil, nil
@@ -47,7 +42,6 @@ func (in Input) RawFrame() (head, data []byte) {
 	return binary.BigEndian.AppendUint64([]byte{rawStdin}, uint64(in.Offset)), in.Data
 }
 
-// ParseFrame reads input's raw frame.
 func (in *Input) ParseFrame(b []byte) error {
 	if len(b) < 9 || b[0] != rawStdin {
 		return errRawFrame

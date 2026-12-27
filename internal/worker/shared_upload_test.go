@@ -44,7 +44,6 @@ func fromTemplate(t *testing.T) *copies {
 	return c
 }
 
-// collect runs a collection with every manifest's own key.
 func (c *copies) collect() {
 	c.t.Helper()
 	time.Sleep(5 * time.Millisecond)
@@ -57,7 +56,6 @@ func (c *copies) collect() {
 	}
 }
 
-// forget removes a box's manifests from the bucket.
 func (c *copies) forget(id string) {
 	c.t.Helper()
 	objs, err := c.bk.List(c.t.Context(), "projects/")
@@ -86,8 +84,6 @@ func (c *copies) chunkKeys() map[string]bool {
 	return keys
 }
 
-// A box made from the default template uploads what it changed, under its own
-// key, and keeps what it shares once the template is gone.
 func TestBoxSharesTheDefaultTemplate(t *testing.T) {
 	c := fromTemplate(t)
 	// Made before the template is uploaded, stored after it.
@@ -116,7 +112,6 @@ func TestBoxSharesTheDefaultTemplate(t *testing.T) {
 	}
 	c.restores("b")
 
-	// Copies share too, whatever becomes of their source and the template.
 	c.fork("b", "c", "")
 	if n := c.upload("c"); n != 1 {
 		t.Fatalf("c wrote %d chunks, want the 1 that differs from the template", n)
@@ -126,7 +121,6 @@ func TestBoxSharesTheDefaultTemplate(t *testing.T) {
 	c.forget("b")
 	c.collect()
 	c.restores("c")
-	// And it goes on from its own backup.
 	c.upload("c")
 
 	c.forget("c")
@@ -187,11 +181,10 @@ func TestTemplateGoesBeforeAnUploadIsRecorded(t *testing.T) {
 			c.forget("tmpl")
 			c.bk.linked = linked
 			c.upload("b")
-			c.bk.linked = false // the lead collects
+			c.bk.linked = false
 			c.collect()
 			c.restores("b")
 
-			// Saved again, unchanged: nothing more to store.
 			b, err := c.w.load("b")
 			if err != nil {
 				t.Fatal(err)
@@ -298,7 +291,6 @@ func TestGenerationSavedTwice(t *testing.T) {
 			}
 			save(2, changed())
 			c.upload("a")
-			// The power cut.
 			os.RemoveAll(c.w.refDir("a"))
 			if err := os.Rename(ref, c.w.refDir("a")); err != nil {
 				t.Fatal(err)
@@ -314,7 +306,7 @@ func TestGenerationSavedTwice(t *testing.T) {
 			save(3, c.disks["a"])
 			c.upload("a")
 			c.restores("a")
-			c.bk.linked = false // the lead collects
+			c.bk.linked = false
 			c.collect()
 			c.restores("a")
 		})

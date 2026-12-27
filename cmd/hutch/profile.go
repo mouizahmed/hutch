@@ -19,8 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// profileFields are the flags create and set share: a profile's default agent
-// and models.
 type profileFields struct {
 	defaultAgent string
 	models       []string
@@ -31,7 +29,6 @@ func (f *profileFields) register(c *cobra.Command) {
 	c.Flags().StringArrayVar(&f.models, "model", nil, "an agent's model when a thread names none, as agent=model; agent= removes it (repeatable)")
 }
 
-// apply sets the fields whose flags were given on p.
 func (f *profileFields) apply(c *cobra.Command, p *api.ProfileParams) error {
 	if c.Flags().Changed("default-agent") {
 		p.DefaultAgent = &f.defaultAgent
@@ -49,7 +46,6 @@ func (f *profileFields) apply(c *cobra.Command, p *api.ProfileParams) error {
 	return nil
 }
 
-// boxProfileCommand shows a box's credential profile or moves it to another.
 func boxProfileCommand() *cobra.Command {
 	var restart bool
 	cmd := &cobra.Command{
@@ -97,8 +93,6 @@ all without asking, waking a sleeping box.`,
 	return cmd
 }
 
-// restartAgents names the terminals whose agents hold a login from before the
-// box's profile changed, and restarts the ones you say, or all of them.
 func restartAgents(ctx context.Context, sess *yamux.Session, threads []api.Thread, all, ask bool, command string) error {
 	if len(threads) == 0 {
 		return nil

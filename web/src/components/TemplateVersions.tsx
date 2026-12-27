@@ -6,7 +6,6 @@ import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { DeleteModal, ModalFrame } from "./Modals";
 
-/** The environment's template versions, the newest first. */
 export function TemplateVersions({
   environmentId,
   templates,

@@ -73,7 +73,6 @@ func (s *Server) httpUpgradeCommands(w http.ResponseWriter, _ *http.Request, tok
 	writeJSON(w, http.StatusOK, commands)
 }
 
-// snapshot is the command as it is now.
 func (c *command) running() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -88,7 +87,6 @@ func (c *command) snapshot() api.Command {
 	return out
 }
 
-// output is a writer onto one of the command's output streams.
 type commandOutput struct {
 	c      *command
 	stderr bool
@@ -140,8 +138,7 @@ func (t *commandTable) add(box string) (*command, error) {
 	return c, nil
 }
 
-// startCommand runs p in its box without waiting for it: the returned command
-// is running, and getCommand reads it later. A timeout of 0 is none.
+// A timeout of 0 is none.
 func (s *Server) startCommand(ctx context.Context, p api.ExecParams, stdin []byte, timeoutSec int) (api.Command, error) {
 	if _, err := s.awake(ctx, p.ID); err != nil {
 		return api.Command{}, err
@@ -171,7 +168,6 @@ func (s *Server) startCommand(ctx context.Context, p api.ExecParams, stdin []byt
 	return c.snapshot(), nil
 }
 
-// startCommandHTTP is startCommand for an HTTP or MCP request.
 func (s *Server) startCommandHTTP(ctx context.Context, id string, req execHTTPRequest) (api.Command, error) {
 	p, err := req.params(id)
 	if err != nil {

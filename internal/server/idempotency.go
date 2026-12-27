@@ -14,16 +14,12 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// An idempotency key makes a retried create or fork return the first call's
-// result instead of making a second box. Keys belong to the token that sent
-// them and the operation, are kept in the lead's store (so a restarted or
+// They are kept in the lead's store (so a restarted or
 // handed-over lead still has them) and are forgotten after idempotencyTTL.
 const (
-	idempotencyTTL    = 24 * time.Hour
-	maxIdempotencyKey = 255
-	// idempotencyKeyHeader is the header /v1 create and fork read the key from.
-	idempotencyKeyHeader = "Idempotency-Key"
-	// idempotentReplayHeader marks a response that repeats an earlier one.
+	idempotencyTTL         = 24 * time.Hour
+	maxIdempotencyKey      = 255
+	idempotencyKeyHeader   = "Idempotency-Key"
 	idempotentReplayHeader = "Idempotent-Replayed"
 )
 
@@ -86,11 +82,8 @@ func validIdempotencyKey(key string) error {
 	return nil
 }
 
-// idempotent runs do once for tok, op and key: a later call with the same
-// request gets the stored result back with replayed set, and one with a
-// different request gets errIdempotencyMismatch. Only a successful result is
-// kept, so a call that failed can be retried with its key. With no key it
-// just runs do.
+// Only a successful result is kept, so a call that failed can be retried with its key.
+// With no key it just runs do.
 func idempotent[T any](s *Server, tok *api.APIToken, op, key string, req any, do func() (T, int, error)) (res T, status int, replayed bool, err error) {
 	return idempotentKept(s, tok, op, key, req, func(func(T)) (T, int, error) { return do() })
 }
@@ -149,8 +142,6 @@ func idempotentKept[T any](s *Server, tok *api.APIToken, op, key string, req any
 	return res, status, false, nil
 }
 
-// idempotencyKey returns the request fingerprint and result kept for a key
-// used within idempotencyTTL.
 func (s *store) idempotencyKey(token, op, key string) (fingerprint, result string, ok bool, err error) {
 	err = s.readDB.QueryRow(`SELECT fingerprint, result FROM idempotency_keys
 		WHERE token = ? AND op = ? AND key = ? AND created >= ?`,
@@ -161,7 +152,6 @@ func (s *store) idempotencyKey(token, op, key string) (fingerprint, result strin
 	return fingerprint, result, err == nil, err
 }
 
-// putIdempotencyKey keeps a key's result and forgets keys past idempotencyTTL.
 func (s *store) putIdempotencyKey(token, op, key, fingerprint, result string) error {
 	now := time.Now().UTC()
 	if _, err := s.exec(`INSERT INTO idempotency_keys (token, op, key, fingerprint, result, created)
@@ -175,12 +165,10 @@ func (s *store) putIdempotencyKey(token, op, key, fingerprint, result string) er
 	return err
 }
 
-// idempotencyKeyFromHeader reads the Idempotency-Key header, trimmed.
 func idempotencyKeyFromHeader(r *http.Request) string {
 	return strings.TrimSpace(r.Header.Get(idempotencyKeyHeader))
 }
 
-// idempotencyKeyParam documents the header in /v1/openapi.json.
 var idempotencyKeyParam = map[string]any{
 	"name": idempotencyKeyHeader, "in": "header", "required": false,
 	"schema": map[string]any{"type": "string", "maxLength": maxIdempotencyKey},

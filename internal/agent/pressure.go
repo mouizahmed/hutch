@@ -19,7 +19,6 @@ type memSample struct {
 	mib int
 }
 
-// measure records a running box's memory and returns it with its peak over the window.
 func (m *monitor) measure(b *worker.Box, a *boxActivity) (now, peak int) {
 	mib, err := m.w.MemUse(b)
 	if err != nil {

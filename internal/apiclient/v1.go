@@ -8,8 +8,6 @@ import (
 	"net/url"
 )
 
-// Operation posts in to a route that runs an operation and follows it: log gets
-// its output and started its ID. It returns the operation's result.
 func (c *Client) Operation(ctx context.Context, path string, in any, started func(id string), log func(stream, text string)) (json.RawMessage, error) {
 	return c.follow(ctx, http.MethodPost, path, in, started, log)
 }

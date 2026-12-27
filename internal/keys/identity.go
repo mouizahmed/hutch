@@ -70,7 +70,6 @@ func (p *Proxy) identifies(box, host string) bool {
 	return p.identityOn(box, host)
 }
 
-// identityOn is called with mu held.
 func (p *Proxy) identityOn(box, host string) bool {
 	return (p.Lead != nil || len(p.table.IdentitySeed) == ed25519.SeedSize) && p.table.Identifies(box, host)
 }

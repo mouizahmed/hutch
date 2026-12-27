@@ -52,10 +52,8 @@ const DefaultRef = api.DefaultImageRef
 //go:embed default.Dockerfile
 var defaultDockerfile []byte
 
-// Info describes a built image.
 type Info struct {
-	Name string `json:"name"`
-	// Sources are the images the build started from, pinned by digest.
+	Name    string    `json:"name"`
 	Sources []Source  `json:"sources"`
 	Built   time.Time `json:"built"`
 	// Layer identifies the Hutch layer it was built with; a new one means a rebuild.
@@ -64,7 +62,6 @@ type Info struct {
 	Managed bool `json:"managed,omitempty"`
 }
 
-// LayerID identifies the machine's current Hutch layer.
 func (b *Builder) LayerID() string {
 	h := sha256.New()
 	for _, f := range []string{"hutch-guest", "terminfo.tar"} {
@@ -82,10 +79,8 @@ type Source struct {
 
 func (s Source) String() string { return s.Ref + "@" + s.Digest }
 
-// Builder runs BuildKit for the machine, starting it on first use.
 type Builder struct {
-	Root string
-	// CacheBytes caps BuildKit's layer cache.
+	Root       string
 	CacheBytes int64
 	Managed    bool
 	mu         sync.Mutex
@@ -103,7 +98,6 @@ func checkName(name string) error {
 	return nil
 }
 
-// Get returns a built image's description.
 func (b *Builder) Get(name string) (Info, error) {
 	var info Info
 	if err := checkName(name); err != nil {
@@ -177,8 +171,6 @@ func (b *Builder) BuildDefaultDiagnostic(ctx context.Context, name string, out i
 	return b.Build(ctx, name, map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}, Options{NoCache: true}, out)
 }
 
-// BuildDefault builds Hutch's default image, kept also as an OCI layout for project
-// images built FROM it.
 func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error) {
 	layout := filepath.Join(b.Dir(Default), "oci")
 	staged := layout + ".tmp"
@@ -205,7 +197,6 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 	return info, err
 }
 
-// swap puts staged in place of dir in one step, leaving what dir was as staged.
 func swap(staged, dir string) error {
 	if err := disk.Sync(staged); err != nil {
 		return err
@@ -227,7 +218,6 @@ func transientProvenanceError(log string) bool {
 	return false
 }
 
-// Options are how an image is built.
 type Options struct {
 	// Pins are base images ("ref@sha256:…") used at those digests, whatever
 	// their tags point to now.
@@ -235,10 +225,8 @@ type Options struct {
 	NoCache bool
 }
 
-// errDownload explains a build stopped by sourcePolicy.
 var errDownload = errors.New("a Dockerfile's ADD can't download from a URL or a Git repository: use RUN curl or RUN git clone instead")
 
-// FromRef builds an image that is a published image plus Hutch's layer.
 func (b *Builder) FromRef(ctx context.Context, name, ref string, opts Options, out io.Writer) (Info, error) {
 	if ref == "" || strings.ContainsFunc(ref, unicode.IsSpace) {
 		return Info{}, fmt.Errorf("invalid image reference %q", ref)
@@ -246,8 +234,6 @@ func (b *Builder) FromRef(ctx context.Context, name, ref string, opts Options, o
 	return b.Build(ctx, name, map[string][]byte{"Dockerfile": []byte("FROM " + ref + "\n")}, opts, out)
 }
 
-// Build builds the Dockerfile in files (the build context: file name → content)
-// into image name, replacing any image of that name.
 func (b *Builder) Build(ctx context.Context, name string, files map[string][]byte, opts Options, out io.Writer) (Info, error) {
 	if err := checkName(name); err != nil {
 		return Info{}, err
@@ -426,7 +412,7 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 func (b *Builder) Clean() error {
 	lock, err := os.Open(filepath.Join(b.Root, "buildkit", "build.lock"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil // nothing was ever built here
+		return nil
 	} else if err != nil {
 		return err
 	}
@@ -461,13 +447,11 @@ func (b *Builder) Clean() error {
 	return nil
 }
 
-// provenance reads the build's base images from BuildKit's provenance attestation.
 func provenance(path string) ([]Source, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("provenance: %w", err)
 	}
-	// SLSA v1, as BuildKit writes it.
 	var p struct {
 		Predicate struct {
 			BuildDefinition struct {
@@ -523,7 +507,6 @@ func duBytes(dir string) (int64, error) {
 	return n, err
 }
 
-// newest returns the highest-sorting version directory under dir.
 func newest(dir string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -550,7 +533,6 @@ func (b *Builder) bin(name string) string {
 	return filepath.Join(dir, "bin", name)
 }
 
-// Runsc is the newest installed gVisor runtime.
 func Runsc(root string) (string, error) {
 	dir, err := newest(filepath.Join(root, "gvisor"))
 	if err != nil {
@@ -570,7 +552,6 @@ exec %s --overlay2=none --network=host "$@"
 // buildNet is BuildKit's bridge network; build steps reach the internet only.
 const buildNet = "10.10.0.0/16"
 
-// SetRegistryMirrors persists the resolved machine setting for daemon and standalone builds.
 func (b *Builder) SetRegistryMirrors(hosts []string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -29,7 +29,6 @@ type extent struct {
 	flags                     uint32
 }
 
-// extents returns a file's mapping from logical offsets to disk blocks.
 func extents(f *os.File) ([]extent, error) {
 	buf := make([]byte, fiemapHeaderSize+fiemapBatch*fiemapExtentSize)
 	var out []extent
@@ -64,7 +63,6 @@ func extents(f *os.File) ([]extent, error) {
 	}
 }
 
-// piece is the part of an extent inside one chunk.
 type piece struct {
 	logical, physical, length uint64
 	unwritten                 bool

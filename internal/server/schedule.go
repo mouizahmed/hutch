@@ -22,7 +22,6 @@ import (
 // when the lead first saw the schedule. Ticks missed while hutchd was down, or
 // while this machine didn't lead, are skipped rather than replayed.
 
-// scheduleCheck is how often the lead looks for due ticks.
 const scheduleCheck = 10 * time.Second
 
 // scheduleTask is one schedules.<name> entry.
@@ -63,7 +62,6 @@ func scheduleTasks(cfg *config.Config) (tasks []scheduleTask, problems []string)
 	return tasks, problems
 }
 
-// scheduler tracks each scheduled task's next tick.
 type scheduler struct {
 	next map[string]time.Time
 	cron map[string]string // the expression next was worked out from
@@ -110,8 +108,6 @@ func (sc *scheduler) due(now time.Time, tasks []scheduleTask) (fire []scheduleTa
 	return fire, ticks
 }
 
-// scheduleLoop starts scheduled tasks' boxes at their ticks, while this machine
-// leads.
 func (s *Server) scheduleLoop(ctx context.Context) {
 	sc := newScheduler()
 	s.recur(ctx, nil, 0, func() time.Duration {
@@ -120,7 +116,6 @@ func (s *Server) scheduleLoop(ctx context.Context) {
 	})
 }
 
-// scheduleTick fires the tasks due at now.
 func (s *Server) scheduleTick(ctx context.Context, sc *scheduler, now time.Time) {
 	cfg, err := s.settings()
 	if err != nil {
@@ -161,8 +156,6 @@ func scheduledBoxID(name string, tick time.Time) string {
 	return slug + "-" + tick.Format("0102-1504")
 }
 
-// startScheduled starts one task's box and agent, as POST /v1/boxes with a
-// thread does.
 func (s *Server) startScheduled(ctx context.Context, t scheduleTask, tick time.Time) {
 	id := scheduledBoxID(t.Name, tick)
 	log.Printf("schedule %s: tick %s, starting %s in %s", t.Name, tick.Format(time.RFC3339), id, t.Environment)

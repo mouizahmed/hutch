@@ -54,7 +54,6 @@ func TestFollowSignedRecordsOnly(t *testing.T) {
 	if moved, err := follow(ctx, d, b); err != nil || !moved || d.Lead() != "new.example:7443" {
 		t.Fatalf("follow: %v %v, lead %s", moved, err, d.Lead())
 	}
-	// A record below the term this worker has seen is never followed.
 	os.WriteFile(filepath.Join(string(d), "term"), []byte("4\n"), 0o600)
 	os.WriteFile(filepath.Join(string(d), "lead"), []byte("now.example:7443\n"), 0o600)
 	if moved, err := follow(ctx, d, b); err != nil || moved {
@@ -132,7 +131,6 @@ func TestHighestRecordDescendingAndSkipsNotFound(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Term 6 disappeared concurrently between List and Get.
 	if err := PutRecord(ctx, mem, ca, Record{Term: 6, Address: "gone:1", WorkerID: "w"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +139,6 @@ func TestHighestRecordDescendingAndSkipsNotFound(t *testing.T) {
 	if err != nil || !ok || r.Term != 5 {
 		t.Fatalf("HighestRecord: %+v %v %v, want term 5", r, ok, err)
 	}
-	// Should have only fetched term 6 (ErrNotFound) and term 5 (valid), stopping immediately.
 	if len(cb.gets) != 2 || cb.gets[0] != RecordKey(6) || cb.gets[1] != RecordKey(5) {
 		t.Fatalf("Get order = %v, want [%s %s]", cb.gets, RecordKey(6), RecordKey(5))
 	}

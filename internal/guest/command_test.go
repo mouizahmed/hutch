@@ -103,8 +103,6 @@ func guestDial(t *testing.T, run commandRun, hostReads, guestReads []int) (func(
 	}, &dialed
 }
 
-// script writes numbered lines to stdout and every hundredth to stderr too,
-// then exits 7.
 func script(lines int, started *atomic.Int32) commandRun {
 	return func(_ context.Context, _ io.Reader, stdout, stderr io.Writer) (int, error) {
 		started.Add(1)
@@ -129,7 +127,6 @@ func want(lines int) (stdout, stderr string) {
 	return o.String(), e.String()
 }
 
-// unique names a command no other run of the tests has.
 func unique(name string) string { return name + fmt.Sprint(time.Now().UnixNano()) }
 
 func TestCommandSurvivesLostConnections(t *testing.T) {
@@ -219,7 +216,6 @@ func TestCommandInputSurvivesLostConnections(t *testing.T) {
 	}
 }
 
-// sleeper runs until it is canceled, and says when it was.
 func sleeper(canceled chan struct{}) commandRun {
 	return func(ctx context.Context, _ io.Reader, stdout, _ io.Writer) (int, error) {
 		io.WriteString(stdout, "up")
@@ -264,8 +260,6 @@ func TestCommandEndsWhenItsCallerGoes(t *testing.T) {
 	}
 }
 
-// A dropped connection is not the caller going: the command runs on, and in a
-// copy of the box it runs on without one, however much it prints.
 func TestCommandOutlivesItsConnection(t *testing.T) {
 	release, ended := make(chan struct{}), make(chan error, 1)
 	dial, _ := guestDial(t, func(ctx context.Context, _ io.Reader, stdout, _ io.Writer) (int, error) {

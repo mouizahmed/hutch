@@ -31,7 +31,6 @@ import (
 // process there can call from its address, whoever runs it. With the allowlist
 // empty, none of this applies.
 
-// tailscaleIdentity is who Tailscale says is calling.
 type tailscaleIdentity struct {
 	Login string   `json:"login,omitempty" doc:"The user's Tailscale login; empty for a tagged node, which belongs to no user"`
 	Node  string   `json:"node" doc:"The calling device's Tailscale name"`
@@ -45,20 +44,15 @@ func (t *tailscaleIdentity) String() string {
 	return t.Login
 }
 
-// whoIsFunc asks Tailscale who is at remoteAddr: through the lead's own node
-// when viaNode, else through the host's tailscaled.
 type whoIsFunc func(ctx context.Context, viaNode bool, remoteAddr string) (*apitype.WhoIsResponse, error)
 
 type tailscaleCallerKey struct{}
 
-// tailscaleCaller is the request's allowed Tailscale identity, or nil.
 func tailscaleCaller(r *http.Request) *tailscaleIdentity {
 	id, _ := r.Context().Value(tailscaleCallerKey{}).(*tailscaleIdentity)
 	return id
 }
 
-// tailnetPeer reports whether r came over the tailnet, and whether through the
-// lead's own node.
 func tailnetPeer(r *http.Request) (viaNode, ok bool) {
 	if viaTailnet(r) {
 		return true, true
@@ -67,8 +61,6 @@ func tailnetPeer(r *http.Request) (viaNode, ok bool) {
 	return false, err == nil && tsaddr.IsTailscaleIP(ap.Addr())
 }
 
-// whoIs is who Tailscale says is at remoteAddr, and whether that's the lead's
-// own machine.
 func (s *Server) whoIs(ctx context.Context, viaNode bool, remoteAddr string) (*apitype.WhoIsResponse, bool, error) {
 	from, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
@@ -194,8 +186,6 @@ func matchTailscale(allow []string, who *apitype.WhoIsResponse) (tailscaleIdenti
 	return id, false
 }
 
-// tailscaleGate checks a tailnet caller against api.tailscale_allow and puts
-// an allowed identity in the request's context.
 func (s *Server) tailscaleGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		viaNode, peer := tailnetPeer(r)

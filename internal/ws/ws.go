@@ -1,5 +1,3 @@
-// Package ws implements a minimal, pure-stdlib RFC 6455 WebSocket server and
-// client transport for Hutch's HTTP API terminal streaming and tests.
 package ws
 
 import (
@@ -21,7 +19,6 @@ import (
 )
 
 const (
-	// Opcodes defined by RFC 6455 section 5.2.
 	OpContinuation = 0x0
 	OpText         = 0x1
 	OpBinary       = 0x2
@@ -44,7 +41,6 @@ type Conn struct {
 	closeOnce sync.Once
 }
 
-// Upgrade upgrades an incoming HTTP/1.1 request to a WebSocket connection.
 func Upgrade(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "websocket upgrade requires GET", http.StatusMethodNotAllowed)
@@ -87,7 +83,6 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 	return &Conn{conn: conn, br: rw.Reader, isServer: true}, nil
 }
 
-// Dial connects a WebSocket client to rawURL (ws:// or http://) with optional headers.
 func Dial(ctx context.Context, rawURL string, hdr http.Header) (*Conn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -151,8 +146,6 @@ func Dial(ctx context.Context, rawURL string, hdr http.Header) (*Conn, error) {
 	return &Conn{conn: conn, br: br, isServer: false}, nil
 }
 
-// ReadMessage reads the next complete text or binary WebSocket message,
-// handling fragmentation, Ping/Pong control frames, and Close frames.
 func (c *Conn) ReadMessage() (opcode byte, payload []byte, err error) {
 	var (
 		msgOp  byte
@@ -247,12 +240,10 @@ func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
 	return fin, op, payload, nil
 }
 
-// WriteText writes a UTF-8 text message frame.
 func (c *Conn) WriteText(data []byte) error {
 	return c.WriteFrame(OpText, data)
 }
 
-// WriteBinary writes a binary message frame.
 func (c *Conn) WriteBinary(data []byte) error {
 	return c.WriteFrame(OpBinary, data)
 }

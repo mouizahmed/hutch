@@ -18,7 +18,6 @@ import (
 // them too. It runs until it exits, its limit passes, the host cancels it, or
 // no host takes it up for orphanTicks. The host names it, takes it up again
 // with the offset of the output it has, and acks what it can let go of.
-//
 // Time is counted in ticks rather than read off a clock, which jumps over the
 // time a box was saved or asleep.
 const (
@@ -59,16 +58,13 @@ type command struct {
 	eof             bool
 }
 
-// run is output from one stream, up to offset end.
 type run struct {
 	end int64
 	typ guestproto.ResponseType
 }
 
-// chunkSize is how much output one frame carries at most.
 const chunkSize = 32 << 10
 
-// serveCommand starts the command e names, or takes it up again, over conn.
 func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto.Exec, run commandRun) error {
 	commands.Lock()
 	c := commands.m[e.ID]
@@ -128,7 +124,7 @@ func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto
 		switch in.Type {
 		case guestproto.InputStdin:
 			if in.Offset == c.received && !c.eof {
-				c.input = append(c.input, in.Data) // the frame's own
+				c.input = append(c.input, in.Data)
 				c.received += int64(len(in.Data))
 			}
 		case guestproto.InputEOF:
@@ -179,7 +175,6 @@ func (c *command) tick(id string) {
 				c.cancel()
 			}
 		}
-		// Ended with nobody to tell, or left by its host.
 		over := c.idle >= orphanTicks || c.noCaller && c.exit != nil
 		gone := c.canceled
 		c.mu.Unlock()
@@ -192,7 +187,6 @@ func (c *command) tick(id string) {
 	}
 }
 
-// drop kills the command if it runs, and forgets it.
 func (c *command) drop(id string) {
 	commands.Lock()
 	delete(commands.m, id)
@@ -215,7 +209,6 @@ func (c *command) release(conn net.Conn) {
 	c.cond.Broadcast()
 }
 
-// ack forgets the output up to offset. c.mu is held.
 func (c *command) ack(offset int64) {
 	c.start = max(c.start, min(offset, c.total))
 	for len(c.runs) > 0 && c.runs[0].end <= c.start {
@@ -223,7 +216,6 @@ func (c *command) ack(offset int64) {
 	}
 }
 
-// frame copies the output at offset into buf. c.mu is held.
 func (c *command) frame(offset int64, buf []byte) guestproto.Response {
 	r := c.runs[sort.Search(len(c.runs), func(i int) bool { return c.runs[i].end > offset })]
 	at := offset % outputWindow
@@ -231,7 +223,6 @@ func (c *command) frame(offset int64, buf []byte) guestproto.Response {
 	return guestproto.Response{Type: r.typ, Data: buf[:n]}
 }
 
-// send writes conn the output from offset on, and how the command ended.
 func (c *command) send(conn net.Conn, r *responder, offset int64) {
 	taken := int64(-1)
 	buf := make([]byte, chunkSize)
@@ -268,7 +259,6 @@ func (c *command) send(conn net.Conn, r *responder, offset int64) {
 	}
 }
 
-// commandStream is where one of the command's output streams goes.
 type commandStream struct {
 	c   *command
 	typ guestproto.ResponseType
@@ -339,7 +329,6 @@ func restoredCommands(copied bool) {
 	}
 }
 
-// waitingCommands counts the running commands a host is still expected to read.
 func waitingCommands() (n int) {
 	commands.Lock()
 	defer commands.Unlock()

@@ -127,8 +127,6 @@ func (s *Server) listShares(box string) ([]api.PortShare, error) {
 	return out, err
 }
 
-// ── /v1 ─────────────────────────────────────────────────────────────────────
-
 type shareCreateHTTPRequest struct {
 	ExpiresIn string `json:"expires_in,omitempty" doc:"How long the link works, such as 1h, 24h or 7d (default 24h, at most 30d)"`
 }
@@ -174,8 +172,6 @@ func (s *Server) registerShareRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id})
 	}))
 }
-
-// ── The preview listener ────────────────────────────────────────────────────
 
 func shareRefused(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -239,8 +235,6 @@ func (s *Server) shareGranted(r *http.Request) (ok, had bool) {
 	return false, had
 }
 
-// ── Store ───────────────────────────────────────────────────────────────────
-
 func (s *store) createShare(sh api.PortShare, hash string) error {
 	if _, err := s.exec(`DELETE FROM port_shares WHERE box_id = ? AND expires <= ?`, sh.Box, sh.Created); err != nil {
 		return err
@@ -266,14 +260,12 @@ func scanShare(row rowScanner) (api.PortShare, error) {
 	return sh, nil
 }
 
-// listShares returns a box's live shares.
 func (s *store) listShares(box string, now time.Time) ([]api.PortShare, error) {
 	return queryAll(s.readDB, shareSelect+` WHERE s.box_id = ? AND s.expires > ? ORDER BY s.created, s.id`, func(rows *sql.Rows) (api.PortShare, error) {
 		return scanShare(rows)
 	}, box, now)
 }
 
-// deleteShare revokes a box's share, and with it every grant it made.
 func (s *store) deleteShare(box, id string) error {
 	res, err := s.execOnDisk(`DELETE FROM port_shares WHERE id = ? AND box_id = ?`, id, box)
 	if err != nil {
@@ -297,7 +289,6 @@ func (s *store) shareByHash(hash string, now time.Time) (api.PortShare, error) {
 	return sh, err
 }
 
-// shareByGrant is the live share a grant with this hash belongs to.
 func (s *store) shareByGrant(hash string, now time.Time) (api.PortShare, error) {
 	sh, err := scanShare(s.readDB.QueryRow(shareSelect+` JOIN share_grants g ON g.share_id = s.id WHERE g.hash = ? AND s.expires > ?`, hash, now))
 	if errors.Is(err, sql.ErrNoRows) {

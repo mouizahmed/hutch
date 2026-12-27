@@ -5,11 +5,6 @@ import { useOpenModal } from "../lib/hooks";
 /** The width terminals and logs open at, so one can take the other's place. */
 export const TERMINAL_WIDTH = "w-[min(1140px,84vw)]";
 
-/**
- * A panel over the edge of the page: a modal dialog like ModalFrame, full height,
- * and the whole screen on a small one.
- * Focus stays in it and goes back where it was; Escape and a click outside close it.
- */
 export function SidePanel({
   label,
   side = "right",
@@ -22,7 +17,6 @@ export function SidePanel({
   side?: "left" | "right";
   /** It handles Escape itself: a terminal's belongs to the program in it. */
   ownKeys?: boolean;
-  /** Its width beside the page, and anything else its own. */
   className: string;
   onClose: () => void;
   children: ReactNode;

@@ -20,10 +20,8 @@ import (
 	"time"
 )
 
-// DefaultHTTPTimeout bounds individual OAuth endpoint requests.
 const DefaultHTTPTimeout = 20 * time.Second
 
-// Token is the result of a host-side OAuth flow.
 type Token struct {
 	AccessToken  string    `json:"access_token"`
 	RefreshToken string    `json:"refresh_token,omitempty"`
@@ -55,7 +53,6 @@ type DeviceConfig struct {
 	HTTPClient      *http.Client
 }
 
-// DeviceSession is an active RFC 8628 device authorization waiting for approval.
 type DeviceSession struct {
 	DeviceCode              string    `json:"device_code"`
 	UserCode                string    `json:"user_code"`
@@ -65,7 +62,6 @@ type DeviceSession struct {
 	Interval                time.Duration
 }
 
-// PKCEConfig configures an RFC 7636 Authorization Code + PKCE flow.
 type PKCEConfig struct {
 	ClientID     string
 	ClientSecret string
@@ -85,7 +81,6 @@ type PKCEConfig struct {
 	HTTPClient *http.Client
 }
 
-// PKCESession holds cryptographic state for an in-flight PKCE authorization.
 type PKCESession struct {
 	State        string    `json:"state"`
 	Verifier     string    `json:"verifier"`
@@ -110,7 +105,6 @@ func randomURLSafe(nBytes int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// StartDevice initiates an RFC 8628 device authorization session.
 func StartDevice(ctx context.Context, cfg DeviceConfig) (*DeviceSession, error) {
 	if cfg.ClientID == "" || cfg.DeviceURL == "" || cfg.TokenURL == "" {
 		return nil, errors.New("device flow requires client_id, device_url, and token_url")
@@ -296,8 +290,6 @@ func pollDeviceOnce(ctx context.Context, client *http.Client, cfg DeviceConfig, 
 	return t, "", "", nil
 }
 
-// StartPKCE generates cryptographic state and an S256 PKCE verifier/challenge,
-// returning the authorization URL to open in a browser.
 func StartPKCE(cfg PKCEConfig) (*PKCESession, error) {
 	if cfg.ClientID == "" || cfg.AuthURL == "" || cfg.TokenURL == "" {
 		return nil, errors.New("pkce flow requires client_id, auth_url, and token_url")
@@ -346,8 +338,6 @@ func StartPKCE(cfg PKCEConfig) (*PKCESession, error) {
 	}, nil
 }
 
-// ParseCallbackURL extracts an authorization code from either a pasted full
-// redirect URL (validating OAuth error and constant-time state) or a bare code.
 func ParseCallbackURL(input, expectedState string) (string, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -388,7 +378,6 @@ func ParseCallbackURL(input, expectedState string) (string, error) {
 	return input, nil
 }
 
-// ExchangePKCE exchanges an authorization code and PKCE verifier for a token.
 func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code string) (*Token, error) {
 	if sess == nil || sess.Verifier == "" {
 		return nil, errors.New("missing pkce session")
@@ -528,7 +517,6 @@ func JWTExpiry(token string) (time.Time, bool) {
 	return time.Unix(claims.Exp, 0).UTC(), true
 }
 
-// HealthState classifies the current validity of a stored credential.
 const (
 	HealthValid    = "valid"
 	HealthExpiring = "expiring"
@@ -538,7 +526,6 @@ const (
 	HealthMissing  = "missing"
 )
 
-// EvaluateHealth computes the health status of a credential at now.
 func EvaluateHealth(kind string, expiresAt time.Time, revoked bool, now time.Time, expiringLead time.Duration) string {
 	if revoked {
 		return HealthRevoked

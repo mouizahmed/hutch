@@ -15,13 +15,10 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// gitShell makes git in a script leave hooks alone, and submodules to
-// submodulesShell.
 const gitShell = `git() { command git -c core.hooksPath=/dev/null -c submodule.recurse=false "$@"; }
 `
 
-// endOperationsShell ends a rebase or patch series a build left the checkout in
-// the middle of, which a forced checkout leaves standing.
+// A forced checkout leaves a build's rebase or patch series standing, so it is ended first.
 const endOperationsShell = `end_operations() {
   if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
     git rebase --quit 2>/dev/null || git am --quit
@@ -78,7 +75,6 @@ const (
 	exitSubmodules = 4
 )
 
-// gitSetup runs script in the checkout at dir and returns what it prints.
 func (s *Server) gitSetup(ctx context.Context, w *workerConn, box, dir, script string, stdin io.Reader, stderr io.Writer, args ...string) (string, error) {
 	var out bytes.Buffer
 	said := &capped{max: maxMessage}
@@ -103,8 +99,6 @@ func (s *Server) gitSetup(ctx context.Context, w *workerConn, box, dir, script s
 	return "", err
 }
 
-// checkoutBranch puts a box's /workspace on its own branch as checkoutDir does
-// and records it. It returns the branch and base.
 func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch, base string, stderr io.Writer) (string, string, error) {
 	base, err := s.checkoutDir(ctx, w, box, workspace, branch, base, true, stderr)
 	if err != nil {
@@ -113,9 +107,8 @@ func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch,
 	return branch, base, s.store.setBoxGit(box, branch, base)
 }
 
-// checkoutDir puts a new box's checkout at dir on branch, continuing it if it is
-// already on origin, else starting it from base: a branch, tag or commit (empty:
-// the default branch). It returns the branch its changes are counted against,
+// base is a branch, tag or commit; empty means the default branch.
+// It returns the branch its changes are counted against,
 // which is the default one for a base that is no branch. A box whose network is
 // still open leaves submodules for initSubmodules.
 func (s *Server) checkoutDir(ctx context.Context, w *workerConn, box, dir, branch, base string, submodules bool, stderr io.Writer) (string, error) {
@@ -141,8 +134,6 @@ echo "$base"`, nil, stderr, branch, base, with)
 	return out, nil
 }
 
-// initSubmodules initialises the submodules of each of repos, under whatever
-// limit the box's network has by now.
 func (s *Server) initSubmodules(ctx context.Context, w *workerConn, box string, repos []api.EnvironmentRepo, stderr io.Writer) error {
 	var dirs []string
 	for _, r := range repos {

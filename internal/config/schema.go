@@ -55,8 +55,7 @@ type Key struct {
 	// what the user granted that environment.
 	Request bool
 	Doc     string
-	// Check, when set, vets the parsed value further.
-	Check func(v any) error
+	Check   func(v any) error
 
 	segs          []string
 	defaultParsed any
@@ -70,7 +69,6 @@ var (
 	machineUser     = []Layer{Machine, User}
 )
 
-// Keys is the one schema for every layer.
 var Keys = []*Key{
 	{Path: "machine", Kind: String, Layers: user,
 		Doc: "your machine's SSH target, like me@hetzner (set by hutch setup or join); kept on each computer, never synced"},
@@ -284,7 +282,6 @@ func init() {
 	}
 }
 
-// Lookup finds the key for a path. Paths match keys segment by segment.
 func Lookup(path []string) *Key {
 	if len(path) == 1 {
 		if k, ok := exactKeys[path[0]]; ok && len(k.segs) == 1 {
@@ -326,7 +323,6 @@ func PerMachine(path string) bool {
 	return strings.HasPrefix(path, "machine.")
 }
 
-// Parse checks a raw value against the key and returns its parsed form.
 func (k *Key) Parse(raw any) (any, error) {
 	v, err := k.parse(raw)
 	if err != nil {
@@ -489,7 +485,6 @@ func parseString(_ *Key, raw any) (any, error) {
 	return s, nil
 }
 
-// stringThen parses a value written as a string.
 func stringThen(fn func(string) (any, error)) func(*Key, any) (any, error) {
 	return func(k *Key, raw any) (any, error) {
 		s, err := parseString(k, raw)
@@ -618,7 +613,6 @@ func parsePercent(s string) (float64, error) {
 	return n, nil
 }
 
-// Display formats a raw value for people.
 func Display(raw any) string {
 	switch v := raw.(type) {
 	case nil:
@@ -635,7 +629,6 @@ func Display(raw any) string {
 	return fmt.Sprint(raw)
 }
 
-// literal formats a raw value as TOML.
 func literal(raw any) string {
 	switch v := raw.(type) {
 	case string:

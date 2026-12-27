@@ -17,8 +17,7 @@ import (
 // carry under 2 MB of data; larger files go in parts joined in the box.
 const filesBatch = 2 << 20
 
-// batchFiles splits files into batches under maxBytes each, keeping at least one
-// file per batch.
+// A file over maxBytes still gets a batch of its own.
 func batchFiles(files []guestproto.File, maxBytes int) [][]guestproto.File {
 	var batches [][]guestproto.File
 	for len(files) > 0 {
@@ -33,7 +32,6 @@ func batchFiles(files []guestproto.File, maxBytes int) [][]guestproto.File {
 	return batches
 }
 
-// writeFiles writes files of any size into a box as dev.
 func (s *Server) writeFiles(ctx context.Context, w *workerConn, box string, files []guestproto.File) error {
 	var small []guestproto.File
 	for _, f := range files {
@@ -80,9 +78,7 @@ func (s *Server) writeDelta(ctx context.Context, w *workerConn, box string, d *a
 	return s.writeFiles(ctx, w, box, files)
 }
 
-// takeOverBranch puts a box's /workspace on a branch from a laptop at commit, with
-// the laptop's delta applied. The default branch continues as hutch/<box> instead,
-// so agents' commits don't land on it.
+// The default branch continues as hutch/<box> instead, so agents' commits don't land on it.
 func (s *Server) takeOverBranch(ctx context.Context, w *workerConn, box string, p api.ForkParams, stderr io.Writer) (string, string, error) {
 	if err := s.writeDelta(ctx, w, box, p.Delta); err != nil {
 		return "", "", err
@@ -106,7 +102,6 @@ echo "$branch $base"`, nil, stderr, p.Branch, p.Commit, box)
 	return branch, base, s.store.setBoxGit(box, branch, base)
 }
 
-// extractFiles unpacks a delta's tar into /workspace: a directory outside an environment.
 func (s *Server) extractFiles(ctx context.Context, w *workerConn, box string, d *api.Delta, stderr io.Writer) error {
 	if err := s.writeDelta(ctx, w, box, d); err != nil {
 		return err
@@ -124,10 +119,8 @@ while [ ! -e "$d" ]; do missing="$d
 $missing"; d=$(dirname "$d"); done
 printf '%s' "$missing" | while IFS= read -r m; do mkdir "$m"; chown dev:dev "$m"; done`
 
-// linkPath makes /workspace also appear at the laptop directory it came from (a bind
-// mount, so programs see that path as their working directory), and records it for
-// threads to start in. Agents key their sessions and history by that path, so they
-// read the same in the box. A path the box already uses is skipped.
+// Agents key their sessions and history by that path, so they read the same in the box.
+// A path the box already uses is skipped.
 func (s *Server) linkPath(ctx context.Context, w *workerConn, box, path string, stderr io.Writer) error {
 	if path == "" || path == workspace {
 		return nil
@@ -150,7 +143,6 @@ grep -qF "` + workspace + ` $2 " /etc/fstab || echo "` + workspace + ` $2 none b
 	return s.store.setBoxPath(box, path)
 }
 
-// threadDir is where a thread starts: dir if it is within the box's path, else the path.
 func threadDir(b api.Box, dir string) (string, error) {
 	root := b.Path
 	if root == "" {

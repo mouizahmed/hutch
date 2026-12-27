@@ -19,7 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// need is what a box needs from a worker.
 type need struct {
 	memMiB, vcpus int
 	// class is the machine class its memory was taken on; with strict (a fork) only
@@ -73,7 +72,6 @@ func diskAboveReserve(d api.Disk, reserve float64) bool {
 	return d.Total == 0 || float64(d.Free) >= reserve*float64(d.Total)
 }
 
-// why says why a box doesn't fit a worker, or "" when it does.
 func (c candidate) why(n need) string {
 	switch {
 	case c.full > 0:
@@ -90,9 +88,7 @@ func (c candidate) why(n need) string {
 	return ""
 }
 
-// choose picks a worker for a box: of those it fits, its machine class over
-// another, one that has its template, then the fullest, so lightly used workers
-// empty out (or with spread, the emptiest). It returns -1 if none fits.
+// It returns -1 if none fits.
 func choose(cs []candidate, n need) int {
 	best := -1
 	for i, c := range cs {
@@ -116,9 +112,7 @@ func better(a, b candidate, n need) bool {
 	return a.id < b.id
 }
 
-// place picks a worker for a box (requested, if set) and holds the box's memory
-// there until release, so boxes placed at the same time don't all land on the one
-// worker that had room for one of them.
+// Holds the box's memory on the worker until release, so boxes placed at the same time don't all land on the one worker that had room for one of them.
 func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 	if r := s.superseded.Load(); r != nil {
 		return nil, nil, notLead(r)
@@ -250,7 +244,6 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 			}
 		case overcommit > 1:
 			free = min(free, int(float64(w.info.MemMiB)*overcommit)-promised[id])
-			// A worker under memory pressure takes nothing new.
 			if w.memTotal > 0 && 100*float64(w.memTotal-w.memAvailable)/float64(w.memTotal) >= high {
 				free = 0
 			}
@@ -354,12 +347,8 @@ func (s *Server) checkFits(n need, requested string) error {
 		n, strings.Join(candidates, "; "))
 }
 
-// placeVersionWorker returns a worker that can take a fork of template version v, and
-// the build to fork from. It prefers a worker of a machine class the version has
-// a build for, copying that build there from the bucket if the worker doesn't have
-// it. When no worker runs any of those classes, it builds the version again for
-// the class of a worker with room: the same recipe commit,
-// since saved memory doesn't cross classes. With requested, only that worker will do.
+// When no worker runs any of the version's classes, it builds the version again for the class of a worker with room: the same recipe commit, since saved memory doesn't cross classes.
+// With requested, only that worker will do.
 // release frees the fork's reservation.
 func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer, yield, creating bool) (*workerConn, func(), string, error) {
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: yield, creating: creating}
@@ -410,7 +399,6 @@ func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, request
 	return nil, nil, "", fmt.Errorf("no worker can run template v%d", v.Version)
 }
 
-// copyVersion makes sure a worker has a template build, copying it from the bucket.
 func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template, buildBox string, out io.Writer) error {
 	there := func() (bool, error) {
 		have, err := s.store.versionWorkers(buildBox)
@@ -520,8 +508,6 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	return err
 }
 
-// boxPlan says what forking the environment's template version in use would do: which worker
-// and why, without starting anything.
 func (s *Server) boxPlan(ctx context.Context, p api.PlanParams) (api.Plan, error) {
 	b := &newBox{}
 	var err error
@@ -566,7 +552,6 @@ func (s *Server) boxPlan(ctx context.Context, p api.PlanParams) (api.Plan, error
 	if err := s.checkFits(n, p.Worker); err != nil {
 		return api.Plan{}, err
 	}
-	// What the box would be made without, and the terminal that wouldn't start.
 	plan.Warnings = append(s.fitWarnings(n), src.Warnings...)
 	if p.Terminal {
 		if warning := s.lacksAgent(v, cmp.Or(p.Agent, plan.DefaultAgent)); warning != "" {
@@ -599,9 +584,7 @@ func (s *Server) boxPlan(ctx context.Context, p api.PlanParams) (api.Plan, error
 	return plan, nil
 }
 
-// lacksAgent says that template version v wasn't built with agent, which a
-// terminal of a box made from it would want. Empty when it was, when agent isn't
-// one Hutch installs, or when v doesn't say.
+// Empty when v was built with agent, when agent isn't one Hutch installs, or when v doesn't say.
 func (s *Server) lacksAgent(v api.Template, agent string) string {
 	var p api.TemplateParams
 	raw, err := s.store.templateParams(v.Environment, v.Version)
@@ -614,7 +597,6 @@ func (s *Server) lacksAgent(v api.Template, agent string) string {
 	return fmt.Sprintf("template v%d wasn't built with %s (the agents setting left it %s): its terminal fails unless the image has it. Add it to agents and rebuild the template", v.Version, agent, cmp.Or(strings.Join(p.Agents, ", "), "with none"))
 }
 
-// agentNames are the agents a build of a recipe with this hutch.toml installs.
 func (s *Server) agentNames(toml []byte) []string {
 	install, _ := s.agentsToInstall(agents.Builtin(), toml)
 	names := []string{}
@@ -624,7 +606,6 @@ func (s *Server) agentNames(toml []byte) []string {
 	return names
 }
 
-// fitWarnings warns when a box size fits only one box per worker.
 func (s *Server) fitWarnings(n need) []string {
 	var out []string
 	check := func(id, name string, memMiB int) {
@@ -646,8 +627,6 @@ func (s *Server) fitWarnings(n need) []string {
 	return out
 }
 
-// workerClasses are the machine classes a worker restores warm (just its one
-// class, for a hutchd from before side-by-side Firecracker versions).
 func workerClasses(w api.Worker) []string {
 	if len(w.Classes) > 0 {
 		return w.Classes

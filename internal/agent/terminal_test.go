@@ -18,8 +18,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// A save ends a terminal's connection to its guest without either side of it
-// saying so: a thread is attached again, and anything else is told at once.
 func TestRelayTerminalAcrossASave(t *testing.T) {
 	for _, again := range []bool{false, true} {
 		dir := t.TempDir()
@@ -29,7 +27,6 @@ func TestRelayTerminalAcrossASave(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer ln.Close()
-		// A guest that answers, shows which connection this is, and stays silent.
 		go func() {
 			for n := '1'; ; n++ {
 				conn, err := ln.Accept()
@@ -94,7 +91,6 @@ func TestRelayTerminalAcrossASave(t *testing.T) {
 	}
 }
 
-// A terminal of a box that was deleted says so, not that it went to sleep.
 func TestRelayTerminalOfARemovedBox(t *testing.T) {
 	for _, again := range []bool{false, true} {
 		saved := filepath.Join(t.TempDir(), "saved")

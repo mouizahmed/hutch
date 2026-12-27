@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { PixelTrash as Trash2 } from "./PixelIcons";
 
-/** A page's secondary action: an icon and a word, framed on hover. */
 export function ActionButton({
   icon,
   danger = false,

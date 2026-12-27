@@ -13,8 +13,7 @@ import (
 
 var errIsolatedAccounts = rpc.Errorf(rpc.Invalid, "isolated environments cannot use a GitHub account or credential profile")
 
-// isolatedEnvironment reports whether environment ID is isolated. One that
-// can't be read counts as isolated.
+// An environment that can't be read counts as isolated.
 func (s *Server) isolatedEnvironment(environment string) bool {
 	if environment == "" {
 		return false
@@ -26,7 +25,6 @@ func (s *Server) isolatedEnvironment(environment string) bool {
 	return e.Isolated
 }
 
-// isolatedBox is isolatedEnvironment for the environment box is in.
 func (s *Server) isolatedBox(box string) bool {
 	b, err := s.store.box(box)
 	return err == nil && s.isolatedEnvironment(b.Environment)
@@ -35,14 +33,12 @@ func (s *Server) isolatedBox(box string) bool {
 // grantsID names environment e in the user's grants, as the CLI does.
 func grantsID(e api.Environment) string { return cmp.Or(e.RootRepo(), e.ID) }
 
-// environmentTOML is environment e's hutch.toml, nil when there's none.
+// Nil when there is no hutch.toml.
 func (s *Server) environmentTOML(e api.Environment) ([]byte, error) {
 	r, err := s.store.recipe(e.ID, 0)
 	return r.files["hutch.toml"], err
 }
 
-// setTemplateNetwork gives a build or template box of e the network its recipe
-// and your settings ask for, and takes an isolated one's logins.
 func (s *Server) setTemplateNetwork(e api.Environment, p *api.TemplateParams) error {
 	if e.Isolated {
 		p.Credentials, p.Profile = []string{}, ""

@@ -22,7 +22,6 @@ func providerSparePart(profile, provider string) string {
 	return providerPart(profile, provider) + "spare"
 }
 
-// spareKeys are the provider's keys that aren't in use.
 func (s *Server) spareKeys(profile, provider string) ([]string, error) {
 	p, err := s.store.layerPart(providerSparePart(profile, provider))
 	if err != nil || p.version == 0 {
@@ -42,8 +41,7 @@ func (s *Server) putSpareKeys(profile, provider string, spare []string) error {
 	return err
 }
 
-// heldKeys is the provider's key in use, "" if none, and its spare keys. A
-// custom provider that doesn't exist is an error.
+// The key in use is "" if none.
 func (s *Server) heldKeys(profile, name string) (string, []string, error) {
 	var active string
 	if _, builtin := builtinProviderSpecs[name]; builtin {
@@ -74,7 +72,6 @@ func (s *Server) heldKeys(profile, name string) (string, []string, error) {
 	return active, spare, err
 }
 
-// setProviderKey seals value as the key in use, keeping the provider's placeholders.
 func (s *Server) setProviderKey(ctx context.Context, profile, name, value string) error {
 	if builtin, ok := builtinProviderSpecs[name]; ok {
 		return s.storeProviderKey(ctx, profile, name, value, slices.Clone(builtin.Hosts))
@@ -92,9 +89,7 @@ func (s *Server) setProviderKey(ctx context.Context, profile, name, value string
 	return s.storeProvider(ctx, *rec, value)
 }
 
-// addProviderKey seals value and makes it the key in use; the one that was
-// stays as a spare. Two different keys can't end alike, since the end is
-// what tells them apart.
+// Two keys can't end alike: the end is what tells them apart.
 func (s *Server) addProviderKey(ctx context.Context, profile, name, value string) error {
 	s.keyOps.Lock()
 	defer s.keyOps.Unlock()
@@ -120,7 +115,6 @@ func (s *Server) addProviderKey(ctx context.Context, profile, name, value string
 	return s.putSpareKeys(profile, name, spare)
 }
 
-// useProviderKey makes the key ending in hint the one in use.
 func (s *Server) useProviderKey(ctx context.Context, profile, name, hint string) error {
 	s.keyOps.Lock()
 	defer s.keyOps.Unlock()
@@ -174,7 +168,6 @@ func (s *Server) removeKeyWithHint(ctx context.Context, profile, name, hint stri
 	return s.removeCustomKey(ctx, profile, name)
 }
 
-// keyList is the keys a provider holds as the API shows them, by hint.
 func keyList(active string, spare []string) []api.ProviderKey {
 	var out []api.ProviderKey
 	for _, k := range append(slices.Clone(spare), active) {

@@ -1,5 +1,3 @@
-// An operation's output, split into the steps hutchd prints as "==> title" and
-// the coloured text under each. Pure, so node can test it.
 
 export interface LogChunk {
   text: string;

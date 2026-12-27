@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// A live network change opens a box's proxy again, on the same port.
 func TestOpenAgainReplacesThePolicy(t *testing.T) {
 	p := NewProxy()
 	defer p.Shutdown()

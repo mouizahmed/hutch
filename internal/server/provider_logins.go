@@ -133,7 +133,6 @@ func (s *Server) readSharedSignIn(profile, agent string, in *storedLogin) error 
 	return err
 }
 
-// refreshSharedSignIn applies a refresh to the account both adapters environment.
 func (s *Server) refreshSharedSignIn(profile, account, agent string, changes []keys.Change, expires time.Time) error {
 	cred, err := s.chatGPTCredential(profile, account)
 	if err != nil || len(cred.Secrets) == 0 || len(changes) > 0 && !refreshes(cred.Secrets, changes) {
@@ -168,7 +167,6 @@ func (s *Server) refreshSharedSignIn(profile, account, agent string, changes []k
 	return err
 }
 
-// sealSignIn rewrites a shared projection after switching it to another slot.
 func sealSignIn(in *storedLogin) (*storedLogin, error) {
 	if in.accountID == "" {
 		return in, nil
@@ -189,7 +187,6 @@ func sharedLoginAccount(name string) (account, agent string, ok bool) {
 
 }
 
-// moveSignIns removes the shared credential when its last adapter removes it.
 func (s *Server) moveSignIns(profile string, put map[string][]byte, del []string) error {
 	prefix := providerPart(profile, "openai") + "login/"
 	references, err := s.store.layerParts(prefix)

@@ -35,7 +35,6 @@ const userFilesPart = "config/files"
 // userFilesPart: the keys table reads them on every push, and they're small.
 const userMCPPart = "config/mcp"
 
-// mcpFilesOf is l's MCP config files, by adapter.
 func mcpFilesOf(l api.UserLayer, set agents.Set) map[string][]guestproto.File {
 	out := map[string][]guestproto.File{}
 	for name, files := range l.Files {
@@ -52,8 +51,6 @@ func mcpFilesOf(l api.UserLayer, set agents.Set) map[string][]guestproto.File {
 	return out
 }
 
-// userMCPFiles is the adapters' MCP config files without reading the rest of
-// the layer's files.
 func (s *Server) userMCPFiles() (map[string][]guestproto.File, error) {
 	p, err := s.store.layerPart(userMCPPart)
 	if err != nil || p.version == 0 {
@@ -63,7 +60,6 @@ func (s *Server) userMCPFiles() (map[string][]guestproto.File, error) {
 	return out, json.Unmarshal(p.content, &out)
 }
 
-// userLayer is the whole user layer, config files included.
 func (s *Server) userLayer() (api.UserLayer, int64, error) {
 	l, v, err := s.userLayerMeta()
 	if err != nil || v == 0 {
@@ -76,7 +72,6 @@ func (s *Server) userLayer() (api.UserLayer, int64, error) {
 	return l, v, json.Unmarshal(p.content, &l.Files)
 }
 
-// userLayerMeta is the user layer without its config files.
 func (s *Server) userLayerMeta() (api.UserLayer, int64, error) {
 	var l api.UserLayer
 	p, err := s.store.layerPart("config")
@@ -86,8 +81,6 @@ func (s *Server) userLayerMeta() (api.UserLayer, int64, error) {
 	return l, p.version, json.Unmarshal(p.content, &l)
 }
 
-// splitLayer is l's parts as stored: the layer without its files, and the
-// parts beside it (its files, and their MCP config files apart).
 func splitLayer(l api.UserLayer) (meta []byte, also map[string][]byte, err error) {
 	set := agents.Builtin()
 	files, err := json.Marshal(l.Files)
@@ -137,7 +130,6 @@ func (s *Server) userGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	if err != nil {
 		return nil, err
 	}
-	// The default profile's logins, by agent, as a part named for the agent.
 	if prof, err := s.resolveProfile(""); err == nil {
 		logins, err := s.profileLogins(prof)
 		if err != nil {
@@ -169,8 +161,6 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 // errLayerChanged is a user layer write based on an older version.
 var errLayerChanged = errors.New("the user layer changed since you looked; run hutch user sync again")
 
-// putUserLayer stores the user layer and, unless p.KeepSecrets, replaces every
-// adapter's MCP and gateway secrets with p's.
 func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (api.UserState, error) {
 	meta, also, err := splitLayer(p.Layer)
 	if err != nil {
@@ -235,7 +225,6 @@ func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (a
 	return api.UserState{Version: v, Layer: p.Layer}, nil
 }
 
-// granted reports whether a box with these credentials grants gets adapter a's logins.
 func granted(creds []string, a string) bool {
 	return keys.Granted(creds, a)
 }
@@ -275,9 +264,6 @@ func inheritedLogins(had, creds []string) error {
 	return nil
 }
 
-// applyUserLayer writes the user layer into a running box: its keys proxy, config,
-// the granted logins (as placeholders), then each agent's first-run seeds, then its
-// GitHub account's login and commit identity.
 func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, creds []string) error {
 	l, _, err := s.userLayer()
 	if err != nil {
@@ -388,8 +374,6 @@ const gitHubHelper = `if command -v gh >/dev/null; then gh auth setup-git; else
 git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$(sed -n "s/^ *oauth_token: *//p" ~/.config/gh/hosts.yml | head -1)"; }; f'
 fi`
 
-// grantBox records a box's grants, unless their profile was deleted or renamed
-// while the box was being made, or the request's token may not grant them now.
 func (s *Server) grantBox(ctx context.Context, box string, creds []string) error {
 	if len(creds) > 0 && s.isolatedBox(box) {
 		return rpc.Errorf(rpc.Forbidden, "%s is in an isolated environment, which takes no logins", box)
@@ -558,7 +542,6 @@ func (s *Server) runInstall(ctx context.Context, w *workerConn, box string, a *a
 	})
 }
 
-// pushLogin writes adapter's login in profile into every running box granted it.
 func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
 	login := profLogin(profile, adapter)
 	boxes, err := s.store.boxes()
@@ -587,8 +570,6 @@ func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
 	}
 }
 
-// pushLoginTo writes one login into a box, unless it has left the login's
-// profile since.
 func (s *Server) pushLoginTo(ctx context.Context, w *workerConn, box, login string) error {
 	var changed bool
 	unlock := s.loginWrites.lock(box)
@@ -608,11 +589,8 @@ func (s *Server) pushLoginTo(ctx context.Context, w *workerConn, box, login stri
 	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
-// refreshTimeout bounds what a wake does in the box.
 const refreshTimeout = 2 * time.Minute
 
-// refreshCredentials points a box that just woke at its keys proxy and writes its
-// granted logins and its GitHub account, which may have changed while it slept.
 func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box string) {
 	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
@@ -622,8 +600,7 @@ func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box stri
 	}
 }
 
-// refreshLogins does refreshCredentials' part but GitHub's, and reports whether
-// the box can use its keys proxy. The box may have changed profile in its sleep.
+// The box may have changed profile in its sleep.
 func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (proxied bool) {
 	creds, err := s.store.boxCredentials(box)
 	if err != nil || len(creds) == 0 || !s.proxied(ctx, w, box) {
@@ -671,13 +648,11 @@ func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) (er
 	return nil
 }
 
-// hasCommand reports whether a box has the program a command line starts with.
 func (s *Server) hasCommand(ctx context.Context, w *workerConn, box, command string) bool {
 	f := strings.Fields(command)
 	return len(f) > 0 && s.boxSays(ctx, w, box, "command -v "+f[0])
 }
 
-// boxSays reports whether a shell test passes in box, as dev.
 func (s *Server) boxSays(ctx context.Context, w *workerConn, box, test string) bool {
 	// A box that doesn't answer says no: what runs next says why.
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -693,7 +668,6 @@ var imageNeeds = map[string]string{"npm": "command -v npm", "glibc": "getconf GN
 // server uses ps), git, and the dev user's sudo.
 var agentTools = map[string]string{"bash": "bash", "curl": "curl", "ps": "procps", "git": "git", "sudo": "sudo"}
 
-// ensureTools installs the agent tools an image lacks, with its own package manager.
 func (s *Server) ensureTools(ctx context.Context, w *workerConn, box string, stdout, stderr io.Writer) error {
 	var missing []string
 	for cmd, pkg := range agentTools {

@@ -37,8 +37,7 @@ var (
 	repoSCP    = regexp.MustCompile(`^[^/@:]+@[^/:]+:`)
 )
 
-// parseRepo reads <url>[:<path>][@<ref>]. The colons and the @ of the URL itself
-// are before the repository's owner, so they are set aside first.
+// The colons and the @ of the URL are before the owner, so they are set aside first.
 func parseRepo(spec string) (api.EnvironmentRepo, error) {
 	var r api.EnvironmentRepo
 	prefix := repoScheme.FindString(spec)
@@ -65,9 +64,6 @@ func parseRepo(spec string) (api.EnvironmentRepo, error) {
 	return r, nil
 }
 
-// parseRepos reads each --repo. Of several, one without a path goes where adding
-// them one at a time would put it: the first at /workspace, the others in a
-// directory named after the repository.
 func parseRepos(specs []string) ([]api.EnvironmentRepo, error) {
 	repos := make([]api.EnvironmentRepo, len(specs))
 	rootTaken := false
@@ -95,10 +91,8 @@ func parseRepos(specs []string) ([]api.EnvironmentRepo, error) {
 	return repos, nil
 }
 
-// repoName is a repository without github.com, which most are on.
 func repoName(repo string) string { return strings.TrimPrefix(repo, "github.com/") }
 
-// reposSummary names an environment's repositories, the one at /workspace first.
 func reposSummary(repos []api.EnvironmentRepo) string {
 	names := make([]string, len(repos))
 	for i, r := range repos {
@@ -211,7 +205,6 @@ func environmentCreateCommand() *cobra.Command {
 	return cmd
 }
 
-// environmentArg runs f with the environment the first argument names.
 func environmentArg(f func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error) func(*cobra.Command, []string) error {
 	return withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 		e, err := environmentFor(ctx, sess, args[0])
@@ -339,7 +332,7 @@ type recipeFile struct {
 	Binary bool   `json:"binary,omitempty"`
 }
 
-// readRecipeFile reads a file of an environment's recipe, at the newest revision for 0.
+// Revision 0 is the newest.
 func readRecipeFile(ctx context.Context, sess *yamux.Session, environment, name string, revision int) (recipeFile, error) {
 	var f recipeFile
 	q := url.Values{"path": {name}}
@@ -349,12 +342,10 @@ func readRecipeFile(ctx context.Context, sess *yamux.Session, environment, name 
 	return f, v1Do(ctx, sess, http.MethodGet, environmentPath(environment, "recipe", "file")+"?"+q.Encode(), nil, &f)
 }
 
-// recipeSaved is the revision a change of a recipe made.
 type recipeSaved struct {
 	Revision int `json:"revision"`
 }
 
-// print says so, and whether the template lacks it: one built from the same files doesn't.
 func (r recipeSaved) print(ctx context.Context, sess *yamux.Session, e api.Environment) {
 	var now struct {
 		Templates     []api.Template `json:"templates"`
@@ -377,7 +368,6 @@ func saveRecipeFile(ctx context.Context, sess *yamux.Session, e api.Environment,
 	return nil
 }
 
-// readInput is what a command was given: a local file, or stdin for "-".
 func readInput(source string) ([]byte, error) {
 	if source == "-" {
 		return io.ReadAll(os.Stdin)
@@ -615,7 +605,6 @@ func recipeImportCommand() *cobra.Command {
 // maxRecipe caps a recipe, as hutchd does.
 const maxRecipe = 8 << 20
 
-// readFolder reads the files under dir, by their path in it.
 func readFolder(dir string) (map[string][]byte, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		return nil, fmt.Errorf("%s is a repository: pass the folder in it that has the recipe", dir)
@@ -813,8 +802,6 @@ func environmentIsolatedCommand() *cobra.Command {
 	return cmd
 }
 
-// environmentSlug names environments by slug where a command shows the ID of
-// one. An ID it can't look up stays as it is.
 func environmentSlug(ctx context.Context, sess *yamux.Session) func(id string) string {
 	var environments []api.Environment
 	asked := false
@@ -830,5 +817,4 @@ func environmentSlug(ctx context.Context, sess *yamux.Session) func(id string) s
 	}
 }
 
-// boxRepoDir is where the repository at p is checked out in a box.
 func boxRepoDir(p string) string { return path.Join("/workspace", p) }

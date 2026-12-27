@@ -7,8 +7,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// loginAccount is the account a login's files are for, an email: what hutch auth
-// status and the console show beside the login. It reads only fields that aren't secrets, and is "" when the files don't say.
+// It reads only fields that aren't secrets, and is "" when the files don't say.
 // Captured logins and the ones hutchd signs in to itself write the same files.
 func loginAccount(files []guestproto.File) string {
 	for _, f := range files {

@@ -7,7 +7,6 @@ import { PixelPlus as Plus } from "./PixelIcons";
 import { RefPicker } from "./RefPicker";
 import { FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
 
-/** The environment's repositories, and where each is mounted. */
 export function ReposCard({
   environment,
   onChanged,

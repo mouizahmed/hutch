@@ -1,4 +1,3 @@
-// Unified diff parsing and word-level comparison for the Git page's viewer.
 
 type LineKind = "ctx" | "add" | "del" | "note";
 
@@ -32,7 +31,6 @@ export interface ParsedDiff {
   files: DiffFile[];
 }
 
-/** Undo git's C-style quoting of a path ("a/with \"quotes\""). */
 function unquote(p: string): string {
   if (!p.startsWith('"') || !p.endsWith('"')) return p;
   const body = p.slice(1, -1);
@@ -211,7 +209,6 @@ function markWordChanges(lines: DiffLine[]) {
 export interface SplitRowData {
   left: DiffLine | undefined;
   right: DiffLine | undefined;
-  /** The lines' indexes in the hunk, for picking them. */
   leftIndex: number | undefined;
   rightIndex: number | undefined;
 }

@@ -48,7 +48,6 @@ func (s *store) decide(write func(tx *sql.Tx) ([]intent, error)) (left []intent,
 	return left, nil
 }
 
-// removal is what a machine is asked to remove.
 func (in intent) removal() api.RemoveParams {
 	return api.RemoveParams{ID: in.target, Environment: in.Environment, UID: in.UID, Owner: in.Owner, Gen: in.Gen, Creating: in.Creating}
 }

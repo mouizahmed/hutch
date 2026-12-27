@@ -1,4 +1,3 @@
-/** A page of the console, as its path (/…) names it. */
 export type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
@@ -43,7 +42,6 @@ const table = [
   ...Object.entries(aliases).map(([path, page]) => ({ page, segs: path.split("/"), query: routes[page].query ?? [] })),
 ];
 
-/** routeToPath is a page's URL path (and query, if any). */
 export function routeToPath(r: Route): string {
   const { path, query } = routes[r.page];
   const id = "id" in r ? encodeURIComponent(r.id) : "";

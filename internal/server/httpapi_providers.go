@@ -149,7 +149,6 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 	return api.ProvidersResult{Profile: prof, Providers: out, Agents: agentCredentials, MCPSignIns: mcpSignIns}, nil
 }
 
-// publicProviderURL excludes URL credentials and query parameters from status.
 func publicProviderURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -161,7 +160,6 @@ func publicProviderURL(raw string) string {
 	return u.String()
 }
 
-// providerOf is one provider's status, for an answer after a change.
 func (s *Server) providerOf(profile, name string) (api.Provider, error) {
 	res, err := s.providerStatus(profile)
 	if err != nil {
@@ -185,7 +183,6 @@ func (s *Server) allowedProfile(r *http.Request, name string) (string, error) {
 	return prof, err
 }
 
-// answerProvider answers a change to a provider with its status, or with err.
 func (s *Server) answerProvider(w http.ResponseWriter, status int, profile, name string, err error) {
 	var out api.Provider
 	if err == nil {
@@ -211,7 +208,6 @@ func (s *Server) httpProviderList(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusOK, res)
 }
 
-// httpProviderAdd adds a custom provider and seals its key.
 func (s *Server) httpProviderAdd(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	p, err := decodeBody[api.ProviderAddParams](r, false)
 	if err != nil {
@@ -234,7 +230,6 @@ func (s *Server) httpProviderAdd(w http.ResponseWriter, r *http.Request, _ *api.
 	s.answerProvider(w, http.StatusCreated, rec.Profile, p.Name, err)
 }
 
-// httpProviderRm removes a custom provider and its key.
 func (s *Server) httpProviderRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
 	if _, ok := builtinProviderSpecs[name]; ok {
@@ -281,7 +276,6 @@ func (s *Server) httpProviderKeyPut(w http.ResponseWriter, r *http.Request, _ *a
 	s.answerProvider(w, http.StatusOK, prof, name, err)
 }
 
-// httpProviderKeyUse makes one of a provider's keys the one in use.
 func (s *Server) httpProviderKeyUse(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
 	p, err := decodeBody[api.ProviderKeyUseParams](r, false)
@@ -296,7 +290,6 @@ func (s *Server) httpProviderKeyUse(w http.ResponseWriter, r *http.Request, _ *a
 	s.answerProvider(w, http.StatusOK, prof, name, err)
 }
 
-// httpProviderKeyRm removes the key with the given hint, or the one in use.
 func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
 	prof, err := s.allowedProfile(r, r.URL.Query().Get("profile"))
@@ -376,7 +369,6 @@ func (s *Server) httpProviderOAuth(w http.ResponseWriter, r *http.Request, _ *ap
 	s.serveOAuthStart(w, r, api.AuthOAuthStartParams{Adapter: agent, Profile: prof})
 }
 
-// httpAgentProvider sets the agent's default provider and credential.
 func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	p, err := decodeBody[api.AgentProviderParams](r, false)
 	if err != nil {
@@ -399,7 +391,6 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 	writeJSON(w, http.StatusOK, res)
 }
 
-// signInAgent validates an agent's sign-in belongs to the requested provider.
 func (s *Server) signInAgent(provider, agent string) (string, error) {
 	set := s.adapters()
 	var names []string
@@ -465,8 +456,6 @@ func keyHint(key string) string {
 	return key[len(key)-4:]
 }
 
-// builtinProviderOrder lists the built-in providers with the three that have
-// sign-ins first, then the rest by name.
 func builtinProviderOrder() []string {
 	first := []string{"anthropic", "openai", "google"}
 	rest := slices.DeleteFunc(slices.Sorted(maps.Keys(builtinProviderSpecs)), func(id string) bool { return slices.Contains(first, id) })

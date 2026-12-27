@@ -29,7 +29,6 @@ func listWorkers(ctx context.Context, sess *yamux.Session) ([]api.Worker, error)
 	return ws, v1Do(ctx, sess, http.MethodGet, "/v1/workers", nil, &ws)
 }
 
-// findWorkerByName returns the active worker with name.
 func findWorkerByName(ctx context.Context, sess *yamux.Session, name string) (api.Worker, error) {
 	ws, err := listWorkers(ctx, sess)
 	if err != nil {
@@ -190,14 +189,11 @@ its hutchd unit's journal, read by the machine itself. It reads nothing else.`,
 	return c
 }
 
-// sshTarget is the SSH host a machine is reached at: its recorded SSH target,
-// or its name when set up by a hostname rather than user@ip.
 func sshTarget(w api.Worker) string {
 	return cmp.Or(w.SSH, w.Name)
 }
 
-// machineName is a machine's name from the SSH host it's reached as, like
-// hutch-vps2 from ubuntu@hutch-vps2:2222, or empty for an IP address.
+// Empty for an IP address.
 func machineName(target string) string {
 	h := strings.TrimPrefix(target, "ssh://")
 	if _, rest, ok := strings.Cut(h, "@"); ok {
@@ -212,7 +208,6 @@ func machineName(target string) string {
 	return h
 }
 
-// sshHostname is the host an SSH target connects to, as another machine dials it.
 func sshHostname(target string) string {
 	if target == "" {
 		return ""
@@ -290,8 +285,6 @@ worker with hutch machine add.`,
 	return c
 }
 
-// handOver asks the lead to hand over to the named worker, and returns the SSH
-// host to reach it at.
 func handOver(cmd *cobra.Command, name string) (string, error) {
 	sess, err := connectContext(cmd.Context())
 	if err != nil {
@@ -314,8 +307,7 @@ func handOver(cmd *cobra.Command, name string) (string, error) {
 	return host, nil
 }
 
-// promote makes the worker at host the lead from the bucket's newest backup,
-// after fencing the old lead.
+// Promote only after the old lead is fenced.
 func promote(cmd *cobra.Command, host string, down bool) error {
 	cfg, pass, err := recoverBucket()
 	if err != nil {

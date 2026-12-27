@@ -15,8 +15,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// portGuestStandIn answers one port dial over TCP as hutch-guest does and hands
-// the connection over, calling at between the steps of opening it.
 func portGuestStandIn(t *testing.T, at func()) (addr string, opened <-chan *net.TCPConn) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -77,8 +75,6 @@ func TestPortConnectionsLiveThroughASave(t *testing.T) {
 		return host, box
 	}
 	data := bytes.Repeat([]byte("0123456789abcdef"), 1<<19)
-	// send writes data from one end and saves part way through; the other end
-	// must get exactly it.
 	send := func(t *testing.T, from, to net.Conn) {
 		t.Helper()
 		go func() {
@@ -135,7 +131,6 @@ func TestDeleteEndsConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &Box{ID: "b", Token: "t"}
-	// Its start; no guest answers here.
 	if err := w.guestRestore(t.Context(), b, time.Millisecond); err == nil {
 		t.Fatal("a guest answered")
 	}

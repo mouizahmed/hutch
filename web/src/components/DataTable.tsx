@@ -35,7 +35,6 @@ export function DataTable({
   density?: keyof typeof DENSITY;
   /** The table's own border and background; off when a card around it has them. */
   bordered?: boolean;
-  /** Extra classes for the scrolling wrapper, such as a top margin. */
   className?: string;
   loading?: boolean;
   skeletonRows?: number;

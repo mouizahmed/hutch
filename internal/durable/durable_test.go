@@ -52,7 +52,6 @@ func TestRoundTripDedupeAndCiphertext(t *testing.T) {
 		}
 	}
 
-	// A second put reusing every chunk but the last reads only that one.
 	again, st, err := s.PutFile(ctx, k, f, int64(len(data)), file, func(i int) Change {
 		if i == len(file.Chunks)-1 {
 			return Changed
@@ -80,7 +79,6 @@ func TestRoundTripDedupeAndCiphertext(t *testing.T) {
 		t.Fatal("restored file differs")
 	}
 
-	// A chunk swapped for another fails its check.
 	body, _ := b.Get(ctx, ChunkKey(file.Chunks[3]))
 	b.Put(ctx, ChunkKey(file.Chunks[0]), body, false)
 	s.Cache = nil
@@ -123,7 +121,6 @@ func TestGC(t *testing.T) {
 		t.Fatalf("sweep wrong: %+v", st)
 	}
 
-	// Reusing an old unreferenced chunk refreshes it, so a sweep spares it.
 	b.Now = func() time.Time { return now.Add(-48 * time.Hour) }
 	s.PutFile(ctx, k, g, ChunkSize, nil, nil)
 	b.Now = nil
@@ -133,7 +130,6 @@ func TestGC(t *testing.T) {
 		t.Fatal("reused chunk swept before its manifest was written")
 	}
 
-	// A manifest that can't be opened stops the sweep.
 	b.Put(ctx, "m/foreign", NewKey().Seal("m/foreign", []byte("x")), false)
 	if _, err := s.GCWith(ctx, keyFor, 0, nil, false, nil); err == nil {
 		t.Fatal("swept despite an unreadable manifest")
@@ -182,7 +178,6 @@ func TestCacheCorruptSelfHealing(t *testing.T) {
 	if _, err := s.putChunkByID(ctx, k, id, want); err != nil {
 		t.Fatal(err)
 	}
-	// Populate cache with valid data, then corrupt the cached file.
 	if _, err := s.GetChunk(ctx, k, id); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +193,6 @@ func TestCacheCorruptSelfHealing(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	// Verify cache now holds the healed valid ciphertext (second GetChunk works without bucket).
 	s.Bucket = bucket.NewMem()
 	got2, err := s.GetChunk(ctx, k, id)
 	if err != nil || !bytes.Equal(got2, want) {
@@ -220,7 +214,6 @@ func TestCachePathTraversalRejected(t *testing.T) {
 		}
 		c.put(bad, []byte("evil"))
 	}
-	// Ensure outside file was not overwritten.
 	data, err := os.ReadFile(secretPath)
 	if err != nil || string(data) != "secret" {
 		t.Fatalf("outside file modified: %q, %v", data, err)
@@ -233,14 +226,12 @@ func TestPutFileGrowthReuse(t *testing.T) {
 	s := &Store{Bucket: b}
 	k := NewKey().EnvironmentKey("github.com/me/app")
 
-	// Initial file: 2 full chunks + 4-byte tail.
 	f1, data1 := testFile(t, 'a', 'b')
 	ref, st1, err := s.PutFile(ctx, k, f1, int64(len(data1)), nil, nil)
 	if err != nil || st1.Uploaded != 3 {
 		t.Fatalf("initial put: %+v %v", st1, err)
 	}
 
-	// Grow file: keep chunks 0 and 1 identical, expand chunk 2 to full 'c' + new tail.
 	grownData := append(bytes.Repeat([]byte{'a'}, ChunkSize), bytes.Repeat([]byte{'b'}, ChunkSize)...)
 	grownData = append(grownData, bytes.Repeat([]byte{'c'}, ChunkSize)...)
 	grownData = append(grownData, "newtail"...)
@@ -254,8 +245,6 @@ func TestPutFileGrowthReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Chunks 0 and 1 are full in ref and reused without reading; chunk 2 was partial in ref
-	// so it must be re-read; chunk 3 is new so it must be read. Total Read == 2.
 	if st2.Read != 2 || grown.Chunks[0] != ref.Chunks[0] || grown.Chunks[1] != ref.Chunks[1] {
 		t.Fatalf("growth reuse wrong: st=%+v chunks=%v ref=%v", st2, grown.Chunks, ref.Chunks)
 	}
@@ -276,7 +265,6 @@ func TestPutFileShortRead(t *testing.T) {
 	ctx := context.Background()
 	s := &Store{Bucket: bucket.NewMem()}
 	k := NewKey()
-	// Reader only has 4 bytes, but caller claims size is 16.
 	_, _, err := s.PutFile(ctx, k, bytes.NewReader([]byte("abcd")), 16, nil, nil)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("got %v, want io.ErrUnexpectedEOF", err)
@@ -292,7 +280,6 @@ func TestGetFileClearsPreExistingHoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Pre-populate destination with non-zero bytes in the hole region.
 	dst, err := os.Create(filepath.Join(t.TempDir(), "dst"))
 	if err != nil {
 		t.Fatal(err)

@@ -23,7 +23,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// credential runs a process as u with its supplementary groups (docker, say).
 func credential(u *user.User) *syscall.Credential {
 	uid, _ := strconv.ParseUint(u.Uid, 10, 32)
 	gid, _ := strconv.ParseUint(u.Gid, 10, 32)
@@ -192,7 +191,6 @@ func stream(wg *sync.WaitGroup, src *os.File, dst io.Writer, exited *atomic.Bool
 	}
 }
 
-// buffered is how many bytes a pipe holds.
 func buffered(pipe *os.File) (n int) {
 	if c, err := pipe.SyscallConn(); err == nil {
 		c.Control(func(fd uintptr) { n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ) })

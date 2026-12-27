@@ -312,8 +312,6 @@ func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 	return &tok, nil
 }
 
-// tokenAllowsProfile reports whether the credential profiles a token is limited
-// to include profile now.
 func (s *store) tokenAllowsProfile(id, profile string) (bool, error) {
 	var raw string
 	err := s.readDB.QueryRow(`SELECT profiles FROM api_tokens WHERE id = ?`, id).Scan(&raw)

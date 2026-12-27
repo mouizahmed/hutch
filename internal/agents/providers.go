@@ -5,7 +5,6 @@ import (
 	"slices"
 )
 
-// BuiltinProvider describes a provider's API key and protocol endpoints.
 type BuiltinProvider struct {
 	Label     string
 	Hosts     []string // API-key hosts
@@ -64,7 +63,6 @@ var builtinProviders = map[string]BuiltinProvider{
 	},
 }
 
-// BuiltinProviders returns an independent copy of the catalog keyed by provider ID.
 func BuiltinProviders() map[string]BuiltinProvider {
 	catalog := make(map[string]BuiltinProvider, len(builtinProviders))
 	for id, provider := range builtinProviders {

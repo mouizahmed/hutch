@@ -177,7 +177,6 @@ func TestGitStatusSeesRacyChange(t *testing.T) {
 	}
 }
 
-// Repositories of other shapes.
 func TestGitStatusRepositoryShapes(t *testing.T) {
 	for name, c := range map[string]struct{ setup, at string }{
 		"no index yet":   {`git init -q new; echo a >new/a`, "new"},

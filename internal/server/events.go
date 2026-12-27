@@ -13,8 +13,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// hub sends clients what changed: after any write or report the server lists
-// boxes and workers again and sends the differences from the last list.
 type hub struct {
 	kick      chan struct{}
 	refreshMu sync.Mutex
@@ -40,8 +38,7 @@ func newHub() *hub {
 		subs: map[chan api.Event]bool{}, dirty: true, usage: map[string]sentUsage{}}
 }
 
-// changed asks for a new list; changes made while one is taken are folded into
-// the next.
+// Changes made while one is taken are folded into the next.
 func (s *Server) changed() {
 	select {
 	case s.events.kick <- struct{}{}:
@@ -183,8 +180,6 @@ func (h *hub) send(e api.Event) {
 	}
 }
 
-// subscribe returns a channel of changes, and the current state as events to
-// send first.
 func (h *hub) subscribe() (chan api.Event, []api.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -205,7 +200,6 @@ func (h *hub) subscribe() (chan api.Event, []api.Event) {
 	return ch, start
 }
 
-// box is a box as the hub last listed it, with its threads.
 func (h *hub) box(id string) (api.Box, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -261,7 +255,6 @@ func (s *Server) eventStream(ctx context.Context, _ json.RawMessage, conn net.Co
 	}
 }
 
-// runningOpEvents are the running operations as events, for a stream to start with.
 func (s *Server) runningOpEvents() []api.Event {
 	ops, err := s.listOps(false, "")
 	if err != nil {

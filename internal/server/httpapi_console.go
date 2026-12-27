@@ -49,9 +49,6 @@ type previewCodeEntry struct {
 	expires time.Time
 }
 
-// previewGrant is one browser's access on the preview origin: the box ports it
-// was given links to (each checked against its token when issued), as
-// "<box>/<port>", until it expires. Opening another link adds to it.
 type previewGrant struct {
 	expires time.Time
 	ports   map[string]bool
@@ -59,9 +56,6 @@ type previewGrant struct {
 
 func previewKey(box string, port any) string { return fmt.Sprintf("%s/%v", box, port) }
 
-// isCookieAuth reports whether r authenticated as a browser, by the session
-// cookie or by Tailscale identity, rather than an explicit Authorization:
-// Bearer header.
 func isCookieAuth(r *http.Request) bool {
 	if bearerSecret(r) != "" {
 		return false
@@ -77,7 +71,6 @@ func secureRequest(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// sessionCookie is the console's session cookie for the request's scheme.
 func sessionCookie(r *http.Request) (*http.Cookie, error) {
 	if secureRequest(r) {
 		return r.Cookie(secureSessionCookieName)
@@ -85,18 +78,12 @@ func sessionCookie(r *http.Request) (*http.Cookie, error) {
 	return r.Cookie(sessionCookieName)
 }
 
-// checkNoWake prevents accidental box wakes from browser views. When a box is
-// not running, callers using a browser session cookie (or passing ?wake=0 /
-// X-Hutch-Wake: 0) receive 409 box_asleep unless they explicitly opt in with
-// ?wake=1 or X-Hutch-Wake: 1. CLI/SDK/MCP Bearer callers retain auto-wake by
-// default unless they opt out with wake=0.
+// Prevents accidental box wakes from browser views.
 func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) bool {
 	b, err := s.store.box(id)
 	if err != nil {
 		return true // let downstream handler emit 404
 	}
-	// During a sleep the box gets what a sleeping one does, and during a resize
-	// or a move of an awake one it waits.
 	kind, _ := s.kindOf(id)
 	switch {
 	case kind == holdSleep:
@@ -122,8 +109,6 @@ func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) 
 	return true
 }
 
-// withRunningBox runs fn for the box in the path only once checkNoWake lets it:
-// the box is running, or the caller may wake it.
 func (s *Server) withRunningBox(fn authedHandler) authedHandler {
 	return func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 		if s.checkNoWake(w, r, r.PathValue("id")) {
@@ -156,8 +141,6 @@ func (s *Server) withNetwork(b api.Box) api.Box {
 	b.Inbound = inbound
 	return b
 }
-
-// ── Browser session & one-time `hutch web` login code ───────────────────────
 
 func (s *Server) webLogin(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 	listen, active := s.httpAPIStatus()
@@ -308,8 +291,6 @@ func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, signedOutHTTPResponse{Authenticated: false})
 }
 
-// ── Separate Preview Origin (`api.preview_listen`) ──────────────────────────
-
 func (s *Server) resolvePreviewListenLocked() string {
 	if s.previewListen != "" {
 		return s.previewListen
@@ -336,8 +317,7 @@ func (s *Server) resolvePreviewListen() string {
 	return ""
 }
 
-// nextPort is the address after an API listen address (7420 gives 7421): the
-// preview origin hutchd uses unless api.preview_listen names one, so box apps
+// The preview origin hutchd uses unless api.preview_listen names one, so box apps
 // never share the console's origin.
 func nextPort(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
@@ -382,8 +362,7 @@ func (s *Server) listenPreview(ctx context.Context, addr string) error {
 	return nil
 }
 
-// previewLinkHTTPResponse is a link to a box port. With a preview listener it
-// is on that separate origin, with a one-time code; otherwise it is a path here.
+// With a preview listener it is on that separate origin, with a one-time code; otherwise a path here.
 type previewLinkHTTPResponse struct {
 	URL            string `json:"url"`
 	PreviewOrigin  string `json:"preview_origin,omitempty"`
@@ -447,8 +426,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: link, PreviewOrigin: previewOrigin, SeparateOrigin: true})
 }
 
-// PreviewHandler serves box port previews on a dedicated listener/origin
-// (`api.preview_listen`) so previewed web apps can never access the console's
+// On a dedicated listener (`api.preview_listen`), so previewed web apps can never access the console's
 // `hutch_session` cookie or call `/v1/*` APIs.
 func (s *Server) PreviewHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -515,7 +493,6 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request) {
-	// A share link's grant opens its own box port, and wakes the box.
 	shared, hadShare := s.shareGranted(r)
 	if shared {
 		s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, true)
@@ -544,8 +521,6 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request)
 	}
 	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, false)
 }
-
-// ── Live 3-way Network Policy (`GET/PATCH /v1/boxes/{id}/network`) ──────────
 
 func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
@@ -629,7 +604,6 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	if req.Egress != nil {
 		egress = *req.Egress
 	}
-	// Switching to deny drops the domains, unless the request names some.
 	nextDomains := curDomains
 	if req.Domains != nil {
 		nextDomains = *req.Domains
@@ -675,9 +649,7 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.keyProxy.Hosts(id), Applied: applied})
 }
 
-// applyBoxNetwork sets a box's network policy, on its worker if that can be
-// reached: live on a running box. One that can't be reached is sent it later
-// (syncNetwork).
+// A worker that can't be reached is sent the policy later (syncNetwork).
 func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.EgressMode, domains []string, inbound api.InboundMode) (applied string, err error) {
 	// Refused while the box is being created: the change would cut off what
 	// Hutch is fetching for it.
@@ -714,7 +686,6 @@ func noNetworkRecord(id string) error {
 	return rpc.Errorf(rpc.Conflict, "%s has no recorded network policy, so it isn't run: delete it and make it again", id)
 }
 
-// syncNetwork sends a box's recorded network policy to the worker that has it.
 func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) error {
 	defer s.networks.lock(id)()
 	egress, domains, _ := s.store.boxNetwork(id)
@@ -727,8 +698,7 @@ func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) erro
 	return nil
 }
 
-// syncNetworks brings a worker that just connected up to date with the changes
-// it missed. A running box that can't be given its policy is put to sleep, as
+// A running box that can't be given its policy is put to sleep, as
 // waking it sets the policy first.
 func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Box) {
 	for _, b := range boxes {
@@ -744,11 +714,9 @@ func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Bo
 	}
 }
 
-// sleepUnsynced puts to sleep box b on w, whose policy couldn't be set because
-// of cause: it can't run on without it, so it is put to sleep even if something
+// It can't run without its policy, so it is put to sleep even if something
 // else has it. Unless that is removing it, which is waited for, apart from the
-// caller. A box made under the name since has its policy, and nothing would wake
-// it (HUTCH-349).
+// caller. A box made under the name since has its policy, and nothing would wake it.
 func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, cause error) {
 	replaced := func() bool {
 		cur, err := s.store.box(b.ID)
@@ -782,10 +750,6 @@ func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, ca
 	}
 }
 
-// ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────
-
-// forkHTTPRequest is a fork's options: its name, branch and machine, its size,
-// its network if not the source's, and its ttl.
 type forkHTTPRequest struct {
 	Name    string   `json:"name"`
 	Branch  string   `json:"branch"`
@@ -826,8 +790,7 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 	}
 }
 
-// forkBoxIdempotent is forkBoxFromReq run once per idempotency key; the source
-// box is part of the request the key is checked against.
+// The source box is part of the request the key is checked against.
 func (s *Server) forkBoxIdempotent(ctx context.Context, tok *api.APIToken, key, srcID string, req forkHTTPRequest) (api.Box, int, bool, error) {
 	fingerprint := struct {
 		Source string          `json:"source"`
@@ -840,8 +803,6 @@ func (s *Server) forkBoxIdempotent(ctx context.Context, tok *api.APIToken, key, 
 	})
 }
 
-// forkBoxFromReq forks box srcID; an error comes with its HTTP status when it
-// isn't the error's kind's.
 func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID string, req forkHTTPRequest) (api.Box, int, error) {
 	if !tok.AllowsBox(srcID) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
@@ -865,7 +826,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
 
-	// What's asked for; the server's fork gives the copy the rest of its policy.
 	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
 	if err != nil {
 		return api.Box{}, http.StatusBadRequest, err
@@ -897,8 +857,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	}
 	return res.(api.Box), 0, nil
 }
-
-// ── Thread rename/delete, Worker drain/undrain, Agents, Usage, Config validate ──
 
 type threadRenameHTTPRequest struct {
 	Title string `json:"title"`
@@ -1098,8 +1056,7 @@ type workerLeadHTTPResponse struct {
 	ConsoleURL string `json:"console_url" doc:"Where the console is served next: the same URL over the lead's tailnet node, which moves with the lead, else the new lead's own api.listen; empty when it has none"`
 }
 
-// httpWorkerLead hands the lead to a connected machine, like hutch machine
-// lead. It answers once that machine has the database, before this one leaves
+// It answers once that machine has the database, before this one leaves
 // the tailnet and restarts as its worker. The handover pauses writes itself,
 // so the route is outside handoverGate.
 func (s *Server) httpWorkerLead(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1144,9 +1101,6 @@ func writeJSONNow(w http.ResponseWriter, v any) {
 	_ = http.NewResponseController(w).Flush()
 }
 
-// workerHost is the host a connected machine is reached at, for a handover
-// that names none: the host of its SSH target when that resolves here, else
-// the address its link connection comes from.
 func (s *Server) workerHost(id string) string {
 	ws, _ := s.store.workers()
 	for _, w := range ws {
@@ -1178,8 +1132,7 @@ func (s *Server) workerHost(id string) string {
 	return ""
 }
 
-// nextConsoleURL is where the console is served once the machine id at
-// address leads. The tailnet node moves with the lead, under the same name and
+// The tailnet node moves with the lead, under the same name and
 // addresses, so a caller that came over it stays where it is; anyone else
 // goes to the new lead's own api.listen.
 func (s *Server) nextConsoleURL(r *http.Request, id, address string) string {
@@ -1368,8 +1321,6 @@ func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *a
 	writeJSON(w, http.StatusOK, configValidateHTTPResponse{OK: true, Errors: []configError{}})
 }
 
-// serveOAuthStart starts the host-side OAuth login p asks for and answers
-// with how to finish it.
 func (s *Server) serveOAuthStart(w http.ResponseWriter, r *http.Request, p api.AuthOAuthStartParams) {
 	sess, res, err := s.startOAuth(r.Context(), p)
 	if err != nil {
@@ -1397,8 +1348,6 @@ func (s *Server) serveOAuthStart(w http.ResponseWriter, r *http.Request, p api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
-// pollWebDevice waits for the user to approve a Device Flow, seals the login,
-// and leaves the outcome on the session for the page to collect.
 func (s *Server) pollWebDevice(ctx context.Context, sess *oauthSession) {
 	defer sess.cancel()
 	live := func() bool { return s.oauthSessions[sess.id] == sess }
@@ -1438,7 +1387,7 @@ type oauthStatus struct {
 	ExpiresAt time.Time      `json:"expires_at"`
 }
 
-// httpOAuthStatus reports an OAuth login. A finished one is reported once.
+// A finished one is reported once.
 func (s *Server) httpOAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	s.mu.Lock()
@@ -1525,7 +1474,6 @@ type oauthCancelHTTPResponse struct {
 	Cancelled bool `json:"cancelled"`
 }
 
-// httpOAuthCancel drops an OAuth login and stops its poller.
 func (s *Server) httpOAuthCancel(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	s.mu.Lock()

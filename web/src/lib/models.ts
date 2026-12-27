@@ -1,7 +1,5 @@
-// Which providers and models an agent can be pointed at. Pure, so node can test it.
 import type { AgentInfo, ModelList, ModelProvider, Provider } from "./api.ts";
 
-/** What a credential profile offers its agents. */
 export interface ProfileModels {
   agents: AgentInfo[];
   providers: Provider[];

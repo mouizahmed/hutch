@@ -30,9 +30,6 @@ const (
 	defaultPTYCols         = 200
 )
 
-// defaultPTYManager owns all persistent PTY threads inside hutch-guest,
-// replacing tmux with direct PTY ownership, scrollback replay, multi-client
-// fan-out, and real-time lifecycle/bell/title tracking.
 var defaultPTYManager = newPTYManager(guestproto.ThreadsPath)
 
 type ptyManager struct {
@@ -95,7 +92,6 @@ func (c *attachClient) notifyExit(code int) {
 	})
 }
 
-// ringBuffer is a fixed-capacity circular byte buffer for terminal scrollback.
 type ringBuffer struct {
 	buf  []byte
 	cap  int
@@ -145,8 +141,6 @@ func (r *ringBuffer) bytes() []byte {
 	return out
 }
 
-// termScanner incrementally extracts OSC 0/2 window titles and distinguishes
-// real BEL (\x07) alerts from OSC string terminators.
 type termScanner struct {
 	state scanState
 	buf   []byte // an OSC's text
@@ -682,7 +676,7 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 			client.visibility = in.Visibility
 			t.mu.Unlock()
 		case guestproto.InputEOF: // a terminal has none; detaching is closing the stream
-		case guestproto.InputAck, guestproto.InputDone: // a command's
+		case guestproto.InputAck, guestproto.InputDone:
 		}
 	}
 	close(stopWrite)

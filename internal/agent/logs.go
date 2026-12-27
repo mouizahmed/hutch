@@ -58,7 +58,6 @@ var journal = func(ctx context.Context, n int, since time.Time, follow bool, emi
 	return stop
 }
 
-// serveLogs writes hutchd's recent log lines, with secrets redacted, to send.
 func serveLogs(ctx context.Context, p api.MachineLogsParams, send func([]byte) error) error {
 	n := p.Lines
 	if n <= 0 {

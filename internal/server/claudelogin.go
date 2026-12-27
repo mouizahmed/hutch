@@ -13,16 +13,10 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// claudeProfileURL is where Claude Code reads the account and plan behind a
-// login; hutchd reads it once when it logs Claude in itself.
+// Read once, when hutchd logs Claude in itself.
 var claudeProfileURL = "https://api.anthropic.com/api/oauth/profile"
 
-// claudeLoginFiles are the files `claude auth login` leaves, built from a
-// token hutchd got itself: the tokens under claudeAiOauth in
-// ~/.claude/.credentials.json and the account under oauthAccount in
-// ~/.claude.json, each merged into its file like a captured login. Account
-// details come from the token response and, when it answers, Anthropic's
-// profile; Claude Code fills in anything missing on its own.
+// Claude Code fills in anything missing on its own.
 func (s *Server) claudeLoginFiles(ctx context.Context, tok *auth.Token) ([]guestproto.File, error) {
 	if tok.AccessToken == "" || tok.RefreshToken == "" {
 		return nil, errors.New("the token response from Anthropic has no access or refresh token")

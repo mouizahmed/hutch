@@ -13,18 +13,11 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// noAdminKey marks a request whose API token lacks admin: it can't give a box
-// a looser network than it has or would get on its own.
 type noAdminKey struct{}
 
 var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can only make a box's network stricter, not looser")
 
-// copyNetwork gives p, a box made from box src, its network policy. Unasked,
-// that's src's, and no looser than its environment e (zero outside one) asks
-// now, network.allow included; with settings, no looser than a new box of e
-// would be either, your settings' policy too. A
-// request may name another mode or other domains; one of the two it leaves out
-// stays.
+// e is zero outside an environment.
 func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment, settings bool, p *api.ForkParams) error {
 	egress, domains, inbound := s.store.boxNetwork(src.ID)
 	if egress == "" {
@@ -56,9 +49,6 @@ func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment
 	return nil
 }
 
-// newNetwork is the policy and network.allow of a new box of environment e
-// (zero outside one) that isn't a copy of a box: settledNetwork's, as far as
-// egress and domains, what the request asks for, don't change it.
 func (s *Server) newNetwork(ctx context.Context, e api.Environment, egress keys.EgressMode, domains []string) (keys.EgressPolicy, []string, error) {
 	var text []byte
 	if e.ID != "" {
@@ -75,10 +65,8 @@ func (s *Server) newNetwork(ctx context.Context, e api.Environment, egress keys.
 	return want, allow, err
 }
 
-// settledNetwork is what a new box of environment e (zero outside one) reaches
-// unasked: what e's hutch.toml text asks for, as far as your settings and grants
-// allow, and else your settings'. An isolated environment's box is denied
-// unless text says otherwise. named says text picks the mode.
+// An isolated environment's box is denied unless its text says otherwise.
+// named says whether the text picks the mode.
 func (s *Server) settledNetwork(e api.Environment, text []byte) (p keys.EgressPolicy, allow []string, named bool, err error) {
 	cfg, err := s.settingsWith(e, text)
 	if err != nil {
@@ -100,7 +88,6 @@ func (s *Server) settledNetwork(e api.Environment, text []byte) (p keys.EgressPo
 	return p, allow, named, checkAllow(allow)
 }
 
-// checkAllow checks network.allow entries are host:port.
 func checkAllow(allow []string) error {
 	for _, a := range allow {
 		host, port, err := net.SplitHostPort(a)
@@ -111,8 +98,6 @@ func checkAllow(allow []string) error {
 	return nil
 }
 
-// askedNetwork is have as a request for egress or domains changes it. One of
-// the two it leaves out stays. A token without admin can only be stricter.
 func askedNetwork(ctx context.Context, have keys.EgressPolicy, egress keys.EgressMode, domains []string) (keys.EgressPolicy, error) {
 	if egress == "" && len(domains) == 0 {
 		return have, nil
@@ -131,7 +116,6 @@ func askedNetwork(ctx context.Context, have keys.EgressPolicy, egress keys.Egres
 	return want, mayChange(ctx, have, want)
 }
 
-// mayChange refuses a request without admin that makes a policy looser.
 func mayChange(ctx context.Context, have, want keys.EgressPolicy) error {
 	if limited, _ := ctx.Value(noAdminKey{}).(bool); limited && !within(want, have) {
 		return errLooserNetwork
@@ -139,9 +123,7 @@ func mayChange(ctx context.Context, have, want keys.EgressPolicy) error {
 	return nil
 }
 
-// environmentNetwork is what environment e asks of its boxes now: the policy,
-// with a zero mode when it asks none (which an isolated one never does), and
-// the network.allow it and your grants give them.
+// A zero mode when e asks for none, which an isolated one never does.
 func (s *Server) environmentNetwork(e api.Environment) (keys.EgressPolicy, []string, error) {
 	text, err := s.environmentTOML(e)
 	if err != nil {
@@ -154,12 +136,10 @@ func (s *Server) environmentNetwork(e api.Environment) (keys.EgressPolicy, []str
 	return p, allow, err
 }
 
-// egressRank places a mode among network.egress's values, strictest first.
 func egressRank(m keys.EgressMode) int {
 	return slices.Index(config.Lookup([]string{"network", "egress"}).Enum, string(m))
 }
 
-// within reports whether policy a allows nothing that b doesn't.
 func within(a, b keys.EgressPolicy) bool {
 	if ra, rb := egressRank(a.Mode), egressRank(b.Mode); ra != rb {
 		return ra < rb
@@ -167,12 +147,10 @@ func within(a, b keys.EgressPolicy) bool {
 	return a.Mode != keys.EgressAllowlist || !slices.ContainsFunc(a.Domains, func(d string) bool { return !covers(b, d) })
 }
 
-// covers reports whether allowlist p reaches domain d and its subdomains.
 func covers(p keys.EgressPolicy, d string) bool {
 	return slices.ContainsFunc(p.Domains, func(domain string) bool { return config.UnderDomain(d, domain) })
 }
 
-// stricter is what both a and b allow.
 func stricter(a, b keys.EgressPolicy) keys.EgressPolicy {
 	if ra, rb := egressRank(a.Mode), egressRank(b.Mode); ra < rb {
 		return a

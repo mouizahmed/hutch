@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-// proxied runs the proxy for box "box" towards upstream, posing as host, and
-// returns a client that talks to it as the box would.
 func proxied(t *testing.T, table Table, upstream *httptest.Server, host string) (*Proxy, *http.Client) {
 	t.Helper()
 	p := NewProxy()
@@ -92,8 +90,6 @@ func TestNoRealValueEchoed(t *testing.T) {
 	}
 }
 
-// A refresh through the token URL gets the box placeholders, keeps working when
-// storing it fails at first, and goes upstream once for boxes asking together.
 func TestRefresh(t *testing.T) {
 	var mu sync.Mutex
 	upstreamRefreshes, nextRefresh := 0, realRefresh
@@ -246,8 +242,6 @@ func TestHostMustMatchConnect(t *testing.T) {
 	}
 }
 
-// A real value split across reads is still replaced, and bytes that can't be
-// part of one aren't held back.
 func TestScrubReader(t *testing.T) {
 	s := scrubberOf([]Login{refreshLogin("")})
 	in := "data: x " + realRefresh + " y\n\ndata: z\n\n"
@@ -296,7 +290,6 @@ func TestWebSocketThroughProxy(t *testing.T) {
 		if err != nil {
 			return
 		}
-		// Echo what the box sent, and leak the real token: the box mustn't see it.
 		rw.WriteString("echo " + strings.TrimSpace(line) + " " + real + "\n")
 		rw.Flush()
 	}))
@@ -412,7 +405,7 @@ func TestAccountSwitchClosesWebSocket(t *testing.T) {
 		defer conn.Close()
 		rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 		rw.Flush()
-		io.Copy(io.Discard, rw) // until the proxy closes it
+		io.Copy(io.Discard, rw)
 	}))
 	defer upstream.Close()
 	table := func(token, account string) Table {
@@ -432,7 +425,6 @@ func TestAccountSwitchClosesWebSocket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// connect opens a WebSocket and returns a channel closed when it ends.
 	connect := func(want string) <-chan struct{} {
 		req, _ := http.NewRequest(http.MethodGet, "https://chat.example/backend-api/codex/responses", nil)
 		req.Header.Set("Connection", "Upgrade")

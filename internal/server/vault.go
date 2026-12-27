@@ -29,11 +29,9 @@ var errNoBucket = errors.New("the machine has no bucket: hutch machine bucket")
 
 var errNoBackup = errors.New("the bucket has no backup of it")
 
-// errRolledBack is a box whose newest backups are missing from the bucket.
 var errRolledBack = errors.New("newer backups of it were deleted from the bucket")
 
-// loadMaster reads the master key, creating it on first start. It never leaves the
-// server except wrapped by the recovery passphrase.
+// It never leaves the server except wrapped by the recovery passphrase.
 func loadMaster(dir string) (durable.Key, error) {
 	path := filepath.Join(dir, "master.key")
 	data, err := os.ReadFile(path)
@@ -79,8 +77,6 @@ type vault struct {
 	lockChecked, locked bool
 }
 
-// bucketStore returns the store for the server's bucket, refreshing reused chunks
-// older than half the GC grace period.
 func (s *Server) bucketStore() (*durable.Store, error) {
 	v := s.vault.Load()
 	if v == nil {
@@ -123,8 +119,6 @@ func (s *Server) templateStore(uid string) *api.Store {
 	return &api.Store{Environment: ns, Prefix: s.environmentPrefix(ns) + "/boxes/" + uid}
 }
 
-// boxNamespace is the storage namespace of the box with this kind, environment
-// and bucket ID.
 func boxNamespace(kind api.BoxKind, environment, uid string) string {
 	if kind == api.BoxDefault && uid != "" {
 		return durable.SharedPrefix + uid
@@ -132,8 +126,6 @@ func boxNamespace(kind api.BoxKind, environment, uid string) string {
 	return storageNS(environment, uid)
 }
 
-// sharedBy is the default template that a box made from box id shares chunks
-// with: the template itself, or what id shares.
 func (s *Server) sharedBy(id string) (string, error) {
 	m, err := s.store.meta(id)
 	if err == nil && m.kind == api.BoxDefault && m.uid != "" {
@@ -142,8 +134,6 @@ func (s *Server) sharedBy(id string) (string, error) {
 	return m.shared, err
 }
 
-// templateRecorded reports whether the lead still has the default template that
-// namespace ns is, on a machine that isn't lost.
 func (s *Server) templateRecorded(ns string) bool {
 	boxes, err := s.store.boxes()
 	return err != nil || slices.ContainsFunc(boxes, func(b api.Box) bool {
@@ -155,8 +145,7 @@ func (s *Server) templateRecorded(ns string) bool {
 	})
 }
 
-// userEnvironment maps a worker-reported Environment, which is the box's storage
-// namespace, back to its environment: empty for a box outside an environment.
+// Empty for a box outside an environment.
 func userEnvironment(ns string) string {
 	if strings.HasPrefix(ns, boxNSPrefix) || strings.HasPrefix(ns, durable.SharedPrefix) {
 		return ""
@@ -164,9 +153,7 @@ func userEnvironment(ns string) string {
 	return ns
 }
 
-// boxStore is where a work box's backups go, by its environment (or, outside one,
-// its own namespace), its bucket ID and its ownership number. It is nil for a box
-// with neither an environment nor a bucket ID.
+// nil for a box with neither an environment nor a bucket ID.
 func (s *Server) boxStore(environment, uid, owner string) *api.Store {
 	ns := storageNS(environment, uid)
 	if ns == "" {
@@ -175,8 +162,7 @@ func (s *Server) boxStore(environment, uid, owner string) *api.Store {
 	return &api.Store{Environment: ns, Prefix: s.environmentPrefix(ns) + "/boxes/" + uid, Owner: owner}
 }
 
-// versionStore is where a template version's build with this bucket ID is stored. Its
-// number isn't enough: a lead restored from an older backup uses it again.
+// Its number isn't enough: a lead restored from an older backup uses it again.
 func (s *Server) versionStore(environment, uid string) *api.Store {
 	return &api.Store{Environment: environment, Prefix: s.environmentPrefix(environment) + "/templates/" + uid}
 }
@@ -242,8 +228,7 @@ func (s *Server) serverInit(ctx context.Context, params json.RawMessage, _ *rpc.
 	return nil, nil
 }
 
-// checkBucket makes sure the bucket is reachable and supports conditional writes,
-// which manifests rely on to never overwrite each other.
+// Manifests rely on conditional writes, so they never overwrite each other.
 func checkBucket(ctx context.Context, b bucket.Bucket) error {
 	probe := "probe/" + randomHex(8)
 	if err := b.Put(ctx, probe, []byte("probe"), true); err != nil {
@@ -266,8 +251,6 @@ func (s *Server) connectedWorkers() []*workerConn {
 	return out
 }
 
-// backupLoop backs the server up to the bucket every backup.interval when the
-// database changed.
 func (s *Server) backupLoop(ctx context.Context) {
 	last := int64(-1)
 	interval := func() time.Duration {
@@ -294,7 +277,6 @@ func (s *Server) backupLoop(ctx context.Context) {
 	})
 }
 
-// backup writes a consistent copy of the database and the server's CA to the bucket.
 func (s *Server) backup(ctx context.Context) error {
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
@@ -341,8 +323,6 @@ func (s *Server) backup(ctx context.Context) error {
 	return pruneBackups(ctx, st.Bucket, now, cfg.Duration("retention.backups"))
 }
 
-// pruneBackups keeps every backup from the last hour, the newest of each hour for a
-// day, and the newest of each day up to keep; the newest backup always stays.
 func pruneBackups(ctx context.Context, b bucket.Bucket, now time.Time, keep time.Duration) error {
 	objs, err := b.List(ctx, "server/backups/")
 	if err != nil {
@@ -679,8 +659,6 @@ func (s *Server) gcLoop(ctx context.Context) {
 	s.recur(ctx, nil, s.startWait, func() time.Duration { return s.gcIfDue(ctx) })
 }
 
-// gcIfDue cleans up if the last finished cleanup is gc.interval old, and returns
-// when to look again.
 func (s *Server) gcIfDue(ctx context.Context) time.Duration {
 	cfg, err := s.settings()
 	if err != nil || s.vault.Load() == nil {
@@ -705,7 +683,6 @@ func (s *Server) serverGC(ctx context.Context, _ json.RawMessage, out *rpc.Out) 
 	return s.collectGarbage(ctx, false, w)
 }
 
-// gc applies box backup retention, then deletes the chunks nothing uses.
 func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 	return s.collectGarbage(ctx, false, io.Discard)
 }
@@ -841,8 +818,6 @@ func (s *Server) unrecorded(ctx context.Context, st *durable.Store, obj bucket.O
 	return durable.Key{}, false, nil
 }
 
-// namespaces lists the storage namespaces the lead has: its environments, and those
-// its boxes are stored under, a box outside an environment's being its own.
 func (s *Server) namespaces() ([]string, error) {
 	nss, err := s.store.environments()
 	if err != nil {
@@ -989,9 +964,7 @@ func (s *Server) listBackups(ctx context.Context, store *api.Store) ([]backupEnt
 	return snaps, nil
 }
 
-// latestBackup returns the newest backup of a store in the bucket: the newest
-// generation of the highest ownership number. It refuses one older than the
-// lead knows the bucket had: a newer manifest was deleted, and restoring would
+// It refuses one older than the lead knows the bucket had: a newer manifest was deleted, and restoring would
 // silently roll the box back (an older egress allow-list, an older guest token).
 func (s *Server) latestBackup(ctx context.Context, store *api.Store) (owner string, gen int, err error) {
 	snaps, err := s.listBackups(ctx, store)
@@ -1034,8 +1007,6 @@ func (s *Server) latestBackup(ctx context.Context, store *api.Store) (owner stri
 	return owner, gen, nil
 }
 
-// storedGeneration returns the newest generation in the bucket written by the
-// store's own owner.
 func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, error) {
 	snaps, err := s.listBackups(ctx, store)
 	if err != nil {
@@ -1109,8 +1080,6 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 	return &claimed, nil
 }
 
-// restoreClaimed has w restore box from claimed, and records that it's there. A
-// restore that failed is abandoned.
 func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, claimed *api.Store, gen int) (api.Box, error) {
 	var b api.Box
 	err := s.clearName(ctx, w, box)
@@ -1140,7 +1109,6 @@ func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, 
 	return b, nil
 }
 
-// abandonMove gives up the move that claimed, taking its claim back.
 func (s *Server) abandonMove(ctx context.Context, claimed *api.Store) {
 	in, found, err := s.store.intent(moveID(claimed))
 	if err != nil {
@@ -1151,10 +1119,7 @@ func (s *Server) abandonMove(ctx context.Context, claimed *api.Store) {
 	}
 }
 
-// restored makes a restored database this machine's: the old lead and machines
-// that were never linked are lost, their awake boxes asleep (they come back
-// here or elsewhere when used), and the term is claimed afresh. With address,
-// other machines dial this one there.
+// With address, other machines dial this one there.
 func restored(ctx context.Context, db *store, b bucket.Bucket, address string) error {
 	if _, err := db.setWorkersGone("linked = 0"); err != nil {
 		return err

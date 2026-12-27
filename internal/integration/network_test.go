@@ -14,8 +14,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// probe makes real outbound connections from inside a box: plain HTTP, HTTPS
-// and a TCP port that no proxy carries.
 const probe = `
 http=$(curl -s -o /dev/null -w '%{http_code}' -m 8 http://example.com || true)
 https=$(curl -s -o /dev/null -w '%{http_code}' -m 8 https://github.com || true)
@@ -29,8 +27,6 @@ const (
 	reachesNone = "http=blocked github=blocked tcp22=blocked"
 )
 
-// httpAPI turns on the lead's HTTP API and returns a call to it, made on the
-// machine itself.
 func httpAPI(t *testing.T) func(method, path, body string, out any) {
 	t.Helper()
 	secret := listenAPI(t)

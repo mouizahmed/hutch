@@ -9,7 +9,6 @@ import (
 )
 
 func TestAllowRulesValidation(t *testing.T) {
-	// Valid targets including boundary ports.
 	got := allowRules([]string{"1.1.1.1:443", "8.8.8.8:1", "8.8.4.4:65535"})
 	wantLines := []string{
 		"-A FORWARD -i tap0 -d 1.1.1.1/32 -p tcp --dport 443 -j ACCEPT",
@@ -22,7 +21,6 @@ func TestAllowRulesValidation(t *testing.T) {
 		}
 	}
 
-	// Injection attempts and invalid ports must all be rejected.
 	bad := []string{
 		"1.1.1.1:80\n-A FORWARD -j ACCEPT",
 		"1.1.1.1:80 -j ACCEPT",
@@ -42,13 +40,13 @@ func TestAllowRulesValidation(t *testing.T) {
 
 func TestAllowRulesBlockedAddresses(t *testing.T) {
 	blockedTargets := []string{
-		"10.11.0.1:80",       // neverAllowed slot reach network
-		"10.12.0.1:80",       // neverAllowed slot veth network
-		"169.254.169.254:80", // neverAllowed link-local / metadata
-		"127.0.0.1:8080",     // loopback
-		"0.0.0.0:80",         // unspecified
-		"224.0.0.1:5353",     // multicast
-		"224.0.0.251:5353",   // link-local multicast
+		"10.11.0.1:80",
+		"10.12.0.1:80",
+		"169.254.169.254:80",
+		"127.0.0.1:8080",
+		"0.0.0.0:80",
+		"224.0.0.1:5353",
+		"224.0.0.251:5353",
 	}
 	for addr := range hostIPs() {
 		blockedTargets = append(blockedTargets, netip.AddrPortFrom(addr, 8080).String())

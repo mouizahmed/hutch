@@ -11,10 +11,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// codexLoginFiles is the ~/.codex/auth.json `codex login` leaves after a
-// ChatGPT sign-in, built from a token hutchd got itself. The ChatGPT account
-// comes from the ID token's claims. Boxes get it with placeholders; a JWT's
-// placeholder keeps its claims, which Codex reads.
+// Boxes get placeholders; a JWT's placeholder keeps its claims, which Codex reads.
 func codexLoginFiles(tok *auth.Token, clientID string) ([]guestproto.File, error) {
 	if tok.AccessToken == "" || tok.RefreshToken == "" || tok.IDToken == "" {
 		return nil, errors.New("OpenAI's token response has no access, refresh or ID token")

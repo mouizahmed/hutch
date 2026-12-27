@@ -20,7 +20,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/version"
 )
 
-// hello refuses a CLI too old for this hutchd and says what it runs.
 func (s *Server) hello(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.Handshake
 	if err := rpc.Decode(params, &p); err != nil {
@@ -35,8 +34,6 @@ func (s *Server) hello(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 	return api.Handshake{Protocol: api.Protocol, Version: version.String()}, nil
 }
 
-// doctor checks the server, its bucket, every worker, and the boxes,
-// each failure with a fix.
 func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorResult, error) {
 	r := api.DoctorResult{Version: version.String(), Goroutines: runtime.NumGoroutine()}
 	check := func(area, name string, err error, detail, fix string) {
@@ -333,7 +330,6 @@ func (s *Server) cleanupWarning(now time.Time) string {
 var boxCheck = map[string]bool{"backend": true, "kernel": true, "XFS with reflink": true, "memory pressure events": true,
 	"gVisor": true, "Firecracker": true}
 
-// doctorLead checks the lead record names this machine at its term.
 func (s *Server) doctorLead(ctx context.Context) []api.Check {
 	c := api.Check{Area: "machine", Name: "lead record", Status: "ok"}
 	v := s.vault.Load()

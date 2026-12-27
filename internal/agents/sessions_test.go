@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// Sessions are found by the directory they ran in, and moved to another directory
-// with the history's paths, but not a sibling directory's, rewritten.
 func TestSessionHandoff(t *testing.T) {
 	home := t.TempDir()
 	write := func(rel, data string, age time.Duration) {

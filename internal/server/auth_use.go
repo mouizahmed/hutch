@@ -135,9 +135,7 @@ func (s *Server) preserveSignInSelections(profile, provider string, set agents.S
 	return nil
 }
 
-// useAccount makes agent's stored sign-in to account the active one, and the
-// agent's credential, then updates the boxes: a switch between the sign-ins of
-// an agent that follows it live (see liveSwitch) needs no restart.
+// A switch between the sign-ins of an agent that follows it live (see liveSwitch) needs no restart.
 func (s *Server) useAccount(ctx context.Context, profile, agent, account string) (api.AuthUseResult, error) {
 	s.keysMu.Lock()
 	live, err := s.selectAccount(profile, agent, account)
@@ -265,7 +263,6 @@ func (s *Server) rewriteAuthBoxes(ctx context.Context, profile, agent string) ([
 	return restart, errors.Join(failures...)
 }
 
-// agentThreads is the running terminals of agent in b.
 func agentThreads(b api.Box, agent string) []api.Thread {
 	var out []api.Thread
 	for _, t := range b.Threads {
@@ -282,7 +279,6 @@ func (s *Server) pushSelectedAuth(ctx context.Context, profile, agent string) {
 	}
 }
 
-// useProvider saves the default provider and any explicit credential choice.
 func (s *Server) useProvider(ctx context.Context, profile, agent, provider, credential string) (api.AuthUseResult, error) {
 	set := s.adapters()
 	a := set[agent]
@@ -391,8 +387,6 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 	return signIn && prev.Credential != next || borrowed, err
 }
 
-// selectionThreads is the running terminals of agent in boxes granted
-// profile's login for it: those a change of its credential reaches.
 func (s *Server) selectionThreads(profile, agent string) ([]api.Thread, error) {
 	boxes, err := s.store.boxes()
 	if err != nil {

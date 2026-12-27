@@ -77,7 +77,6 @@ const TEMPLATE_OPS: Partial<Record<string, string>> = {
   template_doctor: "Checking template",
 };
 
-/** What an ended operation was, and what came of it. */
 export function pastOperation(op: OperationInfo): { title: string; outcome: string; bad: boolean } {
   const title =
     { environment_create: "Setup", template_box: "Template box", template_build: "Build", template_publish: "Publish", template_doctor: "Doctor" }[op.kind] ?? op.kind;

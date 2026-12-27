@@ -41,7 +41,6 @@ func ParseKey(b []byte) (Key, error) {
 	return k, nil
 }
 
-// Derive returns the subkey of k for purpose.
 func (k Key) Derive(purpose string) Key {
 	out, err := hkdf.Key(sha256.New, k[:], nil, purpose, len(k))
 	if err != nil {
@@ -56,7 +55,6 @@ func (k Key) Derive(purpose string) Key {
 // The label and prefix are part of the bucket format.
 func (k Key) EnvironmentKey(environment string) Key { return k.Derive("project:" + environment) }
 
-// ServerKey encrypts the server's backups.
 func (k Key) ServerKey() Key { return k.Derive("server") }
 
 // SharedPrefix starts the namespace of a default template's data, the only data
@@ -64,7 +62,6 @@ func (k Key) ServerKey() Key { return k.Derive("server") }
 // it, nor does a box's own namespace.
 const SharedPrefix = "shared:"
 
-// EnvironmentsPrefix is where a bucket holds every environment.
 const EnvironmentsPrefix = "projects/"
 
 // EnvironmentPrefix names an environment in the bucket without revealing its ID.
@@ -119,7 +116,6 @@ func (k Key) derived() *derivedKey {
 	return d
 }
 
-// ChunkID names a chunk of plaintext.
 func (k Key) ChunkID(plain []byte) string {
 	ik := k.derived().chunkIDKey
 	h := hmac.New(sha256.New, ik[:])
@@ -168,7 +164,6 @@ type Recovery struct {
 
 const recoveryAAD = "server/master"
 
-// Wrap seals the master key under passphrase with Argon2id.
 func Wrap(master Key, passphrase string) Recovery {
 	return WrapBytes(recoveryAAD, master[:], passphrase)
 }
@@ -181,7 +176,6 @@ func (r Recovery) Unwrap(passphrase string) (Key, error) {
 	return ParseKey(plain)
 }
 
-// WrapBytes seals plain, named by aad, under passphrase with Argon2id.
 func WrapBytes(aad string, plain []byte, passphrase string) Recovery {
 	r := Recovery{KDF: "argon2id", Time: 3, Memory: 256 << 10, Threads: 4, Salt: make([]byte, 16)}
 	rand.Read(r.Salt)

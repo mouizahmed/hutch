@@ -182,7 +182,6 @@ func (s *Server) stored(ctx context.Context, id string, store *api.Store, gen in
 	return err == nil && have >= gen
 }
 
-// waitStored waits until the bucket has box id's generation gen.
 func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, gen int, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -316,7 +315,6 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 
 var drainPoll = time.Second
 
-// moveOff moves the boxes a worker has now to others.
 func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Writer) error {
 	boxes, err := s.store.boxes()
 	if err != nil {
@@ -385,9 +383,6 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 	return nil
 }
 
-// resize changes a box's size with a cold boot: it sleeps (a save), drops
-// its memory, takes the new size, and wakes, on another worker if it no longer
-// fits its own. Its agents' threads come back exited.
 func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr io.Writer) (api.Box, error) {
 	if err := s.refuseCreating(ctx, p.ID); err != nil {
 		return api.Box{}, err
@@ -455,8 +450,6 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 	return s.store.box(p.ID)
 }
 
-// restartResized wakes box id, which has the size n now, where that fits: on w,
-// which it is on, or else another machine.
 func (s *Server) restartResized(ctx context.Context, w *workerConn, id string, n need, stdout, stderr io.Writer) error {
 	if _, release, err := s.place(n, w.id); err == nil {
 		release()
@@ -484,8 +477,6 @@ func (s *Server) restartResized(ctx context.Context, w *workerConn, id string, n
 	return err
 }
 
-// relieve moves the working box using the most memory off a worker under memory
-// pressure, one move at a time per worker.
 func (s *Server) relieve(w *workerConn) {
 	s.mu.Lock()
 	if s.relieving[w.id] {
@@ -600,7 +591,6 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 	return nil
 }
 
-// backupTime is when the newest backup of a box in the bucket was written.
 func (s *Server) backupTime(ctx context.Context, store *api.Store) (time.Time, error) {
 	owner, gen, err := s.latestBackup(ctx, store)
 	if err != nil {

@@ -1,5 +1,3 @@
-// Package setupprompt renders the prompt that has an agent write an environment's
-// recipe in its template box.
 package setupprompt
 
 import (
@@ -14,7 +12,6 @@ import (
 //go:embed setup.md
 var text string
 
-// Render fills the prompt in for an environment.
 func Render(e api.Environment) (string, error) {
 	var b bytes.Buffer
 	err := template.Must(template.New("setup").Parse(text)).Execute(&b, map[string]any{

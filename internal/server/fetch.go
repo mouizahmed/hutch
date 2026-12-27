@@ -23,12 +23,10 @@ const (
 	maxMessage   = 64 << 10
 )
 
-// refusedFetch is what Git says when a repository is refused, which the user
-// has to fix: a login, the box's network or network.allow. Other failures may
-// pass on their own.
+// Git says this when a repository is refused for a reason the user has to fix:
+// a login, the box's network or network.allow. Other failures may pass on their own.
 var refusedFetch = regexp.MustCompile(`could not read (Username|Password)|terminal prompts disabled|Authentication failed|[Rr]epository .*not found|returned error: 40[134]|response 403|code 403 from proxy|transport '[a-z+]+' not allowed|[Pp]rotocol .*(disabled|not allowed)`)
 
-// refused gives err the kind of a refused fetch when what Git said is one.
 func refused(err error, said string) error {
 	if refusedFetch.MatchString(said) {
 		return rpc.Errorf(rpc.Unreachable, "%w", err)
@@ -36,10 +34,7 @@ func refused(err error, said string) error {
 	return err
 }
 
-// fetchOrigin brings origin's branches and tags, as the box's checkout of r
-// sees them, up to date. A box whose network reaches the repository's host
-// fetches them itself. For any other the lead does and hands them in, so the
-// box, and whatever was already running in it, never goes online.
+// For any other the lead fetches and hands them in, so the box, and whatever was already running in it, never goes online.
 func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r api.EnvironmentRepo) error {
 	// The lead's fetch has these limits too (fetchMirror).
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -69,7 +64,6 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 // 2.48 says it nowhere but in its packet trace. A server that doesn't send it
 // that way is asked again. A box just forked pages in each program it starts,
 // so with nothing changed this runs git and no other.
-//
 // $1 is how many seconds a transfer may stall.
 const fetchScript = gitShell + `trace=$(export GIT_TRACE_PACKET=3
   git -c http.lowSpeedLimit=1000 -c "http.lowSpeedTime=$1" -c 'remote.origin.fetch=+HEAD*:refs/hutch/HEAD*' fetch -q --prune --no-recurse-submodules origin 3>&1 >/dev/null)
@@ -84,8 +78,6 @@ if [ -n "$head" ] && [ "$now" != "ref: refs/remotes/origin/$head" ] && git rev-p
   git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$head"
 fi`
 
-// fetchOrigins is fetchOrigin for each of repos, at once. The first to fail
-// ends the others.
 func (s *Server) fetchOrigins(ctx context.Context, w *workerConn, box string, repos []api.EnvironmentRepo) error {
 	g, ctx := errgroup.WithContext(ctx)
 	for _, r := range repos {
@@ -94,7 +86,6 @@ func (s *Server) fetchOrigins(ctx context.Context, w *workerConn, box string, re
 	return g.Wait()
 }
 
-// withOutput adds what a command said to its error.
 func withOutput(err error, output string) error {
 	if output = strings.TrimSpace(output); output != "" {
 		return fmt.Errorf("%w: %s", err, output)
@@ -102,7 +93,6 @@ func withOutput(err error, output string) error {
 	return err
 }
 
-// repoHost is the host and port a repository is fetched from over HTTPS.
 func repoHost(repo string) (host, port string) {
 	host, _, _ = strings.Cut(repo, "/")
 	if h, p, err := net.SplitHostPort(host); err == nil {
@@ -111,8 +101,6 @@ func repoHost(repo string) (host, port string) {
 	return host, "443"
 }
 
-// boxReaches reports whether the box's network lets it reach repo's host, as
-// its keys proxy decides it.
 func (s *Server) boxReaches(box, repo string) bool {
 	egress, domains, _ := s.store.boxNetwork(box)
 	host, port := repoHost(repo)
@@ -121,14 +109,10 @@ func (s *Server) boxReaches(box, repo string) bool {
 	return keys.EgressPolicy{Mode: egress, Domains: domains}.AllowsHost(host, port, s.store.boxAllow(box), login)
 }
 
-// originHead names a checkout's record of origin's default branch.
 const originHead = "refs/remotes/origin/HEAD"
 
-// objectName is a commit or tag as Git names it.
 var objectName = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
-// sendOrigin does the fetch of a box that can't: into the lead's mirror, then
-// the objects the box lacks into its checkout, then its origin refs.
 func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r api.EnvironmentRepo) error {
 	b, err := s.store.box(box)
 	if err != nil {
@@ -144,7 +128,6 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 		return err
 	}
 
-	// boxGit runs git in the box's checkout with input.
 	boxGit := func(input io.Reader, args ...string) (string, error) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -162,9 +145,9 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 	if err != nil {
 		return err
 	}
-	has := map[string]string{} // the box's refs
+	has := map[string]string{}
 	var held strings.Builder
-	origin := "" // what its origin/HEAD points at
+	origin := ""
 	for line := range strings.Lines(theirs) {
 		// Anything else would be Git's to work out, at the box's asking.
 		f := strings.Fields(line)
@@ -177,13 +160,12 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 			origin = f[2]
 		}
 	}
-	// Those of the box's commits the mirror has too are what needn't be sent.
 	known, err := s.readMirror(ctx, mirror, held.String(), "cat-file", "--batch-check=%(objectname)")
 	if err != nil {
 		return err
 	}
 	var want, updates strings.Builder
-	gone := maps.Clone(has) // the box's branches that origin no longer has
+	gone := maps.Clone(has)
 	maps.DeleteFunc(gone, func(ref, _ string) bool { return !strings.HasPrefix(ref, "refs/remotes/origin/") || ref == originHead })
 	for line := range strings.Lines(ours) {
 		sha, ref, ok := strings.Cut(strings.TrimSpace(line), " ")
@@ -212,7 +194,6 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 			return err
 		}
 	}
-	// As fetchScript does.
 	to := "refs/remotes/origin/" + head
 	setHead := func() error {
 		if head == "" || origin == to {

@@ -180,8 +180,7 @@ func apiCommands() *cobra.Command {
 	return apiCmd
 }
 
-// tokenProfiles shows the credential profiles a token may use: all without a
-// list, "none" for an empty one.
+// A nil list shows as all; "none" for an empty one.
 func tokenProfiles(profiles []string, all, sep string) string {
 	switch {
 	case profiles == nil:
