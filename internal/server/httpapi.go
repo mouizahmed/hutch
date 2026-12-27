@@ -663,6 +663,8 @@ func (s *Server) createLogins(tok *api.APIToken, req createBoxHTTPRequest) ([]st
 // would otherwise be ignored.
 func (req createBoxHTTPRequest) checkFields() error {
 	switch {
+	case req.VCPUs < 0 || req.MemMiB < 0 || req.DiskBytes < 0:
+		return errors.New("vcpus, mem_mib and disk_bytes can't be negative")
 	case req.From != "" && (req.Environment != "" || req.Image != "" || req.DiskBytes != 0):
 		return errors.New("from copies a box as it is: it can't be combined with environment, image or disk_bytes")
 	case req.WorkFrom == "" && req.FromWorktree != "":
