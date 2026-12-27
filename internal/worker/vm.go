@@ -5,11 +5,9 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -244,49 +242,11 @@ func (m *vm) snapshot(ctx context.Context) (state, mem string, err error) {
 	if err := m.api.Pause(ctx); err != nil {
 		return "", "", err
 	}
-	if m.box.BaseMem != "" || m.box.Fresh {
-		err = m.api.CreateDiffSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem")
-	} else {
-		err = m.createFullSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem")
-	}
-	if err != nil {
+	diff := m.box.BaseMem != "" || m.box.Fresh
+	if err := m.api.CreateSnapshot(ctx, diff, jailSnap+"/vmstate", jailSnap+"/mem"); err != nil {
 		return "", "", err
 	}
 	return filepath.Join(m.jail, jailSnap, "vmstate"), filepath.Join(m.jail, jailSnap, "mem"), nil
-}
-
-// createFullSnapshot asks Firecracker for a full memory snapshot over its API socket.
-func (m *vm) createFullSnapshot(ctx context.Context, statePath, memPath string) error {
-	body, err := json.Marshal(map[string]string{
-		"snapshot_type": "Full",
-		"snapshot_path": statePath,
-		"mem_file_path": memPath,
-	})
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Transport: &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", filepath.Join(m.jail, jailAPI))
-		},
-	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://localhost/snapshot/create", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("firecracker PUT /snapshot/create: %s: %s", resp.Status, bytes.TrimSpace(msg))
-	}
-	return nil
 }
 
 // resume runs the VM on, whatever ended ctx: a VM left paused is of no use. One
