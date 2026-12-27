@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ func sessionCommands() []*cobra.Command {
 						n = t.N
 						isAgent = t.Agent != ""
 						if t.Agent != "" && t.State == api.ThreadExited {
-							if err := rpc.Call(ctx, sess, api.ThreadResume, api.ThreadTarget{Box: box, N: n}, nil); err != nil {
+							if err := v1Do(ctx, sess, http.MethodPost, threadPath(box, n, "resume"), nil, nil); err != nil {
 								return err
 							}
 						}
@@ -90,8 +91,8 @@ func openShell(ctx context.Context, sess *yamux.Session, box string) error {
 		// Terminals are the lead's to number; this one lasts as long as the connection.
 		return terminal(ctx, sess, box, []string{"sh", "-c", "cd /workspace 2>/dev/null; exec bash -l"})
 	}
-	var t api.Thread
-	if err := rpc.Call(ctx, sess, api.ThreadNew, api.ThreadParams{Box: box, Cmd: "bash"}, &t); err != nil {
+	t, err := newThread(ctx, sess, api.ThreadParams{Box: box, Cmd: "bash"})
+	if err != nil {
 		return err
 	}
 	b, berr := findBox(ctx, sess, box)

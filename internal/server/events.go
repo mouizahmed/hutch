@@ -58,7 +58,7 @@ func (s *Server) refreshEvents() error {
 	if err != nil {
 		return err
 	}
-	workers, err := s.workerList(ctx, nil, nil)
+	workers, err := s.workerList()
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (s *Server) refreshEvents() error {
 	for i := range list {
 		list[i] = s.withNetwork(list[i])
 	}
-	s.events.update(list, workers.([]api.Worker))
+	s.events.update(list, workers)
 	return nil
 }
 

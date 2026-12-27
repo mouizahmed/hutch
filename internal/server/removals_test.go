@@ -74,11 +74,11 @@ func (d *deleting) restart() {
 
 func (d *deleting) rm(id string) string {
 	d.t.Helper()
-	r, err := d.s.boxRm(d.t.Context(), mustJSON(api.RmParams{ID: id, Force: true}), rpc.NewOutWriters(io.Discard, io.Discard))
+	r, err := d.s.boxRm(d.t.Context(), api.RmParams{ID: id, Force: true})
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	return r.(api.RmResult).Pending
+	return r.Pending
 }
 
 func (d *deleting) objects() int {
@@ -947,7 +947,7 @@ func TestCopyDeletedAsItIsSetAside(t *testing.T) {
 	deleted := make(chan error, 1)
 	m.connect(t, d.s, []api.Box{old}, rpc.Mux{api.BoxRename: func(ctx context.Context, raw json.RawMessage, o *rpc.Out) (any, error) {
 		go func() {
-			_, err := d.s.boxRm(context.WithoutCancel(ctx), mustJSON(api.RmParams{ID: "x-returned", Force: true}), rpc.NewOutWriters(io.Discard, io.Discard))
+			_, err := d.s.boxRm(context.WithoutCancel(ctx), api.RmParams{ID: "x-returned", Force: true})
 			deleted <- err
 		}()
 		select {

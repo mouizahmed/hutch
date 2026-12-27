@@ -35,12 +35,11 @@ func TestHTTPWorkerLogs(t *testing.T) {
 		},
 	}, nil)
 	token := func(scope string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: scope, Scopes: []string{scope}})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: scope, Scopes: []string{scope}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	admin := token("admin")
 	ts := httptest.NewServer(s.HTTPHandler())

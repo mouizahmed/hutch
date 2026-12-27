@@ -44,7 +44,7 @@ func connectSecond(t *testing.T) (lead, second api.Worker) {
 	setConfig(t, "machine", "machine.address = \""+os.Getenv("HUTCH_TEST_ADDRESS")+"\"")
 	restartDaemon(t)
 	var have api.BucketInfo
-	mustCall(t, api.BucketGet, struct{}{}, &have)
+	mustV1(t, "GET", "/v1/bucket", nil, &have)
 	if have.Name == "" {
 		mustCall(t, api.ServerInit, init, nil)
 	}
@@ -56,7 +56,7 @@ func addSecond(t *testing.T) (lead, second api.Worker) {
 	t.Helper()
 	present := func(w api.Worker) bool { return w.Name == "second" && !w.Gone }
 	var connected []api.Worker
-	mustCall(t, api.WorkerList, struct{}{}, &connected)
+	mustV1(t, "GET", "/v1/workers", nil, &connected)
 	if !slices.ContainsFunc(connected, present) {
 		files := os.Getenv("HUTCH_TEST_FILES")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -68,7 +68,7 @@ func addSecond(t *testing.T) (lead, second api.Worker) {
 		}
 	}
 	var workers []api.Worker
-	mustCall(t, api.WorkerList, struct{}{}, &workers)
+	mustV1(t, "GET", "/v1/workers", nil, &workers)
 	i := slices.IndexFunc(workers, present)
 	if i < 0 {
 		t.Fatalf("the second machine isn't there: %+v", workers)

@@ -413,7 +413,6 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 	previewListen := s.resolvePreviewListen()
 	origin := requestOrigin(r)
 	if _, cli := r.Context().Value(cliCaller{}).(*api.APIToken); cli {
-		origin = listenOrigin
 		if p := s.tailnetPreviewPort(); previewListen == "" && p != "" {
 			if st, err := s.tailnetStatusNow(r.Context()); err == nil && st.URL != "" {
 				if u, err := url.Parse(st.URL); err == nil {
@@ -926,8 +925,7 @@ func (s *Server) httpRenameThread(w http.ResponseWriter, r *http.Request, _ *api
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n, Title: strings.TrimSpace(req.Title)})
-	if _, err := s.threadRename(r.Context(), raw, nil); err != nil {
+	if err := s.threadRename(r.Context(), id, n, req.Title); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -944,8 +942,7 @@ func (s *Server) httpDeleteThread(w http.ResponseWriter, r *http.Request, _ *api
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n})
-	if _, err := s.threadRm(r.Context(), raw, nil); err != nil {
+	if err := s.threadRm(r.Context(), id, n); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -1052,16 +1049,11 @@ func (s *Server) httpWorkerEnroll(w http.ResponseWriter, r *http.Request, _ *api
 		}
 		addr = host
 	}
-	raw, _ := json.Marshal(api.MachineTokenParams{
-		Address: addr,
-		SSH:     strings.TrimSpace(req.SSH),
-	})
-	res, err := s.machineToken(r.Context(), raw, nil)
+	tok, err := s.machineToken(addr, strings.TrimSpace(req.SSH))
 	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "enroll_failed", err.Error())
 		return
 	}
-	tok := res.(api.MachineTokenResult)
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "worker-02"
@@ -1209,12 +1201,7 @@ func (s *Server) nextConsoleURL(r *http.Request, id, address string) string {
 }
 
 func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.authUsage(r.Context(), nil, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, api.AuthUsageResult{Usage: s.usage()})
 }
 
 func (s *Server) httpListModels(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

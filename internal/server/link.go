@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/pki"
-	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
@@ -134,29 +132,25 @@ func (s *store) wantLink() (bool, error) {
 	return n > 0, err
 }
 
-func (s *Server) machineToken(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MachineTokenParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) machineToken(address, ssh string) (api.MachineTokenResult, error) {
 	if s.vault.Load() == nil {
-		return nil, errors.New("several machines need a bucket: add one with hutch machine bucket")
+		return api.MachineTokenResult{}, errors.New("several machines need a bucket: add one with hutch machine bucket")
 	}
 	c, err := s.settings()
 	if err != nil {
-		return nil, err
+		return api.MachineTokenResult{}, err
 	}
-	addr := cmp.Or(s.ownAddress(s.localID()), c.String("machine.address"), p.Address)
+	addr := cmp.Or(s.ownAddress(s.localID()), c.String("machine.address"), address)
 	if !link.Dialable(addr) {
-		return nil, fmt.Errorf("other machines can't dial this one at %q: hutch config set --on <this machine> machine.address <its address>", addr)
+		return api.MachineTokenResult{}, fmt.Errorf("other machines can't dial this one at %q: hutch config set --on <this machine> machine.address <its address>", addr)
 	}
 	l, err := s.store.ensureLink(addr)
 	if err != nil {
-		return nil, err
+		return api.MachineTokenResult{}, err
 	}
 	secret := randomHex(24)
-	if err := s.store.addToken(secret, time.Now().Add(c.Duration("machines.enroll_ttl")), p.SSH); err != nil {
-		return nil, err
+	if err := s.store.addToken(secret, time.Now().Add(c.Duration("machines.enroll_ttl")), ssh); err != nil {
+		return api.MachineTokenResult{}, err
 	}
 	s.wakeLink()
 	return api.MachineTokenResult{Token: pki.Fingerprint(l.ca.Cert) + "." + secret,

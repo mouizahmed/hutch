@@ -269,13 +269,9 @@ func (s *Server) boxBatch(ctx context.Context, params json.RawMessage, out *rpc.
 			}
 			thread := *p.Thread
 			thread.Box = box.ID
-			if raw, err = json.Marshal(thread); err != nil {
-				return res, err
-			}
-			if started, err := s.threadNew(ctx, raw, nil); err != nil {
+			if t, err := s.startThread(ctx, thread, false); err != nil {
 				res.ThreadError = rpc.Plain(err)
 			} else {
-				t := started.(api.Thread)
 				res.Thread = &t
 			}
 			return res, nil

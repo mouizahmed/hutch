@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,7 +17,9 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/client"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func operationsPeer(t *testing.T, mux rpc.Mux) *yamux.Session { return testPeer(t, mux, nil) }
@@ -43,33 +49,83 @@ func (interrupt interruptOnWrite) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// answers is what a fake machine says to each "METHOD /v1/path" pattern: a value
+// for JSON, or a handler.
+type answers map[string]any
+
+// v1Stream serves a over the CLI's connection.
+func v1Stream(t *testing.T, a answers) rpc.Streams {
+	t.Helper()
+	mux := http.NewServeMux()
+	for pattern, answer := range a {
+		h, ok := answer.(func(http.ResponseWriter, *http.Request))
+		if !ok {
+			h = func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(answer) }
+		}
+		mux.HandleFunc(pattern, h)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return rpc.Streams{api.V1: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
+		up, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			return err
+		}
+		if err := wire.WriteMax(conn, rpc.Frame{Type: rpc.FrameResult}, wire.MaxRPCFrame); err != nil {
+			return err
+		}
+		rpc.Splice(conn, up)
+		return nil
+	}}
+}
+
 // Ctrl-C while following stops following: the error names the operation, and
 // the operation isn't canceled.
 func TestCtrlCStopsFollowingAnOperation(t *testing.T) {
 	var canceled atomic.Bool
-	sess := operationsPeer(t, rpc.Mux{
-		api.BoxMove: func(ctx context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
-			if err := out.Operation("op-7"); err != nil {
-				return nil, err
-			}
-			if err := out.Stdout([]byte("moving\n")); err != nil {
-				return nil, err
-			}
-			<-ctx.Done()
-			return nil, ctx.Err()
+	hang := func(ctx context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
+		if err := out.Operation("op-7"); err != nil {
+			return nil, err
+		}
+		if err := out.Stdout([]byte("working\n")); err != nil {
+			return nil, err
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	sess := testPeer(t, rpc.Mux{api.ServerGC: hang, api.BoxBoot: hang}, v1Stream(t, answers{
+		"POST /v1/boxes/b/move": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"operation\",\"id\":\"op-7\"}\n\ndata: {\"type\":\"log\",\"stream\":\"stdout\",\"text\":\"moving\"}\n\n")
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
 		},
-		api.OperationCancel: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			canceled.Store(true)
-			return api.Operation{}, nil
-		},
-	})
+		"POST /v1/operations/op-7/cancel": func(http.ResponseWriter, *http.Request) { canceled.Store(true) },
+	}))
+	follows := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "hutch operations op-7") {
+			t.Fatalf("%s: error = %v, want how to check op-7", what, err)
+		}
+	}
 	// The follower handles the operation ID before it passes the next frame to stdout.
 	ctx, interrupt := context.WithCancel(t.Context())
 	defer interrupt()
-	err := callOperation(ctx, sess, api.BoxMove, api.MoveParams{ID: "b"}, nil, interruptOnWrite(interrupt), io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "hutch operations op-7") {
-		t.Fatalf("error = %v, want how to check op-7", err)
+	follows("a call", callOperation(ctx, sess, api.ServerGC, struct{}{}, nil, interruptOnWrite(interrupt), io.Discard))
+
+	ctx, interrupt = context.WithCancel(t.Context())
+	defer interrupt()
+	shown, stdout, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer shown.Close()
+	defer stdout.Close()
+	go func() {
+		_, _ = shown.Read(make([]byte, 1))
+		interrupt()
+	}()
+	follows("a route", v1Operation(ctx, sess, "/v1/boxes/b/move", nil, nil, stdout))
 	if canceled.Load() {
 		t.Fatal("following canceled the operation")
 	}
@@ -77,7 +133,7 @@ func TestCtrlCStopsFollowingAnOperation(t *testing.T) {
 	// A throwaway box's creation isn't wanted once its caller is gone.
 	ctx, interrupt = context.WithCancel(t.Context())
 	defer interrupt()
-	if err := callOperationOrCancel(ctx, sess, api.BoxMove, api.MoveParams{ID: "b"}, nil, interruptOnWrite(interrupt), io.Discard); err == nil {
+	if err := callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: "b"}, nil, interruptOnWrite(interrupt), io.Discard); err == nil {
 		t.Fatal("no error after Ctrl-C")
 	}
 	if !canceled.Load() {
@@ -85,18 +141,17 @@ func TestCtrlCStopsFollowingAnOperation(t *testing.T) {
 	}
 }
 
-// An upgrade waits until the lead runs no operation, and an older lead that
-// doesn't know the call has none.
+// An upgrade waits until the lead runs no operation.
 func TestWaitForOperations(t *testing.T) {
 	var polls atomic.Int32
-	sess := operationsPeer(t, rpc.Mux{
-		api.OperationList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			if polls.Add(1) < 2 {
-				return []api.Operation{{ID: "op-1", Kind: api.OpMove, Box: "b1", State: api.OperationRunning, Started: time.Now()}}, nil
-			}
-			return []api.Operation{}, nil
-		},
-	})
+	running := []api.Operation{{ID: "op-1", Kind: api.OpMove, Box: "b1", State: api.OperationRunning, Started: time.Now()}}
+	sess := testPeer(t, nil, v1Stream(t, answers{"GET /v1/operations": func(w http.ResponseWriter, _ *http.Request) {
+		ops := running
+		if polls.Add(1) > 1 {
+			ops = nil
+		}
+		_ = json.NewEncoder(w).Encode(ops)
+	}}))
 	if err := waitForOperations(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}
@@ -104,21 +159,50 @@ func TestWaitForOperations(t *testing.T) {
 		t.Fatalf("polled %d times, want it to wait for the move", polls.Load())
 	}
 
-	old := operationsPeer(t, rpc.Mux{})
-	if err := waitForOperations(t.Context(), old); err != nil {
-		t.Fatalf("a lead without operations: %v", err)
+	// A lead from before /v1 says what to do about it.
+	if err := waitForOperations(t.Context(), operationsPeer(t, rpc.Mux{})); err == nil || err.Error() != client.ErrOldMachine.Error() {
+		t.Fatalf("an old lead: %v", err)
 	}
 
 	// Ctrl-C stops waiting.
-	busy := operationsPeer(t, rpc.Mux{
-		api.OperationList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			return []api.Operation{{ID: "op-2", Kind: api.OpResize, State: api.OperationRunning, Started: time.Now()}}, nil
-		},
-	})
+	busy := testPeer(t, nil, v1Stream(t, answers{"GET /v1/operations": running}))
 	ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer stop()
 	if err := waitForOperations(ctx, busy); err == nil {
 		t.Fatal("waited past Ctrl-C")
+	}
+}
+
+// A device sign-in is hutchd's to finish: the CLI asks until it has, and Ctrl-C
+// cancels it.
+func TestDeviceSignIn(t *testing.T) {
+	var asked atomic.Int32
+	canceled := make(chan struct{})
+	approve := true
+	sess := testPeer(t, nil, v1Stream(t, answers{
+		"POST /v1/providers/openai/oauth": api.AuthOAuthStartResult{SessionID: "s1", Flow: "device", UserCode: "ABCD", VerificationURI: "https://example.com"},
+		"GET /v1/auth/oauth/s1": func(w http.ResponseWriter, _ *http.Request) {
+			if asked.Add(1) < 2 || !approve {
+				_, _ = io.WriteString(w, `{"state":"pending"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"state":"done","entry":{"name":"codex","profile":"work","health":"valid"}}`)
+		},
+		"DELETE /v1/auth/oauth/s1": func(http.ResponseWriter, *http.Request) { close(canceled) },
+	}))
+	if err := runOAuth(t.Context(), sess, "/v1/providers/openai/oauth", api.ProviderOAuthParams{Agent: "codex"}, "openai"); err != nil || asked.Load() != 2 {
+		t.Fatalf("signed in after asking %d times: %v", asked.Load(), err)
+	}
+	approve = false
+	ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	if err := runOAuth(ctx, sess, "/v1/providers/openai/oauth", nil, "openai"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stopped: %v", err)
+	}
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("the sign-in wasn't canceled")
 	}
 }
 
@@ -130,7 +214,7 @@ func TestCtrlCGivesUpAQueuedCreate(t *testing.T) {
 		}
 		t.Run(want, func(t *testing.T) {
 			var called atomic.Bool
-			sess := operationsPeer(t, rpc.Mux{
+			sess := testPeer(t, rpc.Mux{
 				api.BoxBoot: func(ctx context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
 					if err := out.Operation("op-7"); err != nil {
 						return nil, err
@@ -141,21 +225,12 @@ func TestCtrlCGivesUpAQueuedCreate(t *testing.T) {
 					<-ctx.Done()
 					return nil, ctx.Err()
 				},
-				api.OperationGiveUp: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-					var p api.IDParams
-					if err := json.Unmarshal(raw, &p); err != nil {
-						return nil, err
-					}
-					if p.ID != "op-7" {
-						t.Errorf("cancel was not conditional: %s", raw)
-					}
-					called.Store(true)
-					if !waiting {
-						return nil, rpc.Errorf(rpc.Conflict, "already started")
-					}
-					return api.Operation{State: api.OperationCanceled}, nil
-				},
-			})
+			}, v1Stream(t, answers{"POST /v1/operations/op-7/give-up": func(w http.ResponseWriter, _ *http.Request) {
+				called.Store(true)
+				if !waiting {
+					http.Error(w, "already started", http.StatusConflict)
+				}
+			}}))
 			ctx, interrupt := context.WithCancel(t.Context())
 			defer interrupt()
 			err := callOperation(ctx, sess, api.BoxBoot, api.BootParams{ID: "b"}, nil, io.Discard, interruptOnWrite(interrupt))

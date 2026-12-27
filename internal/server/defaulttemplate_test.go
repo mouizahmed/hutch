@@ -159,11 +159,11 @@ func TestDefaultTemplateBuildFailsAndIsBuiltAgain(t *testing.T) {
 
 func defaultTemplateWarning(t *testing.T, s *Server) string {
 	t.Helper()
-	res, err := s.doctor(t.Context(), nil, nil)
+	res, err := s.doctor(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range res.(api.DoctorResult).Checks {
+	for _, c := range res.Checks {
 		if c.Name == "default template" {
 			return c.Detail
 		}
@@ -358,7 +358,7 @@ func TestStalledSetup(t *testing.T) {
 			})
 			<-reached
 			if c.name == "deleted" {
-				if _, err := s.boxRm(t.Context(), mustJSON(api.RmParams{ID: "work"}), rpc.NewOutWriters(io.Discard, io.Discard)); err != nil {
+				if _, err := s.boxRm(t.Context(), api.RmParams{ID: "work"}); err != nil {
 					t.Fatalf("delete: %v", err)
 				}
 			}

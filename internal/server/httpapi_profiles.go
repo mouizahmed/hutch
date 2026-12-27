@@ -1,12 +1,10 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // registerProfileRoutes serves profiles and the resources that use them.
@@ -86,15 +84,6 @@ func (s *Server) httpProfileDefault(w http.ResponseWriter, r *http.Request, _ *a
 	writeJSON(w, http.StatusOK, res)
 }
 
-// environmentProfile sets an environment's credential profile; an empty one clears it.
-func (s *Server) environmentProfile(_ context.Context, p api.EnvironmentParams, _ *rpc.Out) (any, error) {
-	id, err := s.resolveEnvironmentRef(p.Environment)
-	if err != nil {
-		return nil, err
-	}
-	return s.setEnvironmentProfile(id, p.Profile)
-}
-
 type boxProfileHTTPRequest struct {
 	Profile string `json:"profile"`
 }
@@ -106,7 +95,7 @@ func (s *Server) httpBoxProfile(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.setBoxProfile(r.Context(), api.BoxProfileParams{ID: r.PathValue("id"), Profile: req.Profile}, nil)
+	res, err := s.setBoxProfile(r.Context(), r.PathValue("id"), req.Profile)
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -144,8 +144,8 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if err := s.store.setBoxCredentials("b1", []string{"default:*"}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := s.environmentProfile(ctx, api.EnvironmentParams{Environment: "app"}, nil); err != nil || p.(api.Environment).Profile != "" {
-		t.Fatalf("clear the environment's profile by slug = %+v, %v", p, err)
+	if p, err := s.setEnvironmentProfile("github.com/me/app", ""); err != nil || p.Profile != "" {
+		t.Fatalf("clear the environment's profile = %+v, %v", p, err)
 	}
 	if err := s.removeProfile(ctx, "job"); err != nil {
 		t.Fatal(err)

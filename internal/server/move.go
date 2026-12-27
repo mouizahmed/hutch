@@ -18,18 +18,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-func (s *Server) boxMove(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.MoveParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	if b, err := s.store.box(p.ID); err == nil && b.Kind == api.BoxSnapshot {
-		return nil, notVersion(b)
-	}
-	stdout, stderr := out.Writers()
-	return s.move(ctx, p.ID, moveOpts{to: p.To, mode: moveQueued}, stdout, stderr)
-}
-
 // moveOpts: to is the machine to move to, else the scheduler's choice.
 type moveOpts struct {
 	to   string
@@ -278,11 +266,6 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 	return nil, nil
 }
 
-// workerDrain sets whether a machine takes new boxes; its boxes stay where they are.
-func (s *Server) workerDrain(_ context.Context, p api.MachineDrainParams, _ *rpc.Out) (any, error) {
-	return nil, s.store.setDraining(p.ID, p.Draining)
-}
-
 // drain moves every box off a worker until none is left, and marks it gone. It takes
 // no new boxes meanwhile, but for copies of its own and what was on its way; a box that
 // can't move stops the drain, and the worker takes boxes again.
@@ -402,37 +385,28 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 	return nil
 }
 
-// boxResize changes a box's size with a cold boot: it sleeps (a save), drops
+// resize changes a box's size with a cold boot: it sleeps (a save), drops
 // its memory, takes the new size, and wakes, on another worker if it no longer
 // fits its own. Its agents' threads come back exited.
-func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.ResizeParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	stdout, stderr := out.Writers()
-	return s.resize(ctx, p, stdout, stderr)
-}
-
-func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr io.Writer) (any, error) {
+func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr io.Writer) (api.Box, error) {
 	if err := s.refuseCreating(ctx, p.ID); err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	// Held until it's awake again.
 	ctx, release, err := s.hold(ctx, p.ID, holdOpen, "being resized", stderr)
 	if err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	defer release()
 	b, err := s.store.box(p.ID)
 	if err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	if err := notVersion(b); err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	if b.Kind != api.BoxWork {
-		return nil, fmt.Errorf("%s is a template box; change the environment size instead", p.ID)
+		return api.Box{}, fmt.Errorf("%s is a template box; change the environment size instead", p.ID)
 	}
 	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs}
 	if p.MemMiB > 0 {
@@ -442,23 +416,23 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 		n.vcpus = p.VCPUs
 	}
 	if err := s.checkFits(n, ""); err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	w, b, err := s.boxWorker(ctx, b)
 	if err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	awake := b.State == api.BoxRunning
 	if awake {
 		defer s.setKind(ctx, p.ID, holdRestart)()
 		fmt.Fprintf(stdout, "Saving %s...\n", p.ID)
 		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: p.ID}); err != nil {
-			return nil, err
+			return api.Box{}, err
 		}
 	}
 	nb, err := s.callForBox(ctx, w, api.BoxResize, p)
 	if err != nil {
-		return nil, err
+		return api.Box{}, err
 	}
 	s.store.event(p.ID, "resized", fmt.Sprintf("%d vCPU, %s", nb.VCPUs, mib(nb.MemMiB)))
 	fmt.Fprintf(stdout, "%s is now %d vCPU, %s.\n", p.ID, nb.VCPUs, mib(nb.MemMiB))
@@ -472,9 +446,9 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 	if err := s.restartResized(wctx, w, p.ID, n, stdout, stderr); err != nil {
 		switch cause := context.Cause(wctx); {
 		case errors.Is(cause, errRemoved):
-			return nil, rpc.Errorf(rpc.Conflict, "%s was deleted", p.ID)
+			return api.Box{}, rpc.Errorf(rpc.Conflict, "%s was deleted", p.ID)
 		case !errors.Is(cause, errSlept):
-			return nil, err
+			return api.Box{}, err
 		}
 		fmt.Fprintf(stdout, "%s was put to sleep meanwhile, so it stays asleep.\n", p.ID)
 	}

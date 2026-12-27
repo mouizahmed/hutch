@@ -693,27 +693,6 @@ func (s *Server) checkProactiveMCPRefreshes(ctx context.Context, prof string, no
 	}
 }
 
-// RPC handlers.
-func (s *Server) mcpOAuthStartRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	p, err := decodeOptional[api.MCPOAuthStartParams](raw)
-	if err != nil {
-		return nil, err
-	}
-	return s.startMCPOAuth(ctx, p)
-}
-
-func (s *Server) mcpOAuthCompleteRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	p, err := decodeOptional[api.AuthOAuthCompleteParams](raw)
-	if err != nil {
-		return nil, err
-	}
-	var out api.MCPOAuthSignIn
-	if err := s.completeMCPOAuthByID(ctx, p.SessionID, p.CallbackURL, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (s *Server) completeMCPOAuthByID(ctx context.Context, sessionID, callbackURL string, out *api.MCPOAuthSignIn) error {
 	s.mu.Lock()
 	sess := s.oauthSessions[sessionID]
@@ -740,12 +719,4 @@ func (s *Server) completeMCPOAuthByID(ctx context.Context, sessionID, callbackUR
 	}
 	*out = res
 	return nil
-}
-
-func (s *Server) mcpOAuthLogoutRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	p, err := decodeOptional[api.MCPOAuthLogoutParams](raw)
-	if err != nil {
-		return nil, err
-	}
-	return nil, s.logoutMCPOAuth(ctx, p.Profile, p.Name)
 }

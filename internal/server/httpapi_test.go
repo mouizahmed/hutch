@@ -256,13 +256,12 @@ func TestHTTPTokensAuthScopesAndBoxAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create bootstrap admin token via RPC.
-	rawCreate, _ := json.Marshal(api.TokenCreateParams{Name: "admin-cli"})
-	res, err := s.tokenCreate(t.Context(), rawCreate, nil)
+	// Create bootstrap admin token.
+	res, err := s.createToken(api.TokenCreateParams{Name: "admin-cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminTok := res.(api.TokenCreateResult)
+	adminTok := res
 	if !strings.HasPrefix(adminTok.Token.ID, "tok_") || !strings.HasPrefix(adminTok.Secret, "ht_") {
 		t.Fatalf("unexpected token format: id=%q secret=%q", adminTok.Token.ID, adminTok.Secret)
 	}
@@ -1000,14 +999,13 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 	signIn(t, s, aliceToken)
 	ghLogin := homes.hosts
 
-	raw, _ := json.Marshal(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
-	res, err := s.tokenCreate(t.Context(), raw, nil)
+	res, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
-	r := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", res.(api.TokenCreateResult).Secret, map[string]any{"id": "api-box", "image": "base"})
+	r := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", res.Secret, map[string]any{"id": "api-box", "image": "base"})
 	r.Body.Close()
 	if r.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /v1/boxes = %d", r.StatusCode)
@@ -1116,8 +1114,7 @@ func TestDefaultTemplate(t *testing.T) {
 			t.Fatal("the default template is listed")
 		}
 	}
-	raw, _ := json.Marshal(api.IDParams{ID: tid})
-	if _, err := s.boxRm(t.Context(), raw, nil); err == nil || !strings.Contains(err.Error(), "default template") {
+	if _, err := s.boxRm(t.Context(), api.RmParams{ID: tid}); err == nil || !strings.Contains(err.Error(), "default template") {
 		t.Fatalf("rm the default template = %v", err)
 	}
 
@@ -1488,10 +1485,9 @@ func TestBoxResizeTooLargeForOwnMachine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raw, _ := json.Marshal(api.ResizeParams{ID: "resizing", MemMiB: 4096})
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	_, err := s.boxResize(ctx, raw, nil)
+	_, err := s.resize(ctx, api.ResizeParams{ID: "resizing", MemMiB: 4096}, io.Discard, io.Discard)
 	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "small: 2 vCPUs") {
 		t.Fatalf("resize: %v", err)
 	}
@@ -1535,12 +1531,10 @@ func TestHTTPDoctor(t *testing.T) {
 		}
 	}
 
-	// Admin token receives the same DoctorResult as the doctor RPC.
-	rpcRes, err := s.doctor(t.Context(), nil, nil)
+	want, err := s.doctor(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rpcRes.(api.DoctorResult)
 
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/doctor", admin, nil)
 	defer resp.Body.Close()
@@ -1701,13 +1695,27 @@ func TestRemovedMachineEventsAndConfig(t *testing.T) {
 			if err := s.store.enrollWorker("replacement", "removed", ""); err != nil {
 				t.Fatal(err)
 			}
-			res, err := s.configGet(t.Context(), nil, nil)
+			res, err := s.configGet()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if doc, ok := res.(api.Configs).On["removed"]; !ok || doc.Content != "" || doc.Version != 0 {
+			if doc, ok := res.On["removed"]; !ok || doc.Content != "" || doc.Version != 0 {
 				t.Errorf("re-enrolled machine's override = %+v, want a blank override", doc)
 			}
 		})
+	}
+}
+
+// hutch cloud sends an agent's session files, up to 32 MiB of them, with the
+// terminal it starts. Nobody else may send that much.
+func TestTheCLIMaySendMore(t *testing.T) {
+	body := `{"path":"` + strings.Repeat("x", maxHTTPJSONBodyBytes) + `"}`
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	if _, err := decodeBody[writeFileHTTPRequest](r, false); err == nil {
+		t.Fatal("a token may send more than the limit")
+	}
+	r = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	if _, err := decodeBody[writeFileHTTPRequest](r.WithContext(context.WithValue(r.Context(), cliCaller{}, &api.APIToken{})), false); err != nil {
+		t.Fatal(err)
 	}
 }

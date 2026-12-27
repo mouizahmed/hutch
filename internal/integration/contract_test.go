@@ -46,7 +46,7 @@ func TestContract(t *testing.T) {
 		t.Fatalf("the default image's box isn't the fixture expected: %v %v", err, w.defaultRef)
 	}
 	w.defaultRef["cpus"], w.defaultRef["mem"] = fmt.Sprint(b.VCPUs), fmt.Sprint(b.MemMiB)
-	mustCall(t, api.BoxRm, api.RmParams{ID: reference, Force: true}, nil)
+	mustV1(t, "DELETE", "/v1/boxes/"+reference+"?force=true", nil, nil)
 	t.Cleanup(func() { removeBox(t, defaultTemplate(t)) })
 
 	full := ways()
@@ -134,7 +134,7 @@ func TestContract(t *testing.T) {
 			if err := cleanupCall(api.BoxSleep, api.IDParams{ID: m.id}, nil); err != nil {
 				return err
 			}
-			if err := cleanupCall(api.BoxResize, api.ResizeParams{ID: m.id, VCPUs: m.want.vcpus, MemMiB: m.want.mem}, nil); err != nil {
+			if err := cleanupV1("POST", "/v1/boxes/"+m.id+"/resize", map[string]int{"vcpus": m.want.vcpus, "mem_mib": m.want.mem}, nil); err != nil {
 				return err
 			}
 			return cleanupCall(api.BoxWake, api.IDParams{ID: m.id}, nil)

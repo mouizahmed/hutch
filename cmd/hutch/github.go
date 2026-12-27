@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func githubCommand() *cobra.Command {
@@ -36,7 +36,7 @@ without an environment use the main account, starred in the list.`,
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.GitHubAccounts
-			if err := rpc.Call(ctx, sess, api.GitHubList, api.GitHubParams{}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/github/accounts", nil, &res); err != nil {
 				return err
 			}
 			if lsJSON {
@@ -71,7 +71,7 @@ Environments without an account are linked to this one if it can push to them.`,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			ensureGitIdentity(ctx, sess)
 			if !tokenStdin {
-				return runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: "gh"})
+				return runOAuth(ctx, sess, "/v1/github/oauth", nil, "gh")
 			}
 			token, err := readSecretInput(ctx, "", true)
 			if err != nil {
@@ -89,20 +89,17 @@ Environments without an account are linked to this one if it can push to them.`,
 		Short: "Set the name and email of an account's commits",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			p := api.GitHubParams{Login: args[0]}
-			for _, f := range []struct {
-				name  string
-				value *string
-				to    **string
-			}{{"git-name", &gitName, &p.GitName}, {"git-email", &gitEmail, &p.GitEmail}} {
-				if set.Flags().Changed(f.name) {
-					*f.to = f.value
-				}
+			change := map[string]string{}
+			if set.Flags().Changed("git-name") {
+				change["git_name"] = gitName
 			}
-			if p.GitName == nil && p.GitEmail == nil {
+			if set.Flags().Changed("git-email") {
+				change["git_email"] = gitEmail
+			}
+			if len(change) == 0 {
 				return errors.New("nothing to set: pass --git-name or --git-email")
 			}
-			return rpc.Call(ctx, sess, api.GitHubUpdate, p, nil)
+			return v1Do(ctx, sess, http.MethodPatch, v1Path("github", "accounts", args[0]), change, nil)
 		}),
 	}
 	set.Flags().StringVar(&gitName, "git-name", "", "author name of commits in its boxes")
@@ -114,7 +111,7 @@ Environments without an account are linked to this one if it can push to them.`,
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.GitHubAccounts
-			if err := rpc.Call(ctx, sess, api.GitHubMain, api.GitHubParams{Login: args[0]}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("github", "accounts", args[0], "main"), nil, &res); err != nil {
 				return err
 			}
 			fmt.Printf("%s is the main GitHub account.\n", res.Main)
@@ -128,7 +125,7 @@ Environments without an account are linked to this one if it can push to them.`,
 		Long:  "Sign out of a GitHub account. One that environments use can't be removed, nor the main one while there are others.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.GitHubRm, api.GitHubParams{Login: args[0]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("github", "accounts", args[0]), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Signed out of the GitHub account %s.\n", args[0])
@@ -142,7 +139,7 @@ Environments without an account are linked to this one if it can push to them.`,
 // addGitHubToken signs in to the account a token belongs to.
 func addGitHubToken(ctx context.Context, sess *yamux.Session, token string) error {
 	var in api.GitHubSignIn
-	if err := rpc.Call(ctx, sess, api.GitHubAdd, api.GitHubParams{Token: token}, &in); err != nil {
+	if err := v1Do(ctx, sess, http.MethodPost, "/v1/github/accounts", map[string]string{"token": token}, &in); err != nil {
 		return err
 	}
 	printGitHubSignIn(in.Login, in.Linked)
@@ -180,11 +177,7 @@ func environmentGitHubCommand() *cobra.Command {
 				return err
 			}
 			if unset || len(args) == 1 {
-				params := api.EnvironmentParams{Environment: p.ID}
-				if !unset {
-					params.GitHub = args[0]
-				}
-				if err := rpc.Call(ctx, sess, api.EnvironmentGitHub, params, &p); err != nil {
+				if p, err = setOnEnvironment(ctx, sess, p.ID, "github", strings.Join(args, "")); err != nil {
 					return err
 				}
 			}

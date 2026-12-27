@@ -83,11 +83,18 @@ func TestCallersLeaveTheQueue(t *testing.T) {
 		"command": {holdRestart, func(ctx context.Context) error { _, err := s.awake(ctx, "x"); return err }},
 		// The wake it shares with others is given up with its last waiter.
 		"wake of an asleep box": {holdOpen, func(ctx context.Context) error { _, err := s.awake(ctx, "x"); return err }},
-		"delete":                {holdOpen, func(ctx context.Context) error { return call(ctx, s.boxRm, api.RmParams{ID: "x", Force: true}) }},
-		"resize": {holdOpen, func(ctx context.Context) error {
-			return call(ctx, s.boxResize, api.ResizeParams{ID: "x", MemMiB: 2048})
+		"delete": {holdOpen, func(ctx context.Context) error {
+			_, err := s.boxRm(ctx, api.RmParams{ID: "x", Force: true})
+			return err
 		}},
-		"move": {holdOpen, func(ctx context.Context) error { return call(ctx, s.boxMove, api.MoveParams{ID: "x", To: "dst"}) }},
+		"resize": {holdOpen, func(ctx context.Context) error {
+			_, err := s.resize(ctx, api.ResizeParams{ID: "x", MemMiB: 2048}, io.Discard, io.Discard)
+			return err
+		}},
+		"move": {holdOpen, func(ctx context.Context) error {
+			_, err := s.move(ctx, "x", moveOpts{to: "dst", mode: moveQueued}, io.Discard, io.Discard)
+			return err
+		}},
 		"copy": {holdOpen, func(ctx context.Context) error { return call(ctx, s.boxFork, api.ForkParams{ID: "y", Source: "x"}) }},
 		"network": {holdOpen, func(ctx context.Context) error {
 			b, _ := s.store.box("x")
@@ -156,7 +163,7 @@ func TestDeleteDuringAQueuedCopy(t *testing.T) {
 		return err
 	})
 	waits(t, copied)
-	removed := background(func() error { return f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}) })
+	removed := background(func() error { return f.rm(api.RmParams{ID: "x", Force: true}) })
 	waits(t, removed)
 	slept := background(func() error { return f.call(f.s.boxSleep, api.IDParams{ID: "x"}) })
 	release()
@@ -251,10 +258,12 @@ func TestBoxBeingCreated(t *testing.T) {
 			}
 			b, _ := s.store.box("work")
 			refused("sleep", call(s.boxSleep, api.IDParams{ID: "work"}))
-			refused("resize", call(s.boxResize, api.ResizeParams{ID: "work", MemMiB: 2048}))
-			refused("move", call(s.boxMove, api.MoveParams{ID: "work"}))
 			refused("copy", call(s.boxFork, api.ForkParams{ID: "other", Source: "work"}))
-			_, err := s.applyBoxNetwork(t.Context(), b, keys.EgressDeny, nil, api.InboundProxy)
+			_, err := s.resize(t.Context(), api.ResizeParams{ID: "work", MemMiB: 2048}, io.Discard, io.Discard)
+			refused("resize", err)
+			_, err = s.move(t.Context(), "work", moveOpts{mode: moveQueued}, io.Discard, io.Discard)
+			refused("move", err)
+			_, err = s.applyBoxNetwork(t.Context(), b, keys.EgressDeny, nil, api.InboundProxy)
 			refused("network", err)
 			_, err = s.publishVersion(t.Context(), nil, api.Environment{}, "work", api.TemplateParams{}, publishing{}, 0, io.Discard)
 			refused("publish", err)
@@ -270,7 +279,7 @@ func TestBoxBeingCreated(t *testing.T) {
 				t.Errorf("a second create of the name: %v", err)
 			}
 
-			if err := call(s.boxRm, api.RmParams{ID: "work"}); err != nil {
+			if _, err := s.boxRm(t.Context(), api.RmParams{ID: "work"}); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
 			if err := ends(t, create); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "was deleted while it was being created") {

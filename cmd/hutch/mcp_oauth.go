@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -18,7 +19,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func mcpLoginCommand() *cobra.Command {
@@ -62,7 +62,7 @@ func mcpLoginCommand() *cobra.Command {
 			defer func() { _ = srv.Close() }()
 
 			var start api.MCPOAuthStartResult
-			if err := rpc.Call(ctx, sess, api.MCPOAuthStart, api.MCPOAuthStartParams{
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/mcp/oauth/start", api.MCPOAuthStartParams{
 				Profile:      profile,
 				URL:          args[0],
 				Name:         name,
@@ -102,10 +102,7 @@ func mcpLoginCommand() *cobra.Command {
 			}
 
 			var entry api.MCPOAuthSignIn
-			if err := rpc.Call(ctx, sess, api.MCPOAuthComplete, api.AuthOAuthCompleteParams{
-				SessionID:   start.SessionID,
-				CallbackURL: callback,
-			}, &entry); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("mcp", "oauth", start.SessionID, "complete"), map[string]string{"callback_url": callback}, &entry); err != nil {
 				return err
 			}
 			fmt.Printf("Signed in to MCP server %s (profile %s, grant mcp/%s, target %s).\n", entry.Name, entry.Profile, entry.Name, strings.Join(entry.Hosts, ", "))
@@ -128,10 +125,7 @@ func mcpLogoutCommand() *cobra.Command {
 		Short: "Sign out of an OAuth MCP server on hutchd and revoke its tokens",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.MCPOAuthLogout, api.MCPOAuthLogoutParams{
-				Profile: profile,
-				Name:    args[0],
-			}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("mcp", "oauth", args[0])+"?profile="+url.QueryEscape(profile), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Signed out of MCP server %s.\n", args[0])

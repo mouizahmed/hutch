@@ -348,10 +348,6 @@ func (s *Server) allowProfile(ctx context.Context, profile string) error {
 	return err
 }
 
-func (s *Server) profileList(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return s.credentialProfiles()
-}
-
 func (s *Server) credentialProfiles() (api.CredentialProfilesResult, error) {
 	c, err := s.profileCatalog()
 	if err != nil {
@@ -437,14 +433,6 @@ func validGitIdentity(name, email *string) error {
 	return nil
 }
 
-func (s *Server) profileCreate(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProfileParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.createProfile(ctx, p)
-}
-
 func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
 	name := strings.TrimSpace(p.Name)
 	if !validAuthToken(name) {
@@ -526,14 +514,6 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 		}
 	}
 	return prof, nil
-}
-
-func (s *Server) profileUpdate(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProfileParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.updateProfile(ctx, p)
 }
 
 // updateProfile renames a profile, moving its logins, the boxes and environments
@@ -676,14 +656,6 @@ func (s *Server) moveProfile(c profileCatalog, from, to string) error {
 	return s.store.renameProfile(from, to, put, del, grants)
 }
 
-func (s *Server) profileRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProfileParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return nil, s.removeProfile(ctx, p.Name)
-}
-
 // removeProfile deletes a profile and every login in it. The default profile,
 // and one boxes or environments still take, stay.
 func (s *Server) removeProfile(ctx context.Context, name string) error {
@@ -754,14 +726,6 @@ func (s *Server) profileUsers(name string) []string {
 		users = append(users[:5], fmt.Sprintf("%d more", len(users)-5))
 	}
 	return users
-}
-
-func (s *Server) profileDefault(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProfileParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.setDefaultProfile(p.Name)
 }
 
 func (s *Server) setDefaultProfile(name string) (api.CredentialProfilesResult, error) {

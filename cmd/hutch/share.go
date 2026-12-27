@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -14,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func shareCommand() *cobra.Command {
@@ -43,7 +43,7 @@ docs/networking.md.`,
 				return fmt.Errorf("invalid port %q: want 1-65535", args[1])
 			}
 			var res api.ShareCreateResult
-			if err := rpc.Call(ctx, sess, api.ShareCreate, api.ShareCreateParams{Box: args[0], Port: port, ExpiresIn: expires}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("boxes", args[0], "ports", strconv.Itoa(port), "shares"), map[string]string{"expires_in": expires}, &res); err != nil {
 				return err
 			}
 			res.URL = shareURL(res.URL, machineHostname)
@@ -67,13 +67,10 @@ docs/networking.md.`,
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var shares []api.PortShare
-			if err := rpc.Call(ctx, sess, api.ShareList, api.ShareListParams{Box: args[0]}, &shares); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, v1Path("boxes", args[0], "shares"), nil, &shares); err != nil {
 				return err
 			}
 			if lsJSON {
-				if shares == nil {
-					shares = []api.PortShare{}
-				}
 				return writeJSON(os.Stdout, shares)
 			}
 			if len(shares) == 0 {
@@ -99,7 +96,7 @@ docs/networking.md.`,
 		Short:   "Revoke a share link, and end every browser it was opened in",
 		Args:    cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.ShareRm, api.ShareRmParams{Box: args[0], ID: args[1]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("boxes", args[0], "shares", args[1]), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Revoked share %s.\n", args[1])

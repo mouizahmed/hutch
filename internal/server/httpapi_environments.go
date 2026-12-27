@@ -419,11 +419,10 @@ func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *a
 
 // environmentSummaries is the environments tok may reach.
 func (s *Server) environmentSummaries(ctx context.Context, tok *api.APIToken) ([]httpEnvironmentSummary, error) {
-	res, err := s.environmentList(ctx, nil, nil)
+	environments, err := s.environmentList()
 	if err != nil {
 		return nil, err
 	}
-	environments := res.([]api.Environment)
 	allBoxes, err := s.listBoxesForToken(ctx, tok)
 	if err != nil {
 		return nil, err

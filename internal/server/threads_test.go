@@ -43,16 +43,14 @@ func TestThreadMissingAgent(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "bare", Worker: "worker", State: "running", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := json.Marshal(api.ThreadParams{Box: "bare", Agent: "codex", Prompt: "hello"})
-	if _, err := s.threadNew(t.Context(), p, nil); err == nil || !strings.Contains(err.Error(), "codex isn't installed in box bare") {
+	if _, err := s.startThread(t.Context(), api.ThreadParams{Box: "bare", Agent: "codex", Prompt: "hello"}, false); err == nil || !strings.Contains(err.Error(), "codex isn't installed in box bare") {
 		t.Fatalf("missing agent: %v", err)
 	}
 	if len(threadOps) != 0 {
 		t.Fatalf("a missing agent's thread was started: %+v", threadOps)
 	}
 	threadOps = nil
-	p, _ = json.Marshal(api.ThreadParams{Box: "bare", Cmd: "bash", Rows: 40, Cols: 120})
-	if _, err := s.threadNew(t.Context(), p, nil); err != nil {
+	if _, err := s.startThread(t.Context(), api.ThreadParams{Box: "bare", Cmd: "bash", Rows: 40, Cols: 120}, false); err != nil {
 		t.Fatal("a shell in a bare box:", err)
 	}
 	if len(threadOps) != 1 || threadOps[0].Op != "new" || threadOps[0].Rows != 40 || threadOps[0].Cols != 120 {
@@ -96,12 +94,10 @@ func TestNativeThreadsV4UsesBoxThreadOp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pNew, _ := json.Marshal(api.ThreadParams{Box: "b4", Agent: "claude", Prompt: "test native"})
-	res, err := s.threadNew(t.Context(), pNew, nil)
+	th, err := s.startThread(t.Context(), api.ThreadParams{Box: "b4", Agent: "claude", Prompt: "test native"}, false)
 	if err != nil {
-		t.Fatalf("threadNew: %v", err)
+		t.Fatalf("startThread: %v", err)
 	}
-	th := res.(api.Thread)
 	if th.N != 1 || th.Agent != "claude" {
 		t.Fatalf("unexpected thread: %+v", th)
 	}
@@ -109,19 +105,16 @@ func TestNativeThreadsV4UsesBoxThreadOp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pRen, _ := json.Marshal(api.ThreadTarget{Box: "b4", N: 1, Title: "renamed"})
-	if _, err := s.threadRename(t.Context(), pRen, nil); err != nil {
+	if err := s.threadRename(t.Context(), "b4", 1, "renamed"); err != nil {
 		t.Fatalf("threadRename: %v", err)
 	}
-	pSend, _ := json.Marshal(api.SendParams{Box: "b4", N: 1, Message: "hi"})
-	if _, err := s.threadSend(t.Context(), pSend, nil); err != nil {
+	if err := s.threadSend(t.Context(), "b4", 1, "hi"); err != nil {
 		t.Fatalf("threadSend: %v", err)
 	}
-	pRes, _ := json.Marshal(api.ThreadTarget{Box: "b4", N: 1})
-	if _, err := s.threadResume(t.Context(), pRes, nil); err != nil {
+	if _, err := s.threadResume(t.Context(), api.ThreadTarget{Box: "b4", N: 1}); err != nil {
 		t.Fatalf("threadResume: %v", err)
 	}
-	if _, err := s.threadRm(t.Context(), pRes, nil); err != nil {
+	if err := s.threadRm(t.Context(), "b4", 1); err != nil {
 		t.Fatalf("threadRm: %v", err)
 	}
 

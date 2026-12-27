@@ -183,7 +183,7 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/doctor": {
-		"get": {summary: "Run machine, bucket, box and config diagnostics (admin)", resp: ty[api.DoctorResult]()},
+		"get": {summary: "Run machine, bucket, box and config diagnostics (admin)", query: []apiParam{q("default_agent", "The agent to check the login of. Defaults to your configured one")}, resp: ty[api.DoctorResult]()},
 	},
 	"/v1/tailnet": {
 		"get": {summary: "Read the lead's embedded Tailscale node: its state, name, addresses and console URL (admin)", resp: ty[api.TailnetStatus]()},

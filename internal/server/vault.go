@@ -517,14 +517,14 @@ func bucketProvider(endpoint string) string {
 	}
 }
 
-func (s *Server) bucketGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 	v := s.vault.Load()
 	if v == nil {
 		return api.BucketInfo{
 			Configured: false,
 			Healthy:    false,
 			Warning:    "No backup bucket configured: losing this machine loses its boxes. Run hutch machine bucket.",
-		}, nil
+		}
 	}
 	info := api.BucketInfo{
 		Configured: true,
@@ -609,7 +609,7 @@ func (s *Server) bucketGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (
 		info.Warning = "Versioning and Object Lock are off: objects replaced or deleted from the bucket cannot be recovered."
 	}
 
-	return info, nil
+	return info
 }
 
 // bucketKey replaces the lead's access key for its bucket, once the new one

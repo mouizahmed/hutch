@@ -60,8 +60,7 @@ func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSONError(w, http.StatusBadRequest, "message is required")
 		return
 	}
-	raw, _ := json.Marshal(api.SendParams{Box: id, N: n, Message: req.Message})
-	if _, err := s.threadSend(r.Context(), raw, nil); err != nil {
+	if err := s.threadSend(r.Context(), id, n, req.Message); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -86,13 +85,12 @@ func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n, Restart: r.URL.Query().Get("restart") == "1"})
-	t, err := s.threadResume(r.Context(), raw, nil)
+	t, err := s.threadResume(r.Context(), api.ThreadTarget{Box: id, N: n, Restart: r.URL.Query().Get("restart") == "1"})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, threadResumeHTTPResponse{Resumed: true, Box: id, N: t.(api.Thread).N})
+	writeJSON(w, http.StatusOK, threadResumeHTTPResponse{Resumed: true, Box: id, N: t.N})
 }
 
 type resizeHTTPRequest struct {
@@ -101,7 +99,7 @@ type resizeHTTPRequest struct {
 	DiskBytes int64 `json:"disk_bytes"`
 }
 
-// No checkNoWake: resizing a sleeping box leaves it asleep (boxResize wakes only a box that was awake).
+// No checkNoWake: resizing a sleeping box leaves it asleep (resize wakes only a box that was awake).
 func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	req, err := decodeBody[resizeHTTPRequest](r, false)
@@ -121,13 +119,13 @@ func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeErr(w, err)
 		return
 	}
-	raw, _ := json.Marshal(api.ResizeParams{ID: id, VCPUs: req.VCPUs, MemMiB: req.MemMiB, DiskBytes: req.DiskBytes})
 	s.runOp(w, r, api.OpResize, id, http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		res, err := s.boxResize(ctx, raw, out)
+		stdout, stderr := out.Writers()
+		b, err := s.resize(ctx, api.ResizeParams{ID: id, VCPUs: req.VCPUs, MemMiB: req.MemMiB, DiskBytes: req.DiskBytes}, stdout, stderr)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
-		b := s.enrichBox(res.(api.Box))
+		b = s.enrichBox(b)
 		return opDoneHTTPResponse{Box: &b}, nil
 	})
 }
@@ -148,13 +146,12 @@ func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeErr(w, err)
 		return
 	}
-	raw, _ := json.Marshal(api.MoveParams{ID: id, To: strings.TrimSpace(req.To)})
 	s.runOp(w, r, api.OpMove, id, http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		res, err := s.boxMove(ctx, raw, out)
+		stdout, stderr := out.Writers()
+		mr, err := s.move(ctx, id, moveOpts{to: strings.TrimSpace(req.To), mode: moveQueued}, stdout, stderr)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
-		mr := res.(api.MoveResult)
 		payload := opDoneHTTPResponse{Result: &mr}
 		if b, err := s.getBoxByID(ctx, id); err == nil {
 			b = s.enrichBox(b)
@@ -370,15 +367,7 @@ func createThreadParams(box string, o createThreadOpts) api.ThreadParams {
 }
 
 func (s *Server) startCreatedThread(ctx context.Context, box string, o createThreadOpts) (api.Thread, error) {
-	raw, err := json.Marshal(createThreadParams(box, o))
-	if err != nil {
-		return api.Thread{}, err
-	}
-	res, err := s.threadNew(ctx, raw, nil)
-	if err != nil {
-		return api.Thread{}, err
-	}
-	return res.(api.Thread), nil
+	return s.startThread(ctx, createThreadParams(box, o), false)
 }
 
 // boxPlanHTTPResponse is hutch new --dry-run: where an environment box would start
@@ -441,16 +430,14 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if t := req.Thread; t != nil && t.Cmd == "" {
 		p.Terminal, p.Agent = true, t.Agent
 	}
-	raw, _ := json.Marshal(p)
-	res, err := s.boxPlan(ctx, raw, nil)
+	plan, err := s.boxPlan(ctx, p)
 	if err != nil {
 		if errors.Is(err, errNoTemplate) {
 			return boxPlanHTTPResponse{}, http.StatusConflict, err
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch}
-	out.Plan = res.(api.Plan)
+	out := boxPlanHTTPResponse{Plan: plan, Environment: req.Environment, Branch: req.Branch}
 	if req.Thread != nil {
 		tp := createThreadParams("", *req.Thread)
 		if tp.Agent == "" && tp.Cmd == "" {

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -186,37 +185,6 @@ func (s *Server) createSessionToken(name string, ttl time.Duration) (api.TokenCr
 		return api.TokenCreateResult{}, err
 	}
 	return api.TokenCreateResult{Token: tok, Secret: secret}, nil
-}
-
-func (s *Server) tokenCreate(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.TokenCreateParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.createToken(p)
-}
-
-func (s *Server) tokenList(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	toks, err := s.store.listAPITokens()
-	if err != nil {
-		return nil, err
-	}
-	if toks == nil {
-		toks = []api.APIToken{}
-	}
-	return toks, nil
-}
-
-func (s *Server) tokenRm(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	id := strings.TrimSpace(p.ID)
-	if id == "" {
-		return nil, rpc.Errorf(rpc.Invalid, "token id is required")
-	}
-	return nil, s.store.deleteAPIToken(id)
 }
 
 func (s *Server) authenticateToken(secret string) (*api.APIToken, error) {

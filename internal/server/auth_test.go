@@ -21,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // tokenRequest reads a token request's fields, sent as a form or as JSON.
@@ -350,47 +349,17 @@ func TestRemoteGatewaySecretsSealedAndPlaceholdered(t *testing.T) {
 	}
 }
 
-// A GitHub sign-in through the RPCs the CLI uses: start, then complete once the
-// user approved.
-func TestGitHubDeviceSignInOverRPC(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/device":
-			json.NewEncoder(w).Encode(map[string]any{"device_code": "dev-1", "user_code": "WXYZ-9876",
-				"verification_uri": "https://github.com/login/device", "expires_in": 60, "interval": 1})
-		case "/token":
-			json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_realdevicetoken1234567890", "token_type": "bearer"})
-		}
-	}))
-	defer srv.Close()
-
-	s := newTestServer(t)
-	s.authHTTPClient = srv.Client()
-	ctx := context.Background()
-	useOAuth(t, "gh", func(o *agents.OAuthSpec) { o.DeviceURL, o.TokenURL = srv.URL+"/device", srv.URL+"/token" })
-	startRaw, _ := json.Marshal(api.AuthOAuthStartParams{Adapter: "gh"})
-	resAny, err := s.githubOAuthStartRPC(ctx, startRaw, nil)
-	if err != nil {
-		t.Fatalf("githubOAuthStartRPC: %v", err)
+// completeOAuth finishes a sign-in with what the provider's page gave back.
+func completeOAuth(t *testing.T, s *Server, id, callback string) (entry api.AuthEntry) {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(mustJSON(oauthCompleteHTTPRequest{callback}))))
+	r.SetPathValue("id", id)
+	w := httptest.NewRecorder()
+	s.httpOAuthComplete(w, r, nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &entry); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("complete: %d %s", w.Code, w.Body)
 	}
-	startRes := resAny.(api.AuthOAuthStartResult)
-	if startRes.UserCode != "WXYZ-9876" {
-		t.Fatalf("unexpected user code: %+v", startRes)
-	}
-	compRaw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: startRes.SessionID})
-	newFakeGitHub(t).users["gho_realdevicetoken1234567890"] = `{"id":11,"login":"alice"}`
-	if _, err := s.authOAuthComplete(ctx, compRaw, nil); err != nil {
-		t.Fatalf("authOAuthComplete: %v", err)
-	}
-	if a, err := s.githubAccounts(); err != nil || a.find("alice") == nil || a.find("alice").Secret.Real != "gho_realdevicetoken1234567890" {
-		t.Fatalf("GitHub accounts after the sign-in = %+v %v", a, err)
-	}
-	// Agents sign in through their provider.
-	raw, _ := json.Marshal(api.AuthOAuthStartParams{Adapter: "claude"})
-	if _, err := s.githubOAuthStartRPC(ctx, raw, nil); rpc.KindOf(err) != rpc.Invalid {
-		t.Fatalf("agent sign-in through the GitHub RPC = %v, want invalid", err)
-	}
+	return entry
 }
 
 func TestAgentsToInstallIsEveryAgent(t *testing.T) {
@@ -409,8 +378,7 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 		t.Fatalf("install %s, skipped %s", names(install), names(skipped))
 	}
 	// The agents setting narrows it.
-	raw, _ := json.Marshal(api.ConfigPutParams{Name: "user", Content: "agents = [\"codex\"]\n"})
-	if _, err := s.configPut(t.Context(), raw, nil); err != nil {
+	if _, _, err := s.configPut(t.Context(), api.ConfigPutParams{Name: "user", Content: "agents = [\"codex\"]\n"}); err != nil {
 		t.Fatal(err)
 	}
 	install, skipped = s.agentsToInstall(set)
@@ -425,12 +393,11 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 func TestHTTPProviderAddAndRemove(t *testing.T) {
 	s := newTestServer(t)
 	token := func(scopes ...string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	admin, reader := token("admin"), token("boxes:read")
 	ts := httptest.NewServer(s.HTTPHandler())
@@ -576,12 +543,11 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		return prov.Client().Transport.RoundTrip(r)
 	})}
 	token := func(scopes ...string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	admin, reader := token("admin"), token("boxes:read")
 	ts := httptest.NewServer(s.HTTPHandler())
@@ -630,10 +596,6 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	}
 	if code, b := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"x"}`); code != http.StatusBadRequest {
 		t.Fatalf("complete on a device login = %d %s, want 400", code, b)
-	}
-	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID})
-	if _, err := s.authOAuthComplete(t.Context(), raw, nil); err == nil {
-		t.Fatal("the RPC completed a login the web poller owns")
 	}
 	if code, b := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusOK || !strings.Contains(b, `"pending"`) {
 		t.Fatalf("status before approval = %d %s", code, b)
@@ -774,17 +736,13 @@ func TestClaudeHostLogin(t *testing.T) {
 		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
 	}
 	// Anthropic's page shows code#state to paste back.
-	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "the-code#" + q.Get("state")})
-	entryAny, err := s.authOAuthComplete(t.Context(), raw, nil)
-	if err != nil {
-		t.Fatalf("complete: %v", err)
-	}
+	e := completeOAuth(t, s, start.SessionID, "the-code#"+q.Get("state"))
 	if got["content-type"] != "application/json" || got["grant_type"] != "authorization_code" || got["code"] != "the-code" ||
 		got["state"] != q.Get("state") || got["code_verifier"] == "" || got["client_id"] != "9d1c250a-e61b-44d9-88ed-5944d1962f5e" ||
 		got["redirect_uri"] != "https://platform.claude.com/oauth/code/callback" {
 		t.Fatalf("token request = %v", got)
 	}
-	if e := entryAny.(api.AuthEntry); e.Name != "claude" || e.Kind != "oauth" {
+	if e.Name != "claude" || e.Kind != "oauth" {
 		t.Fatalf("entry = %+v", e)
 	}
 
@@ -921,10 +879,12 @@ func TestCodexHostLogin(t *testing.T) {
 	if start.Flow != "device" || start.UserCode != "ABCD-12345" || start.VerificationURI != "https://auth.openai.com/codex/device" {
 		t.Fatalf("start = %+v", start)
 	}
-	// Completing waits for approval, then exchanges the code OpenAI hands back.
-	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID})
-	if _, err := s.authOAuthComplete(t.Context(), raw, nil); err != nil {
-		t.Fatalf("complete: %v", err)
+	// It waits for approval, then exchanges the code OpenAI hands back.
+	var ctx context.Context
+	ctx, sess.cancel = context.WithCancel(t.Context())
+	s.pollWebDevice(ctx, sess)
+	if sess.err != nil {
+		t.Fatalf("sign in: %v", sess.err)
 	}
 	if polls != 2 || !strings.Contains(got["content-type"], "form") || got["grant_type"] != "authorization_code" || got["code"] != "the-code" ||
 		got["code_verifier"] != "the-verifier" || got["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" ||
@@ -1043,11 +1003,7 @@ func TestAgyHostLogin(t *testing.T) {
 		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
 	}
 
-	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "https://antigravity.google/oauth-callback?code=the-google-code&state=" + q.Get("state")})
-	entryAny, err := s.authOAuthComplete(t.Context(), raw, nil)
-	if err != nil {
-		t.Fatalf("complete: %v", err)
-	}
+	e := completeOAuth(t, s, start.SessionID, "https://antigravity.google/oauth-callback?code=the-google-code&state="+q.Get("state"))
 	if !strings.Contains(got["content-type"], "form") || got["grant_type"] != "authorization_code" ||
 		got["code"] != "the-google-code" || got["code_verifier"] == "" ||
 		got["client_id"] != "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com" ||
@@ -1055,7 +1011,7 @@ func TestAgyHostLogin(t *testing.T) {
 		got["redirect_uri"] != "https://antigravity.google/oauth-callback" {
 		t.Fatalf("token request = %v", got)
 	}
-	if e := entryAny.(api.AuthEntry); e.Name != "agy" || e.Kind != "oauth" {
+	if e.Name != "agy" || e.Kind != "oauth" {
 		t.Fatalf("entry = %+v", e)
 	}
 
@@ -1216,7 +1172,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 			if err := s.store.putBox(api.Box{ID: "test", Worker: "w1", State: api.BoxAsleep}); err != nil {
 				t.Fatal(err)
 			}
-			_, err = s.threadNew(ctx, raw, nil)
+			_, err = s.startThread(ctx, api.ThreadParams{Box: "test", Agent: tt.agent, Provider: tt.provider}, false)
 			assertRefused(err)
 			_, err = mcpTool(t, s, mcp, "hutch_run_agent", map[string]any{"box": "test", "agent": tt.agent, "provider": tt.provider, "prompt": "hi"})
 			assertRefused(err)

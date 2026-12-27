@@ -522,41 +522,37 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 
 // boxPlan says what forking the environment's template version in use would do: which worker
 // and why, without starting anything.
-func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.PlanParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) boxPlan(ctx context.Context, p api.PlanParams) (api.Plan, error) {
 	b := &newBox{}
 	var err error
 	if p.WorkFrom != "" {
 		if b.source, err = s.liveBoxSource(p.WorkFrom); err != nil {
-			return nil, err
+			return api.Plan{}, err
 		}
 		p.Environment = b.source.Environment
 	}
 	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
-		return nil, err
+		return api.Plan{}, err
 	}
 	if p.ID != "" {
 		if err := s.checkBoxName(p.ID); err != nil {
-			return nil, err
+			return api.Plan{}, err
 		}
 	}
 	b.ForkParams = p.ForkParams
 	unpin, err := s.newFromTemplate(b)
 	if err != nil {
-		return nil, err
+		return api.Plan{}, err
 	}
 	defer unpin()
 	// As its create would, so that it's refused what that would be.
 	if err := s.settle(ctx, b); err != nil {
-		return nil, err
+		return api.Plan{}, err
 	}
 	v, e := b.version, b.env
 	src, err := s.store.box(v.Box)
 	if err != nil {
-		return nil, err
+		return api.Plan{}, err
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
 	plan := api.Plan{Profile: keys.GrantProfile(b.Credentials), Logins: append([]string{}, unqualifiedGrants(b.Credentials)...),
@@ -565,10 +561,10 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		Autonomy: agents.Autonomy(b.settings.String("autonomy")), Withheld: withheld(b.settings, e)}
 	plan.DefaultAgent = cmp.Or(b.settings.String("default_agent"), s.profileDefaultAgent(plan.Profile))
 	if plan.GitHub, err = s.environmentLogin(e.ID, b.Credentials); err != nil {
-		return nil, err
+		return api.Plan{}, err
 	}
 	if err := s.checkFits(n, p.Worker); err != nil {
-		return nil, err
+		return api.Plan{}, err
 	}
 	// What the box would be made without, and the terminal that wouldn't start.
 	plan.Warnings = append(s.fitWarnings(n), src.Warnings...)
@@ -598,7 +594,7 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	case errors.Is(err, errNoRoom):
 		plan.Why = "queued until there is room: " + err.Error()
 	default:
-		return nil, err
+		return api.Plan{}, err
 	}
 	return plan, nil
 }

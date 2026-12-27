@@ -129,6 +129,24 @@ func environmentFor(ctx context.Context, sess *yamux.Session, ref string) (api.E
 	return detail.Environment, err
 }
 
+// setOnEnvironment changes one setting of environment id; "" clears it.
+func setOnEnvironment(ctx context.Context, sess *yamux.Session, id, setting, value string) (api.Environment, error) {
+	var now api.Environment
+	return now, v1Do(ctx, sess, http.MethodPatch, environmentPath(id), map[string]string{setting: value}, &now)
+}
+
+// templateVersions are the environment's, newest first; one that isn't there has none.
+func templateVersions(ctx context.Context, sess *yamux.Session, ref string) ([]api.Template, error) {
+	var detail struct {
+		Templates []api.Template `json:"templates"`
+	}
+	err := v1Do(ctx, sess, http.MethodGet, environmentPath(ref), nil, &detail)
+	if rpc.KindOf(err) == rpc.NotFound {
+		err = nil
+	}
+	return detail.Templates, err
+}
+
 // profileSource says where an environment's credential profile comes from.
 func profileSource(p api.Environment) string {
 	switch p.ProfileFrom {
@@ -164,11 +182,7 @@ func environmentProfileCommand() *cobra.Command {
 				return err
 			}
 			if unset || len(args) == 1 {
-				params := api.EnvironmentParams{Environment: p.ID}
-				if !unset {
-					params.Profile = args[0]
-				}
-				if err := rpc.Call(ctx, sess, api.EnvironmentProfile, params, &p); err != nil {
+				if p, err = setOnEnvironment(ctx, sess, p.ID, "profile", strings.Join(args, "")); err != nil {
 					return err
 				}
 			}
@@ -344,8 +358,8 @@ func templateCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var ts []api.Template
-			if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: ref}, &ts); err != nil {
+			ts, err := templateVersions(ctx, sess, ref)
+			if err != nil {
 				return err
 			}
 			if versionsJSON {
@@ -426,9 +440,9 @@ from another recipe than the current one, it asks whether to restore that revisi
 		if err != nil {
 			return err
 		}
-		p := api.TemplateUseParams{Environment: ref, Version: n, RestoreRecipe: restoreRecipe}
+		path := environmentPath(ref, "templates", strconv.Itoa(n), "use")
 		var r api.TemplateUseResult
-		if err := rpc.Call(ctx, sess, api.TemplateUse, p, &r); err != nil {
+		if err := v1Do(ctx, sess, http.MethodPost, path, map[string]bool{"restore_recipe": restoreRecipe}, &r); err != nil {
 			return err
 		}
 		fmt.Printf("new boxes start from v%d\n", n)
@@ -439,8 +453,7 @@ from another recipe than the current one, it asks whether to restore that revisi
 				return nil
 			case !use.Flags().Changed("restore-recipe") && term.IsTerminal(int(os.Stdin.Fd())) &&
 				confirm(fmt.Sprintf("v%d was built from recipe r%d, not the current one. Restore r%d?", n, r.RecipeRevision, r.RecipeRevision)):
-				p.RestoreRecipe = true
-				if err := rpc.Call(ctx, sess, api.TemplateUse, p, &r); err != nil {
+				if err := v1Do(ctx, sess, http.MethodPost, path, map[string]bool{"restore_recipe": true}, &r); err != nil {
 					return err
 				}
 			default:
@@ -523,9 +536,9 @@ func sizesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			current := api.BoxSize{CPU: int(cfg.Int("size.cpu")), MemMiB: int(cfg.Size("size.memory") >> 20)}
+			current := fmt.Sprintf("?cpu=%d&mem_mib=%d", cfg.Int("size.cpu"), cfg.Size("size.memory")>>20)
 			var opts []api.SizeFit
-			if err := rpc.Call(ctx, sess, api.SizesList, current, &opts); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/sizes"+current, nil, &opts); err != nil {
 				return err
 			}
 			if asJSON {

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -14,7 +16,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
-	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 )
 
@@ -58,11 +59,11 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 			var r api.DoctorResult
 			if err == nil {
 				defer sess.Close()
-				var p api.DoctorParams
+				agent := ""
 				if cfg, err := loadConfig(cmd.Context(), sess); err == nil {
-					p.DefaultAgent = cfg.String("default_agent")
+					agent = cfg.String("default_agent")
 				}
-				if err := rpc.Call(cmd.Context(), sess, api.Doctor, p, &r); err != nil {
+				if err := v1Do(cmd.Context(), sess, http.MethodGet, "/v1/doctor?default_agent="+url.QueryEscape(agent), nil, &r); err != nil {
 					return err
 				}
 				if r.Version != version.String() {
@@ -126,8 +127,8 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 // connected, over SSH: a firewall or security group between them is the usual
 // reason. Its result goes with that machine's checks.
 func linkFromWorkers(ctx context.Context, sess *yamux.Session, checks []api.Check) []api.Check {
-	var ws []api.Worker
-	if rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws) != nil {
+	ws, err := listWorkers(ctx, sess)
+	if err != nil {
 		return checks
 	}
 	live := 0

@@ -66,12 +66,12 @@ func TestDoctorWarnsWhenBoxIsBehindBucket(t *testing.T) {
 
 	warnings := func() []api.Check {
 		t.Helper()
-		res, err := s.doctor(ctx, nil, nil)
+		res, err := s.doctor(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out []api.Check
-		for _, c := range res.(api.DoctorResult).Checks {
+		for _, c := range res.Checks {
 			if c.Area == "boxes" && c.Status == "warn" {
 				out = append(out, c)
 			}
@@ -139,14 +139,14 @@ func TestBackupWarning(t *testing.T) {
 	}
 }
 
-func TestHelloAcceptsOnlyCurrentAndPreviousClients(t *testing.T) {
-	for _, protocol := range []int{api.Protocol - 2, api.Protocol - 1, api.Protocol, api.Protocol + 1} {
+func TestHelloRefusesOlderClients(t *testing.T) {
+	for _, protocol := range []int{api.Protocol - 1, api.Protocol, api.Protocol + 1} {
 		params, err := json.Marshal(api.Handshake{Protocol: protocol, Version: "fixture"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		result, err := (&Server{}).hello(t.Context(), params, nil)
-		if protocol < api.Protocol-1 {
+		if protocol < api.Protocol {
 			if err == nil || !strings.Contains(err.Error(), "upgrade hutch on this computer") {
 				t.Fatalf("old protocol %d accepted: %v", protocol, err)
 			}

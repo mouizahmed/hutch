@@ -42,6 +42,25 @@ func mustCall(t *testing.T, method string, params, result any) {
 	}
 }
 
+// callV1 is call for a /v1 route, over the same connection.
+func callV1(ctx context.Context, method, path string, body, result any) error {
+	sess, err := client.Dial(os.Getenv("HUTCH_MACHINE"), client.Socket)
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	return client.V1(sess).Do(ctx, method, path, body, result)
+}
+
+func mustV1(t *testing.T, method, path string, body, result any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	if err := callV1(ctx, method, path, body, result); err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+}
+
 func inBox(t *testing.T, id, script string, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -129,7 +148,7 @@ func disposableRuntime(t *testing.T) {
 		t.Fatal("set HUTCH_TEST_BACKEND to firecracker or gvisor")
 	}
 	var workers []api.Worker
-	mustCall(t, api.WorkerList, struct{}{}, &workers)
+	mustV1(t, "GET", "/v1/workers", nil, &workers)
 	if len(workers) != 1 || !strings.Contains(workers[0].Class, map[string]string{"firecracker": "/fc-", "gvisor": "/gvisor-"}[backend]) {
 		t.Fatalf("expected actual %s backend, got %+v", backend, workers)
 	}
@@ -147,7 +166,7 @@ func daemonReady(t *testing.T) {
 	for {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		var workers []api.Worker
-		err := call(ctx, api.WorkerList, struct{}{}, &workers)
+		err := callV1(ctx, "GET", "/v1/workers", nil, &workers)
 		cancel()
 		if err == nil && len(workers) == 1 && workers[0].Online {
 			return
@@ -172,7 +191,7 @@ func cleanupRuntimeBox(t *testing.T, id string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := call(ctx, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
+		if err := callV1(ctx, "DELETE", "/v1/boxes/"+id, nil, nil); err != nil {
 			exec.CommandContext(ctx, "ssh", os.Getenv("HUTCH_MACHINE"), "sudo", "-n", "hutchd", "box", "rm", id).Run()
 		}
 	})
@@ -216,7 +235,7 @@ func TestRuntime(t *testing.T) {
 	// A terminal is its user's, so a process of theirs with no terminal (a
 	// Claude Code hook, in its own session) can ring the bell on it by path.
 	var term api.Thread
-	mustCall(t, api.ThreadNew, api.ThreadParams{Box: parent, Cmd: `stat -c %U "$(tty)" > /tmp/tty-owner
+	mustV1(t, "POST", "/v1/boxes/"+parent+"/threads", api.ThreadParams{Cmd: `stat -c %U "$(tty)" > /tmp/tty-owner
 setsid -w sh -c 'printf "\a" > "$(readlink /proc/$PPID/fd/1)"' && echo rang > /tmp/tty-rang
 sleep 600`}, &term)
 	if got := inBox(t, parent, `for i in $(seq 50); do test -s /tmp/tty-rang && break; sleep 0.2; done; cat /tmp/tty-owner /tmp/tty-rang`); got != "dev\nrang" {
@@ -269,17 +288,14 @@ test "$status" = 502 || { echo "expected proxy refusal, got $status" >&2; exit 1
 		}
 		out := "/tmp/" + child + "-cold-wake"
 		var before api.Configs
-		mustCall(t, api.ConfigGet, struct{}{}, &before)
-		var written api.ConfigPutResult
-		mustCall(t, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: before.User.Version,
+		mustV1(t, "GET", "/v1/config", nil, &before)
+		var written api.ConfigDoc
+		mustV1(t, "PUT", "/v1/config", api.ConfigPutParams{Name: "user", BaseVersion: before.User.Version,
 			Content: "version = 1\nnotify.command = 'echo \"$HUTCH_EVENT $HUTCH_BOX $HUTCH_MESSAGE\" >> " + out + "'\n"}, &written)
-		if written.Conflict {
-			t.Fatal("notify config conflict")
-		}
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if err := call(ctx, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: written.Doc.Version, Content: before.User.Content}, nil); err != nil {
+			if err := callV1(ctx, "PUT", "/v1/config", api.ConfigPutParams{Name: "user", BaseVersion: written.Version, Content: before.User.Content}, nil); err != nil {
 				t.Errorf("restore notify config: %v", err)
 			}
 			remote(t, "rm", "-f", out)

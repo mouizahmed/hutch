@@ -621,9 +621,9 @@ func loginCommand() *cobra.Command {
 			}
 			ensureGitIdentity(ctx, sess)
 			if provider == "gh" {
-				return runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: "gh"})
+				return runOAuth(ctx, sess, "/v1/github/oauth", nil, "gh")
 			}
-			return runOAuth(ctx, sess, api.ProviderOAuth, api.ProviderRPCParams{Name: provider, Agent: agent, Profile: profile}, provider)
+			return runOAuth(ctx, sess, v1Path("providers", provider, "oauth"), api.ProviderOAuthParams{Agent: agent, Profile: profile}, provider)
 		})}
 	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
 	return cmd

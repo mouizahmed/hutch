@@ -143,19 +143,17 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 4, MemMiB: 8192}, mux, streams)
 
 	// Mint an admin token and a restricted boxes:read-only token.
-	adminRaw, _ := json.Marshal(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
-	adminRes, err := s.tokenCreate(t.Context(), adminRaw, nil)
+	adminRes, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminSecret := adminRes.(api.TokenCreateResult).Secret
+	adminSecret := adminRes.Secret
 
-	readRaw, _ := json.Marshal(api.TokenCreateParams{Name: "ro", Scopes: []string{"boxes:read"}, Boxes: []string{"box-1"}})
-	readRes, err := s.tokenCreate(t.Context(), readRaw, nil)
+	readRes, err := s.createToken(api.TokenCreateParams{Name: "ro", Scopes: []string{"boxes:read"}, Boxes: []string{"box-1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	readSecret := readRes.(api.TokenCreateResult).Secret
+	readSecret := readRes.Secret
 
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
@@ -322,12 +320,11 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 	}
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 4, MemMiB: 8192}, mux, nil)
 
-	adminRaw, _ := json.Marshal(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
-	adminRes, err := s.tokenCreate(t.Context(), adminRaw, nil)
+	adminRes, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminSecret := adminRes.(api.TokenCreateResult).Secret
+	adminSecret := adminRes.Secret
 
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()

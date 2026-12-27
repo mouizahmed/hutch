@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // machineTailnetCommand shows, joins and leaves the lead's embedded Tailscale node.
@@ -38,7 +38,7 @@ new lead is the same node, under the same name.`,
 		Args: cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var st api.TailnetStatus
-			if err := rpc.Call(ctx, sess, api.TailnetGet, struct{}{}, &st); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/tailnet", nil, &st); err != nil {
 				return err
 			}
 			if asJSON {
@@ -62,7 +62,7 @@ new lead is the same node, under the same name.`,
 				return err
 			}
 			var st api.TailnetStatus
-			if err := rpc.Call(ctx, sess, api.TailnetUp, api.TailnetUpParams{AuthKey: key, ControlURL: controlURL}, &st); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/tailnet", api.TailnetUpParams{AuthKey: key, ControlURL: controlURL}, &st); err != nil {
 				return err
 			}
 			shown := ""
@@ -77,7 +77,7 @@ new lead is the same node, under the same name.`,
 					return ctx.Err()
 				case <-time.After(2 * time.Second):
 				}
-				if err := rpc.Call(ctx, sess, api.TailnetGet, struct{}{}, &st); err != nil {
+				if err := v1Do(ctx, sess, http.MethodGet, "/v1/tailnet", nil, &st); err != nil {
 					return err
 				}
 			}
@@ -97,7 +97,7 @@ new lead is the same node, under the same name.`,
 		Short: "Leave the tailnet: the node logs out, its listeners close, and its state is deleted",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			if err := rpc.Call(ctx, sess, api.TailnetDown, struct{}{}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, "/v1/tailnet", nil, nil); err != nil {
 				return err
 			}
 			fmt.Println("Left the tailnet; the console is reached by api.listen only.")

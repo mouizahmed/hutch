@@ -104,12 +104,12 @@ func TestDoctorNeverConnected(t *testing.T) {
 	if err := s.store.workerSeen("w-old", api.Worker{Version: "v0.2.0"}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.doctor(t.Context(), nil, nil)
+	res, err := s.doctor(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	states := map[string]string{}
-	for _, c := range res.(api.DoctorResult).Checks {
+	for _, c := range res.Checks {
 		if c.Name == "state" {
 			states[c.Area] = c.Detail
 		}

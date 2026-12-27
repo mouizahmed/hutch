@@ -20,12 +20,11 @@ import (
 func TestHTTPUserLayerReadOnly(t *testing.T) {
 	s := newTestServer(t)
 	token := func(scopes ...string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	admin, reader := token("admin"), token("boxes:read")
 	ts := httptest.NewServer(s.HTTPHandler())

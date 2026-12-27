@@ -66,11 +66,10 @@ func TestHTTPKeysIdentity(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	rpcRes, err := s.keysIdentity(t.Context(), nil, nil)
+	want, err := keys.IdentityPublic(s.identitySeed())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rpcRes.(keys.PublicIdentity)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("GET /v1/keys/identity = %+v, want %+v", got, want)
 	}

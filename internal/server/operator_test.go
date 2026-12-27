@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,12 +15,11 @@ import (
 // machine (DNS rebinding) are each refused; the operator gets through.
 func TestOperatorOnlyHTTP(t *testing.T) {
 	s := newTestServer(t)
-	raw, _ := json.Marshal(api.TokenCreateParams{Name: "operator", Scopes: []string{"admin"}})
-	res, err := s.tokenCreate(t.Context(), raw, nil)
+	res, err := s.createToken(api.TokenCreateParams{Name: "operator", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret := res.(api.TokenCreateResult).Secret
+	secret := res.Secret
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
 	_, port, _ := strings.Cut(strings.TrimPrefix(ts.URL, "http://"), ":")
@@ -72,8 +70,7 @@ func TestOperatorOnlyHTTP(t *testing.T) {
 	}
 
 	// A name the operator configured is this machine too.
-	put, _ := json.Marshal(api.ConfigPutParams{Name: "machine", Content: "api.hosts = [\"homelab.tailnet.ts.net\"]\n"})
-	if _, err := s.configPut(t.Context(), put, nil); err != nil {
+	if _, _, err := s.configPut(t.Context(), api.ConfigPutParams{Name: "machine", Content: "api.hosts = [\"homelab.tailnet.ts.net\"]\n"}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := do("GET", "/v1/boxes", "homelab.tailnet.ts.net:"+port, "Authorization", "Bearer "+secret); code != http.StatusOK {

@@ -180,7 +180,7 @@ func (w *world) source(name string) string {
 		// A size of its own, set before anything holds memory: a resize drops it.
 		if kind == "deny" {
 			mustCall(w.t, api.BoxSleep, api.IDParams{ID: id}, nil)
-			mustCall(w.t, api.BoxResize, api.ResizeParams{ID: id, VCPUs: 2, MemMiB: 1536}, nil)
+			mustV1(w.t, "POST", "/v1/boxes/"+id+"/resize", map[string]int{"vcpus": 2, "mem_mib": 1536}, nil)
 			mustCall(w.t, api.BoxWake, api.IDParams{ID: id}, nil)
 		}
 		inBox(w.t, id, `cd /workspace
@@ -525,17 +525,17 @@ func cloud(w *world, id, _ string) error {
 func scheduled(w *world, _, _ string) error {
 	name := "sched" + w.nonce
 	var before api.Configs
-	mustCall(w.t, api.ConfigGet, struct{}{}, &before)
+	mustV1(w.t, "GET", "/v1/config", nil, &before)
 	content := strings.TrimSpace(before.User.Content)
 	if content == "" {
 		content = "version = 1"
 	}
-	var written, restored api.ConfigPutResult
-	mustCall(w.t, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: before.User.Version,
+	var written api.ConfigDoc
+	mustV1(w.t, "PUT", "/v1/config", api.ConfigPutParams{Name: "user", BaseVersion: before.User.Version,
 		Content: fmt.Sprintf("%s\n[schedules.%s]\ncron = \"* * * * *\"\nenvironment = %q\nprompt = \"suite\"\n", content, name, w.env.Slug)}, &written)
 	// Removed as soon as one box is there, or there is another every minute.
 	defer func() {
-		mustCall(w.t, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: written.Doc.Version, Content: before.User.Content}, &restored)
+		mustV1(w.t, "PUT", "/v1/config", api.ConfigPutParams{Name: "user", BaseVersion: written.Version, Content: before.User.Content}, nil)
 	}()
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -724,7 +724,7 @@ func (w *world) makeBox(y way, n int) (made, error) {
 func batchSize(t *testing.T) int {
 	t.Helper()
 	var workers []api.Worker
-	mustCall(t, api.WorkerList, struct{}{}, &workers)
+	mustV1(t, "GET", "/v1/workers", nil, &workers)
 	if workers[0].MemMiB >= 15<<10 {
 		return 8
 	}
@@ -753,7 +753,7 @@ func waitForDaemon(t *testing.T) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		var workers []api.Worker
-		err := call(ctx, api.WorkerList, struct{}{}, &workers)
+		err := callV1(ctx, "GET", "/v1/workers", nil, &workers)
 		cancel()
 		if err == nil && len(workers) > 0 && !slices.ContainsFunc(workers, func(w api.Worker) bool { return !w.Online && !w.Gone }) {
 			return

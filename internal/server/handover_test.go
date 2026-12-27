@@ -28,7 +28,7 @@ func TestHandoverPausesChanges(t *testing.T) {
 	s := &Server{}
 	started, finish := make(chan struct{}), make(chan struct{})
 	mux := rpc.Mux{
-		api.ConfigPut: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+		api.ServerGC: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			close(started)
 			<-finish
 			return nil, nil
@@ -46,7 +46,7 @@ func TestHandoverPausesChanges(t *testing.T) {
 		return err
 	}
 
-	go call(api.ConfigPut)
+	go call(api.ServerGC)
 	<-started
 	if err := s.pause(50 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "handover_timeout") {
 		t.Fatalf("a pause past a change under way: %v", err)
@@ -58,7 +58,7 @@ func TestHandoverPausesChanges(t *testing.T) {
 	paused := make(chan error)
 	go func() { paused <- s.pause(5 * time.Second) }()
 	time.Sleep(20 * time.Millisecond)
-	if err := call(api.BoxRm); err == nil || !strings.Contains(err.Error(), "handing the lead") {
+	if err := call(api.WorkerRm); err == nil || !strings.Contains(err.Error(), "handing the lead") {
 		t.Fatalf("a new change during a handover: %v", err)
 	}
 	if err := call(api.BoxList); err != nil {
@@ -102,6 +102,10 @@ func TestHandoverPausesHTTPWrites(t *testing.T) {
 	}
 	if code := do(http.MethodGet, "/v1/boxes"); code != http.StatusOK {
 		t.Fatalf("a read during a handover: %d", code)
+	}
+	// The pause waits for operations, so one can still be given up.
+	if code := do(http.MethodPost, "/v1/operations/op-1/give-up"); code != http.StatusOK {
+		t.Fatalf("giving up an operation during a handover: %d", code)
 	}
 	select {
 	case err := <-paused:
@@ -269,12 +273,11 @@ func TestNextConsoleURL(t *testing.T) {
 	versions := map[string]int64{}
 	put := func(on, content string) {
 		t.Helper()
-		p, _ := json.Marshal(api.ConfigPutParams{Name: "machine", On: on, BaseVersion: versions[on], Content: "version = 1\n" + content})
-		res, err := s.configPut(t.Context(), p, nil)
-		if err != nil || res.(api.ConfigPutResult).Conflict {
-			t.Fatal(res, err)
+		doc, conflict, err := s.configPut(t.Context(), api.ConfigPutParams{Name: "machine", On: on, BaseVersion: versions[on], Content: "version = 1\n" + content})
+		if err != nil || conflict {
+			t.Fatal(conflict, err)
 		}
-		versions[on] = res.(api.ConfigPutResult).Doc.Version
+		versions[on] = doc.Version
 	}
 	r := httptest.NewRequest(http.MethodPost, "/v1/workers/w1/lead", nil)
 	if got := s.nextConsoleURL(r, "w1", "10.0.0.5"); got != "" {
@@ -476,11 +479,11 @@ func TestWorkerSSHSurvivesV1Handover(t *testing.T) {
 	if err := next.store.ensureWorker("w0", "lead220"); err != nil {
 		t.Fatal(err)
 	}
-	wsAny, err := next.workerList(t.Context(), nil, nil)
+	ws, err := next.workerList()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range wsAny.([]api.Worker) {
+	for _, w := range ws {
 		if w.ID == "w0" {
 			if w.Lead {
 				t.Fatal("old lead w0 still marked Lead after handover")
@@ -491,5 +494,5 @@ func TestWorkerSSHSurvivesV1Handover(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("old lead w0 missing from new lead worker list: %+v", wsAny)
+	t.Fatalf("old lead w0 missing from new lead worker list: %+v", ws)
 }

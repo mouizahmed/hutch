@@ -81,7 +81,7 @@ var operations = func() []opRow {
 		{op: "create a box from an image", v1: post(create, args{"image": "alpine", "ttl": "{ttl}"}), cli: call{api.BoxBoot, args{"image": "alpine", "agents": true, "ttl": "{ttl}"}},
 			mcp: call{"hutch_create_box", args{"image": "alpine", "ttl": "{ttl}"}}, vars: map[string]string{"ttl": ""}, wrong: []map[string]string{{"ttl": "soon"}}, name: freshName, holds: `"vcpus":4,"mem_mib":8192`},
 		{op: "create a box from the default image", v1: post(create, args{}), cli: call{api.BoxBoot, args{"image": api.DefaultImage, "agents": true}}, mcp: call{"hutch_create_box", args{}}, name: freshName},
-		{op: "plan a box", v1: post(create, args{"environment": "{of}", "dry_run": true}), cli: call{api.BoxPlan, args{"environment": "{of}"}}, mcp: call{"hutch_create_box", args{"environment": "{of}", "dry_run": true}},
+		{op: "plan a box", v1: post(create, args{"environment": "{of}", "dry_run": true}), cli: overTunnel, mcp: call{"hutch_create_box", args{"environment": "{of}", "dry_run": true}},
 			vars: map[string]string{"of": "app"}, wrong: []map[string]string{{"of": "no-such"}}, reads: []string{"template", "vcpus", "mem_mib", "egress", "credentials", "machine"}},
 		{op: "create several boxes", v1: post(create+"/batch", args{"environment": "app", "count": "{count}"}), cli: call{api.BoxNewBatch, args{"count": "{count}", "fork": args{"environment": "app"}}},
 			mcp: call{"hutch_create_boxes", args{"environment": "app", "count": "{count}"}}, vars: map[string]string{"count": "#2"}, wrong: []map[string]string{{"count": "#21"}}, name: freshName},
@@ -96,14 +96,14 @@ var operations = func() []opRow {
 		{op: "wake a sleeping box", v1: post(box+"/wake", nil), cli: byID(api.BoxWake), mcp: onBox("hutch_wake_box"), given: "asleep", wrong: noBox, holds: `"state":"running"`},
 		{op: "wake an awake box", v1: post(box+"/wake", nil), cli: byID(api.BoxWake), mcp: onBox("hutch_wake_box"), given: "box", holds: `"state":"running"`},
 		{op: "delete a box", v1: call{to: "DELETE " + box}, cli: overTunnel, mcp: onBox("hutch_remove_box"), given: "box", wrong: noBox},
-		{op: "resize a box", v1: post(box+"/resize", args{"vcpus": "{cpus}"}), cli: call{api.BoxResize, args{"id": "{box}", "vcpus": "{cpus}"}}, mcp: call{"hutch_resize_box", args{"box": "{box}", "vcpus": "{cpus}"}},
+		{op: "resize a box", v1: post(box+"/resize", args{"vcpus": "{cpus}"}), cli: overTunnel, mcp: call{"hutch_resize_box", args{"box": "{box}", "vcpus": "{cpus}"}},
 			given: "box", vars: map[string]string{"cpus": "#2"}, wrong: []map[string]string{{"box": "no-such"}, {"cpus": "#999"}}},
-		{op: "move a box", v1: post(box+"/move", args{}), cli: byID(api.BoxMove), mcp: onBox("hutch_move_box"), given: "box", wrong: noBox, fails: "there is no other machine to move"},
+		{op: "move a box", v1: post(box+"/move", args{}), cli: overTunnel, mcp: onBox("hutch_move_box"), given: "box", wrong: noBox, fails: "there is no other machine to move"},
 		{op: "run a command", v1: post(box+"/exec", args{"argv": []string{"true"}}), cli: call{api.BoxExec, args{"id": "{box}", "argv": []string{"true"}}}, mcp: call{"hutch_exec", args{"box": "{box}", "argv": []string{"true"}}},
 			given: "box", wrong: noBox},
 		{op: "start a detached command", v1: post(box+"/exec", args{"argv": []string{"true"}, "detach": true}), cli: call{api.BoxExecDetach, args{"id": "{box}", "argv": []string{"true"}}},
 			mcp: call{"hutch_exec", args{"box": "{box}", "argv": []string{"true"}, "detach": true}}, given: "box", wrong: noBox},
-		{op: "read a detached command", v1: get(box + "/commands/{cid}"), cli: call{api.BoxCommand, args{"box": "{box}", "id": "{cid}"}}, mcp: call{"hutch_get_command", args{"box": "{box}", "id": "{cid}"}},
+		{op: "read a detached command", v1: get(box + "/commands/{cid}"), cli: overTunnel, mcp: call{"hutch_get_command", args{"box": "{box}", "id": "{cid}"}},
 			given: "command", reads: []string{"status", "exit_code"}, wrong: []map[string]string{{"cid": "no-such"}}},
 		{op: "run an agent headlessly", v1: post(box+"/run", args{"prompt": "hi"}), cli: call{api.BoxRun, args{"id": "{box}", "prompt": "hi"}}, mcp: call{"hutch_run_agent", args{"box": "{box}", "prompt": "hi"}},
 			why: "the fake machine runs no agent, so only the refusals are compared", wrong: noBox},
@@ -116,19 +116,19 @@ var operations = func() []opRow {
 		{op: "a box's status", v1: get(box + "/status"), cli: byID(api.BoxStatus), mcp: onBox("hutch_box_ports"), given: "box", wrong: noBox},
 		{op: "a port's preview link", v1: get(box + "/ports/{port}/link"), cli: overTunnel, mcp: call{"hutch_box_ports", args{"box": "{box}", "port": "{port}"}}, given: "box", vars: map[string]string{"port": "#80"}, wrong: noBox},
 		{op: "list terminals", v1: get(box + "/threads"), mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "list"}}, why: "hutch ls reads them out of the list of boxes", given: "terminal", wrong: noBox},
-		{op: "start a terminal", v1: post(box+"/threads", args{"agent": "{agent}"}), cli: call{api.ThreadNew, args{"box": "{box}", "agent": "{agent}"}}, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "start", "agent": "{agent}"}},
+		{op: "start a terminal", v1: post(box+"/threads", args{"agent": "{agent}"}), cli: overTunnel, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "start", "agent": "{agent}"}},
 			given: "box", vars: map[string]string{"agent": "claude"}, wrong: []map[string]string{{"agent": "no-such"}, {"box": "no-such"}}},
-		{op: "send to a terminal", v1: post(box+"/threads/1/send", args{"message": "hi"}), cli: call{api.ThreadSend, args{"box": "{box}", "n": 1, "message": "hi"}},
+		{op: "send to a terminal", v1: post(box+"/threads/1/send", args{"message": "hi"}), cli: overTunnel,
 			mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "send", "thread": 1, "message": "hi"}}, given: "terminal", wrong: noBox},
-		{op: "resume a terminal", v1: post(box+"/threads/1/resume", args{}), cli: call{api.ThreadResume, args{"box": "{box}", "n": 1}}, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "resume", "thread": 1}},
+		{op: "resume a terminal", v1: post(box+"/threads/1/resume", args{}), cli: overTunnel, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "resume", "thread": 1}},
 			given: "terminal", wrong: noBox},
-		{op: "rename a terminal", v1: call{"PATCH " + box + "/threads/1", args{"title": "t"}}, cli: call{api.ThreadRename, args{"box": "{box}", "n": 1, "title": "t"}},
+		{op: "rename a terminal", v1: call{"PATCH " + box + "/threads/1", args{"title": "t"}}, cli: overTunnel,
 			mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "rename", "thread": 1, "title": "t"}}, given: "terminal", wrong: noBox},
-		{op: "close a terminal", v1: call{to: "DELETE " + box + "/threads/1"}, cli: call{api.ThreadRm, args{"box": "{box}", "n": 1}}, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "close", "thread": 1}},
+		{op: "close a terminal", v1: call{to: "DELETE " + box + "/threads/1"}, cli: overTunnel, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "close", "thread": 1}},
 			given: "terminal", wrong: noBox},
 		{op: "a box's boot log", v1: get(box + "/console"), cli: byID(api.BoxConsole), why: "a VM's boot log is for whoever runs the machine, not an agent"},
-		{op: "switch a box's profile", v1: call{to: "PUT " + box + "/profile"}, cli: call{to: api.BoxProfile}, why: "MCP lists profiles but cannot change them"},
-		{op: "share a port", v1: call{to: "POST " + box + "/ports/{port}/shares"}, cli: call{to: api.ShareCreate}, why: "handing a port to outside people is your decision, not an agent's",
+		{op: "switch a box's profile", v1: call{to: "PUT " + box + "/profile"}, cli: overTunnel, why: "MCP lists profiles but cannot change them"},
+		{op: "share a port", v1: call{to: "POST " + box + "/ports/{port}/shares"}, cli: overTunnel, why: "handing a port to outside people is your decision, not an agent's",
 			routes: []string{"GET " + box + "/shares", "DELETE " + box + "/shares/{share}"}},
 		{op: "Git in a box", v1: get(box + "/git/status"), mcp: call{"hutch_git", args{"box": "{box}", "operation": "status"}}, why: "hutch diff and hutch pr run Git over exec", given: "box", wrong: noBox},
 		{op: "see a box's changes", mcp: onBox("hutch_git_diff"), why: "one summary of what the Git routes above give", given: "box"},
@@ -150,9 +150,9 @@ var operations = func() []opRow {
 		{op: "create an environment", v1: post("/v1/environments", args{"slug": "{new}", "name": "{new}"}), cli: overTunnel, mcp: call{"hutch_create_environment", args{"slug": "{new}", "name": "{new}"}},
 			wrong: []map[string]string{{"new": "app"}, {"new": "Bad Slug"}}},
 		{op: "change an environment", v1: call{"PATCH " + env, args{"isolated": true}}, cli: overTunnel, mcp: onEnv("hutch_update_environment", args{"isolated": true}), given: "env", wrong: noEnv},
-		{op: "set an environment's profile", v1: call{"PATCH " + env, args{"profile": "{profile}"}}, cli: call{api.EnvironmentProfile, args{"environment": "{env}", "profile": "{profile}"}},
+		{op: "set an environment's profile", v1: call{"PATCH " + env, args{"profile": "{profile}"}}, cli: overTunnel,
 			mcp: onEnv("hutch_update_environment", args{"profile": "{profile}"}), given: "env", vars: map[string]string{"profile": "work"}, wrong: []map[string]string{{"profile": "no-such"}}},
-		{op: "set an environment's GitHub account", v1: call{"PATCH " + env, args{"github": "{account}"}}, cli: call{api.EnvironmentGitHub, args{"environment": "{env}", "github": "{account}"}},
+		{op: "set an environment's GitHub account", v1: call{"PATCH " + env, args{"github": "{account}"}}, cli: overTunnel,
 			mcp: onEnv("hutch_update_environment", args{"github": "{account}"}), given: "env", vars: map[string]string{"account": ""}, wrong: []map[string]string{{"account": "no-such"}}},
 		{op: "delete an environment", v1: call{to: "DELETE " + env}, cli: overTunnel, mcp: onEnv("hutch_remove_environment", nil), given: "env", wrong: noEnv},
 		{op: "replace an environment's repositories", v1: call{"PUT " + env + "/repos", args{"repos": []args{{"repo": "github.com/acme/app"}}}}, why: "the CLI adds and removes them one at a time",
@@ -179,16 +179,15 @@ var operations = func() []opRow {
 		{op: "build a template", v1: post(env+"/template-build", args{}), cli: overTunnel, mcp: onEnv("hutch_template", args{"operation": "build"}), given: "env", wrong: noEnv},
 		{op: "publish a template", v1: post(env+"/template-publish", args{}), cli: overTunnel, mcp: onEnv("hutch_template", args{"operation": "publish"}), given: "env", wrong: noEnv},
 		{op: "check a recipe builds", v1: post(env+"/doctor", args{}), cli: overTunnel, mcp: onEnv("hutch_template", args{"operation": "doctor"}), given: "env", wrong: noEnv},
-		{op: "list template versions", cli: call{api.TemplateList, args{"environment": "{env}"}}, why: "/v1 and MCP give them with the environment, compared above; the CLI resolves the environment first", given: "versions", reads: []string{"version"}},
-		{op: "use a template version", v1: post(env+"/templates/{version}/use", args{}), cli: call{api.TemplateUse, args{"environment": "{env}", "version": "{version}"}}, mcp: onEnv("hutch_use_template_version", args{"version": "{version}"}),
+		{op: "use a template version", v1: post(env+"/templates/{version}/use", args{}), cli: overTunnel, mcp: onEnv("hutch_use_template_version", args{"version": "{version}"}),
 			given: "versions", vars: map[string]string{"version": "#1"}, wrong: []map[string]string{{"version": "#99"}}},
 		{op: "remove a template version", v1: call{to: "DELETE " + env + "/templates/{version}"}, cli: overTunnel, mcp: onEnv("hutch_remove_template_version", args{"version": "{version}"}),
 			given: "versions", vars: map[string]string{"version": "#1"}, wrong: []map[string]string{{"version": "#99"}, {"version": "#2"}}},
 
-		{op: "list operations", v1: get("/v1/operations"), cli: call{to: api.OperationList}, mcp: call{to: "hutch_list_operations"}},
-		{op: "read an operation", v1: get("/v1/operations/{op}"), cli: call{api.OperationGet, args{"id": "{op}"}}, mcp: call{"hutch_get_operation", args{"id": "{op}"}}, given: "operation", reads: []string{"kind", "box", "state"}, wrong: []map[string]string{{"op": "no-such"}}},
-		{op: "cancel an operation", v1: post("/v1/operations/{op}/cancel", nil), cli: call{api.OperationCancel, args{"id": "{op}"}}, mcp: call{"hutch_cancel_operation", args{"id": "{op}"}}, given: "operation", wrong: []map[string]string{{"op": "no-such"}}},
-		{op: "give up a queued create", v1: post("/v1/operations/{op}/give-up", nil), cli: call{api.OperationGiveUp, args{"id": "{op}"}}, mcp: call{"hutch_cancel_operation", args{"id": "{op}", "give_up": true}},
+		{op: "list operations", v1: get("/v1/operations"), cli: overTunnel, mcp: call{to: "hutch_list_operations"}},
+		{op: "read an operation", v1: get("/v1/operations/{op}"), cli: overTunnel, mcp: call{"hutch_get_operation", args{"id": "{op}"}}, given: "operation", reads: []string{"kind", "box", "state"}, wrong: []map[string]string{{"op": "no-such"}}},
+		{op: "cancel an operation", v1: post("/v1/operations/{op}/cancel", nil), cli: overTunnel, mcp: call{"hutch_cancel_operation", args{"id": "{op}"}}, given: "operation", wrong: []map[string]string{{"op": "no-such"}}},
+		{op: "give up a queued create", v1: post("/v1/operations/{op}/give-up", nil), cli: overTunnel, mcp: call{"hutch_cancel_operation", args{"id": "{op}", "give_up": true}},
 			given: "operation", wrong: []map[string]string{{"op": "no-such"}}},
 	}
 }()
@@ -262,11 +261,6 @@ func TestEveryOperationIsInTheTable(t *testing.T) {
 	for route := range routes {
 		if onBoxes.MatchString(route) && !listed[route] {
 			t.Errorf("%s is new: add its operation to the table, with the CLI's and MCP's way or why there is none", route)
-		}
-	}
-	for method, c := range rpcV1Coverage {
-		if onBoxes.MatchString(c.route) && !withCLI[c.route] {
-			t.Errorf("the CLI's %s (%s) isn't in the table", method, c.route)
 		}
 	}
 	list, _ := mcpserver.New(nil, "").HandleMessage(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))

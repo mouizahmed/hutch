@@ -1073,19 +1073,7 @@ func (s *Server) waitQuiet(ctx context.Context, w *workerConn, box string, timeo
 	}
 }
 
-func (s *Server) templateList(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.EnvironmentParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	id, err := s.resolveEnvironmentRef(p.Environment)
-	if err != nil {
-		return nil, err
-	}
-	return s.store.templates(id)
-}
-
-func (s *Server) environmentList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) environmentList() ([]api.Environment, error) {
 	ids, err := s.store.environments()
 	if err != nil {
 		return nil, err
@@ -1404,14 +1392,6 @@ func (s *Server) templateForRemoval(environment string, version int) (api.Templa
 		}
 	}
 	return api.Template{}, rpc.Errorf(rpc.NotFound, "%s has no template v%d", s.environmentSlug(environment), version)
-}
-
-func (s *Server) templateUse(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.TemplateUseParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.useTemplateVersion(p)
 }
 
 // useTemplateVersion puts a kept version in use, and if asked restores the recipe it

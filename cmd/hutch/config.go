@@ -58,7 +58,7 @@ func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*co
 // loadConfigFor is loadConfigOn with e's hutch.toml, none when nil.
 func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, e *api.Environment) (*config.Config, error) {
 	var docs api.Configs
-	if err := rpc.Call(ctx, sess, api.ConfigGet, struct{}{}, &docs); err != nil {
+	if err := v1Do(ctx, sess, http.MethodGet, "/v1/config", nil, &docs); err != nil {
 		return nil, err
 	}
 	srv, err := config.Parse(config.Machine, "machine config", []byte(docs.Machine.Content))
@@ -252,7 +252,7 @@ func syncUserConfig(ctx context.Context, sess *yamux.Session, target, resolve st
 	}
 	st, known := states[target]
 	var docs api.Configs
-	if err := rpc.Call(ctx, sess, api.ConfigGet, struct{}{}, &docs); err != nil {
+	if err := v1Do(ctx, sess, http.MethodGet, "/v1/config", nil, &docs); err != nil {
 		return err
 	}
 	srv := docs.User
@@ -296,14 +296,15 @@ func syncUserConfig(ctx context.Context, sess *yamux.Session, target, resolve st
 		if _, err := config.Parse(config.User, path, full); err != nil {
 			return err
 		}
-		var res api.ConfigPutResult
-		if err := rpc.Call(ctx, sess, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: srv.Version, Content: string(local)}, &res); err != nil {
-			return err
-		}
-		if res.Conflict {
+		var doc api.ConfigDoc
+		err := v1Do(ctx, sess, http.MethodPut, "/v1/config", api.ConfigPutParams{Name: "user", BaseVersion: srv.Version, Content: string(local)}, &doc)
+		if rpc.KindOf(err) == rpc.Conflict {
 			return errors.New("the machine's copy of your config changed during the sync; run the command again")
 		}
-		return record(res.Doc.Version, local)
+		if err != nil {
+			return err
+		}
+		return record(doc.Version, local)
 	case !localChanged && !serverChanged:
 		return nil
 	}
@@ -383,7 +384,7 @@ func editLayer(ctx context.Context, sess *yamux.Session, layer config.Layer, on 
 	switch layer {
 	case config.Machine:
 		var docs api.Configs
-		if err := rpc.Call(ctx, sess, api.ConfigGet, struct{}{}, &docs); err != nil {
+		if err := v1Do(ctx, sess, http.MethodGet, "/v1/config", nil, &docs); err != nil {
 			return err
 		}
 		doc := docs.Machine
@@ -397,14 +398,11 @@ func editLayer(ctx context.Context, sess *yamux.Session, layer config.Layer, on 
 		if err != nil {
 			return err
 		}
-		var res api.ConfigPutResult
-		if err := rpc.Call(ctx, sess, api.ConfigPut, api.ConfigPutParams{Name: "machine", On: on, BaseVersion: doc.Version, Content: string(text)}, &res); err != nil {
-			return err
-		}
-		if res.Conflict {
+		err = v1Do(ctx, sess, http.MethodPut, "/v1/config", api.ConfigPutParams{Name: "machine", On: on, BaseVersion: doc.Version, Content: string(text)}, nil)
+		if rpc.KindOf(err) == rpc.Conflict {
 			return errors.New("the machine config changed meanwhile; try again")
 		}
-		return nil
+		return err
 	case config.User:
 		text, err := readOptional(config.UserPath())
 		if err != nil {

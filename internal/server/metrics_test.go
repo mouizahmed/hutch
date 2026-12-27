@@ -173,12 +173,11 @@ func TestHTTPWorkerMetricsAndEventsAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	makeTok := func(name string, scopes []string, environment string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: name, Scopes: scopes, Environment: environment})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: name, Scopes: scopes, Environment: environment})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	readerTok := makeTok("reader", []string{"boxes:read", "events"}, "")
 	projAdminTok := makeTok("environment-admin", []string{"admin"}, "github.com/acme/alpha")

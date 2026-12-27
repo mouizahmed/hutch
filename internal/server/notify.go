@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -84,11 +83,6 @@ func (s *Server) coldWakeEvents(w *workerConn, workerID string, r api.Report) {
 		s.store.event(wake.Box, "woke-cold", msg)
 		s.notify("woke-cold", wake.Box, "Box woke cold", msg)
 	}
-}
-
-// notifyTest runs notify.command now and reports how it went.
-func (s *Server) notifyTest(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return s.testNotify(ctx)
 }
 
 // testNotify sends a test notification everywhere one goes: notify.command,

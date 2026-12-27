@@ -261,12 +261,11 @@ func (f *fakePushService) received(path string) []pushMessage {
 func pushTokens(t *testing.T, s *Server) (admin, reader string) {
 	t.Helper()
 	token := func(scopes ...string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	return token("admin"), token("boxes:read", "boxes:write")
 }
@@ -463,11 +462,11 @@ func TestHTTPNotifyTestPushes(t *testing.T) {
 	f.mu.Lock()
 	f.status["/phone"] = http.StatusBadRequest
 	f.mu.Unlock()
-	raw, err := s.notifyTest(t.Context(), nil, nil)
+	res, err := s.testNotify(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res := raw.(api.NotifyTestResult); res.OK || len(res.Push.Errors) != 1 || !strings.Contains(res.Push.Errors[0], "400") {
+	if res.OK || len(res.Push.Errors) != 1 || !strings.Contains(res.Push.Errors[0], "400") {
 		t.Fatalf("failing push test = %+v", res)
 	}
 	if _, _, err := s.store.putConfig("user", 1, "version = 1\n"); err != nil {
@@ -476,8 +475,8 @@ func TestHTTPNotifyTestPushes(t *testing.T) {
 	if _, err := s.store.deletePushDevice(pushDeviceID(ep)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.notifyTest(t.Context(), nil, nil); rpc.KindOf(err) != rpc.Invalid {
-		t.Fatalf("notifyTest with nothing to notify: %v; want invalid", err)
+	if _, err := s.testNotify(t.Context()); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("testNotify with nothing to notify: %v; want invalid", err)
 	}
 }
 

@@ -20,15 +20,13 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
-// BoxExecDetach starts a command that outlives the call and BoxCommand reads
-// it; both are served by hutchd only.
-const (
-	BoxExecDetach = "box.exec_detach"
-	BoxCommand    = "box.command"
-)
+// BoxExecDetach starts a command that outlives the call, which hutchd serves to
+// the CLI only.
+const BoxExecDetach = "box.exec_detach"
 
-// Methods the server serves to the CLI. The box.* methods are also served by
-// hutchd to the server, which forwards them to the box's worker.
+// Methods the server serves to the CLI, beside the /v1 routes it uses for the
+// rest (V1), and names of events. The box.* methods are also served by hutchd to
+// the server, which forwards them to the box's worker.
 const (
 	BoxList     = "box.list"
 	BoxBoot     = "box.boot"
@@ -56,7 +54,6 @@ const (
 	BoxRestore      = "box.restore"       // hutchd only
 	BoxResize       = "box.resize"
 	BoxProfile      = "box.profile"
-	BoxPlan         = "box.plan"
 	BoxArchive      = "box.archive" // hutchd only
 	BoxStatus       = "box.status"
 	BoxDial         = "box.dial"
@@ -69,77 +66,17 @@ const (
 	UserGet       = "user.get"
 	UserPutConfig = "user.put_config"
 
-	ProviderList      = "provider.list"
-	ProviderAdd       = "provider.add"
-	ProviderRm        = "provider.rm"
-	ProviderKeyPut    = "provider.key.put"
-	ProviderKeyRm     = "provider.key.rm"
-	ProviderKeyUse    = "provider.key.use"
-	ProviderOAuth     = "provider.oauth"
-	ProviderSignInRm  = "provider.signin.rm"
-	ProviderSignInUse = "provider.signin.use"
-	AgentProvider     = "agent.provider"
-	AuthOAuthStart    = "auth.oauth_start"
-	AuthOAuthComplete = "auth.oauth_complete"
-	CheckProvider     = "auth.check_provider"
-	AuthUsage         = "auth.usage"
-	MCPOAuthStart     = "mcp.oauth.start"
-	MCPOAuthComplete  = "mcp.oauth.complete"
-	MCPOAuthLogout    = "mcp.oauth.logout"
-	MCPList           = "mcp.list"
-	MCPPut            = "mcp.put"
-	MCPRm             = "mcp.rm"
-	MCPFound          = "mcp.found"
-	MCPPromote        = "mcp.promote"
-	// Credential profiles: each holds a whole set of logins, API keys and
-	// custom providers, and a box or environment takes one.
-	ProfileList    = "auth.profile_list"
-	ProfileCreate  = "auth.profile_create"
-	ProfileUpdate  = "auth.profile_update"
-	ProfileRm      = "auth.profile_rm"
-	ProfileDefault = "auth.profile_default"
-	ModelsList     = "models.list"
-	// GitHub accounts: an environment is linked to one, and its boxes use it.
-	GitHubList   = "github.list"
-	GitHubAdd    = "github.add"
-	GitHubUpdate = "github.update"
-	GitHubRm     = "github.rm"
-	GitHubMain   = "github.main"
+	CheckProvider = "auth.check_provider"
 
 	ImageBuild = "image.build" // hutchd only
 	ImageSweep = "image.sweep" // hutchd only; keep the named images
 
-	TemplateList       = "template.list"
-	TemplateUse        = "template.use"
-	EnvironmentProfile = "env.profile"
-	EnvironmentGitHub  = "env.github"
-	EnvironmentList    = "env.list"
-
 	ThreadNew    = "thread.new"
-	ThreadSend   = "thread.send"
 	ThreadRm     = "thread.rm"
-	ThreadRename = "thread.rename"
 	ThreadResume = "thread.resume"
 
-	ConfigGet = "config.get"
-	ConfigPut = "config.put"
-
-	TokenCreate = "token.create"
-	TokenList   = "token.list"
-	TokenRm     = "token.rm"
-	WebhookAdd  = "webhook.add"
-	WebhookList = "webhook.list"
-	WebhookRm   = "webhook.rm"
-	WebhookTest = "webhook.test"
-	ShareCreate = "share.create"
-	ShareList   = "share.list"
-	ShareRm     = "share.rm"
-	APIInfo     = "api.info"
-	WebLogin    = "web.login"
-	// The lead's embedded Tailscale node: read, join, and leave.
-	TailnetGet  = "tailnet.status"
-	TailnetUp   = "tailnet.up"
-	TailnetDown = "tailnet.down"
+	APIInfo  = "api.info"
+	WebLogin = "web.login"
 	// MCPMessage is one MCP JSON-RPC message for hutchd's MCP server, with all
 	// of the caller's authority; its result is the reply, or null.
 	MCPMessage = "mcp.message"
@@ -147,8 +84,6 @@ const (
 	// the caller's authority.
 	V1 = "v1"
 
-	SizesList      = "sizes.list"
-	WorkerList     = "worker.list"
 	WorkerHello    = "worker.hello"
 	WorkerSettings = "worker.settings"
 	WorkerReport   = "worker.report"
@@ -169,29 +104,16 @@ const (
 
 	ServerInit    = "server.init"
 	ServerGC      = "server.gc"
-	BoxMove       = "box.move"
 	WorkerRm      = "worker.rm"
-	WorkerDrain   = "worker.drain" // stop or resume placing new boxes on a machine
 	Hello         = "hello"
-	NotifyTest    = "notify.test"
-	BucketGet     = "bucket.get"
 	BucketKey     = "bucket.key"     // replace the lead's access key for its bucket
-	Doctor        = "doctor"         // the server's checks
-	KeysIdentity  = "keys.identity"  // public box identity verification keys
 	WorkerDoctor  = "worker.doctor"  // hutchd only
 	WorkerUpgrade = "worker.upgrade" // stream a release bundle to a worker, checkpoint, install, and restart
-	MachineToken  = "machine.token"  // a one-time token for hutch machine add
 	MachineLead   = "machine.lead"   // hand the lead to another machine
 	MachineLogs   = "machine.logs"   // a machine's hutchd log, streamed; also served by hutchd
 	// The lead hands another machine the lead, and tells the rest where it is.
 	WorkerTakeLead = "worker.take_lead"
 	WorkerLead     = "worker.lead"
-	// Long box operations run on hutchd's own lifetime, not their caller's; these
-	// list, read and cancel them.
-	OperationList   = "operation.list"
-	OperationGet    = "operation.get"
-	OperationCancel = "operation.cancel"
-	OperationGiveUp = "operation.give_up" // cancel only while a create waits for room
 )
 
 // OperationState is where a long operation is. A running operation ends done,
@@ -242,13 +164,6 @@ type Operation struct {
 	// the endpoint that started it answers with: for a move, resize or environment
 	// operation, that endpoint's done event.
 	Result json.RawMessage `json:"result,omitempty"`
-}
-
-// OperationListParams: All includes the ended ones still kept; Environment
-// limits it to the work on one's template.
-type OperationListParams struct {
-	All         bool   `json:"all,omitempty"`
-	Environment string `json:"environment,omitempty"`
 }
 
 // Check is one hutch doctor result: Status ok, warn, or fail, with a fix for the others.
@@ -304,11 +219,6 @@ type ResizeParams struct {
 	DiskBytes int64  `json:"disk_bytes,omitempty"`
 }
 
-type MoveParams struct {
-	ID string `json:"id"`
-	To string `json:"to,omitempty"` // a worker; empty lets the scheduler choose
-}
-
 // MoveResult says how a box moved: warm (everything survived) or cold (its disk
 // survived; processes restarted, agents' threads exited).
 type MoveResult struct {
@@ -318,8 +228,8 @@ type MoveResult struct {
 }
 
 // Protocol is the API's version, raised when a change breaks older CLIs or an
-// older hutchd. hutchd accepts CLIs of its protocol and the one before.
-const Protocol = 1
+// older hutchd: each refuses an older other.
+const Protocol = 2
 
 // LinkProtocol is the minimum worker link version the lead accepts.
 const LinkProtocol = 2
@@ -388,12 +298,6 @@ type MachineRmParams struct {
 	// Down: it wasn't fenced, as you say it's off; one still writing to the
 	// bucket is refused.
 	Down bool `json:"down,omitempty"`
-}
-
-// MachineDrainParams sets whether a machine takes new boxes.
-type MachineDrainParams struct {
-	ID       string `json:"id"`
-	Draining bool   `json:"draining"`
 }
 
 // MachineTokenResult is a one-time enrollment token and the address to dial.
@@ -479,12 +383,6 @@ type ConfigPutParams struct {
 	Content     string `json:"content"`
 }
 
-// ConfigPutResult holds the new document, or on a conflict the server's current one.
-type ConfigPutResult struct {
-	Doc      ConfigDoc `json:"doc"`
-	Conflict bool      `json:"conflict,omitempty"`
-}
-
 // ConfigSetting is one key's effective value and where it came from, matching
 // hutch config get/explain --json.
 type ConfigSetting struct {
@@ -528,12 +426,6 @@ func ExplainConfig(c *config.Config, machine string) ConfigExplainResult {
 		out.Settings = append(out.Settings, ConfigSettingOf(st))
 	}
 	return out
-}
-
-// DoctorParams carries the default agent of the environment doctor runs in, which
-// the machine's settings don't know.
-type DoctorParams struct {
-	DefaultAgent string `json:"default_agent,omitempty"`
 }
 
 type KeysCertParams struct {
@@ -965,10 +857,10 @@ type EnvironmentParams struct {
 	Repos    []EnvironmentRepo `json:"repos,omitempty"`
 	Isolated bool              `json:"isolated,omitempty"`
 	// Profile is the credential profile its boxes take. Empty leaves it as it
-	// is for environment.init, and clears it for environment.profile.
+	// is.
 	Profile string `json:"profile,omitempty"`
 	// GitHub is the account its boxes use. Empty lets environment.init pick one that
-	// can push, for a new environment, and is none for environment.github.
+	// can push, for a new environment.
 	GitHub string `json:"github,omitempty"`
 }
 
@@ -1046,11 +938,6 @@ type AuthUseResult struct {
 	Restart []Thread `json:"restart"`
 }
 
-// ModelsParams names the credential profile whose models to list; "" is the default.
-type ModelsParams struct {
-	Profile string `json:"profile,omitempty"`
-}
-
 // CredentialProfile is a named set of logins, API keys and custom providers.
 // A box takes exactly one. GitHub is apart from them (GitHubAccount).
 type CredentialProfile struct {
@@ -1105,15 +992,6 @@ type GitHubSignIn struct {
 	Linked []string `json:"linked"`
 }
 
-// GitHubParams names an account for update, rm and main; update sets the fields
-// that aren't nil. Add takes only Token.
-type GitHubParams struct {
-	Login    string  `json:"login,omitempty"`
-	Token    string  `json:"token,omitempty"`
-	GitName  *string `json:"git_name,omitempty"`
-	GitEmail *string `json:"git_email,omitempty"`
-}
-
 // AuthEntry reports the non-secret status and health of one stored login,
 // API key, custom provider, or synced remote gateway credential.
 type AuthEntry struct {
@@ -1151,11 +1029,6 @@ type AuthOAuthStartResult struct {
 	VerificationURIComplete string           `json:"verification_uri_complete,omitempty"`
 	AuthorizeURL            string           `json:"authorize_url,omitempty"`
 	ExpiresAt               time.Time        `json:"expires_at"`
-}
-
-type AuthOAuthCompleteParams struct {
-	SessionID   string `json:"session_id"`
-	CallbackURL string `json:"callback_url,omitempty"` // for pkce flow: pasted redirect URL or auth code
 }
 
 type AuthUsageResult struct {
@@ -1200,11 +1073,6 @@ type MCPOAuthStartResult struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
-type MCPOAuthLogoutParams struct {
-	Profile string `json:"profile,omitempty"`
-	Name    string `json:"name"`
-}
-
 // MCPServer is the non-secret view of one shared MCP server in a profile.
 type MCPServer struct {
 	Name        string          `json:"name"`
@@ -1222,11 +1090,6 @@ type MCPServer struct {
 	SignIn      *MCPOAuthSignIn `json:"sign_in,omitempty"`
 	Created     time.Time       `json:"created,omitempty"`
 	Updated     time.Time       `json:"updated,omitempty"`
-}
-
-type MCPListParams struct {
-	Profile     string `json:"profile,omitempty"`
-	Environment string `json:"environment,omitempty"`
 }
 
 type MCPListResult struct {
@@ -1251,11 +1114,6 @@ type MCPPutParams struct {
 	Environment string            `json:"environment,omitempty"`
 }
 
-type MCPRmParams struct {
-	Profile string `json:"profile,omitempty"`
-	Name    string `json:"name"`
-}
-
 // MCPFoundServer is an MCP server discovered in a synced agent config file.
 type MCPFoundServer struct {
 	Name        string   `json:"name"`
@@ -1269,11 +1127,6 @@ type MCPFoundServer struct {
 	EnvNames    []string `json:"env_names,omitempty"`
 	OAuth       bool     `json:"oauth,omitempty"`
 	Added       bool     `json:"added,omitempty"`
-}
-
-type MCPFoundParams struct {
-	Profile string `json:"profile,omitempty"`
-	Agent   string `json:"agent,omitempty"`
 }
 
 type MCPFoundResult struct {
@@ -1397,22 +1250,6 @@ type ProvidersResult struct {
 	MCPSignIns []MCPOAuthSignIn  `json:"mcp_sign_ins,omitempty"`
 }
 
-// ProviderRPCParams identifies a provider operation over the CLI connection.
-type ProviderRPCParams struct {
-	Credential string `json:"credential,omitempty"`
-	Name       string `json:"name"`
-	Profile    string `json:"profile,omitempty"`
-	Agent      string `json:"agent,omitempty"`
-	Account    string `json:"account,omitempty"`
-	Provider   string `json:"provider,omitempty"`
-	APIKey     string `json:"api_key,omitempty"`
-	Hint       string `json:"hint,omitempty"`
-	BaseURL    string `json:"base_url,omitempty"`
-	Protocol   string `json:"protocol,omitempty"`
-	Header     string `json:"header,omitempty"`
-	Env        string `json:"env,omitempty"`
-}
-
 // ProviderKey is one of a provider's API keys; no more of it than the end is shown.
 type ProviderKey struct {
 	Hint   string `json:"hint"`
@@ -1516,18 +1353,11 @@ type Thread struct {
 
 // ThreadTarget names one thread, with a new name for rename.
 type ThreadTarget struct {
-	Box   string `json:"box"`
-	N     int    `json:"n"`
-	Title string `json:"title,omitempty"`
+	Box string `json:"box"`
+	N   int    `json:"n"`
 	// Restart has a resume restart an agent that's still running, in a new
 	// terminal that replaces its own.
 	Restart bool `json:"restart,omitempty"`
-}
-
-// BoxProfileParams moves a box to another credential profile.
-type BoxProfileParams struct {
-	ID      string `json:"id"`
-	Profile string `json:"profile"`
 }
 
 // BoxProfileResult is a box moved to a credential profile. One that's asleep
@@ -1779,12 +1609,6 @@ type ThreadParams struct {
 	Dir  string `json:"dir,omitempty"`
 	Rows int    `json:"rows,omitempty"`
 	Cols int    `json:"cols,omitempty"`
-}
-
-type SendParams struct {
-	Box     string `json:"box"`
-	N       int    `json:"n"`
-	Message string `json:"message"`
 }
 
 type Worker struct {
@@ -2074,12 +1898,6 @@ type DetachParams struct {
 	TimeoutSec int    `json:"timeout_sec,omitempty"`
 }
 
-// CommandParams names a detached command of a box.
-type CommandParams struct {
-	Box string `json:"box"`
-	ID  string `json:"id"`
-}
-
 // Command statuses.
 const (
 	CommandRunning  = "running"
@@ -2268,15 +2086,6 @@ type ShareCreateResult struct {
 	// its origin, for a caller that reaches the preview listener by another name.
 	URL  string `json:"url" doc:"The share link on the preview listener; shown only now"`
 	Path string `json:"path" doc:"The share link's path and query, for building it on another origin"`
-}
-
-type ShareListParams struct {
-	Box string `json:"box"`
-}
-
-type ShareRmParams struct {
-	Box string `json:"box"`
-	ID  string `json:"id"`
 }
 
 type APIInfoResult struct {

@@ -185,7 +185,7 @@ os.kill(json.loads(pathlib.Path('/var/lib/hutch/boxes',sys.argv[1],'box.json').r
 	daemonReady(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	if err := call(ctx, api.BoxRm, api.RmParams{ID: id, Force: true}, nil); err != nil {
+	if err := callV1(ctx, "DELETE", "/v1/boxes/"+id+"?force=true", nil, nil); err != nil {
 		t.Fatalf("remove a box whose VM is stuck: %v", err)
 	}
 }

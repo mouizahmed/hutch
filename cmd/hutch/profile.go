@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // profileFields are the flags create and set share: a profile's default agent
@@ -81,7 +81,7 @@ all without asking, waking a sleeping box.`,
 				return nil
 			}
 			var res api.BoxProfileResult
-			if err := rpc.Call(ctx, sess, api.BoxProfile, api.BoxProfileParams{ID: args[0], Profile: args[1]}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPut, v1Path("boxes", args[0], "profile"), map[string]string{"profile": args[1]}, &res); err != nil {
 				return err
 			}
 			when := ""
@@ -117,7 +117,7 @@ func restartAgents(ctx context.Context, sess *yamux.Session, threads []api.Threa
 			continue
 		}
 		var now api.Thread
-		if err := rpc.Call(ctx, sess, api.ThreadResume, api.ThreadTarget{Box: t.Box, N: t.N, Restart: true}, &now); err != nil {
+		if err := v1Do(ctx, sess, http.MethodPost, threadPath(t.Box, t.N, "resume")+"?restart=1", nil, &now); err != nil {
 			return fmt.Errorf("restart %s/%d: %w", t.Box, t.N, err)
 		}
 		fmt.Printf("Restarted %s/%d: hutch attach %s/%d opens its conversations.\n", t.Box, t.N, now.Box, now.N)
@@ -144,7 +144,7 @@ see hutch github.`,
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.CredentialProfilesResult
-			if err := rpc.Call(ctx, sess, api.ProfileList, struct{}{}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/credential-profiles", nil, &res); err != nil {
 				return err
 			}
 			if listJSON {
@@ -185,7 +185,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 				return err
 			}
 			var prof api.CredentialProfile
-			if err := rpc.Call(ctx, sess, api.ProfileCreate, p, &prof); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/credential-profiles", p, &prof); err != nil {
 				return err
 			}
 			fmt.Printf("Created profile %s. Sign in to it with hutch login <agent> --profile %s; use it with hutch new --profile %s.\n", prof.Name, prof.Name, prof.Name)
@@ -203,32 +203,36 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 		Short: "Set a credential profile's default agent or models",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			p := api.ProfileParams{Name: args[0]}
+			var p api.ProfileParams
 			if err := setFields.apply(setCmd, &p); err != nil {
 				return err
 			}
-			selections := make([]api.ProviderRPCParams, 0, len(providers))
-			for _, selection := range providers {
-				agent, provider, ok := strings.Cut(selection, "=")
+			type selection struct {
+				agent string
+				api.AgentProviderParams
+			}
+			selections := make([]selection, 0, len(providers))
+			for _, given := range providers {
+				agent, provider, ok := strings.Cut(given, "=")
 				if !ok || strings.TrimSpace(agent) == "" || strings.TrimSpace(provider) == "" {
-					return fmt.Errorf("--provider %q: want agent=provider", selection)
+					return fmt.Errorf("--provider %q: want agent=provider", given)
 				}
 				provider, credential, explicit := strings.Cut(strings.TrimSpace(provider), ":")
 				if provider == "" || explicit && credential != "sign-in" && credential != "key" {
-					return fmt.Errorf("--provider %q: want agent=provider[:sign-in|:key]", selection)
+					return fmt.Errorf("--provider %q: want agent=provider[:sign-in|:key]", given)
 				}
-				selections = append(selections, api.ProviderRPCParams{Name: strings.TrimSpace(agent), Provider: provider, Credential: credential, Profile: args[0]})
+				selections = append(selections, selection{strings.TrimSpace(agent), api.AgentProviderParams{Provider: provider, Credential: credential, Profile: args[0]}})
 			}
 			if p.DefaultAgent == nil && p.Models == nil && len(selections) == 0 {
 				return fmt.Errorf("nothing to set: pass --default-agent, --model or --provider")
 			}
 			if p.DefaultAgent != nil || p.Models != nil {
-				if err := rpc.Call(ctx, sess, api.ProfileUpdate, p, nil); err != nil {
+				if err := v1Do(ctx, sess, http.MethodPatch, v1Path("credential-profiles", args[0]), map[string]any{"default_agent": p.DefaultAgent, "models": p.Models}, nil); err != nil {
 					return err
 				}
 			}
-			for _, selection := range selections {
-				if err := rpc.Call(ctx, sess, api.AgentProvider, selection, nil); err != nil {
+			for _, s := range selections {
+				if err := v1Do(ctx, sess, http.MethodPut, v1Path("agents", s.agent, "provider"), s.AgentProviderParams, nil); err != nil {
 					return err
 				}
 			}
@@ -243,7 +247,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 		Short: "Rename a credential profile; boxes and environments that take it move with it",
 		Args:  cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.ProfileUpdate, api.ProfileParams{Name: args[0], Rename: args[1]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPatch, v1Path("credential-profiles", args[0]), map[string]string{"rename": args[1]}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Renamed profile %s to %s.\n", args[0], args[1])
@@ -257,7 +261,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes or environments still take, can't be deleted.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.ProfileRm, api.ProfileParams{Name: args[0]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("credential-profiles", args[0]), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Deleted profile %s.\n", args[0])
@@ -270,7 +274,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 		Short: "Make a credential profile the default, for boxes and environments that name none",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.ProfileDefault, api.ProfileParams{Name: args[0]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("credential-profiles", args[0], "default"), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("%s is the default profile.\n", args[0])

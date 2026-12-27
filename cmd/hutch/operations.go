@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -14,11 +16,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/client"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// callOperation calls a method that hutchd runs as an operation, and follows
-// it. Ctrl-C gives up a create waiting for room. Otherwise it stops following
+// callOperation is v1Operation for what has no route that follows its operation:
+// creates and the machine's gc. Ctrl-C gives up a create waiting for room. Otherwise it stops following
 // and the error says how to check the operation.
 func callOperation(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
 	var id string
@@ -28,7 +31,7 @@ func callOperation(ctx context.Context, sess *yamux.Session, method string, para
 		case api.BoxBoot, api.BoxFork, api.BoxNewBatch:
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			err := rpc.Call(c, sess, api.OperationGiveUp, api.IDParams{ID: id}, nil)
+			err := v1Do(c, sess, http.MethodPost, v1Path("operations", id, "give-up"), nil, nil)
 			if err == nil && method == api.BoxNewBatch {
 				return fmt.Errorf("canceled the queued create; the boxes already made are kept (hutch ls)")
 			}
@@ -66,7 +69,7 @@ func createdName(ctx context.Context, sess *yamux.Session, name string, err erro
 	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var op api.Operation
-	_ = rpc.Call(c, sess, api.OperationGet, api.IDParams{ID: failed.op}, &op)
+	_ = v1Do(c, sess, http.MethodGet, v1Path("operations", failed.op), nil, &op)
 	return op.Box
 }
 
@@ -78,7 +81,7 @@ func callOperationOrCancel(ctx context.Context, sess *yamux.Session, method stri
 	if err != nil && ctx.Err() != nil && id != "" {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		_ = rpc.Call(c, sess, api.OperationCancel, api.IDParams{ID: id}, nil)
+		_ = v1Do(c, sess, http.MethodPost, v1Path("operations", id, "cancel"), nil, nil)
 	}
 	if err != nil && id != "" {
 		return createError{id, err}
@@ -105,12 +108,12 @@ show it, or with --log what it printed.`,
 			if len(args) == 1 {
 				if output {
 					// How it ended is in the operation, printed below.
-					if _, err := v1Client(sess).FollowOperation(ctx, args[0], printOutput(os.Stdout)); ctx.Err() != nil {
+					if _, err := client.V1(sess).FollowOperation(ctx, args[0], printOutput(os.Stdout)); ctx.Err() != nil {
 						return v1Error(err)
 					}
 				}
 				var op api.Operation
-				if err := rpc.Call(ctx, sess, api.OperationGet, api.IDParams{ID: args[0]}, &op); err != nil {
+				if err := v1Do(ctx, sess, http.MethodGet, v1Path("operations", args[0]), nil, &op); err != nil {
 					return err
 				}
 				if asJSON {
@@ -119,26 +122,26 @@ show it, or with --log what it printed.`,
 				printOperation(op)
 				return nil
 			}
-			p := api.OperationListParams{All: all}
+			path := "/v1/operations"
+			if all {
+				path += "?all=true"
+			}
 			if environment != "" {
 				e, err := environmentFor(ctx, sess, environment)
 				if err != nil {
 					return err
 				}
-				p = api.OperationListParams{All: true, Environment: e.ID}
+				path = "/v1/operations?all=true&environment=" + url.QueryEscape(e.ID)
 			}
 			var ops []api.Operation
-			if err := rpc.Call(ctx, sess, api.OperationList, p, &ops); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, path, nil, &ops); err != nil {
 				return err
 			}
 			if asJSON {
-				if ops == nil {
-					ops = []api.Operation{}
-				}
 				return printJSON(ops)
 			}
 			if len(ops) == 0 {
-				fmt.Println(map[bool]string{false: "No operations running.", true: "No operations kept."}[p.All])
+				fmt.Println(map[bool]string{false: "No operations running.", true: "No operations kept."}[all || environment != ""])
 				return nil
 			}
 			return writeTable("ID\tKIND\tBOX\tSTATE\tSTARTED", func(tw io.Writer) {
@@ -161,7 +164,7 @@ it was.`,
 		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var op api.Operation
-			if err := rpc.Call(ctx, sess, api.OperationCancel, api.IDParams{ID: args[0]}, &op); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("operations", args[0], "cancel"), nil, &op); err != nil {
 				return err
 			}
 			printOperation(op)
@@ -202,15 +205,12 @@ func printOperation(op api.Operation) {
 }
 
 // waitForOperations waits until hutchd runs no operation, printing each one it
-// waits for and as it finishes. An older hutchd that doesn't know operations has none.
+// waits for and as it finishes.
 func waitForOperations(ctx context.Context, sess *yamux.Session) error {
 	seen := map[string]api.Operation{}
 	for {
 		var ops []api.Operation
-		if err := rpc.Call(ctx, sess, api.OperationList, api.OperationListParams{}, &ops); err != nil {
-			if ctx.Err() == nil && strings.Contains(err.Error(), "unknown method") {
-				return nil
-			}
+		if err := v1Do(ctx, sess, http.MethodGet, "/v1/operations", nil, &ops); err != nil {
 			return err
 		}
 		running := map[string]bool{}

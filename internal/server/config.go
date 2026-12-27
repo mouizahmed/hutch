@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,23 +21,23 @@ import (
 
 var configLayers = map[string]config.Layer{"machine": config.Machine, "user": config.User}
 
-func (s *Server) configGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) configGet() (api.Configs, error) {
 	var c api.Configs
 	var err error
 	if c.Machine, err = s.store.config("machine"); err != nil {
-		return nil, err
+		return c, err
 	}
 	if c.User, err = s.store.config("user"); err != nil {
-		return nil, err
+		return c, err
 	}
 	ws, err := s.store.listedWorkers()
 	if err != nil {
-		return nil, err
+		return c, err
 	}
 	c.On = map[string]api.ConfigDoc{}
 	for _, w := range ws {
 		if c.On[w.Name], err = s.store.config(machineDoc(w.ID)); err != nil {
-			return nil, err
+			return c, err
 		}
 	}
 	return c, nil
@@ -61,38 +60,34 @@ func (s *Server) machineNamed(name string) (api.Worker, error) {
 	return api.Worker{}, fmt.Errorf("no machine %q (hutch machine lists them)", name)
 }
 
-func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ConfigPutParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) configPut(ctx context.Context, p api.ConfigPutParams) (doc api.ConfigDoc, conflict bool, err error) {
 	layer, ok := configLayers[p.Name]
 	if !ok {
-		return nil, fmt.Errorf("no config %q", p.Name)
+		return doc, false, fmt.Errorf("no config %q", p.Name)
 	}
 	d, err := config.Parse(layer, p.Name+" config", []byte(p.Content))
 	if err != nil {
-		return nil, err
+		return doc, false, err
 	}
 	name := p.Name
 	if p.On != "" {
 		w, err := s.machineNamed(p.On)
 		if err != nil {
-			return nil, err
+			return doc, false, err
 		}
 		if p.Name != "machine" {
-			return nil, errors.New("only machine config is set per machine")
+			return doc, false, errors.New("only machine config is set per machine")
 		}
 		for _, k := range d.Keys() {
 			if !config.PerMachine(k) {
-				return nil, fmt.Errorf("%s is the same on every machine: set it with --machine, not --on", k)
+				return doc, false, fmt.Errorf("%s is the same on every machine: set it with --machine, not --on", k)
 			}
 		}
 		name = machineDoc(w.ID)
 	}
-	doc, conflict, err := s.store.putConfig(name, p.BaseVersion, p.Content)
+	doc, conflict, err = s.store.putConfig(name, p.BaseVersion, p.Content)
 	if err != nil {
-		return nil, err
+		return doc, false, err
 	}
 	if !conflict {
 		s.syncLinkAddress()
@@ -101,7 +96,7 @@ func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.O
 		}
 		s.pushKeys(ctx, nil)
 	}
-	return api.ConfigPutResult{Doc: doc, Conflict: conflict}, nil
+	return doc, conflict, nil
 }
 
 // configSetUser sets one key of your config (the user layer hutchd keeps), or
@@ -146,16 +141,12 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 		if err != nil {
 			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s: %w", key, err)
 		}
-		params, err := json.Marshal(api.ConfigPutParams{Name: "user", BaseVersion: doc.Version, Content: string(text)})
-		if err != nil {
-			return api.ConfigDoc{}, err
-		}
-		res, err := s.configPut(ctx, params, nil)
+		put, conflict, err := s.configPut(ctx, api.ConfigPutParams{Name: "user", BaseVersion: doc.Version, Content: string(text)})
 		if err != nil {
 			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%w", err)
 		}
-		if put := res.(api.ConfigPutResult); !put.Conflict {
-			return put.Doc, nil
+		if !conflict {
+			return put, nil
 		}
 	}
 	return api.ConfigDoc{}, errors.New("your config kept changing; try again")

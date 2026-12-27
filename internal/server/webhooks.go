@@ -51,14 +51,6 @@ func (h webhook) wants(event string) bool {
 	return len(h.Events) == 0 || slices.Contains(h.Events, event)
 }
 
-func (s *Server) webhookAdd(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.WebhookAddParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.addWebhook(p)
-}
-
 func (s *Server) addWebhook(p api.WebhookAddParams) (api.WebhookAddResult, error) {
 	u, err := url.Parse(strings.TrimSpace(p.URL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -88,7 +80,7 @@ func (s *Server) addWebhook(p api.WebhookAddParams) (api.WebhookAddResult, error
 	return api.WebhookAddResult{Webhook: h, Secret: secret}, nil
 }
 
-func (s *Server) webhookList(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+func (s *Server) webhookList() ([]api.Webhook, error) {
 	hooks, err := s.store.webhooks()
 	if err != nil {
 		return nil, err
@@ -98,14 +90,6 @@ func (s *Server) webhookList(context.Context, json.RawMessage, *rpc.Out) (any, e
 		out[i] = h.Webhook
 	}
 	return out, nil
-}
-
-func (s *Server) webhookRm(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return nil, s.removeWebhook(p.ID)
 }
 
 func (s *Server) removeWebhook(id string) error {
@@ -118,14 +102,6 @@ func (s *Server) removeWebhook(id string) error {
 	}
 	s.webhooksAltered()
 	return nil
-}
-
-func (s *Server) webhookTest(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.testWebhook(ctx, p.ID)
 }
 
 // testWebhook sends the endpoint one test event now, once, and returns it
@@ -373,7 +349,7 @@ func (s *Server) adminForAllBoxes(fn authedHandler) http.HandlerFunc {
 
 func (s *Server) registerWebhookRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/webhooks", s.adminForAllBoxes(func(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-		hooks, err := s.webhookList(r.Context(), nil, nil)
+		hooks, err := s.webhookList()
 		if err != nil {
 			writeErr(w, err)
 			return

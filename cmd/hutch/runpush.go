@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -78,7 +79,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 		}
 		rmCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushCleanupTimeout)
 		defer cancel()
-		rmErr := rpc.Call(rmCtx, sess, api.BoxRm, api.RmParams{ID: name, Force: true}, nil)
+		rmErr := v1Do(rmCtx, sess, http.MethodDelete, v1Path("boxes", name)+"?force=true", nil, nil)
 		switch {
 		case rmErr == nil:
 		case !created && rpc.KindOf(rmErr) == rpc.NotFound:

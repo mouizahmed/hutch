@@ -349,7 +349,7 @@ func TestShareRefusedWhileInboundLocked(t *testing.T) {
 	if status, body := e.call(t, e.admin, http.MethodPost, "/v1/boxes/box-a/ports/3000/shares", ""); status != http.StatusForbidden || !strings.Contains(body, "inbound_locked") {
 		t.Fatalf("create while locked = %d %s, want 403 inbound_locked", status, body)
 	}
-	if _, err := e.s.createShare(api.ShareCreateParams{Box: "box-a", Port: 3000}, listenOrigin); rpc.KindOf(err) != rpc.Conflict {
+	if _, err := e.s.createShare(api.ShareCreateParams{Box: "box-a", Port: 3000}, nil); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatalf("share.create while locked: %v", err)
 	}
 	if status, body := get(t, b, e.preview.URL+"/box-a/3000/"); status != http.StatusForbidden || strings.HasPrefix(body, "served") {
@@ -491,36 +491,18 @@ func TestShareGrantsAreBounded(t *testing.T) {
 	}
 }
 
-// The CLI's share.create, share.list and share.rm.
-func TestShareRPC(t *testing.T) {
+// A share made over the CLI's connection links to the listener's own address, as
+// the request names no host.
+func TestShareOverTheCLIsConnection(t *testing.T) {
 	e := newShareEnv(t, t.TempDir())
-	raw, _ := json.Marshal(api.ShareCreateParams{Box: "box-a", Port: 3000, ExpiresIn: "7d"})
-	out, err := e.s.shareCreate(t.Context(), raw, nil)
-	if err != nil {
+	var res api.ShareCreateResult
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/v1/boxes/box-a/ports/3000/shares", strings.NewReader(`{"expires_in":"7d"}`))
+	w := httptest.NewRecorder()
+	e.s.HTTPHandler().ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), cliCaller{}, &api.APIToken{Scopes: []string{"admin"}})))
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	res := out.(api.ShareCreateResult)
 	if res.URL != "http://"+e.preview.Listener.Addr().String()+res.Path || res.Share.Expires.Sub(res.Share.Created) != 7*24*time.Hour {
-		t.Fatalf("share.create = %+v", res)
-	}
-	raw, _ = json.Marshal(api.ShareListParams{Box: "box-a"})
-	out, err = e.s.shareList(t.Context(), raw, nil)
-	if err != nil || len(out.([]api.PortShare)) != 1 {
-		t.Fatalf("share.list = %v, %v", out, err)
-	}
-	raw, _ = json.Marshal(api.ShareListParams{Box: "nope"})
-	if _, err := e.s.shareList(t.Context(), raw, nil); rpc.KindOf(err) != rpc.NotFound {
-		t.Fatalf("share.list of a missing box: %v", err)
-	}
-	raw, _ = json.Marshal(api.ShareRmParams{Box: "box-a", ID: res.Share.ID})
-	if _, err := e.s.shareRm(t.Context(), raw, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.s.shareRm(t.Context(), raw, nil); rpc.KindOf(err) != rpc.NotFound {
-		t.Fatalf("share.rm twice: %v", err)
-	}
-	raw, _ = json.Marshal(api.ShareCreateParams{Box: "box-a", Port: 0})
-	if _, err := e.s.shareCreate(t.Context(), raw, nil); rpc.KindOf(err) != rpc.Invalid {
-		t.Fatalf("share.create port 0: %v", err)
+		t.Fatalf("share = %d %s", w.Code, w.Body)
 	}
 }
