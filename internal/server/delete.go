@@ -121,12 +121,25 @@ func (s *Server) boxDeletePlan(ctx context.Context, id string) (api.DeletePlan, 
 
 func (s *Server) snapshotDeletePlan(name string) (api.DeletePlan, error) {
 	plan := deletePlan()
-	snapshot, err := s.snapshot(name)
+	b, err := s.snapshotRemovalTarget(name)
 	if err != nil {
 		return plan, err
 	}
-	copies := snapshot.Machine
-	if snapshot.InBucket {
+	workers, err := s.store.workers()
+	if err != nil {
+		return plan, err
+	}
+	var copies string
+	for _, w := range workers {
+		if w.ID == b.Worker {
+			copies = w.Name
+			if w.Gone {
+				copies += " (lost)"
+			}
+			break
+		}
+	}
+	if s.vault.Load() != nil && b.Uploaded >= b.Generation && b.Creating == "" {
 		if copies != "" {
 			copies += " and "
 		}

@@ -51,9 +51,13 @@ func TestDeletePlans(t *testing.T) {
 			return rpc.ExitCode(0), out.Stdout(recipe.Bytes())
 		}),
 	})
+	if err := s.store.putCreate(intent{id: "create snapshot", kind: intentCreate, target: "saving", worker: "w1"}, true); err != nil {
+		t.Fatal(err)
+	}
 	for _, b := range []api.Box{
 		{ID: "work", State: api.BoxRunning, Worker: "live"},
 		{ID: "saved", Kind: api.BoxSnapshot, State: api.BoxAsleep, Worker: "w1"},
+		{ID: "saving", Kind: api.BoxSnapshot, State: api.BoxRunning, Worker: "w1"},
 		{ID: templateBox, Kind: api.BoxTemplate, Environment: env.ID, State: api.BoxRunning, Worker: "live"},
 	} {
 		b.Created = time.Now().UTC()
@@ -97,6 +101,7 @@ func TestDeletePlans(t *testing.T) {
 	}{
 		{"box", "/v1/boxes/work", "hutch_remove_box", "its disk, and its backups", map[string]any{"id": "work"}, false, false},
 		{"snapshot", "/v1/snapshots/saved", "hutch_remove_snapshot", "saved from desktop", map[string]any{"name": "saved"}, false, false},
+		{"snapshot being saved", "/v1/snapshots/saving", "hutch_remove_snapshot", "saving from desktop", map[string]any{"name": "saving"}, false, false},
 		{"version", versionPath + "1", "hutch_remove_template_version", "all its builds", map[string]any{"environment": templateRmEnvironment, "version": 1}, false, false},
 		{"environment", "/v1/environments/quiet", "", "recipe and revisions, secret files, and history", nil, false, false},
 		{"version in use", versionPath + "4", "hutch_remove_template_version", "all its builds", map[string]any{"environment": templateRmEnvironment, "version": 4}, false, true},

@@ -160,18 +160,20 @@ func (s *Server) listSnapshots(tok *api.APIToken, box, environment string) ([]ap
 	}), nil
 }
 
+func (s *Server) snapshotRemovalTarget(name string) (api.Box, error) {
+	b, err := s.store.box(name)
+	if rpc.KindOf(err) == rpc.NotFound {
+		return b, rpc.Errorf(rpc.NotFound, "no snapshot %q", name)
+	}
+	if err == nil && b.Kind != api.BoxSnapshot {
+		return b, rpc.Errorf(rpc.NotFound, "%s is a box, not a snapshot: hutch rm %s deletes it", name, name)
+	}
+	return b, err
+}
+
 // removeSnapshot deletes a snapshot, on its machine and in the bucket.
 func (s *Server) removeSnapshot(ctx context.Context, name string) (pending string, err error) {
-	check := func() error {
-		if b, err := s.store.box(name); err == nil && b.Kind != api.BoxSnapshot {
-			return rpc.Errorf(rpc.NotFound, "%s is a box, not a snapshot: hutch rm %s deletes it", name, name)
-		} else if rpc.KindOf(err) == rpc.NotFound {
-			return rpc.Errorf(rpc.NotFound, "no snapshot %q", name)
-		} else {
-			return err
-		}
-	}
-	if err := check(); err != nil {
+	if _, err := s.snapshotRemovalTarget(name); err != nil {
 		return "", err
 	}
 	ctx, release, err := s.holdBox(ctx, name, errRemoved, holdRemove, "being deleted", nil)
@@ -180,7 +182,7 @@ func (s *Server) removeSnapshot(ctx context.Context, name string) (pending strin
 	}
 	defer release()
 	// The name may have been given to a box meanwhile.
-	if err := check(); err != nil {
+	if _, err := s.snapshotRemovalTarget(name); err != nil {
 		return "", err
 	}
 	return s.removeBoxes(ctx, []string{name}, nil)
