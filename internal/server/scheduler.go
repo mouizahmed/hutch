@@ -38,6 +38,8 @@ type need struct {
 	asleep bool
 	// admitted: a wake already counted against limits.awake_boxes.
 	admitted bool
+	// creating: the initial placement of a user box, before it starts.
+	creating bool
 	// yield: a background task that gives way whenever a user box is queued.
 	yield bool
 }
@@ -359,8 +361,8 @@ func (s *Server) checkFits(n need, requested string) error {
 // the class of a worker with room: the same recipe commit,
 // since snapshots don't cross classes. With requested, only that worker will do.
 // release frees the fork's reservation.
-func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer, yield bool) (*workerConn, func(), string, error) {
-	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: yield}
+func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer, yield, creating bool) (*workerConn, func(), string, error) {
+	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: yield, creating: creating}
 	if err := s.checkFits(n, requested); err != nil {
 		return nil, nil, "", err
 	}

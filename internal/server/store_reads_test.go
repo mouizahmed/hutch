@@ -408,8 +408,9 @@ func TestWALIsTrimmedUnderConstantReads(t *testing.T) {
 	for size() < 1<<20 {
 		st.event("", "load", strings.Repeat("x", 4000))
 	}
-	st.trimWAL(1 << 20)
-	if n := size(); n != 0 {
-		t.Fatalf("the WAL is still %d bytes", n)
-	}
+	// One try gives up after a second of reads; hutchd tries again every minute.
+	eventually(t, "the WAL isn't trimmed", func() bool {
+		st.trimWAL(1 << 20)
+		return size() == 0
+	})
 }

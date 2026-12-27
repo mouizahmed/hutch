@@ -976,7 +976,7 @@ func TestFirstPublishStoppedEarly(t *testing.T) {
 	if len(running) != 1 {
 		t.Fatalf("running = %v", running)
 	}
-	if _, err := v.s.cancelOp(t.Context(), running[0]); err != nil {
+	if _, err := v.s.cancelOp(t.Context(), running[0], false); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-answered; !strings.Contains(got, "cancel") {

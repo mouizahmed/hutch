@@ -1901,7 +1901,7 @@ func (b *tokenMCPBackend) ListBoxes(ctx context.Context) ([]mcpserver.BoxInfo, e
 }
 
 func opToMCPInfo(o api.Operation) mcpserver.OperationInfo {
-	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, Environment: o.Environment, State: string(o.State), Started: o.Started, Ended: o.Ended, Error: o.Error, Result: o.Result}
+	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, Environment: o.Environment, State: string(o.State), Started: o.Started, Ended: o.Ended, Waiting: o.Waiting, Error: o.Error, Result: o.Result}
 }
 
 func (b *tokenMCPBackend) ListOperations(_ context.Context, all bool, environment string) ([]mcpserver.OperationInfo, error) {

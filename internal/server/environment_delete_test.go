@@ -306,7 +306,7 @@ func TestStartsRaceAnEnvironmentDelete(t *testing.T) {
 		boxes, berr := d.s.store.boxes()
 		d.must(berr)
 		for _, b := range boxes {
-			if b.Kind == api.BoxWork {
+			if strings.HasPrefix(b.ID, "y") {
 				d.rm(b.ID)
 			}
 		}

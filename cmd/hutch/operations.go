@@ -17,12 +17,24 @@ import (
 )
 
 // callOperation calls a method that hutchd runs as an operation, and follows
-// it. Ctrl-C stops following: the operation goes on, and the error says how to
-// check it.
+// it. Ctrl-C gives up a create waiting for room. Otherwise it stops following
+// and the error says how to check the operation.
 func callOperation(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
 	var id string
 	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
 	if err != nil && ctx.Err() != nil && id != "" {
+		switch method {
+		case api.BoxBoot, api.BoxFork, api.BoxForkNow:
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			err := rpc.Call(c, sess, api.OperationGiveUp, api.IDParams{ID: id}, nil)
+			if err == nil {
+				return fmt.Errorf("canceled the queued create")
+			}
+			if rpc.KindOf(err) != rpc.Conflict {
+				return fmt.Errorf("could not give up the create: %w\n  hutch operations %s", err, id)
+			}
+		}
 		return fmt.Errorf("stopped following; the operation keeps running\n  hutch operations %s", id)
 	}
 	return err
@@ -48,8 +60,9 @@ func operationsCommand() *cobra.Command {
 		Use:   "operations [id]",
 		Short: "List the box operations hutchd is running, or show one",
 		Long: `List the long operations hutchd is running: moves, resizes, template builds and
-new boxes. They run on hutchd, not on your terminal: Ctrl-C in hutch move stops
-following it, and hutchd stopping waits for them. --all adds the ended ones still
+new boxes. They run on hutchd, not on your terminal: Ctrl-C stops following one,
+and cancels only a new box that still waits for room. hutchd stopping waits for
+them. --all adds the ended ones still
 kept: 24 hours of them. --env lists the last 20 setups, builds, snapshots and
 doctor runs of an environment's template, however old. With an operation's ID,
 show it, or with --log what it printed.`,

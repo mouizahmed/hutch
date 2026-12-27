@@ -59,6 +59,9 @@ type operation struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed once it has ended
 
+	// waitingForRoom allows give-up only before initial placement. Guarded by mu.
+	waitingForRoom bool
+
 	mu      sync.Mutex
 	info    api.Operation
 	err     error // what ended it, as fn returned it: its rpc.Kind survives
@@ -75,11 +78,16 @@ type opKey struct{}
 // on. It's kept in memory: a restart ends the wait with the operation.
 func (s *Server) setWaiting(ctx context.Context, what string) {
 	o, _ := ctx.Value(opKey{}).(*operation)
+	s.setOpWaiting(o, what, false)
+}
+
+func (s *Server) setOpWaiting(o *operation, what string, waitingForRoom bool) {
 	if o == nil {
 		return
 	}
 	o.mu.Lock()
 	o.info.Waiting = what
+	o.waitingForRoom = waitingForRoom
 	info := o.info
 	o.mu.Unlock()
 	s.publishOp(info)
@@ -466,15 +474,28 @@ func (s *Server) listOps(all bool, environment string) ([]api.Operation, error) 
 
 // cancelOp stops a running operation through its context, as its own cancel
 // path does, and waits briefly for it to end.
-func (s *Server) cancelOp(ctx context.Context, id string) (api.Operation, error) {
+func (s *Server) cancelOp(ctx context.Context, id string, waitingOnly bool) (api.Operation, error) {
 	o, info, err := s.findOp(id)
 	if err != nil {
 		return info, err
 	}
-	if info.State != api.OperationRunning || o == nil {
+	if o == nil {
 		return info, rpc.Errorf(rpc.Conflict, "operation %s is %s", id, info.State)
 	}
-	o.cancel()
+	o.mu.Lock()
+	info = o.info
+	switch {
+	case info.State != api.OperationRunning:
+		err = rpc.Errorf(rpc.Conflict, "operation %s is %s", id, info.State)
+	case waitingOnly && !o.waitingForRoom:
+		err = rpc.Errorf(rpc.Conflict, "operation %s is no longer waiting for room to create a box", id)
+	default:
+		o.cancel()
+	}
+	o.mu.Unlock()
+	if err != nil {
+		return info, err
+	}
 	select {
 	case <-o.done:
 	case <-time.After(opCancelWait):
@@ -660,5 +681,13 @@ func (s *Server) operationCancel(ctx context.Context, params json.RawMessage, _ 
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.cancelOp(ctx, p.ID)
+	return s.cancelOp(ctx, p.ID, false)
+}
+
+func (s *Server) operationGiveUp(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.IDParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.cancelOp(ctx, p.ID, true)
 }

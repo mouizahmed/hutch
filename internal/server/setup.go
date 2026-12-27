@@ -543,7 +543,7 @@ func (n *newBox) checkoutRepos(stderr io.Writer) ([]api.EnvironmentRepo, error) 
 func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writer) (w *workerConn, release func(), err error) {
 	switch n.row.disk {
 	case diskVersion:
-		w, release, n.Source, err = s.placeVersionWorker(ctx, n.version, n.Worker, n.ID, stderr, n.row.name == templateRefresh.name)
+		w, release, n.Source, err = s.placeVersionWorker(ctx, n.version, n.Worker, n.ID, stderr, n.row.name == templateRefresh.name, n.row.own)
 		return w, release, err
 	case diskSource:
 		if w, err = s.worker(n.source.Worker); err != nil {
@@ -587,6 +587,7 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 	if err := s.checkFits(size, n.Worker); err != nil {
 		return nil, nil, err
 	}
+	size.creating = n.row.own
 	if w, release, err = s.placeWait(ctx, size, n.Worker, n.ID, stderr); err != nil {
 		return nil, nil, err
 	}

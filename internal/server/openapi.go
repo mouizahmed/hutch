@@ -595,6 +595,13 @@ var apiOps = map[string]map[string]apiOp{
 			other:   map[int]string{http.StatusConflict: "The operation isn't running"},
 		},
 	},
+	"/v1/operations/{id}/give-up": {
+		"post": {
+			summary: "Cancel a box create only while it is queued for room",
+			resp:    ty[api.Operation](),
+			other:   map[int]string{http.StatusConflict: "The operation isn't queued for room to create a box"},
+		},
+	},
 	"/v1/events": {
 		"get": {summary: "Subscribe to live box/worker/thread events over SSE", media: mediaSSE, events: apiEvents, event: ty[api.Event]()},
 	},

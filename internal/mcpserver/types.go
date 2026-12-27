@@ -69,6 +69,7 @@ type OperationInfo struct {
 	State       string          `json:"state"`
 	Started     time.Time       `json:"started"`
 	Ended       *time.Time      `json:"ended,omitempty"`
+	Waiting     string          `json:"waiting,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	Result      json.RawMessage `json:"result,omitempty"`
 }

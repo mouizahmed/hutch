@@ -303,3 +303,46 @@ func TestRunOnceSDK(t *testing.T) {
 		t.Errorf("pushed %v, removed %v", wk.pushed, wk.removed)
 	}
 }
+
+func TestRunOnceReservesItsBoxNameDuringCreate(t *testing.T) {
+	s := newTestServer(t)
+	tok := &api.APIToken{ID: "admin", Scopes: []string{"admin"}}
+	entered := make(chan string, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true, CPUs: 4, MemMiB: 4096}, rpc.Mux{
+		api.BoxBoot: rpc.Typed(func(ctx context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			select {
+			case entered <- p.ID:
+			case <-ctx.Done():
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}),
+	}, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/run", strings.NewReader(`{"command":"true","image":"ubuntu","vcpus":1,"mem_mib":1024}`))
+		s.httpRunOnce(httptest.NewRecorder(), req, tok)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case id := <-entered:
+		dupCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		body := mustJSON(createBoxHTTPRequest{ID: id, Image: "ubuntu", VCPUs: 1, MemMiB: 1024})
+		w := httptest.NewRecorder()
+		s.httpCreateBox(w, httptest.NewRequestWithContext(dupCtx, http.MethodPost, "/v1/boxes", bytes.NewReader(body)), tok)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "already being created") {
+			t.Fatalf("duplicate of /v1/run box = %d %s, want a create conflict", w.Code, w.Body)
+		}
+	case <-done:
+		t.Fatal("/v1/run finished before reaching the worker")
+	case <-time.After(5 * time.Second):
+		t.Fatal("/v1/run did not reach the worker")
+	}
+}

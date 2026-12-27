@@ -431,6 +431,7 @@ export interface OperationInfo {
   /** The environment whose template it works on. */
   environment?: string;
   state: OperationState;
+  waiting?: string;
   started: string;
   ended?: string;
   error?: string;
