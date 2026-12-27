@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,12 +168,10 @@ func TestLeadKilledDuringAnEnvironmentDelete(t *testing.T) {
 						once.Do(func() { close(busy); time.Sleep(50 * time.Millisecond) })
 					}
 				}
-				rms := 0
+				var rms atomic.Int32 // boxes are removed side by side
 				m.onRm = func(_, _, w string) {
-					if w == when {
-						if rms++; rms == n {
-							kill.Do(func() { close(killed); <-goOn })
-						}
+					if w == when && int(rms.Add(1)) == n {
+						kill.Do(func() { close(killed); <-goOn })
 					}
 				}
 				made := background(func() error { return d.box(e, "y") })

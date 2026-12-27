@@ -31,6 +31,7 @@ that opens that one port, and nothing else, for whoever has it: no console, no
 
 The link is shown only now. It works until --expires passes (at most 30d) or
 hutch share rm revokes it, which also ends every browser it was opened in.
+For your own browser, use hutch preview.
 Shares are refused while the box's inbound is locked. Making the preview
 listener reachable from outside your network is up to you; see
 docs/networking.md.`,

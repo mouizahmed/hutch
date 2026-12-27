@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -830,7 +831,8 @@ restart them. Running boxes are checkpointed first and keep running; each
 worker reconnects within seconds. A worker that can't be reached over SSH is
 skipped and named. Before it restarts a machine it waits for the operations
 running (moves, resizes, template builds), and says which; Ctrl-C stops
-waiting and restarts nothing.`,
+waiting and restarts nothing. It lists the commands a lead restart will end
+and asks before proceeding. Terminals and agents carry on.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			host := machineTarget()
@@ -840,7 +842,7 @@ waiting and restarts nothing.`,
 			if err := waitForIdleLead(cmd.Context(), host); err != nil {
 				return err
 			}
-			if err := upgradeHost(cmd, host, f, ""); err != nil {
+			if err := upgradeHost(cmd, host, f, "", true); err != nil {
 				return err
 			}
 			// The lead has raised the bucket's format: workers follow without
@@ -871,7 +873,7 @@ waiting and restarts nothing.`,
 				if err := waitForIdleLead(cmd.Context(), host); err != nil {
 					return err
 				}
-				if err := upgradeHost(cmd, target, f, running); err != nil {
+				if err := upgradeHost(cmd, target, f, running, false); err != nil {
 					fmt.Printf("  ! %v\n", err)
 					skipped = append(skipped, w.Name)
 					continue
@@ -893,7 +895,7 @@ waiting and restarts nothing.`,
 
 // upgradeHost installs this hutchd on the machine at host and restarts it.
 // running is the hutchd version the lead reports for it, if it's a worker.
-func upgradeHost(cmd *cobra.Command, host string, f installFlags, running string) error {
+func upgradeHost(cmd *cobra.Command, host string, f installFlags, running string, lead bool) error {
 	r := remote{host}
 	p, err := r.probe()
 	if err != nil {
@@ -914,8 +916,25 @@ func upgradeHost(cmd *cobra.Command, host string, f installFlags, running string
 			return nil
 		}
 	}
-	if raisesFormat(have, want) && !f.yes {
+	var hasCommands bool
+	if lead {
+		sess, err := client.Dial(host, client.Socket)
+		if err == nil {
+			hasCommands, err = printUpgradeCommands(cmd.Context(), sess, cmd.OutOrStdout())
+			sess.Close()
+		}
+		if cmd.Context().Err() != nil {
+			return cmd.Context().Err()
+		}
+		if err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "  ! can't list the commands a lead restart will end: %v\n", err)
+		}
+	}
+	formatChange := raisesFormat(have, want)
+	if formatChange && !f.yes {
 		fmt.Printf("hutchd %s → %s raises the bucket's format: v0.1 can't read it afterwards, so the machine can't go back to v0.1. Running boxes keep running.\n", have, want)
+	}
+	if (formatChange || hasCommands) && !f.yes {
 		if !confirm("Upgrade?") {
 			return errors.New("upgrade called off; nothing changed (--yes skips this question)")
 		}
@@ -931,6 +950,30 @@ func upgradeHost(cmd *cobra.Command, host string, f installFlags, running string
 	}
 	fmt.Println("Upgraded.")
 	return nil
+}
+
+func printUpgradeCommands(ctx context.Context, sess *yamux.Session, w io.Writer) (bool, error) {
+	var commands []api.RunningCommand
+	if err := v1Do(ctx, sess, http.MethodGet, "/v1/upgrade", nil, &commands); err != nil {
+		return false, err
+	}
+	if len(commands) == 0 {
+		return false, nil
+	}
+	fmt.Fprintln(w, "Restarting the lead will end these commands:")
+	box := ""
+	for _, c := range commands {
+		if c.Box != box {
+			box = c.Box
+			fmt.Fprintf(w, "  %s\n", box)
+		}
+		fmt.Fprintf(w, "    %q", c.Executable)
+		if c.ID != "" {
+			fmt.Fprintf(w, " (detached, %s)", c.ID)
+		}
+		fmt.Fprintln(w)
+	}
+	return true, nil
 }
 
 // waitForIdleLead waits until the lead at host runs no operation, since

@@ -393,6 +393,10 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid port")
 		return
 	}
+	if _, err := s.store.box(id); err != nil {
+		writeErr(w, err)
+		return
+	}
 	_, _, inbound := s.store.boxNetwork(id)
 	if inbound == api.InboundLocked {
 		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
@@ -402,7 +406,17 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	previewListen := s.resolvePreviewListen()
-	if p := s.tailnetPreviewPort(); previewListen == "" && p != "" && viaTailnet(r) {
+	origin := requestOrigin(r)
+	if _, cli := r.Context().Value(cliCaller{}).(*api.APIToken); cli {
+		origin = listenOrigin
+		if p := s.tailnetPreviewPort(); previewListen == "" && p != "" {
+			if st, err := s.tailnetStatusNow(r.Context()); err == nil && st.URL != "" {
+				if u, err := url.Parse(st.URL); err == nil {
+					previewListen = net.JoinHostPort(u.Hostname(), p)
+				}
+			}
+		}
+	} else if p := s.tailnetPreviewPort(); previewListen == "" && p != "" && viaTailnet(r) {
 		previewListen = net.JoinHostPort("", p)
 	}
 	if previewListen == "" {
@@ -423,7 +437,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 	s.previewCodes[code] = previewCodeEntry{box: id, port: port, expires: now.Add(previewCodeTTL)}
 	s.mu.Unlock()
 
-	previewOrigin := requestOrigin(r)(previewListen)
+	previewOrigin := origin(previewListen)
 	nextPath := fmt.Sprintf("/%s/%d/", url.PathEscape(id), port)
 	link := fmt.Sprintf("%s/_hutch_preview?code=%s&next=%s", previewOrigin, url.QueryEscape(code), url.QueryEscape(nextPath))
 	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: link, PreviewOrigin: previewOrigin, SeparateOrigin: true})

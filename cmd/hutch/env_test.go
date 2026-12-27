@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -314,6 +315,75 @@ func TestEnvironmentCommands(t *testing.T) {
 	fail("more than one environment", "new", "--name", "amb")
 	fail("name one of them", "env", "profile", "--env", "github.com/acme/app")
 	fail("more than one environment", "template", "versions")
+}
+
+func TestEnvironmentRename(t *testing.T) {
+	testMachine(t)
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runHutch(t, args...)
+		if err != nil {
+			t.Fatalf("hutch %v: %v", args, err)
+		}
+		return out
+	}
+	run("env", "create", "before")
+	if out := run("env", "rename", "before", "--name", "After", "--slug", "after"); !strings.Contains(out, "after-template") {
+		t.Fatalf("rename did not name the new template box: %q", out)
+	}
+	if out := run("env", "rename", "after", "--name", "New name", "--json"); !strings.Contains(out, `"name": "New name"`) || !strings.Contains(out, `"slug": "after"`) {
+		t.Fatalf("name-only rename = %s", out)
+	}
+	run("template", "publish", "--env", "after")
+	if _, err := runHutch(t, "env", "rename", "after", "--slug", "later"); err == nil || !strings.Contains(err.Error(), "remove them before changing its slug") {
+		t.Fatalf("changing the slug with a template = %v", err)
+	}
+}
+
+func TestNetworkAndPreviewCommands(t *testing.T) {
+	testMachine(t)
+	run := func(t *testing.T, args ...string) string {
+		t.Helper()
+		out, err := runHutch(t, args...)
+		if err != nil {
+			t.Fatalf("hutch %v: %v", args, err)
+		}
+		return out
+	}
+	run(t, "env", "create", "sand")
+	run(t, "template", "publish", "--env", "sand")
+	run(t, "new", "--env", "sand", "--name", "work")
+	t.Run("network", func(t *testing.T) {
+		if out := run(t, "network", "work"); !strings.Contains(out, "Egress     open") {
+			t.Fatalf("initial policy = %q", out)
+		}
+		out := run(t, "network", "work", "--egress", "allowlist", "--domains", "EXAMPLE.com,github.com", "--inbound", "locked")
+		for _, want := range []string{"allowlist", "example.com", "github.com", "locked", "applied live"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("changed policy lacks %q: %s", want, out)
+			}
+		}
+		out = run(t, "network", "work", "--inbound", "proxy", "--egress", "open", "--domains=", "--json")
+		if !strings.Contains(out, `"domains": []`) || !strings.Contains(out, `"egress": "open"`) {
+			t.Fatalf("clearing the domain list = %s", out)
+		}
+	})
+	t.Run("preview", func(t *testing.T) {
+		run(t, "config", "set", "--machine", "api.preview_listen", "0.0.0.0:18274")
+		out := run(t, "preview", "work", "3000", "--json")
+		var res struct{ URL string }
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatal("preview did not return JSON")
+		}
+		link, err := url.Parse(res.URL)
+		if err != nil || link.Host != "127.0.0.1:18274" || link.Path != "/_hutch_preview" ||
+			link.Query().Get("next") != "/work/3000/" || !strings.HasPrefix(link.Query().Get("code"), "pv_") {
+			t.Fatal("preview did not return a one-time link for work:3000")
+		}
+		if _, err := runHutch(t, "preview", "missing", "3000"); err == nil {
+			t.Fatal("preview accepted a missing box")
+		}
+	})
 }
 
 func TestPRInAnotherRepository(t *testing.T) {

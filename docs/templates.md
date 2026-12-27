@@ -46,6 +46,7 @@ Two environments can share a repository, such as `myapp-dev` and `myapp-staging`
 | Command | What it does |
 | --- | --- |
 | `hutch env create`, `ls`, `rm` | make, list and remove environments |
+| `hutch env rename <environment> --name <name> --slug <slug>` | change the display name, the slug, or both |
 | `hutch env repo ls`, `add`, `rm` | list and change its repositories |
 | `hutch env recipe ls`, `get`, `set`, `rm` | work with its recipe files |
 | `hutch env recipe import` | copy recipe files from a folder, a GitHub repository or the template box |
@@ -56,6 +57,8 @@ Two environments can share a repository, such as `myapp-dev` and `myapp-staging`
 | `hutch env apply` | [apply config](#after-a-change-to-an-environment) to running boxes |
 
 `hutch new --env <slug>` and `hutch template ... --env <slug>` name the environment, which you need outside its checkout or when several share the repository. The [CLI reference](reference/cli.md) has each command's arguments and flags.
+
+Remove the environment's existing boxes before changing its slug. The new slug determines the names Hutch gives future boxes and the name of its next template box.
 
 ## The recipe
 

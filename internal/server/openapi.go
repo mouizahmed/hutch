@@ -168,6 +168,7 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/upgrade": {
+		"get": {summary: "List commands that restarting the lead will end", resp: ty[[]api.RunningCommand]()},
 		"post": {
 			summary:     "Upgrade the lead and connected workers to a release version (admin)",
 			description: "Fetches the release bundle, checkpoints running boxes on each machine first, upgrades connected workers over their link connections (skipping unreachable ones), then upgrades and restarts the lead.",

@@ -223,6 +223,45 @@ func environmentArg(f func(ctx context.Context, sess *yamux.Session, e api.Envir
 	})
 }
 
+func environmentRenameCommand() *cobra.Command {
+	var name, slug string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "rename <environment>",
+		Short: "Change an environment's name or slug",
+		Long: "Change an environment's name or slug. The slug names its future boxes and\n" +
+			"template. Remove the environment's existing boxes before changing its slug.",
+		Args: cobra.ExactArgs(1),
+	}
+	cmd.RunE = environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, _ []string) error {
+		req := map[string]string{}
+		for flag, value := range map[string]string{"name": name, "slug": slug} {
+			if cmd.Flags().Changed(flag) {
+				req[flag] = value
+			}
+		}
+		if len(req) == 0 {
+			return errors.New("give --name, --slug or both")
+		}
+		var now api.Environment
+		if err := v1Do(ctx, sess, http.MethodPatch, environmentPath(e.ID), req, &now); err != nil {
+			return err
+		}
+		if asJSON {
+			return printJSON(now)
+		}
+		fmt.Printf("Environment %s is named %q.\n", now.Slug, now.Name)
+		if now.Slug != e.Slug {
+			fmt.Printf("Its future boxes use %s and its template box is named %s-template.\n", now.Slug, now.Slug)
+		}
+		return nil
+	})
+	cmd.Flags().StringVar(&name, "name", "", "display name (empty uses the slug)")
+	cmd.Flags().StringVar(&slug, "slug", "", "handle used to name its boxes and template")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	return cmd
+}
+
 func printRepos(repos []api.EnvironmentRepo) error {
 	if len(repos) == 0 {
 		fmt.Println("No repositories: its boxes start with an empty /workspace.")
