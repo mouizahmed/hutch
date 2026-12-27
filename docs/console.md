@@ -64,7 +64,7 @@ The Boxes page lists every box by environment, with its state and what its termi
 - **Terminals.** Each terminal opens in the console drawer, attached to the same terminal as `hutch attach`. Typing wakes a sleeping box. A terminal keeps running when you close the tab.
 - **Git.** The box's checkout: staged, unstaged, untracked, and conflicted files, the commits not yet pushed, each file's diff, and the task diff against the base. You can stage, unstage, or discard a whole file or one hunk, commit, fetch, pull, and push. See [review and deliver work](git.md).
 - **Files.** The box's files, to read and edit. The Upload button, or dropping files on the tree, puts files from your computer into the selected folder, up to 32 MiB each; one that already exists is replaced only after you confirm. For larger files, use `hutch cp`.
-- **Network.** The box's egress policy and inbound mode, and the ports it listens on, with a preview link for each. See [ports, SSH, and editors](networking.md).
+- **Network.** The box's egress policy and inbound mode, and the ports it listens on, with a preview link for each. In the CLI, use `hutch network <box>` to manage policy and `hutch preview <box> <port>` to get a link. See [ports, SSH, and editors](networking.md).
 - **Profile.** The [credential profile](agents.md#credential-profiles) its logins come from. With more than one profile you can [move the box to another](agents.md#move-a-box-to-another-profile); the page then names the terminals whose agents need a restart, with a button for each.
 - **Actions.** Sleep and wake, fork, move, resize, copy an SSH command, and open the box in VS Code, Cursor, or Zed.
 
@@ -75,6 +75,8 @@ New boxes start from an environment's latest template version, with a prompt for
 ## Environments and templates
 
 The Environments page lists each environment and its template: the template box and its state, the peak use of the last build, and the versions. An environment's page can boot the template box, put it to sleep, wake or delete it, build, publish, and run the template doctor, from any of its three tabs; the box's size opens `hutch.toml`, where it's set. **Overview** has its boxes, template versions and [past builds](templates.md#past-builds). **Setup** has what a build is made from: its [repositories](templates.md#repositories), its [recipe](templates.md#the-recipe), to edit, import and restore, and its secret files. **Settings** has its [GitHub account](agents.md#github-accounts), [credential profile](agents.md#credential-profiles) and isolation, and deletes it. When the environment has [changed since](templates.md#after-a-change-to-an-environment), it offers to apply the config to running boxes or rebuild the template. **Add environment** takes any number of repositories from the accounts you're signed in to, each at its own path, or none, and can mark it [isolated](templates.md#isolated-environments); a size or image chosen there is saved in its `hutch.toml`, so every build has it. See [environments and templates](templates.md).
+
+Use `hutch env rename <environment> --name <name> --slug <slug>` to change an environment's name or slug from the CLI.
 
 ## Everything else
 

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -134,6 +136,65 @@ func pollCommand(t *testing.T, url, token string) api.Command {
 	}
 	t.Fatal("the command never finished")
 	return api.Command{}
+}
+
+func TestUpgradeListsRunningCommands(t *testing.T) {
+	s, worker, url, token := execBoxServer(t)
+	check := func() []api.RunningCommand {
+		t.Helper()
+		resp := doHTTPJSON(t, http.MethodGet, url+"/v1/upgrade", token, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /v1/upgrade = %d", resp.StatusCode)
+		}
+		return readBody[[]api.RunningCommand](t, resp)
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("idle lead lists commands: %+v", got)
+	}
+	gate := filepath.Join(t.TempDir(), "finish")
+	release := func() { _ = os.WriteFile(gate, nil, 0o600) }
+	defer release()
+	p := api.ExecParams{ID: "b1", Argv: []string{"sh", "-c", `while [ ! -f "$1" ]; do sleep 0.02; done`, "_", gate}}
+	detached, err := s.startCommand(t.Context(), p, nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-worker.params:
+	case <-time.After(5 * time.Second):
+		t.Fatal("detached exec didn't start")
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.boxExec(t.Context(), raw, rpc.NewOutWriters(io.Discard, io.Discard))
+		done <- err
+	}()
+	select {
+	case <-worker.params:
+	case err := <-done:
+		t.Fatalf("foreground exec stopped before listing: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("foreground exec didn't start")
+	}
+	got := check()
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if c := pollCommand(t, url+"/v1/boxes/b1/commands/"+detached.ID, token); c.Status != api.CommandExited || c.ExitCode != 0 {
+		t.Fatalf("detached command did not exit normally: %+v", c)
+	}
+	if len(got) != 2 || got[0] != (api.RunningCommand{Box: "b1", Executable: "sh"}) ||
+		got[1] != (api.RunningCommand{Box: "b1", Executable: "sh", ID: detached.ID}) {
+		t.Fatalf("running commands = %+v, want foreground and detached execs", got)
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("finished commands still listed: %+v", got)
+	}
 }
 
 func TestExecTimeoutKillsAndReports(t *testing.T) {

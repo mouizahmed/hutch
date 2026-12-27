@@ -1,10 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"path"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,9 +33,44 @@ type command struct {
 }
 
 type commandTable struct {
-	mu    sync.Mutex
-	m     map[string]*command
-	order []string // oldest first
+	mu     sync.Mutex
+	m      map[string]*command
+	order  []string // oldest first
+	active map[*api.RunningCommand]struct{}
+}
+
+func (s *Server) trackCommand(p api.ExecParams, id string) func() {
+	executable := "(unknown)"
+	if len(p.Argv) > 0 {
+		executable = path.Base(p.Argv[0])
+	}
+	c := &api.RunningCommand{Box: p.ID, Executable: executable, ID: id}
+	s.cmds.mu.Lock()
+	if s.cmds.active == nil {
+		s.cmds.active = make(map[*api.RunningCommand]struct{})
+	}
+	s.cmds.active[c] = struct{}{}
+	s.cmds.mu.Unlock()
+	return func() {
+		s.cmds.mu.Lock()
+		delete(s.cmds.active, c)
+		s.cmds.mu.Unlock()
+	}
+}
+
+func (s *Server) httpUpgradeCommands(w http.ResponseWriter, _ *http.Request, tok *api.APIToken) {
+	commands := []api.RunningCommand{}
+	s.cmds.mu.Lock()
+	for c := range s.cmds.active {
+		if tok.AllowsBox(c.Box) {
+			commands = append(commands, *c)
+		}
+	}
+	s.cmds.mu.Unlock()
+	slices.SortFunc(commands, func(a, b api.RunningCommand) int {
+		return cmp.Or(cmp.Compare(a.Box, b.Box), cmp.Compare(a.Executable, b.Executable), cmp.Compare(a.ID, b.ID))
+	})
+	writeJSON(w, http.StatusOK, commands)
 }
 
 // snapshot is the command as it is now.
@@ -111,9 +150,11 @@ func (s *Server) startCommand(ctx context.Context, p api.ExecParams, stdin []byt
 	if err != nil {
 		return api.Command{}, err
 	}
+	untrack := s.trackCommand(p, c.c.ID)
 	go func() {
 		code, timedOut, err := s.runExec(context.Background(), p, stdin, time.Duration(timeoutSec)*time.Second,
 			commandOutput{c: c}, commandOutput{c: c, stderr: true})
+		untrack()
 		now := time.Now().UTC()
 		c.mu.Lock()
 		defer c.mu.Unlock()

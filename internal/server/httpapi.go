@@ -72,6 +72,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/workers/{id}", s.withMachineAuth("admin", s.httpWorkerRemove))
 	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withMachineAuth("admin", s.httpWorkerLogs))
 	mux.HandleFunc("GET /v1/workers/{id}/metrics", s.withMachineAuth("boxes:read", s.httpWorkerMetrics))
+	mux.HandleFunc("GET /v1/upgrade", s.withMachineAuth("admin", s.httpUpgradeCommands))
 	mux.HandleFunc("POST /v1/upgrade", s.withMachineAuth("admin", s.httpUpgrade))
 	mux.HandleFunc("GET /v1/doctor", s.withMachineAuth("admin", s.httpDoctor))
 	mux.HandleFunc("GET /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetGet))
@@ -1081,6 +1082,7 @@ func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) 
 	if err != nil {
 		return execHTTPResponse{}, err
 	}
+	defer s.trackCommand(p, "")()
 	var stdout, stderr bytes.Buffer
 	code, timedOut, err := s.runExec(ctx, p, []byte(req.Stdin), time.Duration(req.Timeout)*time.Second, &stdout, &stderr)
 	if err != nil {

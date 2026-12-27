@@ -213,7 +213,7 @@ func environmentCommands() *cobra.Command {
 		}),
 	}
 	rm.Flags().BoolVar(&yes, "yes", false, "don't ask")
-	environment.AddCommand(environmentListCommand(), environmentCreateCommand(), rm, environmentRepoCommands(), environmentRecipeCommands(), environmentSecretsCommands(),
+	environment.AddCommand(environmentListCommand(), environmentCreateCommand(), environmentRenameCommand(), rm, environmentRepoCommands(), environmentRecipeCommands(), environmentSecretsCommands(),
 		environmentApplyCommand(), environmentIsolatedCommand(), environmentProfileCommand(), environmentGitHubCommand())
 	return environment
 }

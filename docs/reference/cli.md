@@ -177,6 +177,21 @@ hutch move <box> [flags]
 | --- | --- |
 | `--to <string>` | machine to move to (default: the scheduler's choice) |
 
+### hutch network
+
+Show or change a box's network policy.
+
+```text
+hutch network <box> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--domains <stringSlice>` | comma-separated allowed domains (empty clears the list) |
+| `--egress <string>` | outbound policy (open, allowlist or deny) |
+| `--inbound <string>` | inbound policy (proxy or locked) |
+| `--json` | print as JSON |
+
 ### hutch new
 
 Create a box and start an agent in it.
@@ -241,6 +256,18 @@ hutch pr <box> [-- <gh pr create flags>] [flags]
 | Flag | |
 | --- | --- |
 | `--repo <string>` | path of the repository under /workspace, in an environment with several (default `.`) |
+
+### hutch preview
+
+Print a one-time preview link to a box's port for your own browser. The link expires in two minutes. Use hutch share to give someone else access.
+
+```text
+hutch preview <box> <port> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch profile
 
@@ -327,7 +354,7 @@ hutch send <box>/<terminal> "<message>"
 
 Share a box's port: print a link on the preview listener (api.preview_listen) that opens that one port, and nothing else, for whoever has it: no console, no /v1, no other port or box. A request through it wakes the box if it sleeps.
 
-The link is shown only now. It works until `--expires` passes (at most 30d) or hutch share rm revokes it, which also ends every browser it was opened in. Shares are refused while the box's inbound is locked. Making the preview listener reachable from outside your network is up to you; see docs/networking.md.
+The link is shown only now. It works until `--expires` passes (at most 30d) or hutch share rm revokes it, which also ends every browser it was opened in. For your own browser, use hutch preview. Shares are refused while the box's inbound is locked. Making the preview listener reachable from outside your network is up to you; see docs/networking.md.
 
 ```text
 hutch share <box> <port> [flags]
@@ -612,6 +639,20 @@ hutch env recipe set <environment> <file> <local-file> [flags]
 | Flag | |
 | --- | --- |
 | `--sha <string>` | the version the edit started from |
+
+### hutch env rename
+
+Change an environment's name or slug. The slug names its future boxes and template. Remove the environment's existing boxes before changing its slug.
+
+```text
+hutch env rename <environment> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+| `--name <string>` | display name (empty uses the slug) |
+| `--slug <string>` | handle used to name its boxes and template |
 
 ### hutch env repo
 
@@ -1473,7 +1514,7 @@ hutch machine undrain <name>
 
 ### hutch machine upgrade
 
-Install this version of hutchd on the lead, then on every other machine, and restart them. Running boxes are checkpointed first and keep running; each worker reconnects within seconds. A worker that can't be reached over SSH is skipped and named. Before it restarts a machine it waits for the operations running (moves, resizes, template builds), and says which; Ctrl-C stops waiting and restarts nothing.
+Install this version of hutchd on the lead, then on every other machine, and restart them. Running boxes are checkpointed first and keep running; each worker reconnects within seconds. A worker that can't be reached over SSH is skipped and named. Before it restarts a machine it waits for the operations running (moves, resizes, template builds), and says which; Ctrl-C stops waiting and restarts nothing. It lists the commands a lead restart will end and asks before proceeding. Terminals and agents carry on.
 
 ```text
 hutch machine upgrade [flags]

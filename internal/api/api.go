@@ -2039,6 +2039,13 @@ type Command struct {
 	Finished  *time.Time `json:"finished,omitempty"`
 }
 
+// RunningCommand identifies an exec that depends on the current lead.
+type RunningCommand struct {
+	Box        string `json:"box"`
+	Executable string `json:"executable"`
+	ID         string `json:"id,omitempty"` // detached commands only
+}
+
 type PTYParams struct {
 	ID   string   `json:"id"`
 	Argv []string `json:"argv"`

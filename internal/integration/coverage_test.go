@@ -62,7 +62,7 @@ hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box h
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back`)
 
 var otherCommands = strings.Fields(`api attach auth command completion config console cp diff doctor env events exec forward github help init local login ls
-machine mcp models move notify operations pr profile resize rm send setup share shell sizes sleep ssh-config status template terminal user wake web webhook`)
+machine mcp models move network notify operations pr preview profile resize rm send setup share shell sizes sleep ssh-config status template terminal user wake web webhook`)
 
 func TestEveryWayIsCovered(t *testing.T) {
 	s := newSuite(t)

@@ -855,6 +855,7 @@ func (s *Server) boxExec(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err != nil {
 		return nil, err
 	}
+	defer s.trackCommand(p, "")()
 	code, err := s.exec(ctx, w, p, nil, stdout, stderr)
 	if err != nil {
 		return nil, err
@@ -1016,6 +1017,7 @@ func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net
 	}
 	s.store.event(p.ID, api.BoxExec, strings.Join(p.Argv, " "))
 	return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+		defer s.trackCommand(p, "")()
 		return s.exec(ctx, w, p, stdin, stdout, stderr)
 	})
 }
