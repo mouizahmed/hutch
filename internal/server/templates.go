@@ -940,12 +940,10 @@ func (s *Server) agentsOutdated(v api.Template) bool {
 // refreshVersion saves a box forked from v<version>, the version in use, as
 // the next one, with v<version>'s commit, secrets, image, logins and build
 // settings. The fork cold boots with this machine's guest. It never touches the
-// template box, which may hold work. It waits for room first, outside the gate.
+// template box, which may hold work. It's tried again until there's room that no
+// queued box wants, and holds the gate only as it tries.
 func (s *Server) refreshVersion(ctx context.Context, environment string, version int) (api.Template, error) {
 	for {
-		if err := s.waitRefreshRoom(ctx, environment, version); err != nil {
-			return api.Template{}, err
-		}
 		t, err := s.tryRefreshVersion(ctx, environment, version)
 		var lim *limitError
 		if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
@@ -1000,12 +998,6 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 		agents = v.Agents
 	}
 	id := fmt.Sprintf("%s-v%d-refresh", e.Slug, v.Version)
-	// Left by a refresh hutchd stopped in.
-	if _, err := s.store.box(id); err == nil {
-		if err := s.removeBox(ctx, id); err != nil {
-			return api.Template{}, err
-		}
-	}
 	var t api.Template
 	m := from
 	m.kind, m.version, m.verified, m.uid = api.BoxTemplate, v.Version, true, ""
@@ -1037,36 +1029,6 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 		s.pruneVersions(ctx, environment)
 	}
 	return t, err
-}
-
-// waitRefreshRoom waits until a box of v<version>'s size fits and no user box is
-// queued for room, which goes first. Unlike a box's create it sends no
-// notification, and it gives up when v<version> is no longer in use.
-func (s *Server) waitRefreshRoom(ctx context.Context, environment string, version int) error {
-	for {
-		v, unpin, err := s.selectTemplate(environment)
-		if err != nil {
-			return err
-		}
-		unpin()
-		if v.Version != version {
-			return errSuperseded
-		}
-		_, release, err := s.place(need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: true}, "")
-		if err == nil {
-			release()
-			return nil
-		}
-		var lim *limitError
-		if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(s.waits.room):
-		}
-	}
 }
 
 // servicesDown lists the services a template publish would catch down: not
