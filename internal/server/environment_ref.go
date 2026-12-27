@@ -47,13 +47,6 @@ func (s *Server) resolveEnvironmentRef(raw string) (string, error) {
 	return ref, nil
 }
 
-// environmentRefOr is resolveEnvironmentRef where an ambiguous ref just matches
-// nothing.
-func (s *Server) environmentRefOr(raw string) string {
-	id, _ := s.resolveEnvironmentRef(raw)
-	return id
-}
-
 // lookupEnvironment is the environment ref names.
 func (s *Server) lookupEnvironment(ref string) (api.Environment, error) {
 	id, err := s.resolveEnvironmentRef(ref)

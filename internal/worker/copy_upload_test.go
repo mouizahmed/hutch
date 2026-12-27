@@ -218,9 +218,9 @@ func (c *copies) removeAndCollect(id string) {
 	}
 	time.Sleep(5 * time.Millisecond)
 	// Every other manifest left is under the same key.
-	g, err := c.st.GC(c.t.Context(), func(context.Context, string) (durable.Key, bool, error) {
+	g, err := c.st.GCWith(c.t.Context(), func(context.Context, bucket.Object) (durable.Key, bool, error) {
 		return k, strings.HasSuffix(b.Store.Environment, "env"), nil
-	}, time.Millisecond)
+	}, time.Millisecond, nil, false, nil)
 	if err != nil || g.Deleted == 0 {
 		c.t.Fatalf("gc = %+v, %v; want the removed box's chunks deleted", g, err)
 	}
@@ -365,7 +365,7 @@ func TestRenamedBoxUploadsAfterItsOldPlaceIsCollected(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	if _, err := c.st.GC(t.Context(), func(context.Context, string) (durable.Key, bool, error) { return k, true, nil }, time.Millisecond); err != nil {
+	if _, err := c.st.GCWith(t.Context(), func(context.Context, bucket.Object) (durable.Key, bool, error) { return k, true, nil }, time.Millisecond, nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	c.upload("v1")

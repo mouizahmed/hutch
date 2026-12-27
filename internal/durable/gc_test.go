@@ -63,9 +63,10 @@ func TestGCConcurrentUpload(t *testing.T) {
 				b.beforeDelete = upload
 			}
 			s := &Store{Bucket: b}
-			stats, err := s.GC(ctx, func(_ context.Context, name string) (Key, bool, error) {
+			stats, err := s.GCWith(ctx, func(_ context.Context, obj bucket.Object) (Key, bool, error) {
+				name := obj.Key
 				return key, strings.HasPrefix(name, "m/"), nil
-			}, 24*time.Hour)
+			}, 24*time.Hour, nil, false, nil)
 			if err != nil || stats.Deleted != 0 || stats.Bytes != 0 {
 				t.Fatalf("sweep: %+v, %v", stats, err)
 			}
@@ -94,9 +95,9 @@ func TestGCRefusesUnconditionalEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Store{Bucket: ignoresDeleteCondition{mem}}
-	if _, err := s.GC(t.Context(), func(context.Context, string) (Key, bool, error) {
+	if _, err := s.GCWith(t.Context(), func(context.Context, bucket.Object) (Key, bool, error) {
 		return Key{}, false, nil
-	}, 24*time.Hour); err == nil {
+	}, 24*time.Hour, nil, false, nil); err == nil {
 		t.Fatal("swept with an endpoint that ignores If-Match")
 	}
 	if _, err := mem.Get(t.Context(), "chunks/orphan"); err != nil {
@@ -132,7 +133,8 @@ func TestGCKeyForErrorCancelsInFlight(t *testing.T) {
 	}
 	s := &Store{Bucket: bb}
 	calls := 0
-	_, err := s.GC(t.Context(), func(_ context.Context, name string) (Key, bool, error) {
+	_, err := s.GCWith(t.Context(), func(_ context.Context, obj bucket.Object) (Key, bool, error) {
+		name := obj.Key
 		if !strings.HasPrefix(name, "m/") {
 			return Key{}, false, nil
 		}
@@ -142,7 +144,7 @@ func TestGCKeyForErrorCancelsInFlight(t *testing.T) {
 		}
 		<-bb.started
 		return Key{}, false, context.Canceled
-	}, 24*time.Hour)
+	}, 24*time.Hour, nil, false, nil)
 	if err == nil {
 		t.Fatal("expected keyFor error")
 	}

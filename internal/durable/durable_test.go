@@ -106,8 +106,10 @@ func TestGC(t *testing.T) {
 	h, _ := testFile(t, 'd')
 	young, _, _ := s.PutFile(ctx, k, h, ChunkSize, nil, nil)
 
-	keyFor := func(_ context.Context, name string) (Key, bool, error) { return k, strings.HasPrefix(name, "m/"), nil }
-	st, err := s.GC(ctx, keyFor, 24*time.Hour)
+	keyFor := func(_ context.Context, obj bucket.Object) (Key, bool, error) {
+		return k, strings.HasPrefix(obj.Key, "m/"), nil
+	}
+	st, err := s.GCWith(ctx, keyFor, 24*time.Hour, nil, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +128,14 @@ func TestGC(t *testing.T) {
 	s.PutFile(ctx, k, g, ChunkSize, nil, nil)
 	b.Now = nil
 	s.PutFile(ctx, k, g, ChunkSize, nil, nil)
-	s.GC(ctx, keyFor, 24*time.Hour)
+	s.GCWith(ctx, keyFor, 24*time.Hour, nil, false, nil)
 	if !exists(gone.Chunks[0]) {
 		t.Fatal("reused chunk swept before its manifest was written")
 	}
 
 	// A manifest that can't be opened stops the sweep.
 	b.Put(ctx, "m/foreign", NewKey().Seal("m/foreign", []byte("x")), false)
-	if _, err := s.GC(ctx, keyFor, 0); err == nil {
+	if _, err := s.GCWith(ctx, keyFor, 0, nil, false, nil); err == nil {
 		t.Fatal("swept despite an unreadable manifest")
 	}
 }
@@ -176,8 +178,8 @@ func TestCacheCorruptSelfHealing(t *testing.T) {
 	k := NewKey().EnvironmentKey("github.com/me/app")
 	want := []byte("valid chunk plaintext")
 
-	id, _, err := s.putChunk(ctx, k, want)
-	if err != nil {
+	id := k.ChunkID(want)
+	if _, err := s.putChunkByID(ctx, k, id, want); err != nil {
 		t.Fatal(err)
 	}
 	// Populate cache with valid data, then corrupt the cached file.
@@ -307,5 +309,22 @@ func TestGetFileClearsPreExistingHoles(t *testing.T) {
 	}
 	if !bytes.Equal(got, data) {
 		t.Fatal("GetFile left stale bytes in hole region")
+	}
+}
+
+func TestCheckFormatRejectsUnsupportedBucket(t *testing.T) {
+	const marker = `{"format":1}`
+	ctx := t.Context()
+	b := bucket.NewMem()
+	if err := b.Put(ctx, "format", []byte(marker), true); err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{Bucket: b}
+	if err := s.CheckFormat(ctx); err == nil {
+		t.Error("accepted an unsupported bucket format")
+	}
+	data, err := b.Get(ctx, "format")
+	if err != nil || string(data) != marker {
+		t.Fatalf("bucket format marker changed: %q, %v", data, err)
 	}
 }

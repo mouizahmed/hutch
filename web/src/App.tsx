@@ -32,7 +32,7 @@ import {
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
-import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, liveWorkers, withWarnings } from "./lib/fleet";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, withWarnings } from "./lib/fleet";
 import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { UserLayerPage } from "./components/UserLayerPage";
@@ -348,7 +348,7 @@ export function App() {
         api.listEnvironments().catch(() => [] as Environment[]),
       ]);
       setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
-      setWorkers(liveWorkers(workerList));
+      setWorkers(workerList);
       setFleetLoaded(true);
       setEnvironments(environmentList);
     } catch {

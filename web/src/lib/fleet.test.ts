@@ -13,7 +13,7 @@ const worker = (id: string, extra: Partial<Worker> = {}): Worker => ({
 });
 
 test("a worker event for a removed machine drops it", () => {
-  const ev: SSEEvent = { type: "worker", worker: worker("b", { gone: true }) };
+  const ev: SSEEvent = { type: "worker_removed", id: "b" };
   assert.deepEqual(
     applyWorkerEvent([worker("a"), worker("b")], ev).map((w) => w.id),
     ["a"],

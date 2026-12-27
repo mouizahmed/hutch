@@ -1,7 +1,7 @@
 // Conflict markers in a file, as text segments and conflict blocks, and the
 // file put back together from a choice per block.
 
-export interface TextSegment {
+interface TextSegment {
   kind: "text";
   lines: string[];
 }

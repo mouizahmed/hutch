@@ -117,7 +117,7 @@ func TestAttachDoesntWaitForAWrite(t *testing.T) {
 	defer tx.Rollback()
 	client, server := net.Pipe()
 	defer client.Close()
-	go l.s.relayBoxStream(t.Context(), "x", api.BoxAttach, api.AttachParams{ID: "x", N: 1}, server, true, api.BoxAttach, "1")
+	go l.s.relayBoxStream(t.Context(), "x", api.BoxAttach, api.AttachParams{ID: "x", N: 1}, server, true, "1")
 	client.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := client.Read(make([]byte, 6)); err != nil {
 		t.Errorf("the terminal waited for a write: %v", err)

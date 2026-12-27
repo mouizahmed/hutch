@@ -76,8 +76,7 @@ func TestImageSweepEnvironments(t *testing.T) {
 	publish(2, second)
 	s.sweepImages()
 	waitForSweep(online, current)
-	raw, _ := json.Marshal(api.EnvironmentParams{Environment: e.ID})
-	if _, err := s.environmentRm(t.Context(), raw, nil); err != nil {
+	if _, err := s.removeEnvironment(t.Context(), e, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSweep(online)

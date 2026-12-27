@@ -25,22 +25,7 @@ type GCStats struct {
 // own, so the round trip to the provider is what limits it.
 const deletes = 32
 
-// ManifestKey says whether a bucket object is a manifest and returns the key that
-// opens it.
-type ManifestKey func(ctx context.Context, name string) (Key, bool, error)
-
-// GC deletes every chunk that no manifest uses and that is older than grace. Chunks
-// are listed before manifests are read, so a chunk written for a manifest that isn't
-// there yet is young and spared. A manifest that can't be opened stops the sweep:
-// its chunks can't be told apart. Deletes match the listed ETag so a concurrent
-// upload that refreshes an old chunk protects it from this sweep.
-func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration) (GCStats, error) {
-	return s.GCWith(ctx, func(ctx context.Context, obj bucket.Object) (Key, bool, error) {
-		return keyFor(ctx, obj.Key)
-	}, grace, nil, false, nil)
-}
-
-// GCWith is GC that, before deleting, passes the chunks it would delete to
+// GCWith deletes unused chunks older than grace. Before deleting, it passes them to
 // condemn and deletes only those it returns: the lead spares the chunks of
 // manifests it wrote for workers while the sweep ran, which the sweep didn't read.
 // With dryRun it counts eligible chunks without probing or changing the bucket.

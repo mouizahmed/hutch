@@ -30,3 +30,9 @@ func TestKeyedMutexFreesEntries(t *testing.T) {
 		t.Fatalf("%d entries left after every unlock, want 0", n)
 	}
 }
+
+func (k *keyedMutex) len() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return len(k.entries)
+}

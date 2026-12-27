@@ -34,7 +34,6 @@ func UserPath() string {
 type Doc struct {
 	Layer  Layer
 	Source string
-	Text   []byte
 	values map[string]value
 }
 
@@ -49,7 +48,7 @@ type value struct {
 // Parse checks a layer's file: unknown keys, keys that belong to another layer, and
 // wrong types or ranges are all errors.
 func Parse(layer Layer, source string, text []byte) (*Doc, error) {
-	d := &Doc{Layer: layer, Source: source, Text: text, values: map[string]value{}}
+	d := &Doc{Layer: layer, Source: source, values: map[string]value{}}
 	var m map[string]any
 	if _, err := toml.Decode(string(text), &m); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
@@ -65,11 +64,8 @@ func Parse(layer Layer, source string, text []byte) (*Doc, error) {
 		name := FormatPath(path)
 		k := Lookup(path)
 		switch {
-		case k == nil && path[0] == "tui": // the TUI's settings, from before it was removed
-		case k == nil && path[0] == "models":
-			// Each agent's default model, from before credential profiles took it.
-		case k != nil && name == "default_agent" && layer == User:
-			// Your default agent, from before credential profiles took it.
+		case layer == User && (path[0] == "tui" || path[0] == "models" || name == "default_agent"):
+			// Settings that were removed, or are a credential profile's now.
 		case k == nil:
 			errs = append(errs, fmt.Sprintf("unknown key %s", name))
 		case !k.allowed(layer):
@@ -93,7 +89,7 @@ func Parse(layer Layer, source string, text []byte) (*Doc, error) {
 // Overlay is base with over's values in place of its own: one machine's config
 // over every machine's.
 func Overlay(base, over *Doc) *Doc {
-	d := &Doc{Layer: base.Layer, Source: base.Source, Text: base.Text, values: maps.Clone(base.values)}
+	d := &Doc{Layer: base.Layer, Source: base.Source, values: maps.Clone(base.values)}
 	for name, v := range over.values {
 		v.source = over.Source
 		d.values[name] = v

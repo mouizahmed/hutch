@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -513,8 +514,8 @@ func (s *suite) environmentOf(repo, name string, recipe map[string]string) *test
 				removeBox(t, b.ID)
 			}
 		}
-		if err := cleanupCall(api.EnvironmentRm, api.EnvironmentRmParams{Environment: e.ID, Force: true}, nil); err != nil && rpc.KindOf(err) != rpc.NotFound {
-			t.Errorf("remove environment %s: %v", e.Slug, err)
+		if status, reply, err := s.request("DELETE", "/v1/environments/"+e.ID+"?force=true", nil); err != nil || status >= 300 && status != http.StatusNotFound {
+			t.Errorf("remove environment %s: %d %s %v", e.Slug, status, reply, err)
 		}
 		// What a failed build or a stray version leaves isn't the environment's.
 		if err := cleanupCall(api.BoxList, struct{}{}, &boxes); err != nil {

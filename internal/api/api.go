@@ -83,7 +83,6 @@ const (
 	AuthOAuthComplete = "auth.oauth_complete"
 	CheckProvider     = "auth.check_provider"
 	AuthUsage         = "auth.usage"
-	MCPOAuthList      = "mcp.oauth.list"
 	MCPOAuthStart     = "mcp.oauth.start"
 	MCPOAuthComplete  = "mcp.oauth.complete"
 	MCPOAuthLogout    = "mcp.oauth.logout"
@@ -111,9 +110,7 @@ const (
 	ImageSweep = "image.sweep" // hutchd only; keep the named images
 
 	TemplateList       = "template.list"
-	TemplateRm         = "template.rm"
 	TemplateUse        = "template.use"
-	EnvironmentRm      = "env.rm"
 	EnvironmentProfile = "env.profile"
 	EnvironmentGitHub  = "env.github"
 	EnvironmentList    = "env.list"
@@ -170,24 +167,22 @@ const (
 	WorkerBucketSign = "worker.bucket_sign"
 	WorkerBucketPut  = "worker.bucket_put"
 
-	ServerInit     = "server.init"
-	ServerGC       = "server.gc"
-	BoxMove        = "box.move"
-	WorkerRm       = "worker.rm"
-	WorkerDrain    = "worker.drain" // stop or resume placing new boxes on a machine
-	Hello          = "hello"
-	NotifyTest     = "notify.test"
-	BucketGet      = "bucket.get"
-	BucketKey      = "bucket.key"      // replace the lead's access key for its bucket
-	Doctor         = "doctor"          // the server's checks
-	DoctorTemplate = "doctor.template" // diagnostic builds of a recipe, from scratch
-	KeysIdentity   = "keys.identity"   // public box identity verification keys
-	WorkerDoctor   = "worker.doctor"   // hutchd only
-	WorkerUpgrade  = "worker.upgrade"  // stream a release bundle to a worker, checkpoint, install, and restart
-	MachineToken   = "machine.token"   // a one-time token for hutch machine add
-	MachineLead    = "machine.lead"    // hand the lead to another machine
-	MachineLogs    = "machine.logs"    // a machine's hutchd log, streamed; also served by hutchd
-	MachineMetrics = "machine.metrics" // a machine's last hour of host metric samples
+	ServerInit    = "server.init"
+	ServerGC      = "server.gc"
+	BoxMove       = "box.move"
+	WorkerRm      = "worker.rm"
+	WorkerDrain   = "worker.drain" // stop or resume placing new boxes on a machine
+	Hello         = "hello"
+	NotifyTest    = "notify.test"
+	BucketGet     = "bucket.get"
+	BucketKey     = "bucket.key"     // replace the lead's access key for its bucket
+	Doctor        = "doctor"         // the server's checks
+	KeysIdentity  = "keys.identity"  // public box identity verification keys
+	WorkerDoctor  = "worker.doctor"  // hutchd only
+	WorkerUpgrade = "worker.upgrade" // stream a release bundle to a worker, checkpoint, install, and restart
+	MachineToken  = "machine.token"  // a one-time token for hutch machine add
+	MachineLead   = "machine.lead"   // hand the lead to another machine
+	MachineLogs   = "machine.logs"   // a machine's hutchd log, streamed; also served by hutchd
 	// The lead hands another machine the lead, and tells the rest where it is.
 	WorkerTakeLead = "worker.take_lead"
 	WorkerLead     = "worker.lead"
@@ -326,9 +321,7 @@ type MoveResult struct {
 // older hutchd. hutchd accepts CLIs of its protocol and the one before.
 const Protocol = 1
 
-// LinkProtocol is the worker link's version; the lead accepts workers at it and
-// the one before. 2: workers get no bucket key, and write through the lead
-// (WorkerBucketSign, WorkerBucketPut).
+// LinkProtocol is the minimum worker link version the lead accepts.
 const LinkProtocol = 2
 
 // LinkHello is the lead's hello to a worker: what it speaks, its term, and the
@@ -671,9 +664,8 @@ type Box struct {
 	Removed  int `json:"removed,omitempty"`
 	// Path is the laptop directory /workspace also appears at; threads start there.
 	Path string `json:"path,omitempty"`
-	// UID names an environment box in the bucket, kept through moves and restores
-	// (empty for boxes from before it, named by ID); Owner is its ownership
-	// number (durable.ManifestName).
+	// UID identifies a box in the bucket through moves and restores. Owner is
+	// its ownership number (durable.ManifestName).
 	UID   string `json:"uid,omitempty"`
 	Owner string `json:"owner,omitempty"`
 	// Usage is what the box's model requests through the keys proxy came to,
@@ -1181,10 +1173,6 @@ type MCPOAuthSignIn struct {
 	ExpiresAt   time.Time `json:"expires_at,omitempty"`
 	Updated     time.Time `json:"updated,omitempty"`
 	Scope       string    `json:"scope,omitempty"`
-}
-
-type MCPOAuthListParams struct {
-	Profile string `json:"profile,omitempty"`
 }
 
 type MCPOAuthListResult struct {
@@ -2046,11 +2034,6 @@ func (p RemoveParams) Means(b Box) bool {
 		return false
 	}
 	return !durable.OwnerLess(p.Owner, b.Owner)
-}
-
-type EnvironmentRmParams struct {
-	Environment string `json:"environment"`
-	Force       bool   `json:"force,omitempty"`
 }
 
 // DeletePlan describes the effects and current blockers of a deletion.

@@ -694,22 +694,6 @@ func (s *Server) checkProactiveMCPRefreshes(ctx context.Context, prof string, no
 }
 
 // RPC handlers.
-func (s *Server) mcpOAuthListRPC(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	p, err := decodeOptional[api.MCPOAuthListParams](raw)
-	if err != nil {
-		return nil, err
-	}
-	prof, err := s.resolveProfile(p.Profile)
-	if err != nil {
-		return nil, err
-	}
-	signIns, err := s.mcpOAuthSignIns(prof)
-	if err != nil {
-		return nil, err
-	}
-	return api.MCPOAuthListResult{Profile: prof, SignIns: signIns}, nil
-}
-
 func (s *Server) mcpOAuthStartRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 	p, err := decodeOptional[api.MCPOAuthStartParams](raw)
 	if err != nil {

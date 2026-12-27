@@ -112,9 +112,7 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	uid := b.UID
 	if uid == "" {
 		if b.Environment == "" {
-			// Made before boxes outside environments were stored: it gets its
-			// place the next time it's asleep (backUnstored).
-			return nil, fmt.Errorf("%s isn't stored in the bucket yet", b.ID)
+			return nil, fmt.Errorf("%s has no storage ID", b.ID)
 		}
 		uid = b.ID
 	}
@@ -139,35 +137,6 @@ func (s *Server) newest(ctx context.Context, at *api.Store) (m *durable.Manifest
 		m, err = st.GetManifest(ctx, s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, owner, gen))
 	}
 	return m, owner, gen, err
-}
-
-// needsStore reports whether a box, as the lead has it and as its worker
-// reports it, is an asleep box outside an environment that was made before such
-// boxes were stored: neither has a place for it in the bucket.
-func needsStore(known, reported api.Box) bool {
-	return known.Kind == api.BoxWork && known.Environment == "" && known.UID == "" && reported.UID == "" && reported.State.Sleeping()
-}
-
-// backUnstored gives such a box a place in the bucket of its own, which its
-// worker then uploads its newest generation to. A worker too old to take it is
-// logged and skipped, and tried again after the box next wakes and sleeps.
-func (s *Server) backUnstored(ctx context.Context, w *workerConn, b api.Box) {
-	if !s.gate.enter() {
-		return
-	}
-	defer s.gate.leave()
-	uid := "b-" + randomHex(8)
-	store := s.boxStore("", uid, "")
-	s.hostEnvironment(ctx, w, store.Environment)
-	if _, err := s.callForBox(ctx, w, api.BoxSetStore, api.SetStoreParams{ID: b.ID, Store: *store}); err != nil {
-		log.Printf("worker %s: give %s a place in the bucket: %v", w.id, b.ID, err)
-		return
-	}
-	m, _ := s.store.meta(b.ID)
-	m.uid = uid
-	if err := s.store.putMeta(b.ID, m); err != nil {
-		log.Printf("worker %s: record %s's place in the bucket: %v", w.id, b.ID, err)
-	}
 }
 
 // reconcile compares a reconnecting worker's boxes with what the lead knows, by

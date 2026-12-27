@@ -43,7 +43,6 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.AuthOAuthComplete:  viaRoute("POST /v1/auth/oauth/{id}/complete"),
 	api.AuthOAuthStart:     viaRoute("POST /v1/github/oauth"),
 	api.AuthUsage:          viaRoute("GET /v1/auth/usage"),
-	api.MCPOAuthList:       viaRoute("GET /v1/mcp/oauth"),
 	api.MCPOAuthStart:      viaRoute("POST /v1/mcp/oauth/start"),
 	api.MCPOAuthComplete:   viaRoute("POST /v1/mcp/oauth/{id}/complete"),
 	api.MCPOAuthLogout:     viaRoute("DELETE /v1/mcp/oauth/{name}"),
@@ -77,21 +76,18 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ConfigGet:          viaRoute("GET /v1/config"),
 	api.ConfigPut:          viaRoute("PUT /v1/config"),
 	api.Doctor:             viaRoute("GET /v1/doctor"),
-	api.DoctorTemplate:     viaRoute("POST /v1/environments/{id}/doctor"),
 	api.TailnetGet:         viaRoute("GET /v1/tailnet"),
 	api.TailnetUp:          viaRoute("POST /v1/tailnet"),
 	api.TailnetDown:        viaRoute("DELETE /v1/tailnet"),
 	api.KeysIdentity:       viaRoute("GET /v1/keys/identity"),
 	api.MCPMessage:         viaRoute("POST /mcp"), // the MCP endpoint, outside /v1
 	api.MachineLogs:        viaRoute("GET /v1/workers/{id}/logs"),
-	api.MachineMetrics:     viaRoute("GET /v1/workers/{id}/metrics"),
 	api.MachineToken:       viaRoute("POST /v1/workers/enroll"),
 	api.OperationCancel:    viaRoute("POST /v1/operations/{id}/cancel"),
 	api.OperationGiveUp:    viaRoute("POST /v1/operations/{id}/give-up"),
 	api.OperationGet:       viaRoute("GET /v1/operations/{id}"),
 	api.OperationList:      viaRoute("GET /v1/operations"),
 	api.EnvironmentList:    viaRoute("GET /v1/environments"),
-	api.EnvironmentRm:      viaRoute("DELETE /v1/environments/{id}"),
 	api.EnvironmentProfile: viaRoute("PATCH /v1/environments/{id}"),
 	api.EnvironmentGitHub:  viaRoute("PATCH /v1/environments/{id}"),
 	api.GitHubList:         viaRoute("GET /v1/github/accounts"),
@@ -100,7 +96,6 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.GitHubRm:           viaRoute("DELETE /v1/github/accounts/{login}"),
 	api.GitHubMain:         viaRoute("POST /v1/github/accounts/{login}/main"),
 	api.TemplateList:       viaRoute("GET /v1/environments/{id}"), // the environment's template versions
-	api.TemplateRm:         viaRoute("DELETE /v1/environments/{id}/templates/{version}"),
 	api.TemplateUse:        viaRoute("POST /v1/environments/{id}/templates/{version}/use"),
 	api.ThreadNew:          viaRoute("POST /v1/boxes/{id}/threads"),
 	api.ThreadRename:       viaRoute("PATCH /v1/boxes/{id}/threads/{n}"),
@@ -223,6 +218,15 @@ func TestEveryRPCMethodHasAV1RouteOrReason(t *testing.T) {
 			t.Errorf("rpcV1Coverage entry for %q must have exactly one of a route or a reason", m)
 		case c.route != "" && !routes[c.route]:
 			t.Errorf("rpcV1Coverage maps %q to %q, which no handler registers: fix the route in the entry, or use noRoute with a reason", m, c.route)
+		}
+	}
+}
+
+func TestV1OnlyMethodsHaveNoRPCHandler(t *testing.T) {
+	mux := newTestServer(t).apiMux()
+	for _, method := range []string{"mcp.oauth.list", "doctor.template", "machine.metrics", "env.rm", "template.rm"} {
+		if mux[method] != nil {
+			t.Errorf("%s still has an RPC handler", method)
 		}
 	}
 }

@@ -84,8 +84,7 @@ func TestTemplateRm(t *testing.T) {
 	s, removed := newTemplateRmFixture(t, nil)
 	rm := func(p api.TemplateRmParams) error {
 		p.Environment = templateRmEnvironment
-		raw, _ := json.Marshal(p)
-		_, err := s.templateRm(t.Context(), raw, nil)
+		_, err := s.removeTemplateVersion(t.Context(), p)
 		return err
 	}
 	versions := func() []int {

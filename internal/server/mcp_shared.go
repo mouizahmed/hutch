@@ -178,7 +178,7 @@ func (s *Server) mcpSharedList(profile, environment string) (api.MCPListResult, 
 	out := api.MCPListResult{Profile: prof, Servers: []api.MCPServer{}}
 	environment, _ = s.resolveEnvironmentRef(environment)
 	for _, r := range recs {
-		if environment != "" && r.Environment != "" && s.environmentRefOr(r.Environment) != environment {
+		if environment != "" && r.Environment != "" && r.Environment != environment {
 			continue
 		}
 		var si *api.MCPOAuthSignIn
@@ -585,8 +585,7 @@ func (s *Server) sharedMCPFiles(prof, environment string, set agents.Set) ([]gue
 	var active []sharedMCPRecord
 	names := map[string]bool{}
 	for _, r := range recs {
-		// Servers saved before environments were resolved may hold a slug.
-		if environment != "" && r.Environment != "" && s.environmentRefOr(r.Environment) != environment {
+		if environment != "" && r.Environment != "" && r.Environment != environment {
 			continue
 		}
 		if r.Environment != "" && environment == "" {

@@ -182,7 +182,7 @@ func storedAnywhere(t *testing.T, s *Server, mem *bucket.Mem, id, worker string,
 }
 
 // Removing a machine moves its boxes outside environments, warm, through the bucket;
-// a box made before they were stored stops the drain, saying why.
+// a box missing its storage ID stops the drain, saying why.
 func TestDrainMovesBoxesOutsideEnvironments(t *testing.T) {
 	ctx := t.Context()
 	s, err := New(Config{Dir: t.TempDir()})
@@ -249,16 +249,16 @@ func TestDrainMovesBoxesOutsideEnvironments(t *testing.T) {
 		t.Error("the new machine wasn't given the boxes' keys before they were restored on it")
 	}
 
-	// One made before this has no place in the bucket yet.
+	// A box without a storage ID has no backup location.
 	for _, id := range []string{"x", "y"} {
 		if err := s.store.deleteBox(id, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.store.putBox(api.Box{ID: "old", Worker: "w-dst", State: "asleep", Generation: 1, Created: time.Now()}); err != nil {
+	if err := s.store.putBox(api.Box{ID: "unassigned", Worker: "w-dst", State: "asleep", Generation: 1, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rm("w-dst"); err == nil || !strings.Contains(err.Error(), "old") || !strings.Contains(err.Error(), "isn't stored in the bucket yet") {
+	if err := rm("w-dst"); err == nil || !strings.Contains(err.Error(), "unassigned") || !strings.Contains(err.Error(), "has no storage ID") {
 		t.Fatalf("rm with an unstored box on the machine: %v", err)
 	}
 }
@@ -354,110 +354,6 @@ func TestReconcileBoxNamespaces(t *testing.T) {
 	if st == nil || m.uid == "" || m.uid == "b-stale-old" || m.uid == "b-stale" || m.environment != "" ||
 		st.Environment != ns(m.uid) || st.Prefix != s.environmentPrefix(ns(m.uid))+"/boxes/"+m.uid {
 		t.Errorf("the returned copy got store %+v, meta %+v; want its own namespace", st, m)
-	}
-}
-
-// A box outside an environment made before they were stored is given its place in the
-// bucket by its worker when the lead sees it asleep, once, and the worker is
-// sent the key. A worker too old for the call leaves it as it was.
-func TestBackUnstoredBoxes(t *testing.T) {
-	ctx := t.Context()
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.vault.Store(&vault{bucket: bucket.NewMem()})
-	var (
-		mu    sync.Mutex
-		calls []api.SetStoreParams
-	)
-	serveWorker(t, s, "w-new", api.Worker{ID: "w-new", Name: "new", Online: true}, rpc.Mux{
-		api.BoxSetStore: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.SetStoreParams
-			_ = json.Unmarshal(raw, &p)
-			mu.Lock()
-			calls = append(calls, p)
-			mu.Unlock()
-			return reported(api.Box{ID: p.ID, State: "asleep", Generation: 2}, &p.Store), nil
-		},
-	})
-	serveWorker(t, s, "w-old", api.Worker{ID: "w-old", Name: "old", Online: true}, rpc.Mux{})
-	for id, worker := range map[string]string{"a": "w-new", "b": "w-old"} {
-		if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: 2, Created: time.Now()}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	asleep := api.Box{State: "asleep"}
-	known := api.Box{State: "asleep", Kind: api.BoxWork}
-	for name, c := range map[string]struct {
-		known, reported api.Box
-		want            bool
-	}{
-		"asleep, unstored":   {known, asleep, true},
-		"archived":           {known, api.Box{State: "archived"}, true},
-		"running":            {known, api.Box{State: "running"}, false},
-		"the worker has one": {known, api.Box{State: "asleep", UID: "b-1"}, false},
-		"the lead has one":   {api.Box{Kind: api.BoxWork, UID: "b-1"}, asleep, false},
-		"in an environment":  {api.Box{Kind: api.BoxWork, Environment: "p"}, asleep, false},
-		"a template":         {api.Box{Kind: api.BoxTemplate}, asleep, false},
-		"the default":        {api.Box{Kind: api.BoxDefault}, asleep, false},
-		"a template version": {api.Box{Kind: api.BoxVersion}, asleep, false},
-	} {
-		if got := needsStore(c.known, c.reported); got != c.want {
-			t.Errorf("needsStore for %s = %v, want %v", name, got, c.want)
-		}
-	}
-
-	// Reports of the box asleep give it a place once, however many arrive.
-	report := func(worker, id string) {
-		t.Helper()
-		raw, _ := json.Marshal(api.Report{Boxes: []api.BoxReport{{Box: api.Box{ID: id, State: "asleep", Generation: 2}}}})
-		if _, err := s.workerMux(worker)[api.WorkerReport](ctx, raw, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 3 {
-		report("w-new", "a")
-		report("w-old", "b")
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	var m boxMeta
-	for time.Now().Before(deadline) {
-		if m, _ = s.store.meta("a"); m.uid != "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !strings.HasPrefix(m.uid, "b-") || m.environment != "" {
-		t.Fatalf("the box wasn't given a bucket ID: %+v", m)
-	}
-	time.Sleep(100 * time.Millisecond)
-	mu.Lock()
-	defer mu.Unlock()
-	ns := boxNSPrefix + m.uid
-	if len(calls) != 1 || calls[0].ID != "a" || calls[0].Store.Environment != ns || calls[0].Store.Prefix != s.environmentPrefix(ns)+"/boxes/"+m.uid {
-		t.Fatalf("the worker was asked %+v, want one call for a, with namespace %s", calls, ns)
-	}
-	a, _ := s.store.box("a")
-	if st, err := s.storeOf(a); err != nil || *st != calls[0].Store {
-		t.Errorf("storeOf(a) = %+v, %v; want %+v", st, err, calls[0].Store)
-	}
-	nw, _ := s.worker("w-new")
-	s.mu.Lock()
-	hosted := nw.environments[ns]
-	s.mu.Unlock()
-	if !hosted {
-		t.Error("the worker wasn't given the new key")
-	}
-	// The old worker refused the call: nothing was recorded, and the box can't move yet.
-	if m, _ := s.store.meta("b"); m.uid != "" {
-		t.Errorf("a box on a worker too old for it got bucket ID %q", m.uid)
-	}
-	if b, _ := s.store.box("b"); b.UID != "" {
-		if _, err := s.storeOf(b); err == nil {
-			t.Error("storeOf accepted a box with no place")
-		}
 	}
 }
 

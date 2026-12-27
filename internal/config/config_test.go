@@ -88,11 +88,11 @@ func TestRequestsLimitedByGrants(t *testing.T) {
 	environment := mustParse(t, Environment, `autonomy = "full"
 credentials = ["claude", "gh"]
 network.allow = ["10.0.5.20:5432", "10.0.0.1:22"]`)
-	usr := mustParse(t, User, `autonomy = "ask"
+	userConfig := `autonomy = "ask"
 credentials = ["claude"]
 [grants."github.com/me/app"]
-network.allow = ["10.0.5.20:5432"]`)
-	c := New(usr, environment)
+network.allow = ["10.0.5.20:5432"]`
+	c := New(mustParse(t, User, userConfig), environment)
 	c.EnvironmentID = "github.com/me/app"
 
 	checks := map[string][2]string{
@@ -114,7 +114,7 @@ network.allow = ["10.0.5.20:5432"]`)
 	}
 	c.EnvironmentID = "github.com/me/app"
 
-	text, err := c.Grant(usr.Text, c.Withheld())
+	text, err := c.Grant([]byte(userConfig), c.Withheld())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ network.allow = ["10.0.5.20:5432"]`)
 func TestEditKeepsComments(t *testing.T) {
 	text := []byte(`# my settings
 version = 1
-default_agent = "codex" # I prefer codex
+autonomy = "ask" # Confirm before acting
 
 [grants."github.com/me/app"]
 # reviewed 2026-10
@@ -153,7 +153,7 @@ credentials = [
 	}
 	want := `# my settings
 version = 1
-default_agent = "codex" # I prefer codex
+autonomy = "ask" # Confirm before acting
 machine = "me@box"
 
 [grants."github.com/me/app"]
@@ -179,9 +179,6 @@ autonomy = "full"
 // The setup prompt has agents write size as an inline table with a reason.
 func TestEditInlineTable(t *testing.T) {
 	text := []byte("version = 1\nsize = { cpu = 4, memory = \"8G\" }   # Next.js + Postgres\n")
-	if c := Comment(text, []string{"size", "memory"}); c != "Next.js + Postgres" {
-		t.Errorf("comment %q", c)
-	}
 	out, err := Set(text, []string{"size", "memory"}, "16G")
 	if err != nil {
 		t.Fatal(err)
@@ -218,12 +215,12 @@ func TestListFromString(t *testing.T) {
 }
 
 func TestEditMCPHostsCreatesTable(t *testing.T) {
-	text := []byte("version = 1\ndefault_agent = \"claude\"\n")
+	text := []byte("version = 1\nautonomy = \"ask\"\n")
 	out, err := Set(text, []string{"mcp_hosts", "linear"}, []any{"api.linear.app"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "version = 1\ndefault_agent = \"claude\"\n\n[mcp_hosts]\nlinear = [\"api.linear.app\"]\n"
+	want := "version = 1\nautonomy = \"ask\"\n\n[mcp_hosts]\nlinear = [\"api.linear.app\"]\n"
 	if string(out) != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}
@@ -232,23 +229,6 @@ func TestEditMCPHostsCreatesTable(t *testing.T) {
 	got := c.List("mcp_hosts.linear")
 	if len(got) != 1 || got[0] != "api.linear.app" {
 		t.Fatalf("parsed mcp_hosts.linear = %v", got)
-	}
-}
-
-func TestRemovedTUISettingsAreIgnored(t *testing.T) {
-	mustParse(t, User, "version = 1\n\n[tui]\nlist_width = 44\n")
-}
-
-// Each agent's default model and your default agent are a credential
-// profile's now; the old settings are ignored, not refused.
-func TestRemovedAgentDefaultsAreIgnored(t *testing.T) {
-	c := New(mustParse(t, User, "version = 1\ndefault_agent = \"codex\"\n\n[models]\ncodex = \"gpt-6.1-sol\"\n"))
-	if got := c.String("default_agent"); got != "" {
-		t.Fatalf("default_agent = %q, want unset", got)
-	}
-	c = New(mustParse(t, Environment, "version = 1\ndefault_agent = \"codex\"\n"))
-	if got := c.String("default_agent"); got != "codex" {
-		t.Fatalf("environment default_agent = %q", got)
 	}
 }
 
@@ -263,10 +243,6 @@ func TestEditLiteralStrings(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}
 
-	inlineText := []byte("version = 1\nsize = { cpu = 4, memory = '8G # keep' } # real comment\n")
-	if c := Comment(inlineText, []string{"size", "memory"}); c != "real comment" {
-		t.Fatalf("comment = %q, want %q", c, "real comment")
-	}
 	if n := brackets(`'a[b' # [ignored]`); n != 0 {
 		t.Fatalf("brackets = %d, want 0", n)
 	}
@@ -337,5 +313,13 @@ func TestCredentialsCannotNameAProfile(t *testing.T) {
 		if err := New(u, p).Unsupported(); (err == nil) != tc.ok {
 			t.Errorf("user %q, environment %q: %v, want ok=%v", tc.user, tc.environment, err, tc.ok)
 		}
+	}
+}
+
+// A config that has them still works.
+func TestRemovedUserSettingsAreIgnored(t *testing.T) {
+	c := New(mustParse(t, User, "version = 1\ndefault_agent = \"codex\"\n\n[tui]\nlist_width = 44\n\n[models]\ncodex = \"x\"\n"))
+	if got := c.String("default_agent"); got != "" {
+		t.Fatalf("default_agent = %q, want unset", got)
 	}
 }

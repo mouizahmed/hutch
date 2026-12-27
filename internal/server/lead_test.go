@@ -113,17 +113,17 @@ func TestLeadTerms(t *testing.T) {
 func TestBackupOrder(t *testing.T) {
 	now := time.Now()
 	keys := []string{
-		"server/backups/" + "0000000000001700000000000"[:16], // before terms: term 0
+		backupName(0, now),
 		backupName(2, now.Add(-time.Hour)),
 		backupName(1, now), // the passed lead, still writing
 		backupName(2, now.Add(-2*time.Hour)),
 	}
 	sort.Slice(keys, func(i, j int) bool { return newerBackup(keys[i], keys[j]) })
-	if keys[0] != backupName(2, now.Add(-time.Hour)) || keys[3] != "server/backups/0000000000001700" {
+	if keys[0] != backupName(2, now.Add(-time.Hour)) || keys[3] != backupName(0, now) {
 		t.Fatalf("order: %v", keys)
 	}
-	if term, at, ok := parseBackup("server/backups/0000001700000000"); !ok || term != 0 || at.UnixMilli() != 1700000000 {
-		t.Fatalf("a name from before terms: %d %v %v", term, at, ok)
+	if _, _, ok := parseBackup("server/backups/0000001700000000"); ok {
+		t.Fatal("accepted a backup name without a term")
 	}
 }
 

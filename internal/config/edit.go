@@ -271,22 +271,6 @@ func splitComment(s string) (value, comment string) {
 	return s, ""
 }
 
-// Comment returns the trailing comment on the line that sets path (or the inline
-// table holding it), without the "#": where an agent writes its reason.
-func Comment(text []byte, path []string) string {
-	lines, err := scan(text)
-	if err != nil {
-		return ""
-	}
-	for _, l := range lines {
-		if l.key != nil && hasPrefix(path, l.key) {
-			_, c := splitComment(l.text[keyEnd(l.text)+1:])
-			return strings.TrimSpace(strings.TrimPrefix(c, "#"))
-		}
-	}
-	return ""
-}
-
 // Remove deletes every key under prefix, and tables under it.
 func Remove(text []byte, prefix []string) ([]byte, error) {
 	lines, err := scan(text)

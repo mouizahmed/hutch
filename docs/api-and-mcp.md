@@ -187,7 +187,7 @@ curl -sX POST $HUTCH_API_URL/v1/run -H "Authorization: Bearer $HUTCH_API_TOKEN" 
 # {"box": "quiet-fox", "kept": false, "exit_code": 0, "stdout": "...", "stderr": "", "timed_out": false}
 ```
 
-The Go SDK's `RunOnce` sends it, and `apiclient.ArchiveDir(dir)` makes the archive of a folder the way the CLI does. `hutch_run_once` is the MCP tool. From the CLI, `hutch run --push <dir> -- <command>` creates the box, streams a tar of the folder in (in a Git checkout, the files `.gitignore` keeps; elsewhere everything but `.git`), streams the command's output, exits with its exit code and removes the box, on Ctrl-C too. It has no timeout; `--keep` leaves the box.
+`hutch_run_once` is the MCP tool. From the CLI, `hutch run --push <dir> -- <command>` creates the box, streams a tar of the folder in (in a Git checkout, the files `.gitignore` keeps; elsewhere everything but `.git`), streams the command's output, exits with its exit code and removes the box, on Ctrl-C too. It has no timeout; `--keep` leaves the box.
 
 ### Uploading files
 

@@ -53,7 +53,7 @@ func (k Key) Derive(purpose string) Key {
 }
 
 // EnvironmentKey encrypts an environment's templates and boxes; workers get it while they host the environment.
-// Its label and the prefix below are from before environments were called that: data in buckets depends on them.
+// The label and prefix are part of the bucket format.
 func (k Key) EnvironmentKey(environment string) Key { return k.Derive("project:" + environment) }
 
 // ServerKey encrypts the server's backups.

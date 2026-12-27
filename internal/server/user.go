@@ -668,7 +668,7 @@ func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) (er
 	if err := s.writeFiles(ctx, w, box, files); err != nil {
 		return err
 	}
-	return s.finishProviderBoxRewrite(box)
+	return nil
 }
 
 // hasCommand reports whether a box has the program a command line starts with.

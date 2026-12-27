@@ -16,7 +16,7 @@ function needsYou(t: Thread) {
  * Where a box belongs: needs you when an agent waits on it, has output you
  * haven't read, or the box is in a bad state; otherwise by whether it runs.
  */
-export function boxGroup(b: Box): BoxGroup {
+function boxGroup(b: Box): BoxGroup {
   if ((b.threads ?? []).some(needsYou)) return "needs";
   switch (b.state) {
     case "running":

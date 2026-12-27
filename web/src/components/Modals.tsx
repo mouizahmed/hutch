@@ -915,7 +915,7 @@ export function ForkModal({
 
 /** Deletes something for good, once its name is typed. */
 /** Says what of something deleted is still to be freed. */
-export function DeletedModal({ title, pending, onClose }: { title: string; pending: string; onClose: () => void }) {
+function DeletedModal({ title, pending, onClose }: { title: string; pending: string; onClose: () => void }) {
   return (
     <ModalFrame title={title} onClose={onClose}>
       <p className="text-ui-body text-ink-2">Still to be freed: {pending}.</p>

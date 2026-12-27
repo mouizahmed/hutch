@@ -69,7 +69,6 @@ func (s *Server) apiMux() rpc.Mux {
 		api.AuthOAuthStart:     s.githubOAuthStartRPC,
 		api.AuthOAuthComplete:  s.authOAuthComplete,
 		api.AuthUsage:          s.authUsage,
-		api.MCPOAuthList:       s.mcpOAuthListRPC,
 		api.MCPOAuthStart:      s.mcpOAuthStartRPC,
 		api.MCPOAuthComplete:   s.mcpOAuthCompleteRPC,
 		api.MCPOAuthLogout:     s.mcpOAuthLogoutRPC,
@@ -86,10 +85,8 @@ func (s *Server) apiMux() rpc.Mux {
 		api.CheckProvider:      rpc.Typed(s.checkThreadProvider),
 		api.ModelsList:         s.modelsList,
 		api.TemplateList:       s.templateList,
-		api.TemplateRm:         s.templateRm,
 		api.TemplateUse:        s.templateUse,
 		api.MCPMessage:         s.mcpMessage,
-		api.EnvironmentRm:      s.environmentRm,
 		api.EnvironmentProfile: rpc.Typed(s.environmentProfile),
 		api.EnvironmentGitHub:  rpc.Typed(s.environmentGitHub),
 		api.GitHubList:         rpc.Typed(s.githubList),
@@ -114,13 +111,11 @@ func (s *Server) apiMux() rpc.Mux {
 		api.TailnetGet:         rpc.Typed(s.tailnetStatus),
 		api.TailnetUp:          rpc.Typed(s.tailnetUp),
 		api.TailnetDown:        rpc.Typed(s.tailnetDown),
-		api.DoctorTemplate:     s.asOp(api.OpTemplateDoctor, s.templateBoxParam, s.doctorTemplate),
 		api.KeysIdentity:       s.keysIdentity,
 		api.SizesList:          rpc.Typed(s.sizesList),
 		api.WorkerList:         s.workerList,
 		api.MachineToken:       s.machineToken,
 		api.MachineLogs:        s.machineLogs,
-		api.MachineMetrics:     s.machineMetricsRPC,
 		api.OperationList:      s.operationList,
 		api.OperationGet:       s.operationGet,
 		api.OperationCancel:    s.operationCancel,
@@ -1003,7 +998,7 @@ func (s *Server) boxStatus(ctx context.Context, params json.RawMessage, out *rpc
 	return rpc.Relay(ctx, w.sess, api.BoxStatus, params, out)
 }
 
-func (s *Server) relayBoxStream(ctx context.Context, boxID, method string, params any, conn net.Conn, wakeFirst bool, eventKind, eventMsg string) error {
+func (s *Server) relayBoxStream(ctx context.Context, boxID, method string, params any, conn net.Conn, wakeFirst bool, eventMsg string) error {
 	var (
 		w   *workerConn
 		err error
@@ -1020,7 +1015,7 @@ func (s *Server) relayBoxStream(ctx context.Context, boxID, method string, param
 	if err != nil {
 		return err
 	}
-	go s.store.event(boxID, eventKind, eventMsg)
+	go s.store.event(boxID, method, eventMsg)
 	rpc.Splice(conn, wc)
 	return nil
 }
@@ -1031,7 +1026,7 @@ func (s *Server) boxSerial(ctx context.Context, params json.RawMessage, conn net
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.relayBoxStream(ctx, p.ID, api.BoxSerial, p, conn, false, api.BoxSerial, "")
+	return s.relayBoxStream(ctx, p.ID, api.BoxSerial, p, conn, false, "")
 }
 
 // boxExecIn is exec with the caller's input: Input frames in, Response out.
@@ -1056,7 +1051,7 @@ func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Co
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.relayBoxStream(ctx, p.ID, api.BoxPTY, p, conn, true, api.BoxPTY, strings.Join(p.Argv, " "))
+	return s.relayBoxStream(ctx, p.ID, api.BoxPTY, p, conn, true, strings.Join(p.Argv, " "))
 }
 
 func (s *Server) boxAttach(ctx context.Context, params json.RawMessage, conn net.Conn) error {
@@ -1064,5 +1059,5 @@ func (s *Server) boxAttach(ctx context.Context, params json.RawMessage, conn net
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.relayBoxStream(ctx, p.ID, api.BoxAttach, p, conn, true, api.BoxAttach, strconv.Itoa(p.N))
+	return s.relayBoxStream(ctx, p.ID, api.BoxAttach, p, conn, true, strconv.Itoa(p.N))
 }
