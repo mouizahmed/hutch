@@ -16,7 +16,8 @@ import (
 // hub sends clients what changed: after any write or report the server lists
 // boxes and workers again and sends the differences from the last list.
 type hub struct {
-	kick chan struct{}
+	kick      chan struct{}
+	refreshMu sync.Mutex
 
 	mu              sync.Mutex
 	boxes           map[string]api.Box // with their threads
@@ -49,6 +50,9 @@ func (s *Server) changed() {
 }
 
 func (s *Server) refreshEvents() error {
+	s.events.refreshMu.Lock()
+	defer s.events.refreshMu.Unlock()
+
 	ctx := context.Background()
 	boxes, err := s.boxList(ctx, nil, nil)
 	if err != nil {

@@ -195,7 +195,7 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 }
 
 func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	ws, err := s.store.workers()
+	ws, err := s.store.listedWorkers()
 	if err != nil {
 		return nil, err
 	}

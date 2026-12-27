@@ -47,6 +47,10 @@ func TestRestoreRetriesAfterChunkReadFailure(t *testing.T) {
 		created.close()
 		t.Fatal(err)
 	}
+	if _, _, err := created.putConfig(machineDoc("w-saved"), 0, "machine.max_boxes = 3\n"); err != nil {
+		created.close()
+		t.Fatal(err)
+	}
 	if err := created.close(); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +108,9 @@ func TestRestoreRetriesAfterChunkReadFailure(t *testing.T) {
 	var gone int
 	if err := recovered.readDB.QueryRow(`SELECT gone FROM workers WHERE id = 'w-saved'`).Scan(&gone); err != nil || gone != 1 {
 		t.Fatalf("restored data or recovery changes missing: gone=%d, %v", gone, err)
+	}
+	if doc, err := recovered.config(machineDoc("w-saved")); err != nil || doc.Version != 0 {
+		t.Fatalf("lost machine's override survived restore (version %d, err %v)", doc.Version, err)
 	}
 	if got, err := os.ReadFile(marker); err != nil || string(got) != "keep" {
 		t.Fatalf("unrelated file changed after retry: %q, %v", got, err)

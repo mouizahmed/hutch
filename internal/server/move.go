@@ -258,6 +258,10 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 	delete(s.workerMetrics, w.ID)
 	s.mu.Unlock()
 	s.wakeLink()
+	// A stream opened after removal returns should start without the machine.
+	if err := s.refreshEvents(); err != nil {
+		log.Printf("worker %s: refresh events after removal: %v", w.ID, err)
+	}
 	return nil, nil
 }
 
