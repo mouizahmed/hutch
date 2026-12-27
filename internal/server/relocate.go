@@ -469,7 +469,7 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 				log.Printf("max awake %s: %v", b.ID, err)
 				continue
 			}
-			msg := fmt.Sprintf("%s was awake for %s (limits.box_max_awake) and was put to sleep; hutch wake %s starts it again", b.ID, max, b.ID)
+			msg := fmt.Sprintf("%s was awake for %s (limits.box_max_awake) and was put to sleep; wake it to start it again", b.ID, max)
 			s.store.event(b.ID, "force-slept", msg)
 			s.notify("force-slept", b.ID, "Box put to sleep", msg)
 		}

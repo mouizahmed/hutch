@@ -385,7 +385,7 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 	err = cmd.Run()
 	console.Close()
 	if err != nil {
-		return fail(fmt.Errorf("runsc %s: %w (see hutch console %s)", args[0], err, b.ID))
+		return fail(fmt.Errorf("runsc %s: %w (the console of box %s says more)", args[0], err, b.ID))
 	}
 	if from == "" {
 		if _, err := w.runsc(b.GVisor, "start", sandboxID(b.ID)); err != nil {

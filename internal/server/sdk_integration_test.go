@@ -679,7 +679,7 @@ func TestMCPOverSDKAgainstRealHTTPServer(t *testing.T) {
 
 	// 11. hutch_remove_box
 	rmRes := callTool("hutch_remove_box", map[string]any{
-		"id": "mcp-e2e-box",
+		"box": "mcp-e2e-box",
 	})
 	rmStruct := rmRes["structuredContent"].(map[string]any)
 	if okVal, _ := rmStruct["ok"].(bool); !okVal || rmStruct["id"] != "mcp-e2e-box" {

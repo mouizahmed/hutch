@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -11,16 +12,37 @@ import (
 )
 
 func (s *Server) sizesList(ctx context.Context, current api.BoxSize, _ *rpc.Out) (any, error) {
-	return s.sizeFits(ctx, current)
+	return s.sizeFits(ctx, current, "")
 }
 
-func (s *Server) sizeFits(ctx context.Context, current api.BoxSize) ([]api.SizeFit, error) {
+// imageBoxSize is what a box from image gets when none is asked for.
+func (s *Server) imageBoxSize(image string) (api.BoxSize, error) {
+	cfg, err := s.settings()
+	if err != nil {
+		return api.BoxSize{}, err
+	}
+	if image != api.DefaultImage {
+		return api.BoxSize{CPU: int(cfg.Int("size.cpu")), MemMiB: int(cfg.Size("size.memory") >> 20)}, nil
+	}
+	vcpus, memMiB, err := setSize(cfg)
+	template := s.defaultTemplateSize()
+	return api.BoxSize{CPU: cmp.Or(vcpus, template.vcpus), MemMiB: cmp.Or(memMiB, template.memMiB)}, err
+}
+
+// sizeFits lists the sizes with current marked, or when none is given, the size
+// of a new box from image, else your configured size.
+func (s *Server) sizeFits(ctx context.Context, current api.BoxSize, image string) ([]api.SizeFit, error) {
 	if current == (api.BoxSize{}) {
 		cfg, err := s.settings()
 		if err != nil {
 			return nil, err
 		}
 		current = api.BoxSize{CPU: int(cfg.Int("size.cpu")), MemMiB: int(cfg.Size("size.memory") >> 20)}
+		if image != "" {
+			if current, err = s.imageBoxSize(image); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if current.CPU <= 0 || current.MemMiB <= 0 {
 		return nil, rpc.Errorf(rpc.Invalid, "cpu and mem_mib must both be positive integers")
@@ -79,7 +101,7 @@ func (s *Server) httpSizes(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		}
 		current = api.BoxSize{CPU: cpu, MemMiB: memory}
 	}
-	res, err := s.sizeFits(r.Context(), current)
+	res, err := s.sizeFits(r.Context(), current, q.Get("image"))
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -396,5 +396,5 @@ func (s *store) nameFree(name string) error {
 }
 
 func nameTaken(name string) error {
-	return fmt.Errorf("a machine named %s is already added: choose another with --name", name)
+	return fmt.Errorf("a machine named %s is already added: choose another name", name)
 }

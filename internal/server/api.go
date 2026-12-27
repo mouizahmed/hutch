@@ -25,7 +25,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.MachineLead:        s.machineLead,
 		api.BoxList:            s.boxList,
 		api.BoxBoot:            s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
-		api.BoxFork:            s.nameCopy(s.asOp(api.OpFork, boxIDParam, s.boxFork)),
+		api.BoxFork:            s.asOp(api.OpFork, boxIDParam, s.boxFork),
 		api.BoxNewBatch:        s.boxBatch,
 		api.EnvironmentList:    s.environmentList,
 		api.BoxSleep:           s.boxSleep,
@@ -345,16 +345,23 @@ type pendingExpiry struct {
 
 type pendingExpiryKey struct{}
 
-// createWithExpiry reserves the name while create runs. If ttl is set, the
+// createWithExpiry reserves the name while create runs, first choosing one for a
+// box given none: a copy's after source, the box it copies. If ttl is set, the
 // expiry is recorded as the box appears, or after create returns.
-func (s *Server) createWithExpiry(ctx context.Context, id, ttl string, create func(context.Context) (any, error)) (any, error) {
+func (s *Server) createWithExpiry(ctx context.Context, name *string, source, ttl string, create func(context.Context) (any, error)) (any, error) {
 	d, err := parseTokenTTL(ttl)
 	if err != nil {
 		return nil, err
 	}
-	if _, taken := s.creatingNames.LoadOrStore(id, struct{}{}); taken {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q is already being created", id)
+	if *name = strings.TrimSpace(*name); *name == "" {
+		if *name, err = s.reserveName(source); err != nil {
+			return nil, err
+		}
+		s.setOpBox(ctx, *name)
+	} else if _, taken := s.creatingNames.LoadOrStore(*name, struct{}{}); taken {
+		return nil, rpc.Errorf(rpc.Conflict, "box %q is already being created", *name)
 	}
+	id := *name
 	defer s.creatingNames.Delete(id)
 	cctx := ctx
 	if d > 0 && id != "" {
@@ -387,14 +394,10 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.createWithExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.bootBox(ctx, params, out) })
+	return s.createWithExpiry(ctx, &p.ID, "", p.TTL, func(ctx context.Context) (any, error) { return s.bootBox(ctx, p, out) })
 }
 
-func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.BootParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) bootBox(ctx context.Context, p api.BootParams, out *rpc.Out) (any, error) {
 	if err := s.checkNewName(p.ID); err != nil {
 		return nil, err
 	}
@@ -422,14 +425,10 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.createWithExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.forkBox(ctx, params, out) })
+	return s.createWithExpiry(ctx, &p.ID, p.Source, p.TTL, func(ctx context.Context) (any, error) { return s.forkBox(ctx, p, out) })
 }
 
-func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.ForkParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) forkBox(ctx context.Context, p api.ForkParams, out *rpc.Out) (any, error) {
 	if err := s.checkNewName(p.ID); err != nil {
 		return nil, err
 	}
@@ -554,25 +553,6 @@ func (s *Server) newCopy(n *newBox) error {
 	return nil
 }
 
-// nameCopy names a copy after its source when it is given no name, before the
-// operation is recorded on it.
-func (s *Server) nameCopy(next rpc.Handler) rpc.Handler {
-	return func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-		var p api.ForkParams
-		if err := rpc.Decode(params, &p); err != nil {
-			return nil, err
-		}
-		if p.ID = strings.TrimSpace(p.ID); p.ID == "" && p.Source != "" {
-			p.ID = copyName(p.Source)
-		}
-		raw, err := json.Marshal(p)
-		if err != nil {
-			return nil, err
-		}
-		return next(ctx, raw, out)
-	}
-}
-
 // bringBack restores box id from the bucket when the machine it was on is lost, for
 // a copy of it, which doesn't wake it.
 func (s *Server) bringBack(ctx context.Context, id string, out io.Writer) error {
@@ -592,8 +572,32 @@ func (s *Server) bringBack(ctx context.Context, id string, out io.Writer) error 
 	return err
 }
 
-func copyName(source string) string {
-	return names.Fit(source, "-fork-"+randomHex(2), names.Max)
+// reserveName is a free name for a box given none, held in creatingNames: a
+// new one like quiet-fox, a copy of source after it.
+func (s *Server) reserveName(source string) (name string, err error) {
+	free := func(n string) bool {
+		if _, taken := s.creatingNames.LoadOrStore(n, struct{}{}); taken {
+			return false
+		}
+		if cerr := s.checkNewName(n); cerr != nil {
+			s.creatingNames.Delete(n)
+			if rpc.KindOf(cerr) != rpc.Conflict {
+				err = cerr
+				return true // no other name would fare better
+			}
+			return false
+		}
+		return true
+	}
+	if source == "" {
+		name = names.New(free)
+		return name, err
+	}
+	for {
+		if name = names.Fit(source, "-fork-"+randomHex(2), names.Max); free(name) {
+			return name, err
+		}
+	}
 }
 
 func (s *Server) workerFor(id string) (*workerConn, error) {
@@ -651,6 +655,10 @@ func (s *Server) boxWake(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	if !b.State.Sleeping() {
 		if _, err := s.worker(b.Worker); err == nil {
+			if b.State == api.BoxRunning {
+				fmt.Fprintf(stderr, "%s is awake already.\n", p.ID)
+				return b, nil
+			}
 			return nil, rpc.Errorf(rpc.Conflict, "box %q is %s", p.ID, b.State)
 		}
 	}
@@ -664,9 +672,9 @@ func (s *Server) boxWake(ctx context.Context, params json.RawMessage, out *rpc.O
 func notVersion(b api.Box) error {
 	switch b.Kind {
 	case api.BoxVersion:
-		return fmt.Errorf("%s is a frozen template version; use hutch template shell", b.ID)
+		return fmt.Errorf("%s is a frozen template version: open the environment's template box to change the template", b.ID)
 	case api.BoxSnapshot:
-		return rpc.Errorf(rpc.Conflict, "%s is a snapshot, which never runs: start a box from it with hutch new --from %s, or delete it with hutch snapshot rm %s", b.ID, b.ID, b.ID)
+		return rpc.Errorf(rpc.Conflict, "%s is a snapshot, which never runs: start a box from it, or delete it", b.ID)
 	case api.BoxDefault:
 		return fmt.Errorf("%s is this machine's default template, which hutchd manages", b.ID)
 	case api.BoxWork, api.BoxTemplate:

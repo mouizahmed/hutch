@@ -746,9 +746,9 @@ func (s *Server) loginRevoked(login string) {
 	if told {
 		return
 	}
-	msg := fmt.Sprintf("%s's provider refused to refresh its login in profile %s (invalid_grant): sign in again with hutch login %s --profile %s", name, prof, name, prof)
+	msg := fmt.Sprintf("%s's provider refused to refresh its login in profile %s (invalid_grant): sign in to it again", name, prof)
 	if strings.HasPrefix(name, mcpGrantPrefix) {
-		msg = fmt.Sprintf("MCP server %s refused to refresh its sign-in in profile %s (invalid_grant): sign in again with hutch mcp login <url> --name %s --profile %s", strings.TrimPrefix(name, mcpGrantPrefix), prof, strings.TrimPrefix(name, mcpGrantPrefix), prof)
+		msg = fmt.Sprintf("MCP server %s refused to refresh its sign-in in profile %s (invalid_grant): sign in to it again", strings.TrimPrefix(name, mcpGrantPrefix), prof)
 	}
 	s.store.event("", "login", msg)
 	s.notify("login", "", "Login needs signing in again", msg)

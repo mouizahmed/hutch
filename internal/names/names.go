@@ -21,14 +21,14 @@ var nouns = []string{
 	"yak", "zebra", "beetle", "dingo", "egret", "ferret", "gopher", "hedgehog", "jackal", "magpie",
 }
 
-// New returns a name not in taken.
-func New(taken map[string]bool) string {
+// New returns a name free accepts.
+func New(free func(string) bool) string {
 	for i := 0; ; i++ {
 		n := adjectives[rand.IntN(len(adjectives))] + "-" + nouns[rand.IntN(len(nouns))]
 		if i >= 100 {
 			n += "-" + strconv.Itoa(rand.IntN(1000))
 		}
-		if !taken[n] {
+		if free(n) {
 			return n
 		}
 	}

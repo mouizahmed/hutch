@@ -541,7 +541,7 @@ func (n *newBox) checkoutRepos(stderr io.Writer) ([]api.EnvironmentRepo, error) 
 	repos, skipped := checkoutRepos(n.env, n.version.Commits)
 	if len(repos) == 0 || repos[0].Path != api.RootPath {
 		if n.row.code == codeWork {
-			return nil, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: fork %s's disk instead (--from %s)", n.env.Slug, api.RootPath, n.source.ID, n.source.ID)
+			return nil, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: make a copy of box %s instead", n.env.Slug, api.RootPath, n.source.ID)
 		}
 		if n.Branch != "" || n.Base != "" {
 			return nil, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to check out a branch in", n.env.Slug, api.RootPath)

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,7 +41,33 @@ func callOperation(ctx context.Context, sess *yamux.Session, method string, para
 		}
 		return fmt.Errorf("stopped following; the operation keeps running\n  hutch operations %s", id)
 	}
+	if err != nil && id != "" && method == api.BoxBoot {
+		return createError{id, err}
+	}
 	return err
+}
+
+// createError is how a create failed, with its operation, which has the name
+// hutchd gave a box given none.
+type createError struct {
+	op string
+	error
+}
+
+func (e createError) Unwrap() error { return e.error }
+
+// createdName is the name of the box a create that failed with err was making:
+// name if one was typed, else the one its operation records, or "".
+func createdName(ctx context.Context, sess *yamux.Session, name string, err error) string {
+	var failed createError
+	if name != "" || !errors.As(err, &failed) {
+		return name
+	}
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	var op api.Operation
+	_ = rpc.Call(c, sess, api.OperationGet, api.IDParams{ID: failed.op}, &op)
+	return op.Box
 }
 
 // callOperationOrCancel is callOperation for work nobody wants once its caller
@@ -52,6 +79,9 @@ func callOperationOrCancel(ctx context.Context, sess *yamux.Session, method stri
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_ = rpc.Call(c, sess, api.OperationCancel, api.IDParams{ID: id}, nil)
+	}
+	if err != nil && id != "" {
+		return createError{id, err}
 	}
 	return err
 }

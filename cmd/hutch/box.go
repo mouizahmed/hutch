@@ -114,7 +114,7 @@ func (f *copyFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.on, "on", "", "the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is")
 	c.Flags().StringVar(&f.ttl, "ttl", "", "remove the new box after this long, running or asleep, with its backups (like 1h or 2d); a copy never takes its source's")
 	c.Flags().StringVar(&f.profile, "profile", "", "credential profile of the new box's logins, default agent and model (default: a copy's source's, else the environment's, else the default profile)")
-	f.size.register(c, "vCPUs (default: a copy's source's, or size.cpu with --image)", "memory, like 8G (default: a copy's source's, or size.memory with --image)")
+	f.size.register(c, "vCPUs (default: a copy's source's; with --image, your size.cpu, else the default template's or 4)", "memory, like 8G (default: a copy's source's; with --image, your size.memory, else the default template's or 8G)")
 }
 
 // of is the copy of box source these flags ask for.
@@ -173,12 +173,6 @@ checkout is unchanged.`,
 				return err
 			}
 			name, profile, branch, cpus := made.name, made.profile, made.branch, made.size.cpu
-			// The server names a batch's boxes.
-			if name == "" && count == 1 {
-				if name, err = newBoxName(ctx, sess); err != nil {
-					return err
-				}
-			}
 			repo, err := config.FindRepo(".")
 			if err != nil {
 				return err
@@ -243,8 +237,9 @@ checkout is unchanged.`,
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
 					var bs []api.Box
-					if rpc.Call(ctx, sess, api.BoxList, struct{}{}, &bs) == nil && slices.ContainsFunc(bs, func(x api.Box) bool { return x.ID == name }) {
-						return fmt.Errorf("%w\n  hutch console %s", err, name)
+					made := createdName(ctx, sess, name, err)
+					if rpc.Call(ctx, sess, api.BoxList, struct{}{}, &bs) == nil && slices.ContainsFunc(bs, func(x api.Box) bool { return x.ID == made }) {
+						return fmt.Errorf("%w\n  hutch console %s", err, made)
 					}
 					return err
 				}

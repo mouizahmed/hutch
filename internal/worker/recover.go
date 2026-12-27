@@ -161,7 +161,7 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 			return err
 		}
 		return w.save(&Box{ID: id, State: Failed, Created: time.Now().UTC(), Problem: fmt.Sprintf(
-			"%v, so it can't start; its files are kept in %s on its machine: copy what you need, then remove it (hutch rm %s)", err, w.boxDir(id), id)})
+			"%v, so it can't start; its files are kept in %s on its machine: copy what you need, then delete box %s", err, w.boxDir(id), id)})
 	} else if err != nil {
 		return fmt.Errorf("kept as it is: %w", err)
 	}

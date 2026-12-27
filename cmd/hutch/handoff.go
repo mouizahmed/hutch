@@ -23,7 +23,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/dirtar"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -97,13 +96,8 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		return res, err
 	}
 	ensureGitIdentity(ctx, sess)
-	name, noSession := o.name, o.noSession
-	if name == "" {
-		if name, err = newBoxName(ctx, sess); err != nil {
-			return res, err
-		}
-	}
-	p := api.ForkParams{ID: name, Profile: o.profile}
+	noSession := o.noSession
+	p := api.ForkParams{ID: o.name, Profile: o.profile}
 	repo, err := config.FindRepo(dir)
 	if err != nil {
 		return res, err
@@ -384,18 +378,6 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		fmt.Fprintf(out, "\nContinue a %s session here:\n  %s\n", name, res.Continue[name])
 	}
 	return res, nil
-}
-
-func newBoxName(ctx context.Context, sess *yamux.Session) (string, error) {
-	boxes, err := listBoxes(ctx, sess)
-	if err != nil {
-		return "", err
-	}
-	taken := map[string]bool{}
-	for _, b := range boxes {
-		taken[b.ID] = true
-	}
-	return names.New(taken), nil
 }
 
 // gitDelta fills in what a box needs to continue the current branch: HEAD, the

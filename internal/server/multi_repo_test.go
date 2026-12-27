@@ -741,7 +741,7 @@ func TestSiblingRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = v.s.forkEnvironment(t.Context(), api.ForkParams{ID: "copy", Environment: e.ID, Credentials: []string{"*"}}, src, io.Discard, io.Discard)
-	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "--from work") {
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "copy of box work") {
 		t.Fatalf("from box = %v", err)
 	}
 	// A fork of the box's disk branches every repository.
@@ -905,7 +905,7 @@ func TestHTTPBuildReplacesFailedTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	const route = "/v1/environments/app/"
-	if code, body := v.publish(route+"template-publish", map[string]any{}); code != http.StatusConflict || !strings.Contains(body, "hutch template build --env app") {
+	if code, body := v.publish(route+"template-publish", map[string]any{}); code != http.StatusConflict || !strings.Contains(body, "build app's template again") {
 		t.Errorf("publish failed template = %d %s, want rebuild instructions", code, body)
 	}
 	resp := doHTTPJSON(t, http.MethodPost, v.url+route+"template-build", v.token, map[string]any{})
@@ -1033,7 +1033,7 @@ func TestFirstPublishRetriedAndOvertaken(t *testing.T) {
 		}
 	}
 	recipe("test -e fixed\n")
-	if code, got := v.publish("/v1/environments/app/template-publish", map[string]any{}); code == http.StatusOK || !strings.Contains(got, "hutch template shell") {
+	if code, got := v.publish("/v1/environments/app/template-publish", map[string]any{}); code == http.StatusOK || !strings.Contains(got, "left running to look into") {
 		t.Fatalf("failing build: %d %s", code, got)
 	}
 	if _, err := v.s.store.box("app-template"); err != nil {

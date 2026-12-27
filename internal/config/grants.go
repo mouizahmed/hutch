@@ -157,7 +157,7 @@ func (c *Config) Unsupported() error {
 	}
 	for _, l := range logins {
 		if prof, login, ok := strings.Cut(l, ":"); ok {
-			return fmt.Errorf("credentials: %q names a credential profile; list only the login (%q), and choose the profile with hutch env profile %s, or --profile for one box", l, login, prof)
+			return fmt.Errorf("credentials: %q names a credential profile; list only the login (%q), and set %s as the environment's profile, or as one box's", l, login, prof)
 		}
 	}
 	return nil

@@ -267,7 +267,7 @@ func TestForkNow(t *testing.T) {
 	}
 	fork := func(src, name string) (api.Box, error) {
 		raw, _ := json.Marshal(api.ForkParams{Source: src, ID: name})
-		res, err := s.nameCopy(s.boxFork)(t.Context(), raw, nil)
+		res, err := s.boxFork(t.Context(), raw, nil)
 		if err != nil {
 			return api.Box{}, err
 		}

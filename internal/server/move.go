@@ -380,7 +380,7 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 			}
 			continue
 		case api.BoxTemplate:
-			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: remove it first (hutch rm %s)", b.Environment, b.ID))
+			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: delete box %s first", b.Environment, b.ID))
 		case api.BoxWork, api.BoxSnapshot:
 		}
 		r, err := s.move(ctx, b.ID, moveOpts{mode: moveNow}, stdout, stderr)

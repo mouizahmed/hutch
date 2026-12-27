@@ -34,7 +34,7 @@ hutch config validate                  # check every layer against the schema
 | Key | Layer | Default | |
 | --- | --- | --- | --- |
 | `default_agent` | environment | the credential profile's | Agent for the environment's new terminals |
-| `size.cpu`, `size.memory` | environment | `4`, `8G` | Each box's vCPUs and memory |
+| `size.cpu`, `size.memory` | user, environment | `4`, `8G` | Each box's vCPUs and memory |
 | `disk.size` | environment | `50G` | Each box's disk, allocated as it's used |
 | `idle_timeout` | environment | `10m` | A box sleeps after this long without activity |
 | `base` | environment | the default branch | Branch new boxes start from |
@@ -56,7 +56,7 @@ The server resolves these settings, so a box or terminal gets the same ones whet
 
 - A box from an environment's template, or with another box's Git work (`--work-from`), takes the environment's `idle_timeout`, `idle.cpu_threshold`, `network.*` and `autonomy` as its `hutch.toml` is now, and `base` when it starts from the template.
 - A copy of a box (fork, `--from`) keeps its source's size, idle settings, logins and allowed addresses; its network is never looser than its environment asks now.
-- A box outside an environment takes your settings. A box of an image other than the default one is sized by the defaults of `size.cpu`, `size.memory` and `disk.size`.
+- A box outside an environment takes your settings. A box from an image takes your `size.cpu` and `size.memory`. If you set none, the default image's box has its template's size, and another image's `4` and `8G`; `disk.size` keeps its default.
 - Every new terminal and headless run takes `autonomy` and `default_agent` from your settings and the box's environment as they are then.
 
 The [settings reference](reference/settings.md) has the rest, including the machine's memory, placement, and backup settings.

@@ -438,7 +438,7 @@ func (w *Worker) ConsoleInput(id string) (*os.File, error) {
 		return nil, fmt.Errorf("box %q is not running", id)
 	}
 	if b.GVisor != "" {
-		return nil, fmt.Errorf("gVisor boxes have no serial console; hutch shell %s opens a root shell with --user root", id)
+		return nil, fmt.Errorf("gVisor boxes have no serial console: open a shell in %s as root instead", id)
 	}
 	f, err := os.OpenFile(w.consoleInPath(id), os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENXIO) {

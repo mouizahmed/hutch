@@ -13,7 +13,7 @@ In a checkout of an environment's repository, once it has a template:
 hutch new "Fix the flaky login test"
 ```
 
-The box is a copy of the [template version in use](templates.md#go-back-to-an-earlier-version), on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. Boxes get a generated name like `quiet-fox` unless you give one with `--name`.
+The box is a copy of the [template version in use](templates.md#go-back-to-an-earlier-version), on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. A box you don't name gets a free one like `quiet-fox`, and an unnamed copy `<source>-fork-` and four hex digits, however you make it: `hutch`, `/v1`, MCP or the console.
 
 A box name has up to 63 lowercase letters, digits and hyphens, and starts with a letter or digit. An environment keeps some names for itself: with slug `app`, `app-template`, `app-resolve`, `app-v1`, `app-v2` and so on, and their `-refresh` and `-<six hex digits>[-build]` forms. A box can't be given one of those, and a new environment can't take a slug whose names a box already has. Where Hutch names a box after another (`-fork-1a2b`, `-restored-1a2b`, `-returned`), it cuts the first name to keep within 63.
 
@@ -37,7 +37,7 @@ hutch new --image base --cpu 1 --memory 1G --cmd bash --name scratch
 
 A box outside an environment is backed up, moved and restored like any other. Its backups are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
 
-A new box outside an environment is a fork of its machine's default template, the default image with the agents installed. The first one builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A stop of `hutchd` waits for the new boxes that need it, and a build that nobody waits for is cut short and started again later. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
+A new box outside an environment is a fork of its machine's default template, the default image with the agents installed. It has the template's size and starts from its memory, unless you [set `size.cpu` or `size.memory`](configuration.md#grants) in your config or ask for another size. The first one builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A stop of `hutchd` waits for the new boxes that need it, and a build that nobody waits for is cut short and started again later. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
 
 If the machines are full, or `limits.awake_boxes` (8) boxes are already awake, a new box queues and starts when there's room. `hutch ls` shows why it's waiting.
 
@@ -120,6 +120,8 @@ Boxes sleep on their own after `idle_timeout` without activity, and wake when yo
 hutch sleep <box>
 hutch wake <box>
 ```
+
+Waking a box that's already awake succeeds and says so.
 
 A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
 

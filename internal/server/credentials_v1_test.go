@@ -128,11 +128,11 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 
 	// run: its box takes the same field.
 	// The test worker serves no exec stream, so the command fails after the box exists.
-	_, _, _ = s.runOnce(ctx, tok, runOnceHTTPRequest{Command: "true", Image: "ubuntu", Egress: "deny", Keep: true})
+	ran, _, _ := s.runOnce(ctx, tok, runOnceHTTPRequest{Command: "true", Image: "ubuntu", Egress: "deny", Keep: true})
 	mu.Lock()
 	var runBoots int
 	for id, p := range boots {
-		if len(id) > 4 && id[:4] == "box-" {
+		if id == ran.Box {
 			runBoots++
 			stored, _ := s.store.boxCredentials(id)
 			if stored == nil || len(stored) != 0 || p.Egress != "deny" {
