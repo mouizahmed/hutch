@@ -728,7 +728,9 @@ func (s *Server) loginRevoked(login string) {
 		return
 	}
 	msg := fmt.Sprintf("%s's provider refused to refresh its login in profile %s (invalid_grant): sign in to it again", name, prof)
-	if strings.HasPrefix(name, mcpGrantPrefix) {
+	if name == openCodeGo {
+		msg = fmt.Sprintf("OpenCode Go refused to refresh its sign-in in profile %s; sign in again", prof)
+	} else if strings.HasPrefix(name, mcpGrantPrefix) {
 		msg = fmt.Sprintf("MCP server %s refused to refresh its sign-in in profile %s (invalid_grant): sign in to it again", strings.TrimPrefix(name, mcpGrantPrefix), prof)
 	}
 	s.store.event("", "login", msg)

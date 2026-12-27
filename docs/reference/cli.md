@@ -1344,7 +1344,7 @@ hutch github set <account> [flags]
 
 ### hutch login
 
-Sign in to anthropic, openai, google or gh.
+Sign in to anthropic, openai, google, opencode-go or gh.
 
 ```text
 hutch login <provider> [flags]

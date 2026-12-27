@@ -61,6 +61,8 @@ type Login struct {
 	// TokenURL is where the login refreshes its tokens (OAuth 2); empty for one
 	// that doesn't.
 	TokenURL string `json:"token_url,omitempty"`
+	// RefreshJSON uses JSON for lead-only refreshes and requires durable storage before publication.
+	RefreshJSON bool `json:"refresh_json,omitempty"`
 	// RefreshGroup identifies projections of the same rotating OAuth tokens.
 	RefreshGroup string `json:"refresh_group,omitempty"`
 	// Headers are the request headers its placeholders are swapped in, besides

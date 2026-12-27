@@ -14,6 +14,9 @@ import (
 )
 
 func loginPrefix(profile, agent string) string {
+	if agent == openCodeGo {
+		return providerPart(profile, agent) + "login/" + agent + "/"
+	}
 	provider := providerFor(builtinCredentialAdapters[agent], nil, agents.CredentialSignIn)
 	if provider == "" {
 		return profileParts(profile) + "login/" + agent + "/"

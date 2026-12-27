@@ -114,7 +114,13 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 				}
 				p.Agents = append(p.Agents, pa)
 			} else if slices.Contains(s.usableProviders(prof, a), p.Name) {
-				p.Agents = append(p.Agents, api.ProviderAgent{Name: a.Name})
+				pa := api.ProviderAgent{Name: a.Name}
+				if p.Name == openCodeGo {
+					for _, k := range a.Providers[p.Name] {
+						pa.Credentials = append(pa.Credentials, string(k))
+					}
+				}
+				p.Agents = append(p.Agents, pa)
 			}
 			if s.defaultProvider(prof, a.Name) == p.Name {
 				p.DefaultFor = append(p.DefaultFor, a.Name)
@@ -125,7 +131,9 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 			// Codex and OpenCode share their ChatGPT accounts: one sign-in, two
 			// agents. OpenCode uses Claude Code's sign-in while Claude Code does.
 			from := cmp.Or(borrowedSignIn(a, p.Name), a.Name)
-			if from != a.Name {
+			if p.Name == openCodeGo {
+				from = openCodeGo
+			} else if from != a.Name {
 				if held, err := s.borrowedSignInHeld(prof, a, p.Name); err != nil {
 					return api.ProvidersResult{}, err
 				} else if !held {
@@ -393,6 +401,9 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 
 func (s *Server) signInAgent(provider, agent string) (string, error) {
 	set := s.adapters()
+	if provider == openCodeGo && (agent == "" || agent == openCodeGo || set[agent] != nil && slices.Contains(set[agent].Providers[provider], agents.CredentialSignIn)) {
+		return openCodeGo, nil
+	}
 	var names []string
 	for _, a := range set.Sorted() {
 		if a.Agent() && slices.Contains(a.Providers[provider], agents.CredentialSignIn) {
@@ -457,7 +468,7 @@ func keyHint(key string) string {
 }
 
 func builtinProviderOrder() []string {
-	first := []string{"anthropic", "openai", "google"}
+	first := []string{"anthropic", "openai", "google", openCodeGo}
 	rest := slices.DeleteFunc(slices.Sorted(maps.Keys(builtinProviderSpecs)), func(id string) bool { return slices.Contains(first, id) })
 	return append(slices.DeleteFunc(first, func(id string) bool { _, ok := builtinProviderSpecs[id]; return !ok }), rest...)
 }

@@ -1238,7 +1238,7 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 		}
 		hasKey := false
 		for provider, kinds := range a.Providers {
-			if slices.Contains(kinds, agents.CredentialKey) {
+			if slices.Contains(kinds, agents.CredentialKey) && (provider != openCodeGo || nativeProvider(a, provider)) {
 				key, _ := s.providerKey(prof, provider)
 				hasKey = hasKey || key.Value != ""
 			}

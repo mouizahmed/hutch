@@ -175,11 +175,11 @@ func TestRefreshStoreOrder(t *testing.T) {
 		}
 		return nil
 	}
-	p.queueStore(st, "agent", first, firstExp)
+	p.queueStore(st, Login{Name: "agent"}, first, firstExp)
 	if got := <-attempts; got.name != "first" || !got.exp.Equal(firstExp) {
 		t.Fatalf("first attempt = %+v, want first with expiry %v", got, firstExp)
 	}
-	p.queueStore(st, "agent", second, secondExp)
+	p.queueStore(st, Login{Name: "agent"}, second, secondExp)
 	for _, want := range []attempt{
 		{"first", firstExp},
 		{"second", secondExp},

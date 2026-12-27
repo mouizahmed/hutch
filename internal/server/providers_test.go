@@ -39,7 +39,7 @@ func TestListAgentsProviderMetadata(t *testing.T) {
 	}
 	// An agent declaring none lists empty protocols, not null.
 	want := map[string]metadata{
-		"claude": {"claude", map[string][]string{"anthropic": {"key", "sign-in"}}, []string{"anthropic"}},
+		"claude": {"claude", map[string][]string{"anthropic": {"key", "sign-in"}, "opencode-go": {"key", "sign-in"}}, []string{"anthropic"}},
 		"agy":    {"agy", map[string][]string{"google": {"key", "sign-in"}}, []string{}},
 	}
 	for _, got := range list {

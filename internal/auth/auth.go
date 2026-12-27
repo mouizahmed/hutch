@@ -119,23 +119,15 @@ func StartDevice(ctx context.Context, cfg DeviceConfig) (*DeviceSession, error) 
 	for k, v := range cfg.ExtraParams {
 		form.Set(k, v)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.DeviceURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := httpClient(cfg.HTTPClient).Do(req)
+	status, body, err := devicePOST(ctx, cfg, cfg.DeviceURL, form)
 	if err != nil {
 		return nil, fmt.Errorf("device authorization request: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("device authorization failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if status != http.StatusOK {
+		if cfg.API == "opencode" {
+			return nil, fmt.Errorf("OpenCode device authorization failed (HTTP %d)", status)
+		}
+		return nil, fmt.Errorf("device authorization failed (%d): %s", status, strings.TrimSpace(string(body)))
 	}
 	var res struct {
 		DeviceCode              string `json:"device_code"`
@@ -148,7 +140,22 @@ func StartDevice(ctx context.Context, cfg DeviceConfig) (*DeviceSession, error) 
 		ErrorDescription        string `json:"error_description"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
+		if cfg.API == "opencode" {
+			return nil, errors.New("invalid OpenCode device response")
+		}
 		return nil, fmt.Errorf("parse device response: %w", err)
+	}
+	if cfg.API == "opencode" {
+		base, _ := url.Parse(strings.TrimSuffix(cfg.DeviceURL, "auth/device/code"))
+		u, err := base.Parse(res.VerificationURIComplete)
+		if err != nil || res.VerificationURIComplete == "" || u.Hostname() == "" || u.User != nil ||
+			(u.Scheme != "http" && u.Scheme != "https") {
+			return nil, errors.New("invalid OpenCode device verification URL")
+		}
+		res.VerificationURI, res.VerificationURIComplete = u.String(), u.String()
+		if res.Error != "" {
+			return nil, errors.New("OpenCode device authorization failed")
+		}
 	}
 	if res.Error != "" {
 		return nil, fmt.Errorf("device authorization: %s: %s", res.Error, res.ErrorDescription)
@@ -183,9 +190,8 @@ func PollDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession) (*To
 	if cfg.API == "openai" {
 		return pollOpenAIDevice(ctx, cfg, sess)
 	}
-	client := httpClient(cfg.HTTPClient)
 	return waitDevice(ctx, sess, func() (*Token, bool, error) {
-		tok, errCode, errDesc, err := pollDeviceOnce(ctx, client, cfg, sess.DeviceCode)
+		tok, errCode, errDesc, err := pollDeviceOnce(ctx, cfg, sess.DeviceCode)
 		if err != nil || tok != nil {
 			return tok, false, err
 		}
@@ -198,6 +204,9 @@ func PollDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession) (*To
 			return nil, false, errors.New("device code expired before approval")
 		case "access_denied":
 			return nil, false, errors.New("authorization was denied by the user")
+		}
+		if cfg.API == "opencode" {
+			return nil, false, errors.New("OpenCode device authorization failed")
 		}
 		if errDesc != "" {
 			return nil, false, fmt.Errorf("oauth device error (%s): %s", errCode, errDesc)
@@ -235,26 +244,15 @@ func waitDevice(ctx context.Context, sess *DeviceSession, poll func() (tok *Toke
 	}
 }
 
-func pollDeviceOnce(ctx context.Context, client *http.Client, cfg DeviceConfig, deviceCode string) (tok *Token, errCode, errDesc string, err error) {
+func pollDeviceOnce(ctx context.Context, cfg DeviceConfig, deviceCode string) (tok *Token, errCode, errDesc string, err error) {
 	form := url.Values{
 		"client_id":   {cfg.ClientID},
 		"device_code": {deviceCode},
 		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, "", "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
+	status, body, err := devicePOST(ctx, cfg, cfg.TokenURL, form)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("device token poll: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if err != nil {
-		return nil, "", "", err
 	}
 	var payload struct {
 		AccessToken      string `json:"access_token"`
@@ -267,13 +265,16 @@ func pollDeviceOnce(ctx context.Context, client *http.Client, cfg DeviceConfig, 
 		ErrorDescription string `json:"error_description"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, "", "", fmt.Errorf("parse device token response (%d): %w", resp.StatusCode, err)
+		return nil, "", "", fmt.Errorf("invalid device token response (HTTP %d)", status)
 	}
 	if payload.Error != "" {
 		return nil, payload.Error, payload.ErrorDescription, nil
 	}
-	if resp.StatusCode != http.StatusOK || payload.AccessToken == "" {
-		return nil, "", "", fmt.Errorf("device token endpoint returned %d without access_token", resp.StatusCode)
+	if status != http.StatusOK || payload.AccessToken == "" {
+		return nil, "", "", fmt.Errorf("device token endpoint returned %d without access_token", status)
+	}
+	if cfg.API == "opencode" && (payload.RefreshToken == "" || payload.ExpiresIn <= 0) {
+		return nil, "", "", errors.New("OpenCode device token response is missing refresh credentials")
 	}
 	t := &Token{
 		AccessToken:  payload.AccessToken,
@@ -543,4 +544,53 @@ func EvaluateHealth(kind string, expiresAt time.Time, revoked bool, now time.Tim
 		return HealthExpiring
 	}
 	return HealthValid
+}
+
+func devicePOST(ctx context.Context, cfg DeviceConfig, endpoint string, form url.Values) (int, []byte, error) {
+	if cfg.API != "opencode" {
+		return doFormPOST(ctx, cfg.HTTPClient, endpoint, form, "", "", "")
+	}
+	fields := map[string]any{}
+	for k := range form {
+		fields[k] = form.Get(k)
+	}
+	if endpoint == cfg.DeviceURL {
+		fields["supports_org_scope"] = true
+	}
+	status, body, err := postJSON(ctx, openCodeClient(cfg), endpoint, fields)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, nil, ctx.Err()
+		}
+		return 0, nil, errors.New("OpenCode device request failed")
+	}
+	return status, body, nil
+}
+
+func openCodeClient(cfg DeviceConfig) *http.Client {
+	client := *httpClient(cfg.HTTPClient)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &client
+}
+
+func OpenCodeEmail(ctx context.Context, cfg DeviceConfig, token string) (string, error) {
+	endpoint := strings.TrimSuffix(cfg.DeviceURL, "/auth/device/code") + "/api/user"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", errors.New("invalid OpenCode account endpoint")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := openCodeClient(cfg).Do(req)
+	if err != nil {
+		return "", errors.New("OpenCode account lookup failed")
+	}
+	defer resp.Body.Close()
+	var user struct {
+		Email string `json:"email"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&user) != nil || user.Email == "" {
+		return "", errors.New("OpenCode account lookup did not return an email")
+	}
+	return user.Email, nil
 }
