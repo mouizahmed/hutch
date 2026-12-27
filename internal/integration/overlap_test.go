@@ -445,7 +445,8 @@ func (o *overlap) listed(id string, making <-chan answer) error {
 // ends runs the operations on a box named for the case, a little apart so that
 // the first gets there first, and judges how they end. A lone operation's
 // caller goes away after cut.
-func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string, error) {
+func (o *overlap) ends(p pairing) (string, error) {
+	name, ops, cut := strings.NewReplacer("+", "-", "/", "-", " ", "-").Replace(p.name), p.ops, p.cut
 	c := overlapCase{env: o.env, x: "ov-" + name + "-" + o.nonce, y: "cp-" + name + "-" + o.nonce, worker: o.worker}
 	has := func(name string) bool {
 		return slices.ContainsFunc(ops, func(op overlapOp) bool { return op.name == name })
@@ -457,7 +458,7 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 			return "", errorf("setting up: %v", err)
 		}
 		// Paired with a wake, the box starts asleep.
-		if has("wake") {
+		if p.asleep || has("wake") {
 			start.x.awake = false
 			if err := o.v1("POST", "/v1/boxes/"+c.x+"/sleep", nil, nil); err != nil {
 				return "", errorf("setting up: %v", err)
@@ -584,6 +585,9 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 		if len(did) == 0 && len(ops) > 1 {
 			wrong = append(wrong, "both were refused")
 		}
+		if len(did) < 2 && has("resize") && has("copy") {
+			wrong = append(wrong, "one was refused, and a resized box can be copied")
+		}
 	}
 	found := false
 	for _, order := range orders {
@@ -613,6 +617,8 @@ type pairing struct {
 	name string
 	ops  []overlapOp
 	cut  time.Duration
+	// asleep: the box is, as they begin.
+	asleep bool
 }
 
 // pairings are every ordered pair of the operations.
@@ -632,7 +638,7 @@ func (o *overlap) judgePairs(j *judge, all []pairing, atOnce int) {
 	t := o.t
 	run := func(p pairing) {
 		started := time.Now()
-		log, err := o.ends(strings.NewReplacer("+", "-", "/", "-").Replace(p.name), p.ops, p.cut)
+		log, err := o.ends(p)
 		t.Logf("PAIR %s %s (%.0fs): %s %v", j.backend, p.name, time.Since(started).Seconds(), log, err)
 		j.report(t, p.name+"/ends", err)
 	}
@@ -686,6 +692,12 @@ func TestOverlaps(t *testing.T) {
 	setConfig(t, "user", noAgents)
 	o := s.overlapping("overlap")
 	all := pairings(overlapOps)
+	for _, p := range all {
+		if p.name == "resize+copy" || p.name == "copy+resize" {
+			p.name, p.asleep = p.name+" asleep", true
+			all = append(all, p)
+		}
+	}
 	// A caller that goes away part way, for each operation.
 	for _, op := range overlapOps {
 		all = append(all, pairing{name: "disconnect-" + op.name, ops: []overlapOp{op}, cut: 700 * time.Millisecond})

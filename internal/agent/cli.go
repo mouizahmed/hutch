@@ -53,6 +53,9 @@ func (a *Agent) ServeCLI(ctx context.Context, socket string, dir link.Dir) error
 			}
 			out := []api.Box{}
 			for _, b := range bs {
+				if b.Snapshot {
+					continue
+				}
 				ab := toAPI(a.w, b)
 				if b.Store != nil && strings.Contains(b.Store.Prefix, "/templates/") {
 					ab.Kind = api.BoxVersion

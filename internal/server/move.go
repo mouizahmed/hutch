@@ -23,6 +23,9 @@ func (s *Server) boxMove(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	if b, err := s.store.box(p.ID); err == nil && b.Kind == api.BoxSnapshot {
+		return nil, notVersion(b)
+	}
 	stdout, stderr := out.Writers()
 	return s.move(ctx, p.ID, moveOpts{to: p.To, mode: moveQueued}, stdout, stderr)
 }
@@ -67,7 +70,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err != nil {
 		return r, err
 	}
-	if b.Kind != api.BoxWork {
+	if !b.Kind.Yours() {
 		return r, fmt.Errorf("%s is a template box; it isn't moved", id)
 	}
 	store, err := s.storeOf(b)
@@ -341,7 +344,7 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 		if b.Worker != w.ID {
 			continue
 		}
-		if b.Kind == api.BoxWork {
+		if b.Kind.Yours() {
 			// A move under way may take it off this worker.
 			_, release, err := s.hold(ctx, b.ID, holdOpen, "being moved", stdout)
 			if err != nil {
@@ -378,7 +381,7 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 			continue
 		case api.BoxTemplate:
 			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: remove it first (hutch rm %s)", b.Environment, b.ID))
-		case api.BoxWork:
+		case api.BoxWork, api.BoxSnapshot:
 		}
 		r, err := s.move(ctx, b.ID, moveOpts{mode: moveNow}, stdout, stderr)
 		if err != nil {
@@ -413,6 +416,9 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 	defer release()
 	b, err := s.store.box(p.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err := notVersion(b); err != nil {
 		return nil, err
 	}
 	if b.Kind != api.BoxWork {

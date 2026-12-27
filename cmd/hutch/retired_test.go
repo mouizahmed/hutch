@@ -19,10 +19,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/server"
 )
 
-// retired are names that mustn't come back where people see them. There are no
-// named snapshots yet: whatever adds them drops "snapshot", and only that.
+// retired are names that mustn't come back where people see them.
 var retired = []string{
-	"snapshot",
 	"template snapshot", "template-snapshot", "template_snapshot", "build_snapshot",
 	"from_state", "from-box", "from_box", "fork_now", "--cpus", "--mem ",
 }

@@ -842,8 +842,13 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if !tok.AllowsBox(srcID) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
-	if _, err := s.store.box(srcID); err != nil {
+	src, err := s.store.box(srcID)
+	if err != nil {
 		return api.Box{}, 0, err
+	}
+	// Its secret files are the environment's now, not those its box had.
+	if src.Kind == api.BoxSnapshot && src.Environment != "" && len(tok.Boxes) > 0 {
+		return api.Box{}, http.StatusForbidden, errBoxLimited
 	}
 	if _, err := parseTokenTTL(req.TTL); err != nil {
 		return api.Box{}, http.StatusBadRequest, err

@@ -40,6 +40,8 @@ type crashBox struct {
 	held    bool // its memory holds blocks: it was read or written since a cold boot
 	cold    bool // its last save has no such memory
 	leaving bool // a delete was begun
+	// A snapshot is a box that is only copied and deleted.
+	snapshot bool
 	// A copy holds what its source did from state fromLow on.
 	from    *crashBox
 	fromLow int
@@ -129,7 +131,13 @@ func TestRandomCrashes(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		for name := range c.boxes {
+		for name, b := range c.boxes {
+			if b.snapshot {
+				if status, body, err := s.request("DELETE", "/v1/snapshots/"+name, nil); err != nil || status != 200 && status != 404 {
+					t.Errorf("remove snapshot %s: %d %s %v", name, status, body, err)
+				}
+				continue
+			}
 			removeBox(t, name)
 		}
 	})
@@ -495,14 +503,22 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, cut string) (step, 
 			free = append(free, n)
 		}
 	}
-	any := c.names(func(b *crashBox) bool { return true })
+	any := c.names(func(b *crashBox) bool { return !b.snapshot })
 	any = slices.DeleteFunc(any, func(n string) bool { return busy[n] })
+	saved := c.names(func(b *crashBox) bool { return b.snapshot })
+	snapshots := slices.DeleteFunc(slices.Clone(saved), func(n string) bool { return busy[n] })
 	weights := map[string]int{"make": 3, "secret": 1, "setting": 1, "publish": 1, "brief": 2, "environment": 2}
 	if len(any) > 0 {
 		weights = map[string]int{"make": 1, "copy": 9, "sleep": 5, "wake": 12, "write": 8, "resize": 2, "archive": 2, "delete": 4,
 			"network": 1, "hutchd box": 4, "publish": 1, "brief": 2, "secret": 1, "setting": 1, "environment": 5}
 		if cut == "power" {
 			weights["delete"], weights["network"] = 10, 3
+		}
+		if len(saved) < 2 && !busy["save"] {
+			weights["save"] = 8
+		}
+		if len(snapshots) > 0 {
+			weights["use"], weights["forget"] = 4, 4
 		}
 		if c.second != "" {
 			weights["move"] = 6
@@ -524,6 +540,7 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, cut string) (step, 
 	if len(free) <= 1 {
 		delete(weights, "make")
 		delete(weights, "copy")
+		delete(weights, "use")
 		delete(weights, "brief")
 	}
 	if busy["publish"] {
@@ -555,12 +572,27 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, cut string) (step, 
 		}
 		busy[op] = true
 		return c.environment(rng), true
+	case "use":
+		from, to := snapshots[rng.IntN(len(snapshots))], free[rng.IntN(len(free))]
+		busy[from], busy[to] = true, true
+		return c.copy(from, to), true
+	case "forget":
+		name := snapshots[rng.IntN(len(snapshots))]
+		busy[name] = true
+		return c.change(rng, "forget", name), true
 	}
 	if len(any) == 0 {
 		return step{}, false
 	}
 	name := any[rng.IntN(len(any))]
 	busy[name] = true
+	if op == "save" {
+		c.stamp++
+		busy[op] = true
+		st := c.save(name, fmt.Sprintf("sn%d-%s", c.stamp, c.nonce))
+		st.asleep = rng.IntN(2) == 0
+		return st, true
+	}
 	if op == "copy" {
 		to := free[rng.IntN(len(free))]
 		busy[to] = true
@@ -637,6 +669,22 @@ func (c *crashes) copy(from, to string) step {
 		}}
 }
 
+// save makes a snapshot of a box.
+func (c *crashes) save(from, to string) step {
+	src := c.boxes[from]
+	b := &crashBox{env: src.env, mem: src.mem, egress: src.egress, from: src, snapshot: true}
+	return step{op: "save as " + to + " box", box: from, run: c.post("/v1/snapshots", map[string]any{"box": from, "name": to}),
+		begin: func() {
+			b.fromLow, b.cold, b.touched, src.touched = src.wrote, src.cold && !(src.up && src.held), time.Now(), time.Now()
+			b.held = !b.cold
+			c.boxes[to] = b
+		},
+		done: func() {
+			src.saved()
+			b.made, b.touched, src.touched = time.Now(), time.Now(), time.Now()
+		}}
+}
+
 // saved notes that the box as it was left is now what a wake brings back.
 func (b *crashBox) saved() {
 	if b.held {
@@ -689,6 +737,11 @@ func (c *crashes) change(rng *rand.Rand, op, name string) step {
 			st.op, path = "forced delete", path+"?force=true"
 		}
 		st.run = func() error { return c.v1("DELETE", path, nil, nil) }
+		st.begin = func() { b.leaving, b.touched = true, time.Now() }
+		st.done = func() { delete(c.boxes, name); c.gone[name] = time.Now() }
+	case "forget":
+		st.op = "delete snapshot"
+		st.run = func() error { return c.v1("DELETE", "/v1/snapshots/"+name, nil, nil) }
 		st.begin = func() { b.leaving, b.touched = true, time.Now() }
 		st.done = func() { delete(c.boxes, name); c.gone[name] = time.Now() }
 	case "network":

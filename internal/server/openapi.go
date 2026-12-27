@@ -375,7 +375,19 @@ var apiOps = map[string]map[string]apiOp{
 		"post": {summary: "Put a box to sleep", resp: ty[api.Box]()},
 	},
 	"/v1/boxes/{id}/fork": {
-		"post": {summary: "Fork a box: copy its disk and, if it is running, its memory into a new box", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
+		"post": {summary: "Fork a box: copy its disk and, if it is running, its memory into a new box. Also starts a box from a snapshot, by its name", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
+	},
+	"/v1/snapshots": {
+		"get": {summary: "List snapshots", query: []apiParam{q("box", "Only those saved from this box"), q("environment", "Only those of this environment, by ID, slug or root repository")}, resp: ty[[]api.Snapshot]()},
+		"post": {
+			summary:     "Save a box as a snapshot, to start boxes from",
+			description: "It holds the box's disk and, if it is running, its memory as they are now, and stays until it's deleted, after the box changes or is gone too. Needs what forking the box needs: for a box with logins, the logins scope. Start a box from it with from in POST /v1/boxes, or with POST /v1/boxes/{id}/fork and its name.",
+			idempotent:  true, body: ty[api.SnapshotParams](), status: http.StatusCreated, resp: ty[api.Snapshot](),
+		},
+	},
+	"/v1/snapshots/{name}": {
+		"get":    {summary: "Get a snapshot", resp: ty[api.Snapshot]()},
+		"delete": {summary: "Delete a snapshot, on its machine and in the bucket; boxes started from it stay", resp: ty[deletedHTTPResponse]()},
 	},
 	"/v1/boxes/{id}/network": {
 		"get":   {summary: "Read a box's egress policy, allowed domains and inbound preview setting", resp: ty[networkHTTPResponse]()},

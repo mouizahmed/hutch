@@ -31,7 +31,7 @@ func findBox(ctx context.Context, sess *yamux.Session, id string) (api.Box, erro
 			return b, nil
 		}
 	}
-	return api.Box{}, fmt.Errorf("no box %q", id)
+	return api.Box{}, rpc.Errorf(rpc.NotFound, "no box %q", id)
 }
 
 // boxBranch returns a box with a git repository: one created in an environment.

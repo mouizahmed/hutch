@@ -103,6 +103,7 @@ type BoxInfo struct {
 	Class      string `json:"machine_class"`
 	// Creating: it was saved before its create had ended, so nobody has it yet.
 	Creating bool `json:"creating,omitempty"`
+	Snapshot bool `json:"snapshot,omitempty"` // it's of a snapshot, never started
 	// Archived boxes keep only their disk; waking them is a cold boot.
 	Archived bool `json:"archived,omitempty"`
 	// The box's policies, so it restores anywhere as it was.

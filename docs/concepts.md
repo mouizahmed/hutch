@@ -35,6 +35,8 @@ An environment's **recipe** is a Dockerfile, optional services, and scripts that
 
 A **box** is one agent's computer. New boxes start as copies of the template version in use (the newest, unless you [go back](templates.md#go-back-to-an-earlier-version)), so they come up with dependencies installed and services running, in seconds. The copy is cheap: its disk is a copy-on-write clone of the template's, and so is its memory, so a new box only uses space for what it changes. Each box has its own files, processes, and services, and its own branch, `hutch/<box>`, checked out at `/workspace`. Changing one box never changes another, or the template. See [boxes and terminals](boxes.md).
 
+A **snapshot** is a copy of a box you keep under a name: its files and, if it was running, its memory, as they were when you saved it. It never runs and never changes, and stays until you delete it, after its box changes or is gone too. New boxes start from it as they do from a box. See [snapshots](boxes.md#snapshots).
+
 ## Inside a box
 
 A box is a whole Linux system, whatever its image. Hutch's own init, `hutch-guest`, runs it in place of systemd: it starts the commands in the recipe's `services` and restarts them if they exit, keeps each terminal running, and carries out the commands Hutch sends it, like `hutch exec`.
@@ -93,7 +95,7 @@ A machine class is a runtime and its version, and the CPU vendor saved memory de
 | Where | What | Without it |
 | --- | --- | --- |
 | Your computer | Your config, Hutch's SSH key, the recovery file, and your own checkouts | Install Hutch again and run `hutch machine join`; nothing on the machine is lost |
-| Each machine's disk | Its boxes: their disks, saved memory, and template versions | Without a bucket, its boxes are gone |
+| Each machine's disk | Its boxes: their disks, saved memory, snapshots, and template versions | Without a bucket, its boxes are gone |
 | The lead | Hutch's state: environments, boxes, logins, uploaded files, and settings, encrypted | Restore it from the bucket |
 | The bucket | Encrypted copies of all of the above but your computer's | Losing a machine loses its boxes |
 

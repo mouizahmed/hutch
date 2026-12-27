@@ -15,7 +15,6 @@ func TestRemovedRoutesAndFields(t *testing.T) {
 	e := newCopyEnv(t)
 	e.source(t, "src", "", keys.EgressDeny)
 	for _, route := range []struct{ method, path string }{
-		{"GET", "/v1/snapshots"},
 		{"POST", "/v1/snapshots/src@0/fork"},
 		{"POST", "/v1/snapshots/src@0/restore"},
 		{"POST", "/v1/boxes/src/snapshot"},

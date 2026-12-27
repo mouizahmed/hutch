@@ -732,11 +732,16 @@ func (s *Server) profileUsers(name string) []string {
 	var users []string
 	if all, err := s.store.allBoxCredentials(); err == nil {
 		for _, box := range slices.Sorted(maps.Keys(all)) {
-			if b, err := s.store.box(box); err == nil && b.Kind == api.BoxVersion {
+			b, err := s.store.box(box)
+			if err == nil && b.Kind == api.BoxVersion {
 				continue
 			}
+			what := "box "
+			if b.Kind == api.BoxSnapshot {
+				what = "snapshot "
+			}
 			if keys.GrantProfile(all[box]) == name {
-				users = append(users, "box "+box)
+				users = append(users, what+box)
 			}
 		}
 	}

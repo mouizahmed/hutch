@@ -212,53 +212,15 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 // older than this machine's is not restored: the fork cold boots its disk with
 // the machine's guest, which loses nothing in a box that has never run.
 func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, freshGuest, creating bool, egress ...keys.EgressPolicy) (*Box, error) {
-	if !names.Valid(srcID) {
-		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
-	}
-	if !names.Valid(id) {
-		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
-	}
-	if srcID == id {
-		return nil, fmt.Errorf("cannot fork box %q onto itself", id)
-	}
-	var unlockID, unlockSrc func()
-	var err error
-	if srcID < id {
-		if unlockSrc, err = w.lock(srcID); err != nil {
-			return nil, err
-		}
-		if unlockID, err = w.lock(id); err != nil {
-			unlockSrc()
-			return nil, err
-		}
-	} else {
-		if unlockID, err = w.lock(id); err != nil {
-			return nil, err
-		}
-		if unlockSrc, err = w.lock(srcID); err != nil {
-			unlockID()
-			return nil, err
-		}
-	}
-	defer unlockID()
-	ctx, done, err := w.begin(ctx, id)
+	ctx, unlockSrc, done, err := w.startCopy(ctx, srcID, id)
 	if err != nil {
-		unlockSrc()
 		return nil, err
 	}
 	defer done()
-	err = w.free(id)
-	if err == nil {
-		err = os.Mkdir(w.boxDir(id), 0o755)
-	}
-	if err != nil {
-		unlockSrc()
-		return nil, err
-	}
 	cold, stale := false, false
 	b, err := w.copyFromSnapshot(srcID, id, store, func(src *Box) bool {
 		stale = freshGuest && src.GuestProto < guestproto.Version
-		// One woken from an archive and not saved since has only its disk saved.
+		// One resized or asleep for long, and not saved since, has only its disk saved.
 		cold = stale || !hasMemory(w.genDir(srcID, src.Generation))
 		return !cold
 	})
@@ -289,6 +251,108 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	return b, nil
 }
 
+// startCopy readies id's folder for a copy of box srcID, and holds both until
+// unlockSrc, once all of srcID is taken, and done.
+func (w *Worker) startCopy(ctx context.Context, srcID, id string) (_ context.Context, unlockSrc, done func(), err error) {
+	if !names.Valid(srcID) {
+		return nil, nil, nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
+	}
+	if !names.Valid(id) {
+		return nil, nil, nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
+	}
+	if srcID == id {
+		return nil, nil, nil, fmt.Errorf("cannot fork box %q onto itself", id)
+	}
+	var unlockID func()
+	if srcID < id {
+		if unlockSrc, err = w.lock(srcID); err != nil {
+			return nil, nil, nil, err
+		}
+		if unlockID, err = w.lock(id); err != nil {
+			unlockSrc()
+			return nil, nil, nil, err
+		}
+	} else {
+		if unlockID, err = w.lock(id); err != nil {
+			return nil, nil, nil, err
+		}
+		if unlockSrc, err = w.lock(srcID); err != nil {
+			unlockID()
+			return nil, nil, nil, err
+		}
+	}
+	ctx, end, err := w.begin(ctx, id)
+	if err == nil {
+		if err = w.free(id); err == nil {
+			err = os.Mkdir(w.boxDir(id), 0o755)
+		}
+		if err != nil {
+			end()
+		}
+	}
+	if err != nil {
+		unlockSrc()
+		unlockID()
+		return nil, nil, nil, err
+	}
+	return ctx, unlockSrc, func() { end(); unlockID() }, nil
+}
+
+// Snapshot makes id a copy of all that the newest save of box srcID holds. It is
+// never started (Box.Snapshot), and is on disk when this returns.
+func (w *Worker) Snapshot(ctx context.Context, srcID, id string, allow []string, store *Store, creating bool, egress keys.EgressPolicy) (*Box, error) {
+	_, unlockSrc, done, err := w.startCopy(ctx, srcID, id)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var from string
+	gen := w.genDir(id, 1)
+	b, err := w.copyFromSnapshot(srcID, id, store, func(src *Box) bool {
+		from = w.genDir(srcID, src.Generation)
+		return false
+	})
+	if err == nil {
+		err = cloneDir(from, gen)
+	}
+	unlockSrc()
+	if err == nil {
+		err = settleIn(w.snapshots(id), 1)
+	}
+	if err == nil {
+		b.Snapshot, b.State, b.Generation, b.Checkpointed = true, Archived, 1, time.Now().UTC()
+		if hasMemory(gen) {
+			b.State = Asleep
+		}
+		b.Allow, b.Store, b.Creating, b.Egress, b.Domains = allow, store, creating, egress.Mode, egress.Domains
+		if b.Size, err = allocated(gen); err == nil {
+			err = w.save(b)
+		}
+	}
+	if err != nil {
+		os.RemoveAll(w.boxDir(id))
+		return nil, err
+	}
+	return b, nil
+}
+
+// allocated is how much disk the files in dir take, with what they share.
+func allocated(dir string) (int64, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, e := range entries {
+		var st unix.Stat_t
+		if err := unix.Stat(filepath.Join(dir, e.Name()), &st); err != nil {
+			return 0, err
+		}
+		n += st.Blocks * 512
+	}
+	return n, nil
+}
+
 // copyFromSnapshot copies (reflinks) the source box's disk and, when warm says
 // so, links its memory. Caller must hold both srcID and id locks (in canonical
 // order) and release srcID once this returns, so many forks of one box can
@@ -300,13 +364,14 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 	}
 	// A running box forks from its newest checkpoint, which the held lock keeps
 	// from being replaced; the source runs on.
-	if src.State != Asleep && (src.State != Running || src.Generation == 0) {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep or checkpointed to fork it", srcID)
-	}
-	if !w.warm(src.Class) {
-		return nil, fmt.Errorf("box %q has machine class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
+	if !src.State.Sleeping() && (src.State != Running || src.Generation == 0) {
+		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep, or saved since it started, to copy it", srcID)
 	}
 	gen := w.genDir(srcID, src.Generation)
+	// A disk alone boots on any class.
+	if hasMemory(gen) && !w.warm(src.Class) {
+		return nil, fmt.Errorf("box %q has machine class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
+	}
 	dir := w.boxDir(id)
 	if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(dir, "rootfs.ext4")); err != nil {
 		return nil, err
@@ -369,6 +434,9 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 	b, err := w.load(id)
 	if err != nil {
 		return nil, err
+	}
+	if b.Snapshot {
+		return nil, rpc.Errorf(rpc.Conflict, "%s is a snapshot, which is never started", id)
 	}
 	if b.State == Archived {
 		return w.coldWake(ctx, b)

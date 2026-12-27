@@ -48,8 +48,11 @@ func (p *pushServer) mux() (rpc.Mux, rpc.Streams) {
 				return nil, err
 			}
 			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.boxes[b.ID] {
+				return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", b.ID)
+			}
 			p.boxes[b.ID] = true
-			p.mu.Unlock()
 			return api.Box{ID: b.ID, State: api.BoxRunning}, nil
 		},
 		api.BoxRm: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
@@ -188,6 +191,19 @@ func TestRunPushRunsAndRemovesTheBox(t *testing.T) {
 	}
 	if !p.boxes["kept"] {
 		t.Errorf("--keep removed the box")
+	}
+}
+
+// A box that has the name already isn't this run's to remove.
+func TestRunPushLeavesABoxOfItsName(t *testing.T) {
+	dir := pushRepo(t)
+	p := &pushServer{boxes: map[string]bool{"mine": true}}
+	err := runPushed(context.Background(), pushSession(t, p), pushOpts{dir: dir, name: "mine"}, []string{"true"}, io.Discard, io.Discard)
+	if rpc.KindOf(err) != rpc.Conflict {
+		t.Errorf("err = %v, want it refused", err)
+	}
+	if !p.boxes["mine"] {
+		t.Error("the box that had the name was removed")
 	}
 }
 

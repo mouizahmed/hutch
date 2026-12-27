@@ -99,6 +99,7 @@ type world struct {
 	configNow  int
 	configThen int // the published version's
 	sources    map[string]string
+	saved      map[string]api.Box // by source, the box a snapshot was saved from, as it was
 	defaultRef map[string]string // a box of the default image, made first
 	sourceHead string
 	image      string // the suite's image on the machine, for boxes without an environment
@@ -115,7 +116,7 @@ const (
 // commit and secret than it has now, and has its network limit set only since.
 func (s *suite) publishedEnvironment(name string) *world {
 	s.t.Helper()
-	w := &world{suite: s, sources: map[string]string{}}
+	w := &world{suite: s, sources: map[string]string{}, saved: map[string]api.Box{}}
 	w.env = s.environment(name, map[string]string{
 		"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n",
 		// A reader that closes the pipe late must not end the service: its next ID
@@ -161,14 +162,16 @@ func (w *world) configVersion() int {
 
 // source makes the named box to copy: "deny" is blocked and locked, "open" has
 // an open network although its environment's is limited now, "bare" is blocked
-// and outside any environment. "-asleep" sleeps.
+// and outside any environment. "-asleep" sleeps, and "-snapshot" is a snapshot of
+// one that was changed and deleted since.
 func (w *world) source(name string) string {
 	w.t.Helper()
 	if id := w.sources[name]; id != "" {
 		return id
 	}
 	id := "src-" + name + "-" + w.nonce
-	kind, asleep := strings.CutSuffix(name, "-asleep")
+	kind, saved := strings.CutSuffix(name, "-snapshot")
+	kind, asleep := strings.CutSuffix(kind, "-asleep")
 	cleanupBox(w.t, id)
 	if kind == "bare" {
 		w.must("POST", "/v1/boxes", map[string]any{"id": id, "image": w.image, "vcpus": 1, "mem_mib": 1024, "egress": "deny", "ttl": "6h"}, nil)
@@ -195,6 +198,19 @@ sleep 0.3`, name)
 		egress, lock = "open", "proxy"
 	}
 	w.must("PATCH", "/v1/boxes/"+id+"/network", map[string]any{"egress": egress, "inbound": lock}, nil)
+	if saved {
+		w.sources[name+"#had"] = encode(mustObserve(w.t, id))
+		var err error
+		if w.saved[name], err = w.box(id); err != nil {
+			w.t.Fatal(err)
+		}
+		snapshot := "saved-" + name + "-" + w.nonce
+		w.must("POST", "/v1/snapshots", map[string]any{"box": id, "name": snapshot}, nil)
+		cleanupSnapshot(w.t, w.suite, snapshot)
+		inBox(w.t, id, `echo later > "$HOME/disk.marker"; echo later > /dev/shm/template.ram; rm -f /workspace/wip.txt`)
+		removeBox(w.t, id)
+		id = snapshot
+	}
 	if asleep {
 		// What the box holds is read while it runs.
 		w.sources[name+"#had"] = encode(mustObserve(w.t, id))
@@ -253,11 +269,12 @@ func (w *world) expect(y way, id, source string) want {
 		return want{def: ref["default"], network: netOpen, inbound: "proxy", logins: true, vcpus: atoi(ref["cpus"]), mem: atoi(ref["mem"])}
 	}
 	had := decode(w.sources[y.from+"#had"])
-	kind, asleep := strings.CutSuffix(y.from, "-asleep")
+	kind, saved := strings.CutSuffix(y.from, "-snapshot")
+	kind, asleep := strings.CutSuffix(kind, "-asleep")
 	if y.from == "work" || strings.HasPrefix(y.from, "work-") {
 		kind = strings.TrimPrefix(y.from, "work-")
 	}
-	if !asleep {
+	if !asleep && !saved {
 		inBox(w.t, source, `echo "since the checkpoint, for $1" > "$HOME/disk.marker"`, id)
 		had = mustObserve(w.t, source)
 	}
@@ -269,15 +286,21 @@ func (w *world) expect(y way, id, source string) want {
 		env.head, env.wip, env.branch, env.network, env.inbound = had["head"], had["wip"], had["branch"], network, lock
 		return env
 	}
-	b, err := w.box(source)
-	if err != nil {
-		w.t.Fatal(err)
+	b := w.saved[y.from]
+	if !saved {
+		var err error
+		if b, err = w.box(source); err != nil {
+			w.t.Fatal(err)
+		}
 	}
 	c := want{disk: had["disk"], image: had["image"], svc: had["svc"], src: had["src"], ram: had["ram"], head: had["head"], wip: had["wip"],
 		secret: had["secret"], oncreate: had["oncreate"], network: network, inbound: lock, logins: had["logins"] != "0" && had["logins"] != "",
 		vcpus: b.VCPUs, mem: b.MemMiB, config: b.ConfigVersion, oldConfig: b.ConfigVersion}
 	if c.head != "" {
 		c.branch = "hutch/" + id
+		if saved {
+			c.secret = sum(w.secretNow) // not what was made of it in the box
+		}
 	}
 	return c
 }
@@ -559,8 +582,7 @@ func (w *world) checkout(id string) {
 }
 
 // ways are every way of making a box. A new one must be added here, or the
-// coverage test fails; named snapshots (HUTCH-312) go here too, as sources that
-// must give a box what was saved.
+// coverage test fails.
 func ways() []way {
 	envBody := func(id, _ string) map[string]any { return map[string]any{"id": id} }
 	all := []way{
@@ -598,7 +620,8 @@ func ways() []way {
 		work("work/cli", "", hutch("new", "--work-from", "SOURCE", "--name", "ID", "--cmd", "sleep 600")),
 		work("work/mcp", "", tool("hutch_create_box", func(_ *world, id, s string) map[string]any { return map[string]any{"id": id, "work_from": s} })),
 	)
-	// Each way of copying a box, of a running and of a sleeping source.
+	// Each way of copying a box, of a running and of a sleeping source, and of a
+	// snapshot.
 	copies := []way{
 		{"fork/v1", "", post("/v1/boxes/SOURCE/fork", func(id, _ string) map[string]any { return map[string]any{"name": id} })},
 		{"fork/cli", "", hutch("fork", "SOURCE", "--name", "ID")},
@@ -610,7 +633,7 @@ func ways() []way {
 		{"run-from/mcp", "", runOnceTool(func(_ *world, source string) map[string]any { return map[string]any{"from": source} })},
 		{"run-from/cli", "", runPush("--from", "SOURCE")},
 	}
-	for _, state := range []struct{ suffix, source string }{{"-running", "deny"}, {"-asleep", "deny-asleep"}} {
+	for _, state := range []struct{ suffix, source string }{{"-running", "deny"}, {"-asleep", "deny-asleep"}, {"-snapshot", "deny-snapshot"}} {
 		for _, c := range copies {
 			kind, iface, _ := strings.Cut(c.name, "/")
 			// /v1/run and hutch run fork a sleeping box only.
@@ -644,7 +667,7 @@ func networkOnly() []way {
 		switch {
 		case y.from == "work":
 			out = append(out, way{"open-" + y.name, "work-open", y.make})
-		case y.from == "deny" || y.from == "deny-asleep":
+		case strings.HasPrefix(y.from, "deny"):
 			suffix := strings.TrimPrefix(y.from, "deny")
 			out = append(out, way{"open-" + y.name, "open" + suffix, y.make}, way{"bare-" + y.name, "bare" + suffix, y.make})
 		}

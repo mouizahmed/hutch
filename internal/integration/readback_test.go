@@ -201,6 +201,9 @@ func (c *crashes) check(cut, victim string) []violation {
 // that is right; for one that is to be removed, what is wrong with it, if
 // anything is.
 func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*found, cutAt time.Time, power, killed bool) *violation {
+	if b.snapshot {
+		return c.readSnapshot(name, b)
+	}
 	on := slices.IndexFunc(machines, func(m *found) bool { return m.Boxes[name].Record != nil })
 	unplugged := power && on >= 0 && c.hosts()[on] == c.cutOn
 	died := unplugged || killed
@@ -274,6 +277,36 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	if !slices.Equal(got, b.states[b.wrote]) {
 		b.states = append(b.states, got)
 		b.wrote++
+	}
+	return nil
+}
+
+// readSnapshot compares a snapshot with what its box held, in a box made from it. It
+// was on disk when its save was answered, its memory too, and never changes.
+func (c *crashes) readSnapshot(name string, b *crashBox) *violation {
+	box := name + "-read"
+	if err := c.v1("POST", "/v1/boxes", map[string]any{"id": box, "from": name}, nil); err != nil {
+		return &violation{"unusable", errorf("%s: no box starts from it: %v", name, err)}
+	}
+	got, cold, err := readHeld(box)
+	if err != nil {
+		return &violation{"unusable", errorf("%s: a box from it: %v", name, err)}
+	}
+	if err := c.v1("DELETE", "/v1/boxes/"+box+"?force=true", nil, nil); err != nil {
+		return &violation{"delete", errorf("%s can't be removed: %v", box, err)}
+	}
+	if !got.fits(b.states, cold) {
+		return &violation{"contents", errorf("%s: a box from it holds %s (cold: %v), not one of its box's states: %v", name, got, cold, b.states)}
+	}
+	if cold && !b.cold && !b.made.IsZero() {
+		return &violation{"memory", errorf("%s: it has lost the memory it was saved with", name)}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.say("%s holds what its box did (cold: %v)", name, cold)
+	b.leaving, b.states, b.wrote, b.cold, b.held = false, []held{got}, 0, cold, !cold
+	if b.made.IsZero() {
+		b.made = time.Now()
 	}
 	return nil
 }
@@ -401,6 +434,10 @@ func (c *crashes) look() ([]api.Box, []*found, error) {
 	if err := cleanupCall(api.BoxList, struct{}{}, &boxes); err != nil {
 		return nil, nil, err
 	}
+	var snapshots []api.Snapshot
+	if err := c.v1("GET", "/v1/snapshots", nil, &snapshots); err != nil {
+		return nil, nil, err
+	}
 	var machines []*found
 	on := map[string]*worker.Box{}
 	for i, host := range c.hosts() {
@@ -420,6 +457,16 @@ func (c *crashes) look() ([]api.Box, []*found, error) {
 				on[name] = b.Record
 			}
 		}
+	}
+	for _, sn := range snapshots {
+		b := api.Box{ID: sn.Name, Kind: api.BoxSnapshot, Environment: sn.Environment, MemMiB: sn.MemMiB, Generation: 1}
+		if r := on[sn.Name]; r != nil {
+			b.State = r.State
+			if !r.Snapshot || !r.State.Sleeping() {
+				return nil, nil, errorf("the snapshot %s is a box, %s, on its machine", sn.Name, r.State)
+			}
+		}
+		boxes = append(boxes, b)
 	}
 	for _, b := range boxes {
 		r := on[b.ID]
@@ -446,7 +493,11 @@ func (c *crashes) look() ([]api.Box, []*found, error) {
 
 // clear removes a box whatever state a bug left it in, which must work.
 func (c *crashes) clear(found *[]violation, name string) {
-	if err := c.v1("DELETE", "/v1/boxes/"+name+"?force=true", nil, nil); err != nil {
+	path := "/v1/boxes/" + name + "?force=true"
+	if b := c.boxes[name]; b != nil && b.snapshot {
+		path = "/v1/snapshots/" + name
+	}
+	if err := c.v1("DELETE", path, nil, nil); err != nil {
 		*found = append(*found, violation{"delete", errorf("%s can't be removed: %v", name, err)})
 	}
 }

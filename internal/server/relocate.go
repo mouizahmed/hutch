@@ -72,7 +72,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	if err != nil {
 		return nil, b, fmt.Errorf("%s can't move from lost worker %s: %w", b.ID, b.Worker, err)
 	}
-	w, release, err := s.placeWait(ctx, need{memMiB: b.MemMiB, vcpus: b.VCPUs, class: b.Class, admitted: true}, "", b.ID, io.Discard)
+	w, release, err := s.placeWait(ctx, need{memMiB: b.MemMiB, vcpus: b.VCPUs, class: b.Class, admitted: true, asleep: b.Kind == api.BoxSnapshot}, "", b.ID, io.Discard)
 	if err != nil {
 		return nil, b, err
 	}
@@ -106,7 +106,7 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	if b.Kind == api.BoxDefault && b.UID != "" {
 		return s.templateStore(b.UID), nil
 	}
-	if b.Kind != api.BoxWork {
+	if !b.Kind.Yours() {
 		return nil, fmt.Errorf("%s isn't stored in the bucket", b.ID)
 	}
 	uid := b.UID
@@ -189,13 +189,18 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		// outside an environment that's a namespace of its own, which isn't one.
 		ns := b.Environment
 		b.Environment = userEnvironment(ns)
+		if b.Kind != api.BoxSnapshot { // all a machine knows of kinds
+			b.Kind = api.BoxWork
+		}
 		known, err := boxIn(s.store.writeDB, b.ID)
 		// Deleted, or moved off, since it was settled.
 		if _, going, err := s.store.removalOf(w.id, b); err != nil || going {
 			continue
 		}
-		// Another build that had the number, from before the lead was restored.
-		another := err == nil && known.Kind == api.BoxVersion && b.UID != known.UID
+		// Another that had the name, from before the lead was restored: a build with a
+		// version's number, or a box where there's a snapshot now.
+		snapshot := known.Kind == api.BoxSnapshot || known.Kind == api.BoxWork && b.Kind == api.BoxSnapshot
+		another := err == nil && b.UID != known.UID && (known.Kind == api.BoxVersion || snapshot)
 		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion && !another {
 			copies = append(copies, b.ID)
 			continue
@@ -203,7 +208,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		// A lost machine added again before its box was restored elsewhere has
 		// the box, with work the bucket may lack.
 		returned := false
-		if err == nil && known.Kind == api.BoxWork && b.Owner == known.Owner {
+		if err == nil && known.Kind.Yours() && b.Owner == known.Owner {
 			lost, lerr := s.workerLost(known.Worker)
 			returned = lerr == nil && lost
 		}
@@ -239,8 +244,11 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				log.Printf("worker %s: adopt %s: %v", w.id, b.ID, err)
 				continue
 			}
-			if ns != "" {
-				meta := boxMeta{environment: b.Environment, uid: b.UID}
+			if ns != "" || b.Kind == api.BoxSnapshot {
+				meta := boxMeta{environment: b.Environment, kind: b.Kind}
+				if ns != "" {
+					meta.uid = b.UID
+				}
 				// The template it shares, from the manifest the lead checked.
 				if stored != nil && strings.HasPrefix(stored.Shared, durable.SharedPrefix) {
 					meta.shared = stored.Shared
@@ -256,7 +264,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
 			continue
-		case err == nil && known.Kind != api.BoxWork && !another:
+		case err == nil && !known.Kind.Yours() && !another:
 			// A default template stored elsewhere than the lead records (a lead
 			// restored from an older backup) is built again.
 			if known.Kind == api.BoxDefault && b.UID != known.UID {
@@ -267,7 +275,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			}
 			keep = append(keep, b)
 			continue
-		case err == nil && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
+		case err == nil && !another && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
 			returned):
 			if b.Owner != known.Owner {
 				s.store.setOwner(b.ID, b.Owner)
@@ -277,7 +285,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		}
 		why := "it was removed"
 		if another {
-			why = "that template version is another build now"
+			why = "the name is another's now"
 		} else if err == nil {
 			why = fmt.Sprintf("the box is on %s at a higher ownership number", known.Worker)
 		}
@@ -329,10 +337,10 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 	// would empty. If the rename fails, it isn't among those kept.
 	nb, uid := b, "b-"+randomHex(8)
 	nb.ID, nb.Worker, nb.State = name, w.id, api.BoxAsleep
-	err := s.putReturned(nb, b.ID, boxMeta{environment: b.Environment, uid: uid})
+	err := s.putReturned(nb, b.ID, boxMeta{environment: b.Environment, uid: uid, kind: b.Kind})
 	if errors.Is(err, errEnvironmentGone) {
 		b.Environment = ""
-		err = s.putReturned(nb, b.ID, boxMeta{uid: uid})
+		err = s.putReturned(nb, b.ID, boxMeta{uid: uid, kind: b.Kind})
 	}
 	if err != nil {
 		return b, err

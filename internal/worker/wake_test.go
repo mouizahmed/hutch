@@ -153,6 +153,45 @@ func TestWakeColdWhenSnapshotRefused(t *testing.T) {
 	}
 }
 
+// A box that keeps only its disk, as after a resize, is copied by booting that
+// disk at the box's size, whatever class it last ran on. The box is unchanged.
+func TestForkDiskOnlyBox(t *testing.T) {
+	w := &Worker{Root: t.TempDir(), FCVersion: "v1.17.0", vendor: "intel"}
+	gen := w.genDir("a", 2)
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gen, "rootfs.ext4"), []byte("the work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(w.Root, "probe")); err != nil {
+		t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
+	}
+	if err := w.save(&Box{ID: "a", State: Archived, Generation: 2, VCPUs: 2, MemMiB: 1536, Class: "another"}); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, filepath.Join(w.Root, "boxes", "a"))
+	rt := &wakeRuntime{w: w}
+	w.fake = rt
+	b, err := w.Fork(t.Context(), "a", "b", Idle{}, nil, nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.State != Running || b.VCPUs != 2 || b.MemMiB != 1536 || rt.colds != 1 || rt.coldDisk != "the work" {
+		t.Fatalf("copy = %+v, %d cold starts on %q", b, rt.colds, rt.coldDisk)
+	}
+	if after := tree(t, filepath.Join(w.Root, "boxes", "a")); after != before {
+		t.Fatalf("the source was\n%s\nand is\n%s", before, after)
+	}
+}
+
+// Whether a sleeping box still has its memory isn't in an error.
+func TestDiskOnlyBoxIsAsleepInErrors(t *testing.T) {
+	if got := (NotRunningError{ID: "a", State: Archived}).Error(); got != `box "a" is asleep` {
+		t.Fatal(got)
+	}
+}
+
 // Only Firecracker refusing the snapshot, a 400 from /snapshot/load, counts as
 // refused: a VMM that is gone or failing otherwise does not.
 func TestRestoreRefusedOnlyOnBadRequest(t *testing.T) {

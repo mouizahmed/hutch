@@ -151,11 +151,30 @@ A box that goes while something waits for it answers as any missing box. A calle
 hutch fork <box> [--name <name>] [--branch <branch>] [--cpu <n>] [--memory <size>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved: one that would wake cold, as after a resize, has its copy boot from its disk. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
 
 That holds however a box is copied: fork or `--from`. A box made with `--work-from` follows the same network rules for the box whose work it takes, and gets no logins that box lacks. It gets the branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy), and keeps only the `network.allow` targets the environment and your grants still give. A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
 
 In an environment it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork`, `POST /v1/boxes` with `from` and the MCP `hutch_fork_box` tool do the same and take the same options; `hutch new --from <box>` also starts an agent in the copy.
+
+## Snapshots
+
+Save a box under a name, to start others from later:
+
+```sh
+hutch snapshot save <box> <name>
+hutch new --from <name>
+hutch snapshot ls [--env <environment>] [--json]
+hutch snapshot rm <name>
+```
+
+A running box is saved first and runs on; a sleeping one isn't woken. The snapshot holds its files, uncommitted changes included, and its memory if it had any, along with its size, logins, network policy and idle settings. It never holds a `--ttl`. A template box, a template version, another snapshot and a box still being created can't be saved.
+
+A snapshot's name is one no box or other snapshot has. It stays until you delete it: it never runs, is never cleaned up, and doesn't go with its box. `ls` shows how much disk each one takes, counting what it shares with its box, and whether it's in the [bucket](backups.md), where it outlives its machine. There's no limit on how many you keep. An environment that has snapshots can't be deleted until they are.
+
+A box started from one is a [copy](#fork-a-box), made on the machine the snapshot is on, with one difference: its secret files are the environment's as they are now, and those the environment no longer has are deleted. Its code is as it was saved, on a branch of its own, and `on-create.sh` doesn't run. Its network is the stricter of the box's when it was saved and the environment's now. `hutch new --from`, `hutch fork` and `hutch run --push --from` all take a snapshot's name.
+
+Deleting a snapshot leaves the boxes started from it. `/v1/snapshots` and the MCP tools `hutch_save_snapshot`, `hutch_list_snapshots` and `hutch_remove_snapshot` do the same.
 
 ## Move and resize
 

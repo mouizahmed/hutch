@@ -74,6 +74,8 @@ func (s *Server) createShare(p api.ShareCreateParams, origin func(listen string)
 	}
 	if b.Kind == api.BoxVersion {
 		return api.ShareCreateResult{}, rpc.Errorf(rpc.Invalid, "%q is a template version, not a box", b.ID)
+	} else if b.Kind == api.BoxSnapshot {
+		return api.ShareCreateResult{}, notVersion(b)
 	}
 	if _, _, inbound := s.store.boxNetwork(b.ID); inbound == api.InboundLocked {
 		return api.ShareCreateResult{}, errInboundLocked(b.ID)

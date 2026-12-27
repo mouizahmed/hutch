@@ -71,6 +71,9 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	// removal gets its own context: Ctrl-C has cancelled ctx.
 	created := false
 	defer func() {
+		if !created && rpc.KindOf(err) == rpc.Conflict {
+			return // the name is another box's
+		}
 		if o.keep && created {
 			fmt.Fprintf(stderr, "hutch: kept %s\n", name)
 			return

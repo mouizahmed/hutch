@@ -180,6 +180,65 @@ func TestCrashPoints(t *testing.T) {
 		}
 	}
 
+	// Saving a snapshot and deleting it: there's the whole of it, or nothing.
+	for _, p := range []struct{ step, file string }{
+		{"dir-made", "/rootfs.ext4"},
+		{"copied", "/snapshots/1/rootfs.ext4"},
+		{"not-recorded", "/box.json.tmp"},
+		{"saved", ""},
+		{"delete", ""},
+	} {
+		name := fmt.Sprintf("crash-snapshot-%s-%s", p.step, s.nonce)
+		cleanupSnapshot(t, s, name)
+		save := func() error {
+			return s.v1("POST", "/v1/snapshots", map[string]any{"box": source, "name": name}, nil)
+		}
+		remove := func() error { return s.v1("DELETE", "/v1/snapshots/"+name, nil, nil) }
+		switch p.step {
+		case "saved":
+			killWhen(func() {
+				remote(t, "sh", "-c", quoteRemote("for i in $(seq 5000); do [ -e "+boxesDir+name+"/box.json ] && exit 0; sleep 0.01; done; exit 1"))
+			}, save)
+		case "delete":
+			if err := save(); err != nil {
+				t.Fatal(err)
+			}
+			if err := killAt(t, boxesDir+name, remove); err != nil {
+				t.Error(err)
+				continue
+			}
+		default:
+			if err := killAt(t, boxesDir+name+p.file, save); err != nil {
+				t.Error(err)
+				continue
+			}
+		}
+		j.report(t, "snapshot/"+p.step, func() error {
+			box := name + "-box"
+			cleanupBox(t, box)
+			defer removeBox(t, box)
+			status, _, err := s.request("GET", "/v1/snapshots/"+name, nil)
+			if err != nil {
+				return err
+			}
+			if status == 404 {
+				if left, err := s.traces(name); err != nil || left != "" {
+					return errorf("it isn't listed, and its machine has %s %v", left, err)
+				}
+				if err := save(); err != nil {
+					return errorf("it isn't listed, and its name isn't free: %v", err)
+				}
+			}
+			if err := s.v1("POST", "/v1/boxes", map[string]any{"id": box, "from": name}, nil); err != nil {
+				return errorf("listed, and no box starts from it: %v", err)
+			}
+			if err := whole(box, false); err != nil {
+				return err
+			}
+			return remove()
+		}())
+	}
+
 	// Sleeping: with the save's memory written and not its disk; written and the VM still there;
 	// and the VM stopped, not yet recorded. Memory must be as it was last left,
 	// and the box usable (HUTCH-375).

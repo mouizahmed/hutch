@@ -215,6 +215,7 @@ const (
 	OpMove              = "move"
 	OpResize            = "resize"
 	OpFork              = "fork"
+	OpSnapshot          = "snapshot"
 	OpBoot              = "boot"
 	OpTemplateBox       = "template_box"
 	OpTemplateBuild     = "template_build"
@@ -230,7 +231,7 @@ const (
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID          string         `json:"id"`
-	Kind        string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_publish, template_doctor, environment_create, upgrade or default_template"`
+	Kind        string         `json:"kind" doc:"move, resize, fork, snapshot, boot, template_box, template_build, template_publish, template_doctor, environment_create, upgrade or default_template"`
 	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
 	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
@@ -692,9 +693,32 @@ type Box struct {
 	// version's saved memory holds an older guest. The lead refreshes the version on
 	// it and clears it: it's never stored or shown.
 	StaleGuest bool `json:"stale_guest,omitempty"`
+	// Size, from a worker, is the disk a snapshot it just made takes. It's never
+	// shown here (Snapshot.SizeBytes).
+	Size int64 `json:"size_bytes,omitempty"`
 	// Rev, from a worker, rises with every change of its record of the box. The
 	// lead ignores a lower one than it has from that machine, and never shows it.
 	Rev int64 `json:"rev,omitempty"`
+}
+
+// Snapshot is a copy of a box, kept under a name until it's deleted. Boxes start
+// from it as they do from a box.
+type Snapshot struct {
+	Name        string    `json:"name"`
+	Box         string    `json:"box,omitempty" doc:"The box it was saved from, which may be gone, or another by now"`
+	Environment string    `json:"environment,omitempty"`
+	Created     time.Time `json:"created"`
+	SizeBytes   int64     `json:"size_bytes" doc:"The disk its files take, with what they share with its box and others"`
+	VCPUs       int       `json:"vcpus"`
+	MemMiB      int       `json:"mem_mib"`
+	Machine     string    `json:"machine" doc:"The machine it's on, where boxes from it are made"`
+	InBucket    bool      `json:"in_bucket" doc:"Whether it outlives its machine"`
+}
+
+// SnapshotParams saves Box as the snapshot Name.
+type SnapshotParams struct {
+	Box  string `json:"box" doc:"The box to save. A running one is saved first and runs on"`
+	Name string `json:"name" doc:"The snapshot's name, which no box or other snapshot has: up to 63 lowercase letters, digits and hyphens"`
 }
 
 // BoxUsage is one login's proxied requests and tokens from one box.
@@ -750,6 +774,15 @@ const (
 // Sleeping reports whether a box is asleep or archived: it wakes on use.
 func (s BoxState) Sleeping() bool { return s == BoxAsleep || s == BoxArchived }
 
+// String is the state in words: whether a sleeping box still has its memory only
+// decides how it wakes.
+func (s BoxState) String() string {
+	if s == BoxArchived {
+		s = BoxAsleep
+	}
+	return string(s)
+}
+
 // BoxKind tells the boxes you work in from the ones Hutch keeps for templates.
 type BoxKind string
 
@@ -760,10 +793,16 @@ const (
 	BoxTemplate BoxKind = "template"
 	// A frozen template version: never woken, only forked.
 	BoxVersion BoxKind = "version"
+	// A named copy of a box that is never started, only copied: `hutch snapshot`.
+	BoxSnapshot BoxKind = "snapshot"
 	// A machine's default template: the base image with every agent, asleep,
 	// that boxes without an environment fork. Hidden, and rebuilt rather than moved.
 	BoxDefault BoxKind = "default"
 )
+
+// Yours reports whether it's a box someone made and may want back, rather than one
+// of Hutch's own.
+func (k BoxKind) Yours() bool { return k == BoxWork || k == BoxSnapshot }
 
 // RootPath is the path of the repository checked out at /workspace itself.
 const RootPath = "."
@@ -1931,6 +1970,8 @@ type ForkParams struct {
 	FreshGuest bool `json:"fresh_guest,omitempty"`
 	// Creating, set by the server, is as BootParams'.
 	Creating bool `json:"creating,omitempty"`
+	// Snapshot, set by the server, makes a snapshot of Source, which isn't started.
+	Snapshot bool `json:"snapshot,omitempty"`
 	// With Environment, Branch makes the box take over an existing branch at Commit
 	// instead of starting hutch/<id> (hutch cloud), with Delta applied. With a
 	// Source in an environment, it names the fork's new branch (default hutch/<id>).

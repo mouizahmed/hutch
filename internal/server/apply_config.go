@@ -148,7 +148,7 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 		return nil, err
 	}
 	// A file it can't change doesn't keep the rest of the config from the box.
-	wrote, secretsErr := s.bringSecrets(ctx, w, b.ID, e.ID, true, io.Discard)
+	wrote, secretsErr := s.bringSecrets(ctx, w, b.ID, e.ID, true, false, io.Discard)
 	if wrote {
 		changes = append(changes, "secrets")
 	}
