@@ -479,8 +479,8 @@ func (hung) List(ctx context.Context, _ string) ([]bucket.Object, error) {
 
 // A machine is taken in while the bucket doesn't answer, and what else waits is settled.
 func TestMachineConnectsWhileTheBucketHangs(t *testing.T) {
-	defer func(was time.Duration) { askLimit = was }(askLimit)
-	askLimit = 2 * time.Second
+	defer func(was waitLimits) { defaultWaits = was }(defaultWaits)
+	defaultWaits.ask = 2 * time.Second
 	d, w1, w2 := two(t)
 	d.must(d.s.store.putIntent(intent{id: "create y", kind: intentCreate, target: "y", worker: "w1", intentData: intentData{UID: "b-y"}}),
 		d.s.store.putIntent(intent{id: "build z", kind: intentBuild, target: "z", worker: "w3"}))
@@ -492,7 +492,7 @@ func TestMachineConnectsWhileTheBucketHangs(t *testing.T) {
 	at := time.Now()
 	w1.join(t, d.s)
 	w2.join(t, d.s)
-	if took := time.Since(at); took > askLimit {
+	if took := time.Since(at); took > defaultWaits.ask {
 		t.Errorf("connected after %s", took)
 	}
 	d.s.settleLost(t.Context())

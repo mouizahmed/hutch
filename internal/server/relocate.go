@@ -225,7 +225,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			var stored *durable.Manifest
 			if store, err := s.storeOf(b); ns != "" && b.UID != "" && err == nil {
 				// The machine isn't taken in until it's answered.
-				actx, cancel := context.WithTimeout(ctx, askLimit)
+				actx, cancel := context.WithTimeout(ctx, s.waits.ask)
 				stored, _, _, _ = s.newest(actx, store)
 				cancel()
 			}

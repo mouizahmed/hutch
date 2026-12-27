@@ -618,8 +618,8 @@ func never(t *testing.T) rpc.Handler {
 // A machine that is connected and doesn't answer holds up neither the delete nor
 // anything else: not the name, the environment's other versions, nor other deletes.
 func TestDeleteOnAMachineThatDoesNotAnswer(t *testing.T) {
-	defer func(was time.Duration) { removeLimit = was }(removeLimit)
-	removeLimit = 200 * time.Millisecond
+	defer func(was waitLimits) { defaultWaits = was }(defaultWaits)
+	defaultWaits.remove = 200 * time.Millisecond
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion, "app-v2": api.BoxVersion})
 	d.m.connect(t, d.s, []api.Box{d.x(), onMachine("app-v1", env, "b-v1", ""), onMachine("app-v2", env, "b-v2", "")}, rpc.Mux{api.BoxRm: never(t)})
@@ -652,7 +652,7 @@ func TestDeleteOnAMachineThatDoesNotAnswer(t *testing.T) {
 	d.down.fail.Store(false)
 	began := time.Now()
 	d.s.finishRemovals(t.Context())
-	if took := time.Since(began); took > 5*removeLimit {
+	if took := time.Since(began); took > 5*defaultWaits.remove {
 		t.Fatalf("it took %s", took)
 	}
 	for _, at := range others {

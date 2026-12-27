@@ -854,9 +854,9 @@ func TestUnknownVersionIsPurgedWithItsBox(t *testing.T) {
 // The machine's link goes dead without closing as the trial box is removed. It dials
 // again, and is taken in just as the lead gives up on that removal.
 func TestPublishBegunOverAReplacedConnection(t *testing.T) {
-	old := removeLimit
-	removeLimit = time.Second
-	t.Cleanup(func() { removeLimit = old })
+	old := defaultWaits
+	defaultWaits.remove = time.Second
+	t.Cleanup(func() { defaultWaits = old })
 	d, m, e := newPublishing(t, "app-template")
 	w, err := d.s.worker("w1")
 	d.must(err)
@@ -934,9 +934,9 @@ var rawDB = regexp.MustCompile(`(?i)constraint|sqlite|sql:|SQL logic`)
 
 // Everything that makes or removes a version at once, with a machine that comes and goes.
 func TestVersionsUnderStress(t *testing.T) {
-	old, oldRm := roomPoll, removeLimit
-	roomPoll, removeLimit = 20*time.Millisecond, time.Second
-	t.Cleanup(func() { roomPoll, removeLimit = old, oldRm })
+	old := defaultWaits
+	defaultWaits.room, defaultWaits.remove = 20*time.Millisecond, time.Second
+	t.Cleanup(func() { defaultWaits = old })
 	for seed := range 6 {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()

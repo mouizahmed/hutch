@@ -954,7 +954,7 @@ func (s *Server) refreshVersion(ctx context.Context, environment string, version
 		select {
 		case <-ctx.Done():
 			return api.Template{}, ctx.Err()
-		case <-time.After(roomPoll):
+		case <-time.After(s.waits.room):
 		}
 	}
 }
@@ -1064,7 +1064,7 @@ func (s *Server) waitRefreshRoom(ctx context.Context, environment string, versio
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(roomPoll):
+		case <-time.After(s.waits.room):
 		}
 	}
 }
@@ -1522,9 +1522,6 @@ func (s *Server) pruneAll(ctx context.Context) {
 	}
 }
 
-// stopLimit is how long an environment's delete waits for what runs in it to stop.
-var stopLimit = time.Minute
-
 // environmentRm stops what runs in an environment, removes its template box and
 // versions, and forgets it. Boxes must be removed first: they hold work.
 func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -1548,7 +1545,7 @@ func (s *Server) removeEnvironment(ctx context.Context, environment api.Environm
 	if err := checkDelete(plan, force); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, stopLimit, rpc.Errorf(rpc.Conflict, "it had %s to, so %s isn't deleted: delete it once that has ended", stopLimit, environment.Slug))
+	ctx, cancel := context.WithTimeoutCause(ctx, s.waits.stop, rpc.Errorf(rpc.Conflict, "it had %s to, so %s isn't deleted: delete it once that has ended", s.waits.stop, environment.Slug))
 	defer cancel()
 	release, err := s.live.stop(ctx, environment.ID)
 	if err != nil {

@@ -388,10 +388,6 @@ func (s *Server) warnCutOff() {
 	}
 }
 
-// askLimit is how long a round of questions to the bucket may take: those left are
-// asked in the next one.
-var askLimit = 30 * time.Second
-
 // settleLost settles what was cut off or lost and couldn't be settled as a machine
 // connected: it waited for another machine, or for the bucket. It runs after each
 // connection, as a machine is lost, and every minute.
@@ -426,7 +422,7 @@ func (s *Server) settleLost(ctx context.Context) {
 	}
 	s.asking.Lock()
 	defer s.asking.Unlock()
-	actx, cancel := context.WithTimeout(ctx, askLimit)
+	actx, cancel := context.WithTimeout(ctx, s.waits.ask)
 	defer cancel()
 	for _, in := range ask {
 		// Another round may have settled it.

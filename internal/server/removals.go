@@ -184,10 +184,6 @@ func (s *Server) removeBoxes(ctx context.Context, ids []string, also func(*sql.T
 	return s.carryOut(ctx, left, nil), nil
 }
 
-// removeLimit is how long a machine, or the bucket, is waited for: what isn't done
-// by then is tried again, and holds up nothing else.
-var removeLimit = 20 * time.Second
-
 // carryOut does removals and purges, over conn for a machine that isn't
 // taken in yet, and says what is still to be done and when.
 func (s *Server) carryOut(ctx context.Context, left []intent, conn *workerConn) string {
@@ -201,7 +197,7 @@ func (s *Server) carryOut(ctx context.Context, left []intent, conn *workerConn) 
 	for i, in := range left {
 		done[i] = make(chan struct{})
 		if _, ok := lanes[in.worker]; !ok {
-			ctx, cancel := context.WithTimeout(ctx, removeLimit)
+			ctx, cancel := context.WithTimeout(ctx, s.waits.remove)
 			defer cancel()
 			lanes[in.worker] = lane{ctx, make(chan struct{}, 8)}
 		}
@@ -321,7 +317,7 @@ func (s *Server) clearName(ctx context.Context, w *workerConn, id string) error 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, removeLimit)
+	ctx, cancel := context.WithTimeout(ctx, s.waits.remove)
 	defer cancel()
 	for _, in := range left {
 		if in.target == id && in.worker == w.id {

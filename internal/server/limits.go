@@ -56,8 +56,16 @@ func (s *Server) limitInt(key string) (int64, error) {
 	return v.(int64), nil
 }
 
-// roomPoll is how often a box waiting for room tries again.
-var roomPoll = 10 * time.Second
+// waits are how long a server waits for what may never come.
+type waitLimits struct {
+	room   time.Duration // between two tries of a box waiting for room
+	ask    time.Duration // a round of questions to the bucket: those left are asked in the next
+	stop   time.Duration // an environment's delete, for what runs in it to stop
+	remove time.Duration // a machine, or the bucket: what isn't done by then is tried again
+}
+
+// defaultWaits is what a new server gets. A test changes it before it makes its server.
+var defaultWaits = waitLimits{room: 10 * time.Second, ask: 30 * time.Second, stop: time.Minute, remove: 20 * time.Second}
 
 // placeWait places a box, waiting (queued, with a notification) while a limit is
 // reached or the workers (or the one requested) are full. It returns when the box can start, or ctx ends.
@@ -106,7 +114,7 @@ func (s *Server) placeWait(ctx context.Context, n need, requested, box string, o
 		select {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
-		case <-time.After(roomPoll):
+		case <-time.After(s.waits.room):
 		}
 	}
 }

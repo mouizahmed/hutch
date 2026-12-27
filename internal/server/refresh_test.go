@@ -342,9 +342,9 @@ func waitForVersions(t *testing.T, s *Server, n int) {
 }
 
 func fastRoomPoll(t *testing.T) {
-	old := roomPoll
-	roomPoll = 20 * time.Millisecond
-	t.Cleanup(func() { roomPoll = old })
+	old := defaultWaits
+	defaultWaits.room = 20 * time.Millisecond
+	t.Cleanup(func() { defaultWaits = old })
 }
 
 // On a machine that fits one template-sized box, the fork that triggered the

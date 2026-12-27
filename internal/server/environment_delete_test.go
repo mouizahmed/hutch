@@ -316,8 +316,8 @@ func TestStartsRaceAnEnvironmentDelete(t *testing.T) {
 }
 
 func TestEnvironmentDeleteSaysWhatDidNotStop(t *testing.T) {
-	defer func(d time.Duration) { stopLimit = d }(stopLimit)
-	stopLimit = 50 * time.Millisecond
+	defer func(was waitLimits) { defaultWaits = was }(defaultWaits)
+	defaultWaits.stop = 50 * time.Millisecond
 	d := newDeleting(t)
 	d.rm("x")
 	env := d.environment(map[string]api.BoxKind{"app-template": api.BoxTemplate})
