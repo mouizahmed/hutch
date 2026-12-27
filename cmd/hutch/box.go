@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -485,7 +486,7 @@ environment's secret files as they are now.`,
 		Args:    cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var c api.Command
-			if err := rpc.Call(ctx, sess, api.BoxCommand, api.CommandParams{Box: args[0], ID: args[1]}, &c); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, v1Path("boxes", args[0], "commands", args[1]), nil, &c); err != nil {
 				return err
 			}
 			if commandJSON {
@@ -664,8 +665,17 @@ func threadParams(box string, a agentFlags, args []string) api.ThreadParams {
 }
 
 func startThread(ctx context.Context, sess *yamux.Session, box string, a agentFlags, args []string) (api.Thread, error) {
+	return newThread(ctx, sess, threadParams(box, a, args))
+}
+
+func newThread(ctx context.Context, sess *yamux.Session, p api.ThreadParams) (api.Thread, error) {
 	var t api.Thread
-	return t, rpc.Call(ctx, sess, api.ThreadNew, threadParams(box, a, args), &t)
+	return t, v1Do(ctx, sess, http.MethodPost, v1Path("boxes", p.Box, "threads"), p, &t)
+}
+
+// threadPath is the /v1 path of terminal n of box, or of something of it.
+func threadPath(box string, n int, parts ...string) string {
+	return v1Path(append([]string{"boxes", box, "threads", strconv.Itoa(n)}, parts...)...)
 }
 
 // parseTarget splits "box" or "box/3".
@@ -717,7 +727,7 @@ func threadCommands() []*cobra.Command {
 			if n == 0 {
 				return fmt.Errorf("which terminal? use %s/<number>", box)
 			}
-			return rpc.Call(ctx, sess, api.ThreadSend, api.SendParams{Box: box, N: n, Message: args[1]}, nil)
+			return v1Do(ctx, sess, http.MethodPost, threadPath(box, n, "send"), map[string]string{"message": args[1]}, nil)
 		}),
 	}
 	return []*cobra.Command{thread, send}
@@ -742,13 +752,13 @@ func threadSubcommands() []*cobra.Command {
 		}
 	}
 	rm := target("rm <box>/<terminal>", "Close a terminal, and what runs in it", func(ctx context.Context, sess *yamux.Session, box string, n int, _ []string) error {
-		return rpc.Call(ctx, sess, api.ThreadRm, api.ThreadTarget{Box: box, N: n}, nil)
+		return v1Do(ctx, sess, http.MethodDelete, threadPath(box, n), nil, nil)
 	})
 	rename := target(`rename <box>/<terminal> "<name>"`, "Give a terminal your own name, over the title its program sets", func(ctx context.Context, sess *yamux.Session, box string, n int, args []string) error {
 		if len(args) != 1 {
 			return errors.New("give one title")
 		}
-		return rpc.Call(ctx, sess, api.ThreadRename, api.ThreadTarget{Box: box, N: n, Title: args[0]}, nil)
+		return v1Do(ctx, sess, http.MethodPatch, threadPath(box, n), map[string]string{"title": args[0]}, nil)
 	})
 	return []*cobra.Command{rm, rename}
 }
@@ -828,11 +838,13 @@ func moveCommand() *cobra.Command {
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			var r api.MoveResult
-			if err := callOperation(ctx, sess, api.BoxMove, api.MoveParams{ID: args[0], To: to}, &r, os.Stdout, os.Stderr); err != nil {
+			var done struct {
+				Result api.MoveResult `json:"result"`
+			}
+			if err := v1Operation(ctx, sess, v1Path("boxes", args[0], "move"), map[string]string{"to": to}, &done, os.Stdout); err != nil {
 				return err
 			}
-			switch r.Kind {
+			switch r := done.Result; r.Kind {
 			case "warm":
 				fmt.Printf("Warm move from %s to %s: everything kept running, agents mid-conversation.\n", r.From, r.To)
 			default:
@@ -861,19 +873,19 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 			if err != nil {
 				return err
 			}
-			p := api.ResizeParams{ID: args[0], VCPUs: size.cpu, MemMiB: memMiB}
+			change := map[string]int64{"vcpus": int64(size.cpu), "mem_mib": int64(memMiB)}
 			if disk != "" {
 				n, err := config.ParseSize(disk)
 				if err != nil {
 					return fmt.Errorf("--disk: %w", err)
 				}
-				p.DiskBytes = n
+				change["disk_bytes"] = n
 			}
-			if p.VCPUs == 0 && p.MemMiB == 0 && p.DiskBytes == 0 {
+			if size.cpu == 0 && memMiB == 0 && change["disk_bytes"] == 0 {
 				return fmt.Errorf("give --cpu, --memory, or --disk")
 			}
 			return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-				return callOperation(ctx, sess, api.BoxResize, p, nil, os.Stdout, os.Stderr)
+				return v1Operation(ctx, sess, v1Path("boxes", args[0], "resize"), change, nil, os.Stdout)
 			})(cmd, args)
 		},
 	}
@@ -927,8 +939,9 @@ func newBoxes(ctx context.Context, sess *yamux.Session, p api.BoxBatchParams, as
 // it would get.
 func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags, asked bool) error {
 	var plan api.Plan
-	ask := api.PlanParams{ForkParams: p, Terminal: agent.cmd == "", Agent: agent.agent}
-	if err := rpc.Call(ctx, sess, api.BoxPlan, ask, &plan); err != nil {
+	ask := map[string]any{"dry_run": true, "id": p.ID, "environment": p.Environment, "work_from": p.WorkFrom, "from_worktree": p.FromWorktree, "worker": p.Worker, "profile": p.Profile,
+		"thread": map[string]string{"agent": agent.agent, "cmd": agent.cmd, "model": agent.model, "provider": agent.provider}}
+	if err := v1Do(ctx, sess, http.MethodPost, "/v1/boxes", ask, &plan); err != nil {
 		return err
 	}
 	where := plan.Worker

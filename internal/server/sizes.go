@@ -2,7 +2,6 @@ package server
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,10 +9,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
-
-func (s *Server) sizesList(ctx context.Context, current api.BoxSize, _ *rpc.Out) (any, error) {
-	return s.sizeFits(ctx, current, "")
-}
 
 // imageBoxSize is what a box from image gets when none is asked for.
 func (s *Server) imageBoxSize(image string) (api.BoxSize, error) {
@@ -31,7 +26,7 @@ func (s *Server) imageBoxSize(image string) (api.BoxSize, error) {
 
 // sizeFits lists the sizes with current marked, or when none is given, the size
 // of a new box from image, else your configured size.
-func (s *Server) sizeFits(ctx context.Context, current api.BoxSize, image string) ([]api.SizeFit, error) {
+func (s *Server) sizeFits(current api.BoxSize, image string) ([]api.SizeFit, error) {
 	if current == (api.BoxSize{}) {
 		cfg, err := s.settings()
 		if err != nil {
@@ -48,7 +43,7 @@ func (s *Server) sizeFits(ctx context.Context, current api.BoxSize, image string
 		return nil, rpc.Errorf(rpc.Invalid, "cpu and mem_mib must both be positive integers")
 	}
 
-	res, err := s.workerList(ctx, nil, nil)
+	workers, err := s.workerList()
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +59,7 @@ func (s *Server) sizeFits(ctx context.Context, current api.BoxSize, image string
 		})
 	}
 
-	for _, w := range res.([]api.Worker) {
+	for _, w := range workers {
 		if w.Gone || !w.Online || w.MemMiB <= 0 {
 			continue
 		}
@@ -101,7 +96,7 @@ func (s *Server) httpSizes(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		}
 		current = api.BoxSize{CPU: cpu, MemMiB: memory}
 	}
-	res, err := s.sizeFits(r.Context(), current, q.Get("image"))
+	res, err := s.sizeFits(current, q.Get("image"))
 	if err != nil {
 		writeErr(w, err)
 		return

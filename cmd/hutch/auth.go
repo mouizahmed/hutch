@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -19,7 +22,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // modelsCommand lists the models each provider offers.
@@ -33,7 +35,7 @@ func modelsCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.ModelsResult
-			if err := rpc.Call(ctx, sess, api.ModelsList, api.ModelsParams{Profile: profile}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/models?profile="+url.QueryEscape(profile), nil, &res); err != nil {
 				return err
 			}
 			if asJSON {
@@ -81,7 +83,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	statusCmd := &cobra.Command{Use: "status", Short: "Show credentials and agents by provider", Args: cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.ProvidersResult
-			if err := rpc.Call(ctx, sess, api.ProviderList, api.ProviderRPCParams{Profile: profile}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/providers?profile="+url.QueryEscape(profile), nil, &res); err != nil {
 				return err
 			}
 			if statusJSON {
@@ -154,7 +156,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return err
 			}
 			var p api.Provider
-			if err := rpc.Call(ctx, sess, api.ProviderKeyPut, api.ProviderRPCParams{Name: args[0], Profile: profile, APIKey: secret}, &p); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPut, v1Path("providers", args[0], "key"), api.ProviderKeyParams{Profile: profile, APIKey: secret}, &p); err != nil {
 				return err
 			}
 			fmt.Printf("Sealed API key for %s; boxes receive a placeholder only.\n", p.Name)
@@ -165,9 +167,9 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	var rmAccount, rmHint string
 	rmCmd := &cobra.Command{Use: "rm <provider>", Short: "Remove a provider key or sign-in", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			method := api.ProviderSignInRm
+			path, query := v1Path("providers", args[0], "sign-ins"), url.Values{"profile": {profile}, "account": {rmAccount}}
 			if rmAPIKey {
-				method = api.ProviderKeyRm
+				path, query = v1Path("providers", args[0], "key"), url.Values{"profile": {profile}, "hint": {rmHint}}
 			}
 			if rmAPIKey && rmAccount != "" {
 				return errors.New("--account cannot be used with --api-key")
@@ -175,7 +177,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 			if rmHint != "" && !rmAPIKey {
 				return errors.New("--hint needs --api-key")
 			}
-			if err := rpc.Call(ctx, sess, method, api.ProviderRPCParams{Name: args[0], Profile: profile, Account: rmAccount, Hint: rmHint}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, path+"?"+query.Encode(), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed credential for %s.\n", args[0])
@@ -192,7 +194,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				if len(args) != 1 {
 					return errors.New("--key takes a provider alone")
 				}
-				if err := rpc.Call(ctx, sess, api.ProviderKeyUse, api.ProviderRPCParams{Name: args[0], Hint: useKey, Profile: profile}, nil); err != nil {
+				if err := v1Do(ctx, sess, http.MethodPut, v1Path("providers", args[0], "key", "active"), api.ProviderKeyUseParams{Hint: useKey, Profile: profile}, nil); err != nil {
 					return err
 				}
 				fmt.Printf("Selected the key ending …%s for %s.\n", useKey, args[0])
@@ -202,7 +204,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return errors.New("name the account, or --key for an API key")
 			}
 			var res api.AuthUseResult
-			if err := rpc.Call(ctx, sess, api.ProviderSignInUse, api.ProviderRPCParams{Name: args[0], Account: args[1], Profile: profile}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPut, v1Path("providers", args[0], "sign-ins", "active"), api.ProviderSignInParams{Account: args[1], Profile: profile}, &res); err != nil {
 				return err
 			}
 			fmt.Printf("Selected %s for %s.\n", args[1], args[0])
@@ -251,9 +253,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 					return err
 				}
 				var entry api.Provider
-				if err := rpc.Call(ctx, sess, api.ProviderKeyPut, api.ProviderRPCParams{
-					Name: provider, Profile: profile, APIKey: item.value,
-				}, &entry); err != nil {
+				if err := v1Do(ctx, sess, http.MethodPut, v1Path("providers", provider, "key"), api.ProviderKeyParams{Profile: profile, APIKey: item.value}, &entry); err != nil {
 					return fmt.Errorf("import %s: %w", provider, err)
 				}
 				fmt.Printf("  ✓ sealed %s (%s)\n", entry.Name, entry.KeyEnv)
@@ -270,7 +270,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.AuthUsageResult
-			if err := rpc.Call(ctx, sess, api.AuthUsage, struct{}{}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/auth/usage", nil, &res); err != nil {
 				return err
 			}
 			if usageJSON {
@@ -318,7 +318,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return err
 			}
 			var entry api.Provider
-			err = rpc.Call(ctx, sess, api.ProviderAdd, api.ProviderRPCParams{
+			err = v1Do(ctx, sess, http.MethodPost, "/v1/providers", api.ProviderAddParams{
 				Name:     args[0],
 				Profile:  profile,
 				APIKey:   secret,
@@ -353,7 +353,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.ProvidersResult
-			if err := rpc.Call(ctx, sess, api.ProviderList, api.ProviderRPCParams{Profile: profile}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/providers?profile="+url.QueryEscape(profile), nil, &res); err != nil {
 				return err
 			}
 			var providers []api.Provider
@@ -384,7 +384,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		Short: "Remove a custom provider",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.ProviderRm, api.ProviderRPCParams{Name: args[0], Profile: profile}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("providers", args[0])+"?profile="+url.QueryEscape(profile), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed provider %s.\n", args[0])
@@ -397,16 +397,14 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	return authCmd
 }
 
-func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuthStartParams) error {
-	return runOAuth(ctx, sess, api.AuthOAuthStart, params, params.Adapter)
-}
-
-func runOAuth(ctx context.Context, sess *yamux.Session, method string, params any, name string) error {
+// runOAuth signs in through the route at path, which answers with how.
+func runOAuth(ctx context.Context, sess *yamux.Session, path string, params any, name string) error {
 	var start api.AuthOAuthStartResult
-	if err := rpc.Call(ctx, sess, method, params, &start); err != nil {
+	if err := v1Do(ctx, sess, http.MethodPost, path, params, &start); err != nil {
 		return err
 	}
-	var cb string
+	login := v1Path("auth", "oauth", start.SessionID)
+	var entry api.AuthEntry
 	switch start.Flow {
 	case agents.OAuthDevice:
 		fmt.Printf("Host-side OAuth for %s (no scratch VM; real token never enters boxes):\n", name)
@@ -417,6 +415,10 @@ func runOAuth(ctx context.Context, sess *yamux.Session, method string, params an
 		}
 		fmt.Printf("  Code: %s\n", start.UserCode)
 		fmt.Println("Waiting for approval in your browser (Ctrl-C to cancel)...")
+		var err error
+		if entry, err = waitForDevice(ctx, sess, login); err != nil {
+			return err
+		}
 	case agents.OAuthPKCE:
 		fmt.Printf("Host-side PKCE OAuth for %s:\n", name)
 		fmt.Printf("  Open: %s\n", start.AuthorizeURL)
@@ -425,17 +427,13 @@ func runOAuth(ctx context.Context, sess *yamux.Session, method string, params an
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
-		cb = strings.TrimSpace(line)
+		cb := strings.TrimSpace(line)
 		if cb == "" {
 			return errors.New("cancelled: empty authorization callback")
 		}
-	}
-	var entry api.AuthEntry
-	if err := rpc.Call(ctx, sess, api.AuthOAuthComplete, api.AuthOAuthCompleteParams{
-		SessionID:   start.SessionID,
-		CallbackURL: cb,
-	}, &entry); err != nil {
-		return err
+		if err := v1Do(ctx, sess, http.MethodPost, login+"/complete", map[string]string{"callback_url": cb}, &entry); err != nil {
+			return err
+		}
 	}
 	if name == "gh" {
 		printGitHubSignIn(entry.Account, entry.Linked)
@@ -443,6 +441,36 @@ func runOAuth(ctx context.Context, sess *yamux.Session, method string, params an
 	}
 	fmt.Printf("Sealed %s login in profile %s on hutchd (%s); new and running boxes receive placeholders only.\n", entry.Name, entry.Profile, entry.Health)
 	return nil
+}
+
+// waitForDevice waits for you to approve login, a device sign-in hutchd polls the
+// provider for. Ctrl-C cancels it.
+func waitForDevice(ctx context.Context, sess *yamux.Session, login string) (api.AuthEntry, error) {
+	for {
+		var now struct {
+			State string        `json:"state"`
+			Error string        `json:"error"`
+			Entry api.AuthEntry `json:"entry"`
+		}
+		err := v1Do(ctx, sess, http.MethodGet, login, nil, &now)
+		switch {
+		case ctx.Err() != nil:
+		case err != nil:
+			return now.Entry, err
+		case now.State == "done":
+			return now.Entry, nil
+		case now.State == "error":
+			return now.Entry, errors.New(now.Error)
+		}
+		select {
+		case <-ctx.Done():
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = v1Do(c, sess, http.MethodDelete, login, nil, nil)
+			return now.Entry, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func readSecretInput(ctx context.Context, prompt string, fromStdin bool) (string, error) {

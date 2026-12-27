@@ -60,12 +60,11 @@ func TestReportColdWakeNotifies(t *testing.T) {
 func TestHTTPNotifyTest(t *testing.T) {
 	s := newTestServer(t)
 	token := func(scopes ...string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
-		res, err := s.tokenCreate(t.Context(), raw, nil)
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.(api.TokenCreateResult).Secret
+		return res.Secret
 	}
 	admin, reader := token("admin"), token("boxes:read")
 	ts := httptest.NewServer(s.HTTPHandler())
@@ -89,12 +88,9 @@ func TestHTTPNotifyTest(t *testing.T) {
 		t.Fatalf("non-admin POST /v1/notify/test status = %d; want 403", status)
 	}
 
-	// Unset notify.command returns 400 Bad Request and an rpc.Invalid error.
+	// Unset notify.command returns 400 Bad Request.
 	if status, body := post(admin); status != http.StatusBadRequest {
 		t.Fatalf("unset notify.command status = %d (%s); want 400", status, body)
-	}
-	if _, err := s.notifyTest(t.Context(), nil, nil); rpc.KindOf(err) != rpc.Invalid {
-		t.Fatalf("unset notifyTest RPC err kind = %q (%v); want %q", rpc.KindOf(err), err, rpc.Invalid)
 	}
 
 	// Passing command runs once and returns stdout + exit_code 0.
@@ -131,15 +127,5 @@ func TestHTTPNotifyTest(t *testing.T) {
 	}
 	if failRes.OK || failRes.ExitCode != 7 || strings.TrimSpace(failRes.Stdout) != "out-line" || strings.TrimSpace(failRes.Stderr) != "err-line" || failRes.Error == "" {
 		t.Fatalf("failRes = %+v", failRes)
-	}
-
-	// RPC returns the same structured result.
-	rpcRaw, err := s.notifyTest(t.Context(), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rpcRes := rpcRaw.(api.NotifyTestResult)
-	if rpcRes.OK || rpcRes.ExitCode != 7 || strings.TrimSpace(rpcRes.Stderr) != "err-line" {
-		t.Fatalf("rpcRes = %+v", rpcRes)
 	}
 }

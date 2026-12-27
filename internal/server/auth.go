@@ -787,24 +787,6 @@ func expiringLead(a *agents.Adapter, secs []keys.Secret) time.Duration {
 
 // --- Native Host-Side OAuth Broker (Device Flow + PKCE) ---
 
-func (s *Server) githubOAuthStartRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthOAuthStartParams
-	if err := rpc.Decode(raw, &p); err != nil {
-		return nil, err
-	}
-	if p.Adapter != githubAdapter {
-		return nil, rpc.Errorf(rpc.Invalid, "start agent sign-ins through their provider")
-	}
-	sess, res, err := s.startOAuth(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.addOAuthSession(sess); err != nil {
-		return nil, err
-	}
-	return res, nil
-}
-
 // startOAuth checks an OAuth request and starts it with the provider. The
 // caller registers the session.
 func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*oauthSession, api.AuthOAuthStartResult, error) {
@@ -922,44 +904,6 @@ func (s *Server) addOAuthSession(sess *oauthSession) error {
 	}
 	s.oauthSessions[sess.id] = sess
 	return nil
-}
-
-func (s *Server) authOAuthComplete(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthOAuthCompleteParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	sess := s.oauthSessions[p.SessionID]
-	if sess != nil && sess.cancel != nil {
-		sess = nil // the web console's poller owns it
-	} else {
-		delete(s.oauthSessions, p.SessionID)
-	}
-	s.mu.Unlock()
-	if sess == nil {
-		return nil, errors.New("OAuth session not found or already completed")
-	}
-	var (
-		tok *auth.Token
-		err error
-	)
-	switch sess.flow {
-	case agents.OAuthDevice:
-		tok, err = auth.PollDevice(ctx, sess.deviceCfg, sess.deviceSess)
-	case agents.OAuthPKCE:
-		code, perr := auth.ParseCallbackURL(p.CallbackURL, sess.pkceSess.State)
-		if perr != nil {
-			return nil, perr
-		}
-		tok, err = auth.ExchangePKCE(ctx, sess.pkceCfg, sess.pkceSess, code)
-	default:
-		return nil, fmt.Errorf("unknown oauth flow %q", sess.flow)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.storeHostOAuthToken(ctx, sess, tok)
 }
 
 func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, tok *auth.Token) (api.AuthEntry, error) {
@@ -1280,12 +1224,8 @@ func (s *Server) inferExpiry(profile, name string, secs []keys.Secret) time.Time
 	return time.Time{}
 }
 
-// authUsage is what every keys proxy counted: the lead's own, and each
-// connected worker's, which proxies its boxes' requests.
-func (s *Server) authUsage(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return api.AuthUsageResult{Usage: s.usage()}, nil
-}
-
+// usage is what every keys proxy counted: the lead's own, and each connected
+// worker's, which proxies its boxes' requests.
 func (s *Server) usage() []keys.Usage {
 	all := s.keyProxy.Usage()
 	s.mu.Lock()

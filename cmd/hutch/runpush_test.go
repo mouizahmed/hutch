@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +28,18 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
+// remove is DELETE /v1/boxes/{id}.
+func (p *pushServer) remove(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id := r.PathValue("id")
+	if !p.boxes[id] {
+		http.Error(w, "no box "+id, http.StatusNotFound)
+		return
+	}
+	delete(p.boxes, id)
+}
+
 // pushServer is a hutchd that keeps boxes in a map, takes the pushed tar and
 // answers a command with exitCode, or, with block, only when the call ends.
 type pushServer struct {
@@ -40,8 +54,7 @@ type pushServer struct {
 
 func (p *pushServer) mux() (rpc.Mux, rpc.Streams) {
 	return rpc.Mux{
-		api.BoxList:   func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return []api.Box{}, nil },
-		api.ConfigGet: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return api.Configs{}, nil },
+		api.BoxList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return []api.Box{}, nil },
 		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var b api.BootParams
 			if err := rpc.Decode(raw, &b); err != nil {
@@ -54,19 +67,6 @@ func (p *pushServer) mux() (rpc.Mux, rpc.Streams) {
 			}
 			p.boxes[b.ID] = true
 			return api.Box{ID: b.ID, State: api.BoxRunning}, nil
-		},
-		api.BoxRm: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-			var r api.RmParams
-			if err := rpc.Decode(raw, &r); err != nil {
-				return nil, err
-			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			if !p.boxes[r.ID] {
-				return nil, rpc.Errorf(rpc.NotFound, "no box %s", r.ID)
-			}
-			delete(p.boxes, r.ID)
-			return nil, nil
 		},
 		api.BoxExec: func(ctx context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
 			var e api.ExecParams
@@ -133,6 +133,7 @@ func pushSession(t *testing.T, p *pushServer) *yamux.Session {
 	}
 	t.Cleanup(func() { client.Close() })
 	mux, streams := p.mux()
+	maps.Copy(streams, v1Stream(t, answers{"DELETE /v1/boxes/{id}": p.remove}))
 	go rpc.Serve(context.Background(), srv, mux, guesttest.Streams(mux, streams))
 	return client
 }

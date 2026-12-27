@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"net/netip"
@@ -56,10 +55,9 @@ func setTailscaleAllow(t *testing.T, s *Server, allow string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put, _ := json.Marshal(api.ConfigPutParams{Name: "machine", BaseVersion: cur.Version, Content: "api.tailscale_allow = " + allow + "\n"})
-	res, err := s.configPut(t.Context(), put, nil)
-	if err != nil || res.(api.ConfigPutResult).Conflict {
-		t.Fatalf("put api.tailscale_allow: %+v, %v", res, err)
+	_, conflict, err := s.configPut(t.Context(), api.ConfigPutParams{Name: "machine", BaseVersion: cur.Version, Content: "api.tailscale_allow = " + allow + "\n"})
+	if err != nil || conflict {
+		t.Fatalf("put api.tailscale_allow: conflict %v, %v", conflict, err)
 	}
 }
 

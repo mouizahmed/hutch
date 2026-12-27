@@ -25,6 +25,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 	"github.com/mouizahmed/hutch/internal/webui"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 const (
@@ -40,6 +41,11 @@ func (s *Server) handoverGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Canceling an operation, which the pause waits for, lets it go on.
+		if strings.HasPrefix(r.URL.Path, "/v1/operations/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -340,11 +346,15 @@ func writeErr(w http.ResponseWriter, err error) {
 func decodeBody[T any](r *http.Request, allowEmpty bool) (T, error) {
 	var v T
 	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxHTTPJSONBodyBytes+1))
+	limit := maxHTTPJSONBodyBytes
+	if r.Context().Value(cliCaller{}) != nil {
+		limit = wire.MaxRPCFrame // hutch cloud sends an agent's session files
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
 		return v, fmt.Errorf("read body: %w", err)
 	}
-	if len(body) > maxHTTPJSONBodyBytes {
+	if len(body) > limit {
 		return v, fmt.Errorf("request body exceeds limit")
 	}
 	trimmed := bytes.TrimSpace(body)
@@ -480,12 +490,11 @@ func (s *Server) httpHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) httpWorkers(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.workerList(r.Context(), nil, nil)
+	workers, err := s.workerList()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	workers := res.([]api.Worker)
 	if workers == nil {
 		workers = []api.Worker{}
 	}
@@ -493,12 +502,11 @@ func (s *Server) httpWorkers(w http.ResponseWriter, r *http.Request, _ *api.APIT
 }
 
 func (s *Server) httpDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.doctor(r.Context(), nil, nil)
+	dr, err := s.doctor(r.Context(), r.URL.Query().Get("default_agent"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	dr := res.(api.DoctorResult)
 	if dr.Checks == nil {
 		dr.Checks = []api.Check{}
 	}
@@ -966,13 +974,12 @@ func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeResult(w, http.StatusOK, plan, err)
 		return
 	}
-	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
-	res, err := s.boxRm(r.Context(), raw, nil)
+	res, err := s.boxRm(r.Context(), api.RmParams{ID: id, Force: force})
 	if err != nil {
 		writeDeleteErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id, Pending: res.(api.RmResult).Pending})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id, Pending: res.Pending})
 }
 
 func (s *Server) wakeBoxByID(ctx context.Context, id string) (api.Box, error) {
@@ -1522,12 +1529,7 @@ func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	res, err := s.threadNew(r.Context(), raw, nil)
+	res, err := s.startThread(r.Context(), p, false)
 	if err != nil {
 		writeErr(w, err)
 		return

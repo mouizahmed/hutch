@@ -55,9 +55,9 @@ func TestForcedDeleteCallsOffAHungMachine(t *testing.T) {
 			// One more in the queue, which may have the box before the delete does.
 			queued := background(func() error { return test.run(t.Context(), f) })
 			waits(t, queued)
-			plain := background(func() error { return f.call(f.s.boxRm, api.RmParams{ID: "x"}) })
+			plain := background(func() error { return f.rm(api.RmParams{ID: "x"}) })
 			waits(t, plain)
-			forced := background(func() error { return f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}) })
+			forced := background(func() error { return f.rm(api.RmParams{ID: "x", Force: true}) })
 			// Whichever of the two deletes gets the box first removes it.
 			for _, done := range []<-chan error{forced, plain} {
 				if err := ends(t, done); err != nil && rpc.KindOf(err) != rpc.NotFound {

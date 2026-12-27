@@ -22,104 +22,29 @@ import (
 
 func (s *Server) apiMux() rpc.Mux {
 	mux := rpc.Mux{
-		api.MachineLead:        s.machineLead,
-		api.BoxList:            s.boxList,
-		api.BoxBoot:            s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
-		api.BoxFork:            s.asOp(api.OpFork, boxIDParam, s.boxFork),
-		api.BoxNewBatch:        s.boxBatch,
-		api.EnvironmentList:    s.environmentList,
-		api.BoxSleep:           s.boxSleep,
-		api.BoxWake:            s.boxWake,
-		api.BoxRm:              s.boxRm,
-		api.BoxExec:            s.boxExec,
-		api.BoxExecDetach:      s.boxExecDetach,
-		api.BoxCommand:         s.boxCommand,
-		api.BoxConsole:         s.boxConsole,
-		api.BoxStatus:          s.boxStatus,
-		api.ThreadNew:          s.threadNew,
-		api.ThreadRm:           s.threadRm,
-		api.ThreadRename:       s.threadRename,
-		api.ThreadResume:       s.threadResume,
-		api.ThreadSend:         s.threadSend,
-		api.ConfigGet:          s.configGet,
-		api.TokenCreate:        s.tokenCreate,
-		api.TokenList:          s.tokenList,
-		api.TokenRm:            s.tokenRm,
-		api.WebhookAdd:         s.webhookAdd,
-		api.WebhookList:        s.webhookList,
-		api.WebhookRm:          s.webhookRm,
-		api.WebhookTest:        s.webhookTest,
-		api.ShareCreate:        s.shareCreate,
-		api.ShareList:          s.shareList,
-		api.ShareRm:            s.shareRm,
-		api.APIInfo:            s.apiInfo,
-		api.WebLogin:           s.webLogin,
-		api.UserGet:            s.userGet,
-		api.UserPutConfig:      s.userPutConfig,
-		api.ProviderList:       s.providerRPC(s.httpProviderList, "provider", providerBody[struct{}]),
-		api.ProviderAdd:        s.providerRPC(s.httpProviderAdd, "provider", providerBody[api.ProviderAddParams]),
-		api.ProviderRm:         s.providerRPC(s.httpProviderRm, "provider", providerBody[struct{}]),
-		api.ProviderKeyPut:     s.providerRPC(s.httpProviderKeyPut, "provider", providerBody[api.ProviderKeyParams]),
-		api.ProviderKeyRm:      s.providerRPC(s.httpProviderKeyRm, "provider", providerBody[struct{}]),
-		api.ProviderKeyUse:     s.providerRPC(s.httpProviderKeyUse, "provider", providerBody[api.ProviderKeyUseParams]),
-		api.ProviderOAuth:      s.providerRPC(s.httpProviderOAuth, "provider", providerBody[api.ProviderOAuthParams]),
-		api.ProviderSignInRm:   s.providerRPC(s.httpProviderSignInRemove, "provider", providerBody[struct{}]),
-		api.ProviderSignInUse:  s.providerRPC(s.httpProviderSignInUse, "provider", providerBody[api.ProviderSignInParams]),
-		api.AgentProvider:      s.providerRPC(s.httpAgentProvider, "agent", providerBody[api.AgentProviderParams]),
-		api.AuthOAuthStart:     s.githubOAuthStartRPC,
-		api.AuthOAuthComplete:  s.authOAuthComplete,
-		api.AuthUsage:          s.authUsage,
-		api.MCPOAuthStart:      s.mcpOAuthStartRPC,
-		api.MCPOAuthComplete:   s.mcpOAuthCompleteRPC,
-		api.MCPOAuthLogout:     s.mcpOAuthLogoutRPC,
-		api.MCPList:            s.mcpListRPC,
-		api.MCPPut:             s.mcpPutRPC,
-		api.MCPRm:              s.mcpRmRPC,
-		api.MCPFound:           s.mcpFoundRPC,
-		api.MCPPromote:         s.mcpPromoteRPC,
-		api.ProfileList:        s.profileList,
-		api.ProfileCreate:      s.profileCreate,
-		api.ProfileUpdate:      s.profileUpdate,
-		api.ProfileRm:          s.profileRm,
-		api.ProfileDefault:     s.profileDefault,
-		api.CheckProvider:      rpc.Typed(s.checkThreadProvider),
-		api.ModelsList:         s.modelsList,
-		api.TemplateList:       s.templateList,
-		api.TemplateUse:        s.templateUse,
-		api.MCPMessage:         s.mcpMessage,
-		api.EnvironmentProfile: rpc.Typed(s.environmentProfile),
-		api.EnvironmentGitHub:  rpc.Typed(s.environmentGitHub),
-		api.GitHubList:         rpc.Typed(s.githubList),
-		api.GitHubAdd:          rpc.Typed(s.githubAdd),
-		api.GitHubUpdate:       rpc.Typed(s.githubUpdate),
-		api.GitHubRm:           rpc.Typed(s.githubRm),
-		api.GitHubMain:         rpc.Typed(s.githubMain),
-		api.ConfigPut:          s.configPut,
-		api.ServerInit:         s.serverInit,
-		api.ServerGC:           s.asOp(api.OpGC, nil, s.serverGC),
-		api.BoxMove:            s.asOp(api.OpMove, boxIDParam, s.boxMove),
-		api.BoxProfile:         rpc.Typed(s.setBoxProfile),
-		api.BoxResize:          s.asOp(api.OpResize, boxIDParam, s.boxResize),
-		api.BoxPlan:            s.boxPlan,
-		api.WorkerRm:           s.workerRm,
-		api.WorkerDrain:        rpc.Typed(s.workerDrain),
-		api.BucketGet:          s.bucketGet,
-		api.BucketKey:          rpc.Typed(s.bucketKey),
-		api.Hello:              s.hello,
-		api.NotifyTest:         s.notifyTest,
-		api.Doctor:             s.doctor,
-		api.TailnetGet:         rpc.Typed(s.tailnetStatus),
-		api.TailnetUp:          rpc.Typed(s.tailnetUp),
-		api.TailnetDown:        rpc.Typed(s.tailnetDown),
-		api.KeysIdentity:       s.keysIdentity,
-		api.SizesList:          rpc.Typed(s.sizesList),
-		api.WorkerList:         s.workerList,
-		api.MachineToken:       s.machineToken,
-		api.MachineLogs:        s.machineLogs,
-		api.OperationList:      s.operationList,
-		api.OperationGet:       s.operationGet,
-		api.OperationCancel:    s.operationCancel,
-		api.OperationGiveUp:    s.operationGiveUp,
+		api.MachineLead:   s.machineLead,
+		api.BoxList:       s.boxList,
+		api.BoxBoot:       s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
+		api.BoxFork:       s.asOp(api.OpFork, boxIDParam, s.boxFork),
+		api.BoxNewBatch:   s.boxBatch,
+		api.BoxSleep:      s.boxSleep,
+		api.BoxWake:       s.boxWake,
+		api.BoxExec:       s.boxExec,
+		api.BoxExecDetach: s.boxExecDetach,
+		api.BoxConsole:    s.boxConsole,
+		api.BoxStatus:     s.boxStatus,
+		api.APIInfo:       s.apiInfo,
+		api.WebLogin:      s.webLogin,
+		api.UserGet:       s.userGet,
+		api.UserPutConfig: s.userPutConfig,
+		api.CheckProvider: rpc.Typed(s.checkThreadProvider),
+		api.MCPMessage:    s.mcpMessage,
+		api.ServerInit:    s.serverInit,
+		api.ServerGC:      s.asOp(api.OpGC, nil, s.serverGC),
+		api.WorkerRm:      s.workerRm,
+		api.BucketKey:     rpc.Typed(s.bucketKey),
+		api.Hello:         s.hello,
+		api.MachineLogs:   s.machineLogs,
 	}
 	s.gated(mux)
 	return mux
@@ -191,7 +116,7 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	return boxes, nil
 }
 
-func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) workerList() ([]api.Worker, error) {
 	ws, err := s.store.listedWorkers()
 	if err != nil {
 		return nil, err
@@ -677,17 +602,13 @@ func notVersion(b api.Box) error {
 	return nil
 }
 
-func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.RmParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) boxRm(ctx context.Context, p api.RmParams) (api.RmResult, error) {
 	b, err := s.store.box(p.ID)
 	if err != nil {
-		return nil, err
+		return api.RmResult{}, err
 	}
 	if err := notVersion(b); err != nil {
-		return nil, err
+		return api.RmResult{}, err
 	}
 	check := func() error {
 		if p.Force {
@@ -701,20 +622,19 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out
 	}
 	// Before anything is called off for a delete that's refused.
 	if err := check(); err != nil {
-		return nil, err
+		return api.RmResult{}, err
 	}
-	_, stderr := out.Writers()
 	why := errRemoved
 	if p.Force {
 		why = errForced
 	}
-	ctx, release, err := s.holdBox(ctx, p.ID, why, holdRemove, "being deleted", stderr)
+	ctx, release, err := s.holdBox(ctx, p.ID, why, holdRemove, "being deleted", nil)
 	if err != nil {
-		return nil, err
+		return api.RmResult{}, err
 	}
 	defer release()
 	if err := check(); err != nil {
-		return nil, err
+		return api.RmResult{}, err
 	}
 	still, err := s.removeBoxes(ctx, []string{p.ID}, nil)
 	return api.RmResult{Pending: still}, err

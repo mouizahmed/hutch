@@ -206,9 +206,7 @@ func (m *moveBoxes) write(t *testing.T, id, path, data string) {
 
 func (m *moveBoxes) move(t *testing.T, id, profile string) (api.BoxProfileResult, error) {
 	t.Helper()
-	res, err := m.s.setBoxProfile(t.Context(), api.BoxProfileParams{ID: id, Profile: profile}, nil)
-	r, _ := res.(api.BoxProfileResult)
-	return r, err
+	return m.s.setBoxProfile(t.Context(), id, profile)
 }
 
 func (m *moveBoxes) placeholder(t *testing.T, profile, adapter string) string {
@@ -484,12 +482,11 @@ func TestRestartThread(t *testing.T) {
 	resume := func(restart bool) api.Thread {
 		t.Helper()
 		m.ops = nil
-		raw, _ := json.Marshal(api.ThreadTarget{Box: "b1", N: 4, Restart: restart})
-		th, err := m.s.threadResume(t.Context(), raw, nil)
+		th, err := m.s.threadResume(t.Context(), api.ThreadTarget{Box: "b1", N: 4, Restart: restart})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return th.(api.Thread)
+		return th
 	}
 	if th := resume(false); th.N != 4 || len(m.ops) != 1 || m.ops[0].Op != guestproto.ThreadResume {
 		t.Fatalf("plain resume = %+v, %+v", th, m.ops)
@@ -553,8 +550,7 @@ func TestAgentServersOfOtherProfile(t *testing.T) {
 	}
 	for agent, want := range map[string]int{"claude": 0, "codex": 1, "opencode": 1} {
 		m.stopped = nil
-		raw, _ := json.Marshal(api.ThreadParams{Box: "b1", Agent: agent})
-		if _, err := m.s.threadNew(t.Context(), raw, nil); err != nil {
+		if _, err := m.s.startThread(t.Context(), api.ThreadParams{Box: "b1", Agent: agent}, false); err != nil {
 			t.Fatal(err)
 		}
 		if len(m.stopped) != want {

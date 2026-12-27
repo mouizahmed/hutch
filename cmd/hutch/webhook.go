@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func webhookCommand() *cobra.Command {
@@ -40,7 +40,7 @@ tried 5 times over about 7 minutes; a hutchd restart drops the ones still waitin
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.WebhookAddResult
-			if err := rpc.Call(ctx, sess, api.WebhookAdd, api.WebhookAddParams{URL: args[0], Events: events, Secret: secret}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/webhooks", api.WebhookAddParams{URL: args[0], Events: events, Secret: secret}, &res); err != nil {
 				return err
 			}
 			if addJSON {
@@ -64,13 +64,10 @@ tried 5 times over about 7 minutes; a hutchd restart drops the ones still waitin
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var hooks []api.Webhook
-			if err := rpc.Call(ctx, sess, api.WebhookList, struct{}{}, &hooks); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/webhooks", nil, &hooks); err != nil {
 				return err
 			}
 			if lsJSON {
-				if hooks == nil {
-					hooks = []api.Webhook{}
-				}
 				return writeJSON(os.Stdout, hooks)
 			}
 			if len(hooks) == 0 {
@@ -92,7 +89,7 @@ tried 5 times over about 7 minutes; a hutchd restart drops the ones still waitin
 		Short:   "Remove an endpoint",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.WebhookRm, api.IDParams{ID: args[0]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("webhooks", args[0]), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed webhook %s.\n", args[0])
@@ -106,7 +103,7 @@ tried 5 times over about 7 minutes; a hutchd restart drops the ones still waitin
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var h api.Webhook
-			if err := rpc.Call(ctx, sess, api.WebhookTest, api.IDParams{ID: args[0]}, &h); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("webhooks", args[0], "test"), nil, &h); err != nil {
 				return err
 			}
 			if h.LastError != "" {

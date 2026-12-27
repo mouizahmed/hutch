@@ -195,14 +195,14 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.stopTailnet)
-	res, err := s.tailnetUp(ctx, api.TailnetUpParams{AuthKey: "tskey-test", ControlURL: controlURL}, nil)
+	st, err := s.tailnetUp(ctx, api.TailnetUpParams{AuthKey: "tskey-test", ControlURL: controlURL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := res.(api.TailnetStatus); st.Hostname != "hutch-homelab" || !st.AuthKeyStored {
+	if st.Hostname != "hutch-homelab" || !st.AuthKeyStored {
 		t.Fatalf("up = %+v", st)
 	}
-	st := waitTailnet(t, s, api.TailnetRunning)
+	st = waitTailnet(t, s, api.TailnetRunning)
 	if !strings.HasPrefix(st.DNSName, "hutch-homelab.") || len(st.IPs) == 0 || st.URL != "https://"+st.DNSName+"/" {
 		t.Fatalf("running = %+v", st)
 	}
@@ -332,7 +332,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	expect(do(http.MethodGet, tsHost, "/v1/health", nil), http.StatusOK, "health after handover")
 
 	// Leaving removes the node, its listener and its state.
-	if _, err := s2.tailnetDown(ctx, struct{}{}, nil); err != nil {
+	if err := s2.tailnetDown(); err != nil {
 		t.Fatal(err)
 	}
 	if st := waitTailnet(t, s2, api.TailnetOff); st.Hostname != "" {

@@ -326,7 +326,7 @@ func (c *crashes) kept() error {
 		return nil
 	}
 	var now api.Configs
-	if err := cleanupCall(api.ConfigGet, struct{}{}, &now); err != nil {
+	if err := cleanupV1("GET", "/v1/config", nil, &now); err != nil {
 		return err
 	}
 	_, value, _ := strings.Cut(now.User.Content, "# crash ")
@@ -382,7 +382,7 @@ func (c *crashes) online() error {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		var workers []api.Worker
-		err := call(ctx, api.WorkerList, struct{}{}, &workers)
+		err := callV1(ctx, "GET", "/v1/workers", nil, &workers)
 		cancel()
 		workers = slices.DeleteFunc(workers, func(w api.Worker) bool { return w.Gone })
 		if err == nil && len(workers) == len(c.hosts()) && !slices.ContainsFunc(workers, func(w api.Worker) bool { return !w.Online }) {

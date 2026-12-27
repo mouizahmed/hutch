@@ -792,16 +792,11 @@ func (c *crashes) record(what string) step {
 	}
 	return step{op: what, box: value, begin: func() { c.setting = append(c.setting, value) }, done: func() { c.setting = []string{value} }, run: func() error {
 		var now api.Configs
-		if err := cleanupCall(api.ConfigGet, struct{}{}, &now); err != nil {
+		if err := cleanupV1("GET", "/v1/config", nil, &now); err != nil {
 			return err
 		}
-		var put api.ConfigPutResult
 		text, _, _ := strings.Cut(now.User.Content, "# crash ")
-		err := cleanupCall(api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: now.User.Version, Content: strings.TrimSpace(text) + "\n# crash " + value + "\n"}, &put)
-		if err == nil && put.Conflict {
-			err = errorf("the settings changed meanwhile")
-		}
-		return err
+		return cleanupV1("PUT", "/v1/config", api.ConfigPutParams{Name: "user", BaseVersion: now.User.Version, Content: strings.TrimSpace(text) + "\n# crash " + value + "\n"}, nil)
 	}}
 }
 
@@ -852,7 +847,7 @@ func (c *crashes) environment(rng *rand.Rand) step {
 
 func (c *crashes) workers() []api.Worker {
 	var out []api.Worker
-	if err := cleanupCall(api.WorkerList, struct{}{}, &out); err != nil {
+	if err := cleanupV1("GET", "/v1/workers", nil, &out); err != nil {
 		return nil
 	}
 	return out

@@ -89,12 +89,11 @@ func (s *Server) runUpgrade(ctx context.Context, target string, force bool, out 
 	}
 	size := st.Size()
 
-	wsAny, err := s.workerList(ctx, nil, nil)
+	ws, err := s.workerList()
 	if err != nil {
 		emit("error", "", "", err.Error())
 		return api.UpgradeResult{}, err
 	}
-	ws := wsAny.([]api.Worker)
 
 	res := api.UpgradeResult{
 		Version:  target,

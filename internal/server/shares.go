@@ -1,9 +1,7 @@
 package server
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -94,15 +92,15 @@ func (s *Server) createShare(p api.ShareCreateParams, origin func(listen string)
 	return api.ShareCreateResult{Share: sh, URL: origin(listen) + path, Path: path}, nil
 }
 
-// listenOrigin is the preview listener's origin from its own address, for a
-// caller with no request to take a host name from (the CLI fills in its
-// machine's name when the address doesn't name one).
-func listenOrigin(listen string) string { return "http://" + listen }
-
 // requestOrigin is the preview listener's origin as the browser that sent r
-// reaches this machine: r's host name with the preview listener's port.
+// reaches this machine: r's host name with the preview listener's port. The CLI's
+// names no host, so it gets the listener's own address, and fills in its
+// machine's name when that names none.
 func requestOrigin(r *http.Request) func(listen string) string {
 	return func(listen string) string {
+		if r.Context().Value(cliCaller{}) != nil {
+			return "http://" + listen
+		}
 		_, port, _ := net.SplitHostPort(listen)
 		host := r.Host
 		if h, _, err := net.SplitHostPort(r.Host); err == nil {
@@ -127,30 +125,6 @@ func (s *Server) listShares(box string) ([]api.PortShare, error) {
 		out = []api.PortShare{}
 	}
 	return out, err
-}
-
-func (s *Server) shareCreate(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ShareCreateParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.createShare(p, listenOrigin)
-}
-
-func (s *Server) shareList(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ShareListParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.listShares(p.Box)
-}
-
-func (s *Server) shareRm(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ShareRmParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return nil, s.store.deleteShare(p.Box, strings.TrimSpace(p.ID))
 }
 
 // ── /v1 ─────────────────────────────────────────────────────────────────────

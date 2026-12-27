@@ -200,11 +200,3 @@ func (s *Server) boxExecDetach(ctx context.Context, params json.RawMessage, _ *r
 	}
 	return s.startCommand(ctx, p.ExecParams, p.Stdin, p.TimeoutSec)
 }
-
-func (s *Server) boxCommand(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.CommandParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.getCommand(p.Box, p.ID)
-}

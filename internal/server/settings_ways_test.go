@@ -326,10 +326,7 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 	// Every way of starting an agent, in a box however it was made.
 	terminals := func(box string) {
 		t.Helper()
-		post("/v1/boxes/"+box+"/threads", map[string]any{}) // the console's and /v1's
-		if _, err := s.threadNew(ctx, mustJSON(api.ThreadParams{Box: box}), nil); err != nil {
-			t.Errorf("hutch terminal in %s: %v", box, err)
-		}
+		post("/v1/boxes/"+box+"/threads", map[string]any{}) // the CLI's too
 		post("/v1/boxes/"+box+"/run", map[string]any{"prompt": "hi"})
 		// A run that failed still answers with its result.
 		if _, err := mcpTool(t, s, &admin.Token, "hutch_run_agent", map[string]any{"box": box, "prompt": "hi"}); err != nil && !strings.HasPrefix(err.Error(), "{") {

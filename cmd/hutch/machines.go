@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -23,10 +24,15 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
+func listWorkers(ctx context.Context, sess *yamux.Session) ([]api.Worker, error) {
+	var ws []api.Worker
+	return ws, v1Do(ctx, sess, http.MethodGet, "/v1/workers", nil, &ws)
+}
+
 // findWorkerByName returns the active worker with name.
 func findWorkerByName(ctx context.Context, sess *yamux.Session, name string) (api.Worker, error) {
-	var ws []api.Worker
-	if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil {
+	ws, err := listWorkers(ctx, sess)
+	if err != nil {
 		return api.Worker{}, err
 	}
 	i := slices.IndexFunc(ws, func(w api.Worker) bool { return w.Name == name && !w.Gone })
@@ -65,7 +71,7 @@ its own. Several machines need a bucket.`,
 				name = strings.TrimSpace(string(out))
 			}
 			var tok api.MachineTokenResult
-			if err := rpc.Call(ctx, sess, api.MachineToken, api.MachineTokenParams{Address: sshHostname(machineTarget()), SSH: host}, &tok); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/workers/enroll", api.MachineTokenParams{Address: sshHostname(machineTarget()), SSH: host}, &tok); err != nil {
 				return err
 			}
 			r, p, a, st, err := prepare(ctx, host, f)
@@ -90,8 +96,8 @@ its own. Several machines need a bucket.`,
 			ctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
 			for {
-				var ws []api.Worker
-				if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil && ctx.Err() == nil {
+				ws, err := listWorkers(ctx, sess)
+				if err != nil && ctx.Err() == nil {
 					return err
 				}
 				for _, w := range ws {
@@ -390,12 +396,12 @@ func leftoverBoxes(p probe, host, token string) error {
 }
 
 func machineDrainCommand(draining bool) *cobra.Command {
-	use, short := "undrain <name>", "Let a draining machine take new boxes again"
+	verb, short := "undrain", "Let a draining machine take new boxes again"
 	if draining {
-		use, short = "drain <name>", "Stop placing new boxes on a machine; its boxes stay where they are"
+		verb, short = "drain", "Stop placing new boxes on a machine; its boxes stay where they are"
 	}
 	return &cobra.Command{
-		Use:   use,
+		Use:   verb + " <name>",
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -403,7 +409,7 @@ func machineDrainCommand(draining bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := rpc.Call(ctx, sess, api.WorkerDrain, api.MachineDrainParams{ID: w.ID, Draining: draining}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, v1Path("workers", w.ID, verb), nil, nil); err != nil {
 				return err
 			}
 			if draining {

@@ -678,38 +678,3 @@ func (s *store) interruptOps(now time.Time) error {
 }
 
 // --- RPC
-
-func (s *Server) operationList(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.OperationListParams
-	if len(params) > 0 {
-		if err := rpc.Decode(params, &p); err != nil {
-			return nil, err
-		}
-	}
-	return s.listOps(p.All, p.Environment)
-}
-
-func (s *Server) operationGet(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	_, info, err := s.findOp(p.ID)
-	return info, err
-}
-
-func (s *Server) operationCancel(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.cancelOp(ctx, p.ID, false)
-}
-
-func (s *Server) operationGiveUp(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.cancelOp(ctx, p.ID, true)
-}

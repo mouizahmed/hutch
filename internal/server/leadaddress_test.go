@@ -21,8 +21,7 @@ func TestAPIListenPerMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	serveWorker(t, s, "w1", api.Worker{ID: "w1", Name: "desktop", Online: true}, rpc.Mux{})
-	p, _ := json.Marshal(api.ConfigPutParams{Name: "machine", On: "desktop", Content: "version = 1\napi.listen = \"100.80.143.52:7420\"\napi.preview_listen = \"100.80.143.52:7421\"\n"})
-	if _, err := s.configPut(t.Context(), p, nil); err != nil {
+	if _, _, err := s.configPut(t.Context(), api.ConfigPutParams{Name: "machine", On: "desktop", Content: "version = 1\napi.listen = \"100.80.143.52:7420\"\napi.preview_listen = \"100.80.143.52:7421\"\n"}); err != nil {
 		t.Fatalf("api.listen set on one machine: %v", err)
 	}
 	if c, _ := s.settingsOn("w1"); c.String("api.listen") != "100.80.143.52:7420" {
@@ -40,12 +39,12 @@ func TestAPIListenPerMachine(t *testing.T) {
 	if !strings.HasPrefix(ln.Addr().String(), "127.0.0.1:") {
 		t.Fatalf("fell back to %s, want loopback", ln.Addr())
 	}
-	r, err := s.doctor(t.Context(), nil, nil)
+	r, err := s.doctor(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
-	for _, c := range r.(api.DoctorResult).Checks {
+	for _, c := range r.Checks {
 		found = found || c.Name == "http api" && c.Status == "warn" && strings.Contains(c.Detail, "192.0.2.1:0")
 	}
 	if !found {
@@ -76,8 +75,7 @@ func TestHandoverAddress(t *testing.T) {
 	// Every machine's machine.address names the old lead: not desktop's.
 	put := func(on, content string) {
 		t.Helper()
-		p, _ := json.Marshal(api.ConfigPutParams{Name: "machine", On: on, Content: content})
-		if _, err := s.configPut(t.Context(), p, nil); err != nil {
+		if _, _, err := s.configPut(t.Context(), api.ConfigPutParams{Name: "machine", On: on, Content: content}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -101,8 +99,7 @@ func TestLeadAddressFollowsConfig(t *testing.T) {
 	if _, err := s.store.ensureLink("localhost"); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := json.Marshal(api.ConfigPutParams{Name: "machine", On: "homelab", Content: "version = 1\nmachine.address = \"100.90.31.22\"\n"})
-	if _, err := s.configPut(context.Background(), p, nil); err != nil {
+	if _, _, err := s.configPut(context.Background(), api.ConfigPutParams{Name: "machine", On: "homelab", Content: "version = 1\nmachine.address = \"100.90.31.22\"\n"}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

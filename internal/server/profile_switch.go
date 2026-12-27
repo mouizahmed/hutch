@@ -25,25 +25,25 @@ import (
 // the box is in the new profile, and a failure to write its files is put right
 // by the same call again or its next wake, which for a sleeping box is the only
 // write there is.
-func (s *Server) setBoxProfile(ctx context.Context, p api.BoxProfileParams, _ *rpc.Out) (any, error) {
-	b, err := s.store.box(p.ID)
+func (s *Server) setBoxProfile(ctx context.Context, id, profile string) (api.BoxProfileResult, error) {
+	b, err := s.store.box(id)
 	if err != nil {
-		return nil, err
+		return api.BoxProfileResult{}, err
 	}
 	if b.Kind == api.BoxTemplate {
-		return nil, rpc.Errorf(rpc.Conflict, "%s is a template box, which takes its environment's profile when it's built: change the environment's profile", b.ID)
+		return api.BoxProfileResult{}, rpc.Errorf(rpc.Conflict, "%s is a template box, which takes its environment's profile when it's built: change the environment's profile", b.ID)
 	}
 	if err := notVersion(b); err != nil {
-		return nil, err
+		return api.BoxProfileResult{}, err
 	}
 	if b.State == api.BoxRunning {
 		if _, err := s.worker(b.Worker); err != nil {
-			return nil, err
+			return api.BoxProfileResult{}, err
 		}
 	}
-	from, to, err := s.moveGrants(b.ID, p.Profile)
+	from, to, err := s.moveGrants(b.ID, profile)
 	if err != nil {
-		return nil, err
+		return api.BoxProfileResult{}, err
 	}
 	// The move is made: a caller that stops waiting doesn't leave it half done.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -55,7 +55,7 @@ func (s *Server) setBoxProfile(ctx context.Context, p api.BoxProfileParams, _ *r
 	}
 	// As it is now: a box that fell asleep meanwhile gets its logins on waking.
 	if b, err = s.store.box(b.ID); err != nil {
-		return nil, err
+		return api.BoxProfileResult{}, err
 	}
 	if b.State == api.BoxRunning {
 		w, err := s.worker(b.Worker)
@@ -63,7 +63,7 @@ func (s *Server) setBoxProfile(ctx context.Context, p api.BoxProfileParams, _ *r
 			err = s.writeLogins(ctx, w, b.ID)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s is in profile %s now, but its logins couldn't be written (%w); do this again, or let the box sleep and wake", b.ID, to, err)
+			return api.BoxProfileResult{}, fmt.Errorf("%s is in profile %s now, but its logins couldn't be written (%w); do this again, or let the box sleep and wake", b.ID, to, err)
 		}
 	}
 	res := api.BoxProfileResult{Box: b.ID, Profile: to, Asleep: b.State.Sleeping(), Restart: []api.Thread{}}

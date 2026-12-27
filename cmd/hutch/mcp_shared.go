@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func mcpTarget(rawURL, command string, args []string) string {
@@ -62,9 +63,8 @@ func mcpAddCommand() *cobra.Command {
 				return err
 			}
 			var out api.MCPServer
-			if err := rpc.Call(ctx, sess, api.MCPPut, api.MCPPutParams{
+			if err := v1Do(ctx, sess, http.MethodPut, v1Path("mcp", cmdArgs[0]), api.MCPPutParams{
 				Profile:     profile,
-				Name:        cmdArgs[0],
 				Transport:   transport,
 				URL:         rawURL,
 				Command:     command,
@@ -110,7 +110,7 @@ func mcpListCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.MCPListResult
-			if err := rpc.Call(ctx, sess, api.MCPList, api.MCPListParams{Profile: profile, Environment: environment}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/mcp?"+url.Values{"profile": {profile}, "environment": {environment}}.Encode(), nil, &res); err != nil {
 				return err
 			}
 			if asJSON {
@@ -161,7 +161,7 @@ func mcpRmCommand() *cobra.Command {
 		Short: "Remove a shared MCP server from a profile",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.MCPRm, api.MCPRmParams{Profile: profile, Name: args[0]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("mcp", args[0])+"?profile="+url.QueryEscape(profile), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed shared MCP server %s.\n", args[0])
@@ -187,7 +187,7 @@ func mcpImportCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var found api.MCPFoundResult
-			if err := rpc.Call(ctx, sess, api.MCPFound, api.MCPFoundParams{Profile: profile, Agent: agent}, &found); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/mcp/found?"+url.Values{"profile": {profile}, "agent": {agent}}.Encode(), nil, &found); err != nil {
 				return err
 			}
 			if name == "" && !all {
@@ -221,7 +221,7 @@ func mcpImportCommand() *cobra.Command {
 					continue
 				}
 				var res api.MCPPromoteResult
-				if err := rpc.Call(ctx, sess, api.MCPPromote, api.MCPPromoteParams{
+				if err := v1Do(ctx, sess, http.MethodPost, "/v1/mcp/found/promote", api.MCPPromoteParams{
 					Profile:     found.Profile,
 					Agent:       s.Agent,
 					Name:        s.Name,

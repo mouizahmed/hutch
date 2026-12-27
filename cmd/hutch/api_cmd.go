@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -69,7 +70,7 @@ func apiCommands() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.TokenCreateResult
-			err := rpc.Call(ctx, sess, api.TokenCreate, api.TokenCreateParams{
+			err := v1Do(ctx, sess, http.MethodPost, "/v1/tokens", api.TokenCreateParams{
 				Name:        args[0],
 				Scopes:      createScopes,
 				Boxes:       createBoxes,
@@ -119,13 +120,10 @@ func apiCommands() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var tokens []api.APIToken
-			if err := rpc.Call(ctx, sess, api.TokenList, struct{}{}, &tokens); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/tokens", nil, &tokens); err != nil {
 				return err
 			}
 			if listJSON {
-				if tokens == nil {
-					tokens = []api.APIToken{}
-				}
 				return writeJSON(os.Stdout, tokens)
 			}
 			if len(tokens) == 0 {
@@ -169,7 +167,7 @@ func apiCommands() *cobra.Command {
 		Short:   "Revoke an HTTP API bearer token",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.TokenRm, api.IDParams{ID: args[0]}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("tokens", args[0]), nil, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed token %s.\n", args[0])

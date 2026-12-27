@@ -19,6 +19,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 	"github.com/mouizahmed/hutch/internal/ws"
@@ -412,12 +413,7 @@ func sameOriginAllowed(r *http.Request) bool {
 }
 
 func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.bucketGet(r.Context(), nil, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, s.bucketGet(r.Context()))
 }
 
 type gcHTTPRequest struct {
@@ -443,7 +439,7 @@ func (s *Server) httpGC(w http.ResponseWriter, r *http.Request, _ *api.APIToken)
 }
 
 func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.configGet(r.Context(), nil, nil)
+	res, err := s.configGet()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -468,25 +464,16 @@ func (s *Server) httpConfigPut(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	res, err := s.configPut(r.Context(), raw, nil)
+	doc, conflict, err := s.configPut(r.Context(), p)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if putRes, ok := res.(api.ConfigPutResult); ok {
-		if putRes.Conflict {
-			writeJSONError(w, http.StatusConflict, "configuration was modified concurrently; reload and try again")
-			return
-		}
-		writeJSON(w, http.StatusOK, putRes.Doc)
+	if conflict {
+		writeJSONError(w, http.StatusConflict, "configuration was modified concurrently; reload and try again")
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, doc)
 }
 
 type configSetHTTPRequest struct {
@@ -519,7 +506,7 @@ func (s *Server) httpConfigUnsetUser(w http.ResponseWriter, r *http.Request, _ *
 }
 
 func (s *Server) httpKeysIdentity(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.keysIdentity(r.Context(), nil, nil)
+	res, err := keys.IdentityPublic(s.identitySeed())
 	if err != nil {
 		writeErr(w, err)
 		return

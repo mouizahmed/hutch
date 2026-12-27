@@ -434,12 +434,12 @@ func TestSignInModelsPerAccountAndCleanup(t *testing.T) {
 	}
 
 	// Profile rename moves the list; profile delete removes it.
-	if _, err := s.profileCreate(ctx, mustJSON(api.ProfileParams{Name: "work"}), nil); err != nil {
+	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
 	storeAgyLogin("work", primaryAccount, "work@example.com")
 	storeList("work", "work@example.com", []string{"gemini-helium-work"})
-	if _, err := s.profileUpdate(ctx, mustJSON(api.ProfileParams{Name: "work", Rename: "corp"}), nil); err != nil {
+	if _, err := s.updateProfile(ctx, api.ProfileParams{Name: "work", Rename: "corp"}); err != nil {
 		t.Fatal(err)
 	}
 	if m := s.storedSignInModels("work", "agy", "work@example.com"); len(m.IDs) != 0 {

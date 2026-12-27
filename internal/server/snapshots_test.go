@@ -270,16 +270,15 @@ func TestSnapshotIsNoBox(t *testing.T) {
 	if tried < 40 {
 		t.Errorf("only %d routes of boxes were tried", tried)
 	}
-	// What the CLI calls.
+	// What the CLI calls that is no route.
 	for name, h := range map[string]rpc.Handler{
-		"rm": v.s.boxRm, "sleep": v.s.boxSleep, "wake": v.s.boxWake, "exec": v.s.boxExec, "move": v.s.boxMove, "resize": v.s.boxResize,
-		"profile": rpc.Typed(v.s.setBoxProfile),
+		"sleep": v.s.boxSleep, "wake": v.s.boxWake, "exec": v.s.boxExec,
 	} {
-		if _, err := h(t.Context(), mustJSON(map[string]any{"id": "before", "argv": []string{"true"}, "force": true, "profile": "p", "mem_mib": 2048}), nil); err == nil || !strings.Contains(err.Error(), "start a box from it, or delete it") {
+		if _, err := h(t.Context(), mustJSON(map[string]any{"id": "before", "argv": []string{"true"}}), nil); err == nil || !strings.Contains(err.Error(), "start a box from it, or delete it") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := v.s.createShare(api.ShareCreateParams{Box: "before", Port: 80}, listenOrigin); err == nil || !strings.Contains(err.Error(), "is a snapshot") {
+	if _, err := v.s.createShare(api.ShareCreateParams{Box: "before", Port: 80}, nil); err == nil || !strings.Contains(err.Error(), "is a snapshot") {
 		t.Errorf("share: %v", err)
 	}
 	v.call(http.MethodDelete, "/v1/snapshots/src", nil, http.StatusNotFound)
@@ -539,7 +538,7 @@ func TestBoxDeletedWhileItIsSaved(t *testing.T) {
 		d.must(d.s.store.recordBoxNetwork("x", keys.EgressDeny, nil, nil, api.InboundProxy), d.s.store.setBoxCredentials("x", []string{"gh"}))
 		saved := background(func() error { _, err := d.s.saveSnapshot(t.Context(), "x", "s"); return err })
 		time.Sleep(time.Duration(i) * time.Millisecond)
-		_, rmErr := d.s.boxRm(t.Context(), mustJSON(api.RmParams{ID: "x", Force: true}), nil)
+		_, rmErr := d.s.boxRm(t.Context(), api.RmParams{ID: "x", Force: true})
 		err := ends(t, saved)
 		if rpc.KindOf(err) == rpc.NotFound && rmErr == nil {
 			continue // it was gone before

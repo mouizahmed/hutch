@@ -30,10 +30,6 @@ func (s *Server) identitySeed() []byte {
 	return seed[:]
 }
 
-func (s *Server) keysIdentity(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return keys.IdentityPublic(s.identitySeed())
-}
-
 type caPart struct {
 	Cert []byte `json:"cert"`
 	Key  []byte `json:"key"`

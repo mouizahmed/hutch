@@ -121,6 +121,11 @@ func (f *movingFixture) call(h rpc.Handler, params any) error {
 	return err
 }
 
+func (f *movingFixture) rm(p api.RmParams) error {
+	_, err := f.s.boxRm(f.t.Context(), p)
+	return err
+}
+
 func (f *movingFixture) asked(call string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -142,7 +147,7 @@ func TestCommandsCancelAWaitingMove(t *testing.T) {
 	}{
 		"wake":   {func(f *movingFixture) error { return f.call(f.s.boxWake, x) }, errWoken},
 		"sleep":  {func(f *movingFixture) error { return f.call(f.s.boxSleep, x) }, errSlept},
-		"remove": {func(f *movingFixture) error { return f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}) }, errRemoved},
+		"remove": {func(f *movingFixture) error { return f.rm(api.RmParams{ID: "x", Force: true}) }, errRemoved},
 		"expiry": {func(f *movingFixture) error {
 			if err := f.s.store.setBoxExpiry("x", time.Now().Add(-time.Second)); err != nil {
 				return err
@@ -202,7 +207,7 @@ func TestCommandsWaitForARestoringMove(t *testing.T) {
 			},
 		},
 		"remove": {
-			func(f *movingFixture) error { return f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}) },
+			func(f *movingFixture) error { return f.rm(api.RmParams{ID: "x", Force: true}) },
 			func(f *movingFixture, _ api.Box, err error) bool {
 				objs, _ := f.mem.List(context.Background(), f.store.Prefix+"/")
 				return rpc.KindOf(err) == rpc.NotFound && f.asked("dst:"+api.BoxRm) && f.asked("src:"+api.BoxRm) && len(objs) == 0
@@ -210,7 +215,8 @@ func TestCommandsWaitForARestoringMove(t *testing.T) {
 		},
 		"resize": {
 			func(f *movingFixture) error {
-				return f.call(f.s.boxResize, api.ResizeParams{ID: "x", MemMiB: 8192})
+				_, err := f.s.resize(f.t.Context(), api.ResizeParams{ID: "x", MemMiB: 8192}, io.Discard, io.Discard)
+				return err
 			},
 			func(f *movingFixture, _ api.Box, _ error) bool {
 				return f.asked("dst:"+api.BoxResize) && !f.asked("src:"+api.BoxResize)
@@ -409,7 +415,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 	t.Run("removal takes the destination's copy", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claim(f)
-		if err := f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}); err != nil {
+		if err := f.rm(api.RmParams{ID: "x", Force: true}); err != nil {
 			t.Fatal(err)
 		}
 		if !f.asked("dst:" + api.BoxRm) {

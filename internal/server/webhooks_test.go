@@ -151,11 +151,11 @@ func TestWebhookDeliveriesSignedAndFiltered(t *testing.T) {
 		}
 	}
 
-	hooks, err := s.webhookList(t.Context(), nil, nil)
+	hooks, err := s.webhookList()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range hooks.([]api.Webhook) {
+	for _, h := range hooks {
 		if h.LastAt == nil || h.LastError != "" || h.LastStatus/100 != 2 {
 			t.Fatalf("last delivery not recorded: %+v", h)
 		}
@@ -202,8 +202,8 @@ func TestWebhookRetries(t *testing.T) {
 	s.events.send(api.Event{Type: api.EventAlert, Thread: &api.Thread{Box: "b", N: 1, Agent: "claude", State: api.ThreadExited}})
 
 	last := func(id string) api.Webhook {
-		hooks, _ := s.webhookList(t.Context(), nil, nil)
-		for _, h := range hooks.([]api.Webhook) {
+		hooks, _ := s.webhookList()
+		for _, h := range hooks {
 			if h.ID == id {
 				return h
 			}

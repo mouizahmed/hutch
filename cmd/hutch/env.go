@@ -24,7 +24,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 const repoSyntax = `A repository is written <url>[:<path>][@<ref>]. The URL is any remote one:
@@ -822,7 +821,7 @@ func environmentSlug(ctx context.Context, sess *yamux.Session) func(id string) s
 	return func(id string) string {
 		if !asked && id != "" {
 			asked = true
-			_ = rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &environments)
+			_ = v1Do(ctx, sess, http.MethodGet, "/v1/environments", nil, &environments)
 		}
 		if i := slices.IndexFunc(environments, func(e api.Environment) bool { return e.ID == id }); i >= 0 {
 			return environments[i].Slug

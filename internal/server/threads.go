@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -22,19 +21,11 @@ func (s *Server) threadOp(ctx context.Context, w *workerConn, box string, op gue
 	return ts, err
 }
 
-func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ThreadParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	return s.startThread(ctx, p, false)
-}
-
 // startThread opens a thread, on the agent's conversation picker with pick.
-func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool) (any, error) {
+func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool) (api.Thread, error) {
 	cfg, err := s.boxSettings(p.Box)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	if p.Agent == "" && p.Cmd == "" {
 		p.Agent = s.defaultAgent(p.Box, cfg)
@@ -44,23 +35,23 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 		p.Model = s.defaultModel(p.Box, p.Agent, p.Provider, p.Model)
 	}
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
-		return nil, rpc.Errorf(rpc.Invalid, "%w", err)
+		return api.Thread{}, rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 	set := s.adapters()
 	b, err := s.store.box(p.Box)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	dir, err := threadDir(b, p.Dir)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	if p.Provider != "" && p.Cmd != "" {
-		return nil, fmt.Errorf("a command takes no provider: give one or the other")
+		return api.Thread{}, fmt.Errorf("a command takes no provider: give one or the other")
 	}
 	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, p.Model, set)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	var argv []string
 	if pick {
@@ -78,10 +69,10 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, model, flags...)
 	}
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	if len(argv) == 0 {
-		return nil, fmt.Errorf("the %s adapter has an empty start command", p.Agent)
+		return api.Thread{}, fmt.Errorf("the %s adapter has an empty start command", p.Agent)
 	}
 	agent := p.Agent
 	if p.Cmd != "" {
@@ -89,26 +80,26 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 	}
 	w, err := s.awake(ctx, p.Box)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	// Checked before the start: behind an env prefix a missing agent isn't an
 	// exec error, only a thread that exits at once.
 	if p.Cmd == "" && !s.hasCommand(ctx, w, p.Box, argv[0]) {
-		return nil, notInstalled(p.Agent, p.Box)
+		return api.Thread{}, notInstalled(p.Agent, p.Box)
 	}
 	if err := s.writeFiles(ctx, w, p.Box, p.Files); err != nil {
-		return nil, fmt.Errorf("session files: %w", err)
+		return api.Thread{}, fmt.Errorf("session files: %w", err)
 	}
 	if err := s.writeFiles(ctx, w, p.Box, launch.files); err != nil {
-		return nil, fmt.Errorf("provider files: %w", err)
+		return api.Thread{}, fmt.Errorf("provider files: %w", err)
 	}
 	if launch.claudeAgent {
 		if err := s.loginClaudeAgent(ctx, w, p.Box, s.boxProfile(p.Box)); err != nil {
-			return nil, err
+			return api.Thread{}, err
 		}
 	}
 	if argv, err = s.withLogin(ctx, w, p.Box, agent, set, launch.env, argv); err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	prompt := agents.Title(p.Agent, p.Cmd, p.Prompt)
 	if p.Resume != "" {
@@ -132,13 +123,13 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 		if p.Cmd == "" {
 			msg := err.Error()
 			if strings.Contains(msg, "executable file not found") || strings.Contains(msg, "no such file or directory") {
-				return nil, notInstalled(p.Agent, p.Box)
+				return api.Thread{}, notInstalled(p.Agent, p.Box)
 			}
 		}
-		return nil, err
+		return api.Thread{}, err
 	}
 	if ts == nil || ts.N <= 0 {
-		return nil, fmt.Errorf("guest returned invalid thread status")
+		return api.Thread{}, fmt.Errorf("guest returned invalid thread status")
 	}
 	n := ts.N
 	th := api.Thread{Box: p.Box, N: n, Agent: agent, Autonomy: p.Autonomy, Title: prompt, Created: created, Dir: dir}
@@ -213,68 +204,56 @@ func (s *Server) dropThread(b api.Box, n int) {
 	s.store.setThreads(b.ID, keep)
 }
 
-func (s *Server) threadRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ThreadTarget
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	b, _, err := s.thread(p.Box, p.N)
+func (s *Server) threadRm(ctx context.Context, box string, n int) error {
+	b, _, err := s.thread(box, n)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	w, err := s.awake(ctx, p.Box)
+	w, err := s.awake(ctx, box)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	_, _ = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadRm, N: p.N})
-	s.store.event(p.Box, api.ThreadRm, strconv.Itoa(p.N))
-	s.dropThread(b, p.N)
-	return nil, nil
+	_, _ = s.threadOp(ctx, w, box, guestproto.ThreadOp{Op: guestproto.ThreadRm, N: n})
+	s.store.event(box, api.ThreadRm, strconv.Itoa(n))
+	s.dropThread(b, n)
+	return nil
 }
 
-func (s *Server) threadRename(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ThreadTarget
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	name := strings.TrimSpace(p.Title)
+func (s *Server) threadRename(ctx context.Context, box string, n int, title string) error {
+	name := strings.TrimSpace(title)
 	if name == "" {
-		return nil, fmt.Errorf("empty name")
+		return fmt.Errorf("empty name")
 	}
-	if _, _, err := s.thread(p.Box, p.N); err != nil {
-		return nil, err
+	if _, _, err := s.thread(box, n); err != nil {
+		return err
 	}
-	w, err := s.awake(ctx, p.Box)
+	w, err := s.awake(ctx, box)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	_, err = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadRename, N: p.N, Name: name})
-	return nil, err
+	_, err = s.threadOp(ctx, w, box, guestproto.ThreadOp{Op: guestproto.ThreadRename, N: n, Name: name})
+	return err
 }
 
 // threadResume runs the agent's picker in a thread whose agent exited. With
 // p.Restart one still running is restarted on it too, which takes a new thread:
 // a box's hutch-guest resumes only an agent that exited.
-func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ThreadTarget
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) threadResume(ctx context.Context, p api.ThreadTarget) (api.Thread, error) {
 	b, t, err := s.thread(p.Box, p.N)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	if t.Agent == "" {
-		return nil, rpc.Errorf(rpc.NotAnAgent, "%s/%d runs a command, not an agent", p.Box, p.N)
+		return api.Thread{}, rpc.Errorf(rpc.NotAnAgent, "%s/%d runs a command, not an agent", p.Box, p.N)
 	}
 	set := s.adapters()
 	argv, err := set.PickArgv(t.Agent, t.Autonomy)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	w, err := s.awake(ctx, p.Box)
 	if err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	// Where it started when the box reports that (a worktree, say); the box's
 	// path otherwise. The guest prefers its own record of it either way.
@@ -285,10 +264,10 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 	if p.Restart && t.State != api.ThreadExited {
 		nt, err := s.startThread(ctx, api.ThreadParams{Box: p.Box, Agent: t.Agent, Autonomy: t.Autonomy, Prompt: t.Title, Dir: dir}, true)
 		if err != nil {
-			return nil, err
+			return api.Thread{}, err
 		}
 		if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadRm, N: p.N}); err != nil {
-			return nil, fmt.Errorf("%s/%d is open, but %s/%d couldn't be closed: %w", p.Box, nt.(api.Thread).N, p.Box, p.N, err)
+			return api.Thread{}, fmt.Errorf("%s/%d is open, but %s/%d couldn't be closed: %w", p.Box, nt.N, p.Box, p.N, err)
 		}
 		s.store.event(p.Box, api.ThreadRm, strconv.Itoa(p.N))
 		if b, err := s.store.box(p.Box); err == nil {
@@ -297,7 +276,7 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 		return nt, nil
 	}
 	if argv, err = s.withLogin(ctx, w, p.Box, t.Agent, set, nil, argv); err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
 		Op:   guestproto.ThreadResume,
@@ -306,29 +285,25 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 		User: "dev",
 		Dir:  dir,
 	}); err != nil {
-		return nil, err
+		return api.Thread{}, err
 	}
 	s.store.event(p.Box, api.ThreadResume, strconv.Itoa(p.N))
 	return t, nil
 }
 
-func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.SendParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	w, err := s.awake(ctx, p.Box)
+func (s *Server) threadSend(ctx context.Context, box string, n int, message string) error {
+	w, err := s.awake(ctx, box)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	s.resetVerify(p.Box, p.N) // your message starts a new round
-	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: p.N, Message: p.Message}); err != nil {
+	s.resetVerify(box, n) // your message starts a new round
+	if _, err := s.threadOp(ctx, w, box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: n, Message: message}); err != nil {
 		if rpc.KindOf(err) == rpc.ThreadExited {
-			return nil, rpc.Errorf(rpc.ThreadExited, "the agent in %s/%d exited; open that terminal to resume it", p.Box, p.N)
+			return rpc.Errorf(rpc.ThreadExited, "the agent in %s/%d exited; open that terminal to resume it", box, n)
 		}
-		return nil, err
+		return err
 	}
-	return nil, nil
+	return nil
 }
 
 func notInstalled(agent, box string) error {

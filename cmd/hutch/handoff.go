@@ -115,8 +115,8 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 			}
 			ref = e.ID
 		}
-		var versions []api.Template
-		if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: ref}, &versions); err != nil {
+		versions, err := templateVersions(ctx, sess, ref)
+		if err != nil {
 			return res, err
 		}
 		environment = len(versions) > 0
@@ -205,8 +205,8 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 			return res, fmt.Errorf("box %s has your work, but its OpenCode session didn't go in: %w", b.ID, err)
 		}
 	}
-	var t api.Thread
-	if err := rpc.Call(ctx, sess, api.ThreadNew, tp, &t); err != nil {
+	t, err := newThread(ctx, sess, tp)
+	if err != nil {
 		return res, fmt.Errorf("box %s has your work, but its terminal failed: %w", b.ID, err)
 	}
 	res.Thread, res.Agent, res.Session = t.N, t.Agent, tp.Resume

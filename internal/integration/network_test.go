@@ -103,7 +103,7 @@ func TestNetworkPolicy(t *testing.T) {
 	reaches(t, call, id, "deny, after cold boot", "deny", reachesNone)
 
 	mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
-	mustCall(t, api.BoxResize, api.ResizeParams{ID: id, VCPUs: 2, MemMiB: 1024}, nil)
+	mustV1(t, "POST", "/v1/boxes/"+id+"/resize", map[string]int{"vcpus": 2, "mem_mib": 1024}, nil)
 	wake()
 	reaches(t, call, id, "deny, after resize", "deny", reachesNone)
 
@@ -135,7 +135,7 @@ func TestNetworkPolicy(t *testing.T) {
 		cleanupRuntimeBox(t, name)
 		c.make(name)
 		reaches(t, call, name, "copy by "+c.way, "deny", reachesNone)
-		mustCall(t, api.BoxRm, api.RmParams{ID: name, Force: true}, nil)
+		mustV1(t, "DELETE", "/v1/boxes/"+name+"?force=true", nil, nil)
 	}
 }
 

@@ -520,31 +520,27 @@ func (s *Server) tailnetPreviewPort() string {
 	return s.tailnetNode.previewPort
 }
 
-func (s *Server) tailnetStatus(ctx context.Context, _ struct{}, _ *rpc.Out) (any, error) {
-	return s.tailnetStatusNow(ctx)
-}
-
 // tailnetUp joins the lead to a tailnet: stores the node's settings, starts it,
 // and waits a little for it to run or to have an approval link.
-func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams, _ *rpc.Out) (any, error) {
+func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams) (api.TailnetStatus, error) {
 	p.AuthKey = strings.TrimSpace(p.AuthKey)
 	p.ControlURL = strings.TrimRight(strings.TrimSpace(p.ControlURL), "/")
 	if strings.ContainsAny(p.AuthKey, " \t\r\n") {
-		return nil, rpc.Errorf(rpc.Invalid, "auth_key has whitespace in it")
+		return api.TailnetStatus{}, rpc.Errorf(rpc.Invalid, "auth_key has whitespace in it")
 	}
 	if err := validControlURL(p.ControlURL); err != nil {
-		return nil, err
+		return api.TailnetStatus{}, err
 	}
 	cur, err := s.tailnetStatusNow(ctx)
 	if err != nil {
-		return nil, err
+		return api.TailnetStatus{}, err
 	}
 	if cur.State == api.TailnetRunning {
-		return nil, rpc.Errorf(rpc.Conflict, "already on the tailnet as %s; leave it first (hutch machine tailnet down)", cmp.Or(cur.DNSName, cur.Hostname))
+		return api.TailnetStatus{}, rpc.Errorf(rpc.Conflict, "already on the tailnet as %s; leave it first (hutch machine tailnet down)", cmp.Or(cur.DNSName, cur.Hostname))
 	}
 	c, err := s.store.tailnet()
 	if err != nil {
-		return nil, err
+		return api.TailnetStatus{}, err
 	}
 	var hostname string
 	if c != nil {
@@ -563,14 +559,14 @@ func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams, _ *rpc.Ou
 	// A node that never got in starts over, with these settings.
 	s.stopTailnet()
 	if err := s.store.deleteTailnet(); err != nil {
-		return nil, err
+		return api.TailnetStatus{}, err
 	}
 	next := tailnetConfig{hostname: hostname, controlURL: p.ControlURL}
 	if p.AuthKey != "" {
 		next.authKey = s.store.userKey.Seal("tailnet/auth-key", []byte(p.AuthKey))
 	}
 	if err := s.store.putTailnet(next); err != nil {
-		return nil, err
+		return api.TailnetStatus{}, err
 	}
 	s.tailnetMu.Lock()
 	s.tailnetErr = ""
@@ -579,14 +575,14 @@ func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams, _ *rpc.Ou
 		s.tailnetMu.Lock()
 		s.tailnetErr = err.Error()
 		s.tailnetMu.Unlock()
-		return nil, err
+		return api.TailnetStatus{}, err
 	}
 	s.store.event("", "tailnet", "joining the tailnet as "+hostname)
 	deadline := time.Now().Add(tailnetWait)
 	for {
 		st, err := s.tailnetStatusNow(ctx)
 		if err != nil {
-			return nil, err
+			return api.TailnetStatus{}, err
 		}
 		switch {
 		case st.State == api.TailnetRunning, st.State == api.TailnetNeedsApprove, st.State == api.TailnetError,
@@ -604,7 +600,7 @@ func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams, _ *rpc.Ou
 
 // tailnetDown leaves the tailnet: the node logs out, its listeners close, and
 // its state and auth key are deleted.
-func (s *Server) tailnetDown(_ context.Context, _ struct{}, _ *rpc.Out) (any, error) {
+func (s *Server) tailnetDown() error {
 	s.tailnetMu.Lock()
 	n := s.tailnetNode
 	s.tailnetNode = nil
@@ -614,11 +610,11 @@ func (s *Server) tailnetDown(_ context.Context, _ struct{}, _ *rpc.Out) (any, er
 		n.close(true)
 	}
 	if err := s.store.deleteTailnet(); err != nil {
-		return nil, err
+		return err
 	}
 	os.RemoveAll(filepath.Join(s.cfg.Dir, "tailnet"))
 	s.store.event("", "tailnet", "left the tailnet")
-	return api.TailnetStatus{State: api.TailnetOff}, nil
+	return nil
 }
 
 // viaTailnetKey marks a request that came in over the tailnet node.
@@ -644,7 +640,7 @@ func (s *Server) httpTailnetUp(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	st, err := s.tailnetUp(r.Context(), p, nil)
+	st, err := s.tailnetUp(r.Context(), p)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -659,18 +655,13 @@ func (s *Server) httpTailnetDown(w http.ResponseWriter, r *http.Request, _ *api.
 		writeJSON(w, http.StatusAccepted, api.TailnetStatus{State: api.TailnetOff})
 		go func() {
 			time.Sleep(time.Second)
-			if _, err := s.tailnetDown(context.Background(), struct{}{}, nil); err != nil {
+			if err := s.tailnetDown(); err != nil {
 				log.Printf("tailnet: leave: %v", err)
 			}
 		}()
 		return
 	}
-	st, err := s.tailnetDown(r.Context(), struct{}{}, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, st)
+	writeResult(w, http.StatusOK, api.TailnetStatus{State: api.TailnetOff}, s.tailnetDown())
 }
 
 // doctorTailnet is doctor's check of the tailnet node.

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/apiclient"
 	"github.com/mouizahmed/hutch/internal/client"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -104,6 +106,12 @@ func cleanupCall(method string, params, result any) error {
 	return call(ctx, method, params, result)
 }
 
+func cleanupV1(method, path string, body, result any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return callV1(ctx, method, path, body, result)
+}
+
 // machineState is what a test must put back: boxes (the default template
 // aside), environments, settings and the user layer.
 func machineState(t *testing.T) string {
@@ -112,10 +120,9 @@ func machineState(t *testing.T) string {
 	var environments []api.Environment
 	var configs api.Configs
 	var user api.UserState
-	for method, result := range map[string]any{api.BoxList: &boxes, api.EnvironmentList: &environments, api.ConfigGet: &configs, api.UserGet: &user} {
-		if err := cleanupCall(method, struct{}{}, result); err != nil {
-			t.Fatalf("%s: %v", method, err)
-		}
+	if err := errors.Join(cleanupCall(api.BoxList, struct{}{}, &boxes), cleanupCall(api.UserGet, struct{}{}, &user),
+		cleanupV1("GET", "/v1/environments", nil, &environments), cleanupV1("GET", "/v1/config", nil, &configs)); err != nil {
+		t.Fatal(err)
 	}
 	var ids []string
 	for _, b := range boxes {
@@ -138,7 +145,7 @@ func machineState(t *testing.T) string {
 func setConfig(t *testing.T, name, lines string) {
 	t.Helper()
 	var before api.Configs
-	mustCall(t, api.ConfigGet, struct{}{}, &before)
+	mustV1(t, "GET", "/v1/config", nil, &before)
 	doc := before.User
 	if name == "machine" {
 		doc = before.Machine
@@ -156,26 +163,21 @@ func setConfig(t *testing.T, name, lines string) {
 			return strings.TrimSpace(k) == strings.TrimSpace(key)
 		}), "\n")
 	}
-	var written api.ConfigPutResult
-	mustCall(t, api.ConfigPut, api.ConfigPutParams{Name: name, BaseVersion: doc.Version,
-		Content: first + "\n" + lines + "\n" + rest + "\n"}, &written)
-	if written.Conflict {
-		t.Fatalf("%s config conflict", name)
-	}
+	mustV1(t, "PUT", "/v1/config", api.ConfigPutParams{Name: name, BaseVersion: doc.Version,
+		Content: first + "\n" + lines + "\n" + rest + "\n"}, nil)
 	t.Cleanup(func() {
 		// A later change has been undone by now, which moved the version on.
 		var now api.Configs
-		var result api.ConfigPutResult
-		err := cleanupCall(api.ConfigGet, struct{}{}, &now)
+		err := cleanupV1("GET", "/v1/config", nil, &now)
 		if err == nil {
 			version := now.User.Version
 			if name == "machine" {
 				version = now.Machine.Version
 			}
-			err = cleanupCall(api.ConfigPut, api.ConfigPutParams{Name: name, BaseVersion: version, Content: doc.Content}, &result)
+			err = cleanupV1("PUT", "/v1/config", api.ConfigPutParams{Name: name, BaseVersion: version, Content: doc.Content}, nil)
 		}
-		if err != nil || result.Conflict {
-			t.Errorf("restore %s config: conflict=%v err=%v", name, result.Conflict, err)
+		if err != nil {
+			t.Errorf("restore %s config: %v", name, err)
 		}
 	})
 }
@@ -188,10 +190,10 @@ func listenAPI(t *testing.T) string {
 	t.Cleanup(func() { restartDaemon(t) })
 	setConfig(t, "machine", `api.listen = "127.0.0.1:7420"`)
 	var token api.TokenCreateResult
-	mustCall(t, api.TokenCreate, api.TokenCreateParams{Name: fmt.Sprintf("runtime-%d", time.Now().UnixNano()), Scopes: []string{"admin"}}, &token)
+	mustV1(t, "POST", "/v1/tokens", api.TokenCreateParams{Name: fmt.Sprintf("runtime-%d", time.Now().UnixNano()), Scopes: []string{"admin"}}, &token)
 	restartDaemon(t)
 	t.Cleanup(func() {
-		if err := cleanupCall(api.TokenRm, api.IDParams{ID: token.Token.ID}, nil); err != nil {
+		if err := cleanupV1("DELETE", "/v1/tokens/"+token.Token.ID, nil, nil); err != nil {
 			t.Error(err)
 		}
 	})
@@ -466,8 +468,9 @@ func cleanupSnapshot(t *testing.T, s *suite, name string) {
 }
 
 func removeBox(t *testing.T, id string) {
-	err := cleanupCall(api.BoxRm, api.RmParams{ID: id, Force: true}, nil)
-	if err == nil || rpc.KindOf(err) == rpc.NotFound {
+	err := cleanupV1("DELETE", "/v1/boxes/"+id+"?force=true", nil, nil)
+	var refused *apiclient.APIError
+	if err == nil || errors.As(err, &refused) && refused.StatusCode == 404 {
 		return
 	}
 	// What a bug leaves may refuse to be removed: its machine can still drop it.

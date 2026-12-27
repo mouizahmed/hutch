@@ -133,21 +133,21 @@ func TestPlaceAcrossMachines(t *testing.T) {
 
 	// A machine being removed takes nothing, even asked for by name.
 	// hutch machine drain does the same, shows in the list, and undrain reverses it.
-	if _, err := s.workerDrain(t.Context(), api.MachineDrainParams{ID: "w-big", Draining: true}, nil); err != nil {
+	if err := s.store.setDraining("w-big", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.place(need{memMiB: 1024, vcpus: 1, class: "intel"}, "big"); err == nil || !strings.Contains(err.Error(), "being removed") {
 		t.Fatalf("on a machine being removed: %v", err)
 	}
-	if res, err := s.workerList(t.Context(), nil, nil); err != nil {
+	if res, err := s.workerList(); err != nil {
 		t.Fatal(err)
-	} else if i := slices.IndexFunc(res.([]api.Worker), func(w api.Worker) bool { return w.ID == "w-big" }); i < 0 || !res.([]api.Worker)[i].Draining {
+	} else if i := slices.IndexFunc(res, func(w api.Worker) bool { return w.ID == "w-big" }); i < 0 || !res[i].Draining {
 		t.Fatalf("a draining machine isn't marked in the list: %+v", res)
 	}
-	if _, err := s.workerDrain(t.Context(), api.MachineDrainParams{ID: "w-big"}, nil); err != nil {
+	if err := s.store.setDraining("w-big", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.workerDrain(t.Context(), api.MachineDrainParams{ID: "w-nope", Draining: true}, nil); err == nil {
+	if err := s.store.setDraining("w-nope", true); err == nil {
 		t.Fatal("drained a machine that doesn't exist")
 	}
 
@@ -176,8 +176,7 @@ func TestPlaceAcrossMachines(t *testing.T) {
 		release()
 	}
 
-	p, _ := json.Marshal(api.ConfigPutParams{Name: "machine", On: "small", BaseVersion: 1, Content: "machine.memory_margin = \"40%\"\nplacement.order = \"spread\"\n"})
-	if _, err := s.configPut(context.Background(), p, nil); err == nil || !strings.Contains(err.Error(), "placement.order is the same on every machine") {
+	if _, _, err := s.configPut(context.Background(), api.ConfigPutParams{Name: "machine", On: "small", BaseVersion: 1, Content: "machine.memory_margin = \"40%\"\nplacement.order = \"spread\"\n"}); err == nil || !strings.Contains(err.Error(), "placement.order is the same on every machine") {
 		t.Fatalf("a fleet-wide key set on one machine: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -29,8 +30,8 @@ func setupCommands() []*cobra.Command {
 		GroupID: "setup",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			var ws []api.Worker
-			if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil {
+			ws, err := listWorkers(ctx, sess)
+			if err != nil {
 				return err
 			}
 			if machineJSON {
@@ -83,7 +84,7 @@ func setupCommands() []*cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var info api.BucketInfo
-			if err := rpc.Call(ctx, sess, api.BucketGet, struct{}{}, &info); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/bucket", nil, &info); err != nil {
 				return err
 			}
 			if bucketJSON {
@@ -142,7 +143,7 @@ func setupCommands() []*cobra.Command {
 		Use: "identity", Short: "Print the machine's issuer and public keys for verifying box identities", Args: cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var public keys.PublicIdentity
-			if err := rpc.Call(ctx, sess, api.KeysIdentity, struct{}{}, &public); err != nil {
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/keys/identity", nil, &public); err != nil {
 				return err
 			}
 			enc := json.NewEncoder(identity.OutOrStdout())

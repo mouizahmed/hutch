@@ -26,7 +26,7 @@ func (s *Server) hello(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if p.Protocol < api.Protocol-1 {
+	if p.Protocol < api.Protocol {
 		return nil, fmt.Errorf("hutch %s on this computer is too old for the machine's hutchd %s: upgrade hutch on this computer", p.Version, version.String())
 	}
 	if p.SSH != "" {
@@ -37,13 +37,7 @@ func (s *Server) hello(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 
 // doctor checks the server, its bucket, every worker, and the boxes,
 // each failure with a fix.
-func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.DoctorParams
-	if len(params) > 0 {
-		if err := rpc.Decode(params, &p); err != nil {
-			return nil, err
-		}
-	}
+func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorResult, error) {
 	r := api.DoctorResult{Version: version.String(), Goroutines: runtime.NumGoroutine()}
 	check := func(area, name string, err error, detail, fix string) {
 		c := api.Check{Area: area, Name: name, Status: "ok", Detail: detail}
@@ -62,7 +56,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		return r, nil
 	}
 	check("config", "box settings", cfg.Unsupported(), "egress "+cfg.String("network.egress"), "hutch config edit")
-	r.Checks = append(r.Checks, s.doctorUser(cmp.Or(p.DefaultAgent, cfg.String("default_agent")))...)
+	r.Checks = append(r.Checks, s.doctorUser(cmp.Or(defaultAgent, cfg.String("default_agent")))...)
 	s.mu.Lock()
 	notes := slices.Clone(s.listenNotes)
 	s.mu.Unlock()
@@ -111,7 +105,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 
 	ws, err := s.store.workers()
 	if err != nil {
-		return nil, err
+		return api.DoctorResult{}, err
 	}
 	reserve := cfg.Percent("machine.disk_reserve")
 	live := 0
@@ -217,7 +211,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 
 	boxes, err := s.store.boxes()
 	if err != nil {
-		return nil, err
+		return api.DoctorResult{}, err
 	}
 	sort.Slice(boxes, func(i, j int) bool { return boxes[i].ID < boxes[j].ID })
 	// A box from before the keys proxy holds real logins and refreshes them
@@ -267,7 +261,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		}
 		owner, newest, ok, err := s.store.anchor(st.Prefix)
 		if err != nil {
-			return nil, fmt.Errorf("read backup record for %s: %w", b.ID, err)
+			return api.DoctorResult{}, fmt.Errorf("read backup record for %s: %w", b.ID, err)
 		}
 		if !ok || owner != st.Owner {
 			newest = 0

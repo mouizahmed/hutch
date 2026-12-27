@@ -34,11 +34,7 @@ func TestAuthUsageFromWorkers(t *testing.T) {
 	// A later report replaces the worker's earlier counts; it doesn't add to them.
 	report("w1", keys.Usage{Box: "x", Login: "provider/vercel", Requests: 3, InputTokens: 12, OutputTokens: 4, LastUsed: now})
 
-	res, err := s.authUsage(t.Context(), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := res.(api.AuthUsageResult).Usage
+	u := s.usage()
 	if len(u) != 1 || u[0].Requests != 4 || u[0].Errors != 1 || u[0].InputTokens != 12 || u[0].OutputTokens != 4 || !u[0].LastUsed.Equal(now.Add(time.Minute)) {
 		t.Fatalf("usage = %+v", u)
 	}
@@ -51,11 +47,7 @@ func TestAuthUsageEmptyIsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.authUsage(t.Context(), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(res)
+	raw, _ := json.Marshal(api.AuthUsageResult{Usage: s.usage()})
 	if !strings.Contains(string(raw), `"usage":[]`) {
 		t.Fatalf("usage = %s", raw)
 	}
@@ -143,8 +135,7 @@ func TestGitStatusSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rm, _ := json.Marshal(api.RmParams{ID: "x"})
-	if _, err := s2.boxRm(t.Context(), rm, nil); err == nil || !strings.Contains(err.Error(), "2 unpushed commits and 1 uncommitted file") {
+	if _, err := s2.boxRm(t.Context(), api.RmParams{ID: "x"}); err == nil || !strings.Contains(err.Error(), "2 unpushed commits and 1 uncommitted file") {
 		t.Fatalf("rm after restart = %v", err)
 	}
 	boxes, err := s2.boxList(t.Context(), nil, nil)

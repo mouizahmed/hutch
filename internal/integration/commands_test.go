@@ -73,7 +73,7 @@ func ended(t *testing.T, c api.Command) api.Command {
 	t.Helper()
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
 		var now api.Command
-		mustCall(t, api.BoxCommand, api.CommandParams{Box: c.Box, ID: c.ID}, &now)
+		mustV1(t, "GET", "/v1/boxes/"+c.Box+"/commands/"+c.ID, nil, &now)
 		if now.Status != api.CommandRunning {
 			return now
 		}
@@ -147,7 +147,7 @@ until [ $i -lt 99 ] || [ -e /tmp/saved ]; do sleep 0.1; done; done`)
 		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
 		time.Sleep(5 * time.Second)
 		var asleep api.Command
-		mustCall(t, api.BoxCommand, api.CommandParams{Box: id, ID: c.ID}, &asleep)
+		mustV1(t, "GET", "/v1/boxes/"+id+"/commands/"+c.ID, nil, &asleep)
 		select {
 		case r := <-done:
 			t.Fatalf("its caller heard from it while the box slept: %+v", r)
@@ -188,7 +188,7 @@ until [ $i -lt 99 ] || [ -e /tmp/saved ]; do sleep 0.1; done; done`)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		var thread api.Thread
-		mustCall(t, api.ThreadNew, api.ThreadParams{Box: id, Cmd: "bash", Rows: 40, Cols: 120}, &thread)
+		mustV1(t, "POST", "/v1/boxes/"+id+"/threads", api.ThreadParams{Cmd: "bash", Rows: 40, Cols: 120}, &thread)
 		sess, err := client.Dial(os.Getenv("HUTCH_MACHINE"), client.Socket)
 		if err != nil {
 			t.Fatal(err)
@@ -260,8 +260,7 @@ until [ $i -lt 99 ] || [ -e /tmp/saved ]; do sleep 0.1; done; done`)
 	t.Run("cold boot", func(t *testing.T) {
 		c := detach(t, id, "sleep 603")
 		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
-		var resized api.Box
-		mustCall(t, api.BoxResize, api.ResizeParams{ID: id, MemMiB: 1100}, &resized)
+		mustV1(t, "POST", "/v1/boxes/"+id+"/resize", map[string]int{"mem_mib": 1100}, nil)
 		mustCall(t, api.BoxWake, api.IDParams{ID: id}, nil)
 		if got := ended(t, c); got.Status != api.CommandFailed || !strings.Contains(got.Error, "the command is gone") {
 			t.Errorf("after a cold boot: %+v", got)

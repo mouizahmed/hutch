@@ -853,8 +853,8 @@ and asks before proceeding. Terminals and agents carry on.`,
 				return err
 			}
 			defer sess.Close()
-			var ws []api.Worker
-			if err := rpc.Call(cmd.Context(), sess, api.WorkerList, struct{}{}, &ws); err != nil {
+			ws, err := listWorkers(cmd.Context(), sess)
+			if err != nil {
 				return err
 			}
 			var skipped []string
@@ -1000,8 +1000,7 @@ func waitOnline(ctx context.Context, sess *yamux.Session, id, version string) er
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	for {
-		var ws []api.Worker
-		if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err == nil {
+		if ws, err := listWorkers(ctx, sess); err == nil {
 			for _, w := range ws {
 				if w.ID == id && w.Online && w.Version == version {
 					fmt.Println("  ✓ reconnected to the lead")
@@ -1255,7 +1254,7 @@ func joinCommand() *cobra.Command {
 			}
 			defer sess.Close()
 			var info api.BucketInfo
-			if err := rpc.Call(cmd.Context(), sess, api.BucketGet, struct{}{}, &info); err != nil {
+			if err := v1Do(cmd.Context(), sess, http.MethodGet, "/v1/bucket", nil, &info); err != nil {
 				return err
 			}
 			if info.Name != "" {

@@ -2,14 +2,11 @@ package server
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/hashicorp/yamux"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -72,23 +69,11 @@ func TestSizeFitsHTTPMatchesCLI(t *testing.T) {
 		}
 	}
 
-	clientConn, serverConn := net.Pipe()
-	client, err := yamux.Client(clientConn, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	server, err := yamux.Server(serverConn, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer server.Close()
-	go rpc.Serve(t.Context(), server, s.apiMux(), nil)
-
-	check := func(query string, configured api.BoxSize) []api.SizeFit {
+	check := func(query string, size api.BoxSize) []api.SizeFit {
 		t.Helper()
-		var cli, httpFits []api.SizeFit
-		if err := rpc.Call(t.Context(), client, api.SizesList, configured, &cli); err != nil {
+		var httpFits []api.SizeFit
+		want, err := s.sizeFits(size, "")
+		if err != nil {
 			t.Fatal(err)
 		}
 		resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/sizes"+query, fleetRead, nil)
@@ -99,8 +84,8 @@ func TestSizeFitsHTTPMatchesCLI(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&httpFits); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(httpFits, cli) {
-			t.Fatalf("HTTP fits %+v, CLI fits %+v", httpFits, cli)
+		if !reflect.DeepEqual(httpFits, want) {
+			t.Fatalf("HTTP fits %+v, want %+v", httpFits, want)
 		}
 		return httpFits
 	}

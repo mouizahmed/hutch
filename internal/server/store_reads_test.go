@@ -66,7 +66,7 @@ func TestReadsDontWaitForAWrite(t *testing.T) {
 		if _, err := s.hello(t.Context(), hello, nil); err != nil {
 			t.Error(err)
 		}
-		if _, err := s.configGet(t.Context(), nil, nil); err != nil {
+		if _, err := s.configGet(); err != nil {
 			t.Error(err)
 		}
 	}()

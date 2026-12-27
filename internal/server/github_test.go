@@ -253,17 +253,20 @@ func TestGitHubAccounts(t *testing.T) {
 	if _, err := s.addGitHubAccount(ctx, "gho_unknowntoken1234567890"); rpc.KindOf(err) != rpc.Invalid {
 		t.Fatalf("a rejected token = %v", err)
 	}
-	if _, err := s.githubUpdate(ctx, api.GitHubParams{Login: "bob-work", GitName: ptr("Bob B"), GitEmail: ptr("bob@work.example")}, nil); err != nil {
+	if _, err := s.githubUpdate(ctx, "bob-work", githubUpdateHTTPRequest{GitName: ptr("Bob B"), GitEmail: ptr("bob@work.example")}); err != nil {
 		t.Fatal(err)
 	}
-	for name, p := range map[string]api.GitHubParams{
-		"email without an @": {Login: "alice", GitEmail: ptr("me")},
-		"two-line name":      {Login: "alice", GitName: ptr("a\nb")},
-		"empty name":         {Login: "alice", GitName: ptr(" ")},
-		"missing account":    {Login: "carol", GitName: ptr("C")},
+	for _, c := range []struct {
+		name, login string
+		change      githubUpdateHTTPRequest
+	}{
+		{"email without an @", "alice", githubUpdateHTTPRequest{GitEmail: ptr("me")}},
+		{"two-line name", "alice", githubUpdateHTTPRequest{GitName: ptr("a\nb")}},
+		{"empty name", "alice", githubUpdateHTTPRequest{GitName: ptr(" ")}},
+		{"missing account", "carol", githubUpdateHTTPRequest{GitName: ptr("C")}},
 	} {
-		if _, err := s.githubUpdate(ctx, p, nil); err == nil {
-			t.Errorf("%s: want an error", name)
+		if _, err := s.githubUpdate(ctx, c.login, c.change); err == nil {
+			t.Errorf("%s: want an error", c.name)
 		}
 	}
 
@@ -279,10 +282,10 @@ func TestGitHubAccounts(t *testing.T) {
 		t.Fatalf("accounts after signing in again = %+v", c)
 	}
 
-	if _, err := s.githubRm(ctx, api.GitHubParams{Login: "alice"}, nil); rpc.KindOf(err) != rpc.Conflict {
+	if err := s.githubRm(ctx, "alice"); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatalf("removing the main account = %v", err)
 	}
-	if res, err := s.githubMain(ctx, api.GitHubParams{Login: "BOB-WORK"}, nil); err != nil || res.(api.GitHubAccounts).Main != "Bob-Work" {
+	if res, err := s.githubMain(ctx, "BOB-WORK"); err != nil || res.Main != "Bob-Work" {
 		t.Fatalf("main = %+v, %v", res, err)
 	}
 
@@ -297,13 +300,13 @@ func TestGitHubAccounts(t *testing.T) {
 	if p, err := s.setEnvironmentGitHub(ctx, "github.com/acme/app", "ALICE"); err != nil || p.GitHub != "alice" {
 		t.Fatalf("environment = %+v, %v", p, err)
 	}
-	if _, err := s.githubRm(ctx, api.GitHubParams{Login: "alice"}, nil); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "used by app;") {
+	if err := s.githubRm(ctx, "alice"); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "used by app;") {
 		t.Fatalf("removing an account in use = %v", err)
 	}
 	if _, err := s.setEnvironmentGitHub(ctx, "github.com/acme/app", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.githubRm(ctx, api.GitHubParams{Login: "alice"}, nil); err != nil {
+	if err := s.githubRm(ctx, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := s.listGitHub(); err != nil || len(list.Accounts) != 1 || !list.Accounts[0].Main {
@@ -464,12 +467,12 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 	}
 
 	// A new main account reaches boxes without an environment.
-	if _, err := s.githubMain(ctx, api.GitHubParams{Login: "Bob-Work"}, nil); err != nil {
+	if _, err := s.githubMain(ctx, "Bob-Work"); err != nil {
 		t.Fatal(err)
 	}
 	isBob("other")
 	// So does an edited name.
-	if _, err := s.githubUpdate(ctx, api.GitHubParams{Login: "Bob-Work", GitName: ptr("Bob B")}, nil); err != nil {
+	if _, err := s.githubUpdate(ctx, "Bob-Work", githubUpdateHTTPRequest{GitName: ptr("Bob B")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.identity("other"); !strings.HasPrefix(got, "Bob B <") {
@@ -488,7 +491,7 @@ func TestGitHubChangeWhileMachineAway(t *testing.T) {
 	delete(s.workers, "w1")
 	s.mu.Unlock()
 	signIn(t, s, bobToken)
-	if _, err := s.githubMain(t.Context(), api.GitHubParams{Login: "Bob-Work"}, nil); err != nil {
+	if _, err := s.githubMain(t.Context(), "Bob-Work"); err != nil {
 		t.Fatal(err)
 	}
 	if _, missed := s.githubMissed.Load("b"); !missed || h.hosts("b") != "" {
@@ -737,11 +740,7 @@ func TestBoxProfileOrder(t *testing.T) {
 			return
 		}
 		if plan, _, err := s.planBoxFromReq(ctx, admin, req); err != nil || plan.Profile != want || plan.GitHub != "Bob-Work" {
-			t.Errorf("%s: /v1's dry run says %q, %q, %v; want %s", step, plan.Profile, plan.GitHub, err, want)
-		}
-		raw, _ := json.Marshal(api.ForkParams{Environment: req.Environment, Profile: req.Profile, Credentials: []string{"*"}})
-		if plan, err := s.boxPlan(ctx, raw, nil); err != nil || plan.(api.Plan).Profile != want {
-			t.Errorf("%s: the CLI's dry run says %+v, %v; want %s", step, plan, err, want)
+			t.Errorf("%s: the dry run says %q, %q, %v; want %s", step, plan.Profile, plan.GitHub, err, want)
 		}
 	}
 	says := func(profile string, from api.ProfileSource) {

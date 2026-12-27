@@ -19,7 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Model lists (models.list, GET /v1/models, hutch models, hutch_list_models):
@@ -79,16 +78,6 @@ type modelSource struct {
 	// then, when set, follows the provider's models in place of the list's
 	// fallback: an agent's aliases without the catalog's models.
 	then []api.Model
-}
-
-func (s *Server) modelsList(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ModelsParams
-	if len(params) > 0 && string(params) != "null" {
-		if err := rpc.Decode(params, &p); err != nil {
-			return nil, err
-		}
-	}
-	return s.modelLists(ctx, p.Profile)
 }
 
 // modelLists is the models of a credential profile's logins and providers

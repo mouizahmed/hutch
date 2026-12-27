@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func notifyCommand() *cobra.Command {
@@ -28,7 +28,7 @@ func notifyCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.NotifyTestResult
-			if err := rpc.Call(ctx, sess, api.NotifyTest, struct{}{}, &res); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/notify/test", nil, &res); err != nil {
 				return err
 			}
 			if testJSON {

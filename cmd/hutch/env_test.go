@@ -202,8 +202,7 @@ func testMachine(t *testing.T) (asked func() []any) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var ws []api.Worker
-		err = rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws)
+		ws, err := listWorkers(ctx, sess)
 		sess.Close()
 		if err == nil && slices.ContainsFunc(ws, func(w api.Worker) bool { return w.Online }) {
 			return asked
@@ -403,8 +402,8 @@ func TestPRInAnotherRepository(t *testing.T) {
 	}
 	old := openCommandServer
 	t.Cleanup(func() { openCommandServer = old })
-	streams := environmentStream(api.Environment{ID: "env_000000000001", Slug: "app", Repos: []api.EnvironmentRepo{
-		{Repo: "github.com/acme/app", Path: "."}, {Repo: "github.com/acme/private", Path: "private"}}})
+	streams := v1Stream(t, answers{"GET /v1/environments/": map[string]any{"environment": api.Environment{ID: "env_000000000001", Slug: "app", Repos: []api.EnvironmentRepo{
+		{Repo: "github.com/acme/app", Path: "."}, {Repo: "github.com/acme/private", Path: "private"}}}}})
 	openCommandServer = func(context.Context) (*yamux.Session, error) { return testPeer(t, mux, streams), nil }
 	for _, args := range [][]string{{"pr", "work"}, {"pr", "work", "--repo", "private"}} {
 		if _, err := runHutch(t, args...); err != nil {

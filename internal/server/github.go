@@ -634,18 +634,6 @@ func (s *Server) useGitHub(ctx context.Context, environment, login string) (api.
 	return s.environment(environment)
 }
 
-func (s *Server) environmentGitHub(ctx context.Context, p api.EnvironmentParams, _ *rpc.Out) (any, error) {
-	id, err := s.resolveEnvironmentRef(p.Environment)
-	if err != nil {
-		return nil, err
-	}
-	return s.setEnvironmentGitHub(ctx, id, p.GitHub)
-}
-
-func (s *Server) githubList(_ context.Context, _ api.GitHubParams, _ *rpc.Out) (any, error) {
-	return s.listGitHub()
-}
-
 func (s *Server) listGitHub() (api.GitHubAccounts, error) {
 	c, err := s.githubAccounts()
 	if err != nil {
@@ -659,23 +647,19 @@ func (s *Server) listGitHub() (api.GitHubAccounts, error) {
 	return out, nil
 }
 
-func (s *Server) githubAdd(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
-	return s.addGitHubAccount(ctx, p.Token)
-}
-
 // githubUpdate edits an account's commit name and email.
-func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
+func (s *Server) githubUpdate(ctx context.Context, login string, p githubUpdateHTTPRequest) (api.GitHubAccount, error) {
+	var out api.GitHubAccount
 	if err := validGitIdentity(p.GitName, p.GitEmail); err != nil {
-		return nil, err
+		return out, err
 	}
 	for _, v := range []*string{p.GitName, p.GitEmail} {
 		if v != nil && strings.TrimSpace(*v) == "" {
-			return nil, rpc.Errorf(rpc.Invalid, "a GitHub account's commits need a name and an email")
+			return out, rpc.Errorf(rpc.Invalid, "a GitHub account's commits need a name and an email")
 		}
 	}
-	var out api.GitHubAccount
 	err := s.changeGitHub(func(c *githubAccounts) error {
-		a, err := c.named(p.Login)
+		a, err := c.named(login)
 		if err != nil {
 			return err
 		}
@@ -690,12 +674,12 @@ func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Ou
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	if p.GitName != nil || p.GitEmail != nil {
 		which, err := s.usesGitHub(out.Login)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		s.pushGitHub(ctx, which)
 	}
@@ -703,16 +687,16 @@ func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Ou
 }
 
 // githubMain chooses the main account, which boxes without an environment use.
-func (s *Server) githubMain(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
+func (s *Server) githubMain(ctx context.Context, login string) (api.GitHubAccounts, error) {
 	err := s.changeGitHub(func(c *githubAccounts) error {
-		a, err := c.named(p.Login)
+		a, err := c.named(login)
 		if err == nil {
 			c.Main = a.Login
 		}
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return api.GitHubAccounts{}, err
 	}
 	s.pushKeys(context.WithoutCancel(ctx), nil)
 	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == "" })
@@ -721,9 +705,9 @@ func (s *Server) githubMain(ctx context.Context, p api.GitHubParams, _ *rpc.Out)
 
 // githubRm signs out of an account. One that environments use stays, and so does the
 // main one while there are others.
-func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
+func (s *Server) githubRm(ctx context.Context, name string) error {
 	err := s.changeGitHub(func(c *githubAccounts) error {
-		a, err := c.named(p.Login)
+		a, err := c.named(name)
 		if err != nil {
 			return err
 		}
@@ -752,11 +736,11 @@ func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	s.pushKeys(context.WithoutCancel(ctx), nil)
 	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == "" })
-	return nil, nil
+	return nil
 }
 
 // --- /v1 ---
@@ -807,7 +791,7 @@ func (s *Server) httpGitHubUpdate(w http.ResponseWriter, r *http.Request, _ *api
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.githubUpdate(r.Context(), api.GitHubParams{Login: r.PathValue("login"), GitName: p.GitName, GitEmail: p.GitEmail}, nil)
+	res, err := s.githubUpdate(r.Context(), r.PathValue("login"), p)
 	writeResult(w, http.StatusOK, res, err)
 }
 
@@ -817,12 +801,11 @@ type githubRemovedHTTPResponse struct {
 
 func (s *Server) httpGitHubRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	login := r.PathValue("login")
-	_, err := s.githubRm(r.Context(), api.GitHubParams{Login: login}, nil)
-	writeResult(w, http.StatusOK, githubRemovedHTTPResponse{Removed: login}, err)
+	writeResult(w, http.StatusOK, githubRemovedHTTPResponse{Removed: login}, s.githubRm(r.Context(), login))
 }
 
 func (s *Server) httpGitHubMain(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.githubMain(r.Context(), api.GitHubParams{Login: r.PathValue("login")}, nil)
+	res, err := s.githubMain(r.Context(), r.PathValue("login"))
 	writeResult(w, http.StatusOK, res, err)
 }
 

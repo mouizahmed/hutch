@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os/exec"
 	"strings"
 	"sync"
@@ -19,7 +16,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
-	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 // hutch mcp serves hutch cloud and hutch local itself: they're listed with
@@ -53,8 +49,8 @@ func TestMCPHandoffTools(t *testing.T) {
 			return json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"hutch_wait","inputSchema":{}}]}}`), nil
 		},
 	}
-	go rpc.Serve(context.Background(), machine, mux, environmentStream(api.Environment{ID: "env_000000000001", Slug: "other",
-		Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/other", Path: api.RootPath}}}))
+	go rpc.Serve(context.Background(), machine, mux, v1Stream(t, answers{"GET /v1/environments/": map[string]any{"environment": api.Environment{ID: "env_000000000001", Slug: "other",
+		Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/other", Path: api.RootPath}}}}}))
 
 	conn := &mcpConn{sess: client}
 	srv := mcpserver.NewProxy(conn.forward, handoffTools(conn)...)
@@ -110,20 +106,4 @@ func TestMCPHandoffTools(t *testing.T) {
 	if len(forwarded) != 1 || !strings.Contains(forwarded[0], "tools/list") {
 		t.Fatalf("forwarded to hutchd: %v", forwarded)
 	}
-}
-
-// environmentStream answers /v1 with one environment, whatever was asked.
-func environmentStream(e api.Environment) rpc.Streams {
-	return rpc.Streams{api.V1: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
-		defer conn.Close()
-		if err := wire.WriteMax(conn, rpc.Frame{Type: rpc.FrameResult}, wire.MaxRPCFrame); err != nil {
-			return err
-		}
-		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
-			return err
-		}
-		body, _ := json.Marshal(map[string]any{"environment": e})
-		_, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
-		return err
-	}}
 }
