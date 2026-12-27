@@ -203,10 +203,15 @@ func (c *Client) Resume(ctx context.Context) error {
 	return c.do(ctx, http.MethodPatch, "/vm", map[string]string{"state": "Resumed"})
 }
 
-// CreateDiffSnapshot writes the pages dirtied since boot or the last snapshot.
-func (c *Client) CreateDiffSnapshot(ctx context.Context, statePath, memPath string) error {
+// CreateSnapshot writes all of the VM's memory or, with diff, the pages dirtied
+// since boot or the last snapshot.
+func (c *Client) CreateSnapshot(ctx context.Context, diff bool, statePath, memPath string) error {
+	kind := "Full"
+	if diff {
+		kind = "Diff"
+	}
 	return c.do(ctx, http.MethodPut, "/snapshot/create", map[string]string{
-		"snapshot_type": "Diff",
+		"snapshot_type": kind,
 		"snapshot_path": statePath,
 		"mem_file_path": memPath,
 	})

@@ -3,7 +3,6 @@ package worker
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -166,10 +164,22 @@ type microVM struct{ w *Worker }
 func (r microVM) coldStart(ctx context.Context, b *Box) error {
 	w := r.w
 	b.Fresh = true
-	return w.start(ctx, b, map[string]string{
+	return r.start(ctx, b, map[string]string{
 		jailKernel: w.kernelPath(),
 		jailRootfs: filepath.Join(w.boxDir(b.ID), "rootfs.ext4"),
 	}, func(m *vm) error { return m.coldBoot(ctx, w.vendor) }, 60*time.Second)
+}
+
+// start starts Firecracker in a jail with links to the box's files, and runs boot
+// (cold boot or restore) in it.
+func (r microVM) start(ctx context.Context, b *Box, links map[string]string, boot func(*vm) error, guestTimeout time.Duration) error {
+	return r.w.start(ctx, b, guestTimeout, func(s slot) error {
+		m, err := r.w.startJailer(ctx, b, s, links)
+		if err != nil {
+			return err
+		}
+		return boot(m)
+	})
 }
 
 func (r microVM) linkBase(b *Box, gen, dir string) error {
@@ -196,7 +206,7 @@ func (r microVM) wake(ctx context.Context, b *Box, gen string) error {
 // Nothing reads that file ahead: the VM loads the pages it touches, so a wake
 // costs the disk what the box uses, not its size (HUTCH-339).
 func (r microVM) restore(ctx context.Context, b *Box, state string) error {
-	return r.w.start(ctx, b, map[string]string{
+	return r.start(ctx, b, map[string]string{
 		jailRootfs: filepath.Join(r.w.boxDir(b.ID), "rootfs.ext4"),
 		jailState:  state,
 		jailMem:    b.BaseMem,
@@ -273,7 +283,7 @@ func (r microVM) memUse(b *Box) (int, error) {
 
 // reclaim inflates the VM's balloon.
 func (r microVM) reclaim(ctx context.Context, b *Box, headroomMiB int) (int, error) {
-	c := firecracker.NewClient(r.w.jailAPIPath(b.ID))
+	c := r.w.running(b).api
 	st, err := c.BalloonStats(ctx)
 	if err != nil {
 		return 0, err
@@ -286,7 +296,7 @@ func (r microVM) reclaim(ctx context.Context, b *Box, headroomMiB int) (int, err
 }
 
 func (r microVM) release(ctx context.Context, b *Box) error {
-	return firecracker.NewClient(r.w.jailAPIPath(b.ID)).SetBalloon(ctx, 0)
+	return r.w.running(b).api.SetBalloon(ctx, 0)
 }
 
 // sandbox runs boxes as gVisor sandboxes.
@@ -338,9 +348,8 @@ func (r sandbox) pause(_ context.Context, b *Box) error {
 	return r.w.runscBox(context.Background(), b, "pause")
 }
 func (r sandbox) paused(ctx context.Context, b *Box) bool {
-	out, err := r.w.runscContext(ctx, b.GVisor, "state", sandboxID(b.ID))
-	var st struct{ Status string }
-	return err == nil && json.Unmarshal(out, &st) == nil && st.Status == "paused"
+	st, err := r.w.sandboxState(ctx, b)
+	return err == nil && st.Status == "paused"
 }
 func (r sandbox) stop(b *Box) { r.w.killSandbox(b) }
 func (r sandbox) kill(b *Box) {

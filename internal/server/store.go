@@ -2175,6 +2175,9 @@ func setTemplateParams(x execer, environment string, version int, params string)
 func (s *store) templateParams(environment string, version int) (string, error) {
 	var p string
 	err := s.readDB.QueryRow(`SELECT params FROM templates WHERE environment_id = ? AND version = ?`, environment, version).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errVersionRemoved
+	}
 	return p, err
 }
 

@@ -1318,19 +1318,6 @@ func (s *Server) usage() []keys.Usage {
 
 // --- Proactive Background OAuth Refresh ---
 
-func (s *Server) authRefreshLoop(ctx context.Context) {
-	t := time.NewTicker(proactiveRefreshCadence)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.checkProactiveRefreshes(ctx)
-		}
-	}
-}
-
 func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 	if err := s.saveMCPRefreshes(ctx); err != nil {
 		log.Printf("auth: store refreshed MCP sign-ins: %v", err)
