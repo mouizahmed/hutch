@@ -103,7 +103,7 @@ export function templateOperation(ops: OperationInfo[], environment: string): { 
 }
 
 /** describeEvent is what the events page shows for ev. */
-export function describeEvent(ev: SSEEvent): { type: string; subject: string; detail: string; operation?: OperationInfo } {
+export function describeEvent(ev: SSEEvent): { type: string; subject: string; detail: string } {
   switch (ev.type) {
     case "box":
       return { type: ev.type, subject: ev.box.id, detail: `state=${ev.box.state}${ev.box.branch ? ` branch=${ev.box.branch}` : ""}` };
@@ -133,12 +133,7 @@ export function describeEvent(ev: SSEEvent): { type: string; subject: string; de
     case "worker_removed":
       return { type: ev.type, subject: ev.id, detail: ev.type };
     case "operation":
-      return {
-        type: ev.type,
-        subject: ev.operation.box || ev.operation.id,
-        detail: `${ev.operation.kind} ${ev.operation.waiting || ev.operation.state}`,
-        ...(ev.operation.kind === "boot" || ev.operation.kind === "fork" ? { operation: ev.operation } : {}),
-      };
+      return { type: ev.type, subject: ev.operation.box || ev.operation.id, detail: `${ev.operation.kind} ${ev.operation.waiting || ev.operation.state}` };
     case "synced":
       return { type: ev.type, subject: "fleet", detail: ev.type };
   }

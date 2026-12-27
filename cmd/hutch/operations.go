@@ -60,8 +60,9 @@ func operationsCommand() *cobra.Command {
 		Use:   "operations [id]",
 		Short: "List the box operations hutchd is running, or show one",
 		Long: `List the long operations hutchd is running: moves, resizes, template builds and
-new boxes. Ctrl-C cancels a new box while it waits for room. Once it starts,
-Ctrl-C stops following it, as with hutch move. --all adds the ended ones still
+new boxes. They run on hutchd, not on your terminal: Ctrl-C stops following one,
+and cancels only a new box that still waits for room. hutchd stopping waits for
+them. --all adds the ended ones still
 kept: 24 hours of them. --env lists the last 20 setups, builds, snapshots and
 doctor runs of an environment's template, however old. With an operation's ID,
 show it, or with --log what it printed.`,

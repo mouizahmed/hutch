@@ -95,13 +95,12 @@ func (s *Server) placeWait(ctx context.Context, n need, requested, box string, o
 				s.notify("queued", box, "Box queued", fmt.Sprintf("%s is queued: %v", box, err))
 			}
 			reason = err.Error()
-			line := fmt.Sprintf("Queued: %v. %s starts when there's room.\n", err, box)
 			s.setOpWaiting(o, "waiting for room: "+reason, n.creating)
-			if o != nil && out == io.Discard {
-				o.append(true, []byte(line))
-			} else {
-				fmt.Fprint(out, line)
+			hint := ""
+			if n.creating {
+				hint = " (Ctrl-C to give up)"
 			}
+			fmt.Fprintf(out, "Queued: %v. %s starts when there's room%s.\n", err, box, hint)
 			s.store.event(box, "queued", reason)
 		}
 		select {

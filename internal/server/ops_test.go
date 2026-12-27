@@ -577,7 +577,7 @@ func TestOneTemplateOperationAtATime(t *testing.T) {
 }
 
 func TestQueuedCreateOperation(t *testing.T) {
-	for _, mode := range []string{"waiting", "log", "cancel", "admit", "duplicate"} {
+	for _, mode := range []string{"waiting", "cancel", "admit", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newTestServer(t)
 			tok := &api.APIToken{ID: "admin", Scopes: []string{"admin"}}
@@ -665,17 +665,6 @@ func TestQueuedCreateOperation(t *testing.T) {
 				data := mustJSON(mcp)
 				if err != nil || !strings.Contains(string(data), `"waiting":`) {
 					t.Errorf("MCP operation lacks waiting: %s (%v)", data, err)
-				}
-			case "log":
-				w := httptest.NewRecorder()
-				logCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-				defer cancel()
-				req := httptest.NewRequestWithContext(logCtx, http.MethodGet, "/v1/operations/"+info.ID, nil)
-				req.SetPathValue("id", info.ID)
-				req.Header.Set("Accept", "text/event-stream")
-				s.httpOperation(w, req, tok)
-				if log := w.Body.String(); !strings.Contains(log, "Queued: no room") || strings.Contains(log, "Ctrl-C") {
-					t.Fatalf("operation log = %q, want the queue message without terminal instructions", log)
 				}
 			case "cancel":
 				if got := giveUp(); got.Code != http.StatusOK {

@@ -35,7 +35,6 @@ import {
   type DoctorResult,
   type GCResult,
   type NotifyTestResult,
-  type OperationInfo,
   type Environment,
   type PublicIdentity,
   type Snapshot,
@@ -68,7 +67,6 @@ export interface EventRow {
   type: string;
   subject: string;
   detail: string;
-  operation?: OperationInfo;
 }
 
 function formatGiB(mib: number): string {
@@ -1953,13 +1951,11 @@ export function EventsPage({
   live,
   paused,
   onTogglePause,
-  onFollowOperation,
 }: {
   events: EventRow[];
   live: boolean;
   paused: boolean;
   onTogglePause: () => void;
-  onFollowOperation: (operation: OperationInfo) => void;
 }) {
   const [filter, setFilter] = useState("");
   const filtered = events.filter(
@@ -2008,7 +2004,7 @@ export function EventsPage({
         ]}
         empty={filtered.length === 0 ? "Waiting for fleet events..." : null}
       >
-        {filtered.map(({ operation, ...ev }, i) => (
+        {filtered.map((ev, i) => (
           <tr key={i} className="hover:bg-surface-2">
             <td className="font-mono text-ui-meta text-ink-3">{ev.ts}</td>
             <td>
@@ -2016,13 +2012,7 @@ export function EventsPage({
                 {ev.type}
               </span>
             </td>
-            <td className="font-mono text-ui-meta text-ink">
-              {operation ? (
-                <button type="button" className="underline" onClick={() => onFollowOperation(operation)} title="Open operation log">
-                  {ev.subject}
-                </button>
-              ) : ev.subject}
-            </td>
+            <td className="font-mono text-ui-meta text-ink">{ev.subject}</td>
             <td className="text-ui-meta text-ink-2">{ev.detail}</td>
           </tr>
         ))}
