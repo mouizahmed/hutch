@@ -30,7 +30,8 @@ func killAt(t *testing.T, path string, op func() error) error {
 	calls := "openat,mkdirat,renameat,renameat2,unlinkat"
 	remote(t, "systemd-run", "--unit", unit, "--collect", "strace", "-f", "-qq", "--detach-on=execve", "-o", "/tmp/"+unit, "-p", pid, "-P", path,
 		"-e", "trace="+calls, "-e", "inject="+calls+":signal=SIGKILL")
-	remote(t, "sh", "-c", quoteRemote("for i in $(seq 100); do grep -q '^TracerPid:\\s*[1-9]' /proc/"+pid+"/status && exit 0; sleep 0.1; done; exit 1"))
+	// Work under way may reach path, and kill it, as soon as strace is attached.
+	remote(t, "sh", "-c", quoteRemote("for i in $(seq 100); do [ -d /proc/"+pid+" ] || exit 0; grep -q '^TracerPid:\\s*[1-9]' /proc/"+pid+"/status && exit 0; sleep 0.1; done; exit 1"))
 	err := op()
 	// hutchd is gone: systemd starts another, which strace doesn't follow.
 	remote(t, "sh", "-c", quoteRemote("systemctl stop "+unit+" 2>/dev/null || true"))
