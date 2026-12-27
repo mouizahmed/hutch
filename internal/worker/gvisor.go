@@ -432,10 +432,14 @@ func (w *Worker) leaveSaveCgroup(b *Box) {
 	}
 }
 
-// checkpointSandbox pauses the sandbox and writes a checkpoint and a matching copy
-// of the disk into gen. Without leaveRunning the sandbox stays paused, for its
-// caller to stop. On failure it runs on.
-func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leaveRunning bool) error {
+// snapshotSandbox pauses a gVisor box and writes its next generation, a checkpoint
+// and a matching copy of the disk, like snapshotGen. Without leaveRunning the
+// sandbox stays paused, for its caller to stop. On failure it runs on.
+func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool) error {
+	gen, commit, err := w.stage(b.ID, b.Generation+1)
+	if err != nil {
+		return err
+	}
 	// Processes may have started on any host the box ran on, and gVisor can't
 	// always hide a host's extra features from them: the snapshot needs every
 	// feature of each. Unknown, it imports cold elsewhere.
@@ -446,57 +450,44 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 		b.GVisorFeatures = nil
 	}
 	w.syncGuest(ctx, b)
-	if err := w.runscBox(context.Background(), b, "pause"); err != nil {
+	resume := func() error { return w.runscBox(context.Background(), b, "resume") }
+	fail := func(err error) error {
+		os.RemoveAll(gen)
+		resume()
 		return err
 	}
-	resume := func(err error) error {
-		w.runscBox(context.Background(), b, "resume")
-		return err
+	if err := w.runscBox(context.Background(), b, "pause"); err != nil {
+		return fail(err)
 	}
 	if err := w.syncDisk(b.ID); err != nil {
-		return resume(err)
+		return fail(err)
 	}
 	if err := os.MkdirAll(saveCgroup, 0o755); err != nil {
-		return resume(err)
+		return fail(err)
 	}
 	if err := moveProcess(saveCgroup, b.PID); err != nil {
-		return resume(err)
+		return fail(err)
 	}
 	// Left running even to sleep: otherwise a checkpoint that fails partway,
 	// on a full disk say, takes the sandbox with it.
-	err := w.runscBox(context.Background(), b, "checkpoint", "--leave-running", "--image-path", gen)
+	err = w.runscBox(context.Background(), b, "checkpoint", "--leave-running", "--image-path", gen)
 	w.leaveSaveCgroup(b)
 	if err != nil {
-		return resume(err)
+		return fail(err)
 	}
 	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
-		return resume(err)
+		return fail(err)
+	}
+	if err := w.markUnsynced(gen); err != nil {
+		return fail(err)
+	}
+	if err := commit(); err != nil {
+		return fail(err)
 	}
 	if leaveRunning {
-		return w.runscBox(context.Background(), b, "resume")
-	}
-	return nil
-}
-
-// snapshotSandbox writes a gVisor box's next generation, like snapshotGen.
-func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool) error {
-	gen, commit, err := w.stage(b.ID, b.Generation+1)
-	if err != nil {
-		return err
-	}
-	if err := w.checkpointSandbox(ctx, b, gen, leaveRunning); err != nil {
-		os.RemoveAll(gen)
-		return err
-	}
-	if err = w.markUnsynced(gen); err == nil {
-		err = commit()
-	}
-	if err != nil {
-		os.RemoveAll(gen)
-		if !leaveRunning {
-			w.runscBox(context.Background(), b, "resume")
+		if err := resume(); err != nil {
+			return fmt.Errorf("resume after checkpoint: %w", err)
 		}
-		return err
 	}
 	b.Generation, b.Checkpointed = b.Generation+1, time.Now().UTC()
 	return nil
