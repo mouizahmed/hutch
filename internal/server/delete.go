@@ -40,10 +40,16 @@ func deleteQuery(w http.ResponseWriter, r *http.Request) (dryRun, force, ok bool
 	return dryRun, force, true
 }
 
+type deleteRefusedHTTPResponse struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+	api.DeletePlan
+}
+
 func writeDeleteErr(w http.ResponseWriter, err error) {
 	var plan *api.DeletePlan
 	if errors.As(err, &plan) {
-		writeJSON(w, http.StatusConflict, plan)
+		writeJSON(w, http.StatusConflict, deleteRefusedHTTPResponse{Error: plan.Error(), Code: string(rpc.Conflict), DeletePlan: *plan})
 		return
 	}
 	writeErr(w, err)
@@ -73,7 +79,9 @@ func (s *Server) boxDeletePlan(ctx context.Context, id string) (api.DeletePlan, 
 	if b.State == api.BoxRunning && w != nil {
 		var status guestproto.Status
 		if err := rpc.Call(probe, w.sess, api.BoxStatus, api.IDParams{ID: id}, &status); err != nil {
-			return plan, fmt.Errorf("check Git work in %s: %w", id, err)
+			// Refused without force, so a box that hangs can still be deleted.
+			plan.Lost = append(plan.Lost, "This box doesn't answer, so what exists only in it can't be checked.")
+			return plan, nil
 		}
 		git = guestproto.GitStatus{}
 		if status.Git != nil {
@@ -91,13 +99,14 @@ func (s *Server) boxDeletePlan(ctx context.Context, id string) (api.DeletePlan, 
 		plan.Lost = append(plan.Lost, fmt.Sprintf("Work only in this box: %s.", strings.Join(work, " and ")))
 	}
 	if b.Kind == api.BoxTemplate {
-		if b.State != api.BoxRunning || w == nil {
+		var files map[string][]byte
+		err := rpc.Errorf(rpc.Unreachable, "%s isn't running", id)
+		if b.State == api.BoxRunning && w != nil {
+			files, err = s.readBoxRecipe(probe, w, id)
+		}
+		if err != nil {
 			plan.Lost = append(plan.Lost, "Any unsaved recipe changes will be lost. The recipe in this box could not be checked.")
 			return plan, nil
-		}
-		files, err := s.readBoxRecipe(probe, w, id)
-		if err != nil {
-			return plan, err
 		}
 		digest := recipeDigest(files)
 		saved, err := s.store.recipe(b.Environment, 0)

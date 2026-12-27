@@ -75,9 +75,15 @@ func (m *publisher) set(old string, b api.Box) api.Box {
 func (m *publisher) join(t *testing.T, s *Server) {
 	t.Helper()
 	call := func(name string, do func(raw json.RawMessage) (string, func() (any, error))) rpc.Handler {
-		return func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		return func(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			m.op.Lock()
 			defer m.op.Unlock()
+			// Nothing is made for a caller that gave up, however soon it did.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
 			box, run := do(raw)
 			m.at(name, box, "before")
 			r, err := run()

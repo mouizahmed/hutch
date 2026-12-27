@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +28,7 @@ func TestDeletePlans(t *testing.T) {
 	}
 	templateBox := templateBoxID(env)
 	var changes atomic.Int64
+	var hangs atomic.Bool
 	var recipe bytes.Buffer
 	tarball := tar.NewWriter(&recipe)
 	const contents = "echo unsaved\n"
@@ -40,7 +42,11 @@ func TestDeletePlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	serveWorker(t, s, "live", api.Worker{Name: "live"}, rpc.Mux{
+		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 		api.BoxStatus: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			if hangs.Load() {
+				return nil, errors.New("the guest doesn't answer")
+			}
 			return guestproto.Status{Git: &guestproto.GitStatus{Changes: int(changes.Load())}}, nil
 		},
 		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
@@ -90,6 +96,10 @@ func TestDeletePlans(t *testing.T) {
 		var plan api.DeletePlan
 		if err := json.Unmarshal(body, &plan); err != nil || plan.Goes == nil || plan.Lost == nil {
 			t.Fatalf("delete plan = %s, %v", body, err)
+		}
+		var refused struct{ Error, Code string }
+		if err := json.Unmarshal(body, &refused); err != nil || status == http.StatusConflict && (refused.Error != plan.Error() || refused.Code != "conflict") {
+			t.Fatalf("refusal = %s, %v", body, err)
 		}
 		return plan
 	}
@@ -147,9 +157,23 @@ func TestDeletePlans(t *testing.T) {
 		})
 	}
 	changes.Store(1)
+	ctx, release, err := s.hold(t.Context(), "work", holdOpen, "being resized", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, done := s.callable(ctx, "work", false)
+	defer done()
 	now := httpPlan(t, "/v1/boxes/work", http.StatusConflict)
 	if len(now.Lost) != 1 || !strings.Contains(now.Lost[0], "1 uncommitted file") {
 		t.Fatalf("live write missed: %+v", now)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("a refused delete called off what the box was doing")
+	}
+	release()
+	hangs.Store(true)
+	if now := httpPlan(t, "/v1/boxes/work", http.StatusConflict); len(now.Lost) != 1 || !strings.Contains(now.Lost[0], "doesn't answer") {
+		t.Fatalf("a box that hangs: %+v", now)
 	}
 	if _, err := s.store.box("work"); err != nil {
 		t.Fatal(err)
@@ -157,4 +181,5 @@ func TestDeletePlans(t *testing.T) {
 	if len(removed()) != 0 {
 		t.Fatalf("preview reached worker removal: %v", removed())
 	}
+	wantStatus(t, doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/boxes/work?force=true", admin.Secret, nil), http.StatusOK, "a forced delete of a box that hangs")
 }

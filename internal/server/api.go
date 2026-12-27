@@ -685,6 +685,20 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
+	check := func() error {
+		if p.Force {
+			return nil
+		}
+		plan, err := s.boxDeletePlan(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		return checkDelete(plan, false)
+	}
+	// Before anything is called off for a delete that's refused.
+	if err := check(); err != nil {
+		return nil, err
+	}
 	_, stderr := out.Writers()
 	why := errRemoved
 	if p.Force {
@@ -695,14 +709,8 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out
 		return nil, err
 	}
 	defer release()
-	if !p.Force {
-		plan, err := s.boxDeletePlan(ctx, p.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkDelete(plan, false); err != nil {
-			return nil, err
-		}
+	if err := check(); err != nil {
+		return nil, err
 	}
 	still, err := s.removeBoxes(ctx, []string{p.ID}, nil)
 	return api.RmResult{Pending: still}, err

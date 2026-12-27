@@ -69,10 +69,22 @@ func v1Do(ctx context.Context, sess *yamux.Session, method, path string, in, out
 }
 
 // v1Delete prints the server's preview and asks for confirmation when required.
+// With force it does neither.
 func v1Delete(ctx context.Context, sess *yamux.Session, path string, force, ask bool, skipFlag string) (api.RmResult, error) {
 	client := v1Client(sess)
 	var plan api.DeletePlan
 	var result api.RmResult
+	doDelete := func(force bool) error {
+		target := path
+		if force {
+			target += "?force=true"
+		}
+		return client.Do(ctx, http.MethodDelete, target, nil, &result)
+	}
+	if force {
+		err := doDelete(true)
+		return result, v1Error(err)
+	}
 	if err := client.Do(ctx, http.MethodDelete, path+"?dry_run=true", nil, &plan); err != nil {
 		return result, v1Error(err)
 	}
@@ -92,23 +104,16 @@ func v1Delete(ctx context.Context, sess *yamux.Session, path string, force, ask 
 		}
 		return nil
 	}
-	if !force && (ask || len(plan.Lost) > 0) {
+	if ask || len(plan.Lost) > 0 {
 		if err := approve(); err != nil {
 			return result, err
 		}
 	}
-	doDelete := func(force bool) error {
-		target := path
-		if force {
-			target += "?force=true"
-		}
-		return client.Do(ctx, http.MethodDelete, target, nil, &result)
-	}
-	err := doDelete(force)
+	err := doDelete(false)
 	var refused *apiclient.APIError
 	var now api.DeletePlan
-	if !force && errors.As(err, &refused) && refused.StatusCode == http.StatusConflict &&
-		json.Unmarshal([]byte(refused.Message), &now) == nil && now.Goes != nil {
+	if errors.As(err, &refused) && refused.StatusCode == http.StatusConflict &&
+		json.Unmarshal(refused.Body, &now) == nil && now.Goes != nil {
 		if now.Blocked != "" {
 			return result, errors.New(now.Blocked)
 		}
