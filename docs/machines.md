@@ -9,7 +9,7 @@ One machine leads: it keeps the state, places boxes, backs up, and answers the C
 
 ## Add a machine
 
-The lead needs a backup bucket (`hutch machine bucket`), since workers write their boxes' snapshots to it. Then, for a machine set up like the first ([prerequisites](quickstart.md#prepare-the-machine)):
+The lead needs a backup bucket (`hutch machine bucket`), since workers write their boxes' backups to it. Then, for a machine set up like the first ([prerequisites](quickstart.md#prepare-the-machine)):
 
 ```sh
 hutch machine add <ssh-host>
@@ -36,7 +36,7 @@ A new box goes to a machine that fits it, preferring one that already has its te
 
 ```sh
 hutch new --on <machine>                         # place it there, or queue there
-hutch move <box> --to <machine>                  # warm within a snapshot class, else cold
+hutch move <box> --to <machine>                  # warm within a machine class, else cold
 hutch config set --on <machine> machine.max_boxes 4
 hutch config set --on <machine> machine.run_boxes false   # coordinate only
 ```
@@ -86,7 +86,7 @@ hutch machine rm <machine>          # moves its boxes to the others, then remove
 hutch machine rm --lost <machine>   # it's gone: its boxes come back elsewhere from the bucket
 ```
 
-The first moves every box off the machine, warm where it can, then removes it; it's refused from then on. Go on working meanwhile: boxes copied or created there until the last one has moved are moved too. The second is for a machine that's gone, and is covered in [backups and recovery](backups.md#a-lost-worker). In short: `--lost` first fences the machine over SSH, so it stops running its copies. When it can't be reached, add `--down` only if you know it's off or cut off from the bucket and the other machines: otherwise two copies of its boxes keep working. Every machine writes a heartbeat to the bucket each `machines.lead_check`, and `--down` is refused while a machine's is recent. Boxes come back from their newest snapshot (`checkpoint.interval`); work since then is lost. Hutch never restores them on its own; it notifies you after `machines.lost_notify_after`. A lost machine added back keeps its stale copies asleep as `<box>-returned`, but for those of boxes you deleted meanwhile, which are removed.
+The first moves every box off the machine, warm where it can, then removes it; it's refused from then on. Go on working meanwhile: boxes copied or created there until the last one has moved are moved too. The second is for a machine that's gone, and is covered in [backups and recovery](backups.md#a-lost-worker). In short: `--lost` first fences the machine over SSH, so it stops running its copies. When it can't be reached, add `--down` only if you know it's off or cut off from the bucket and the other machines: otherwise two copies of its boxes keep working. Every machine writes a heartbeat to the bucket each `machines.lead_check`, and `--down` is refused while a machine's is recent. Boxes come back from their newest backup (`checkpoint.interval`); work since then is lost. Hutch never restores them on its own; it notifies you after `machines.lost_notify_after`. A lost machine added back keeps its stale copies asleep as `<box>-returned`, but for those of boxes you deleted meanwhile, which are removed.
 
 ## Drain a machine
 
@@ -103,7 +103,7 @@ Use it before maintenance. A draining machine is marked in `hutch machine`, and 
 hutch machine reset <ssh-host> --yes
 ```
 
-This permanently deletes every local box and snapshot, environment, login, setting, and the machine's identity. Copy work you want to keep elsewhere first. Installed runtimes, images, build cache, the storage mount, and the bucket are kept.
+This permanently deletes every local box and backup, environment, login, setting, and the machine's identity. Copy work you want to keep elsewhere first. Installed runtimes, images, build cache, the storage mount, and the bucket are kept.
 
 Remove a worker with `hutch machine rm` first. A lead with enrolled workers refuses a reset: hand over the lead or remove its workers first. Reset requires the SSH host and `--yes` explicitly, stops and disables hutchd, and leaves it stopped. Run `hutch setup <ssh-host>` to start fresh. This also works when the daemon cannot start.
 

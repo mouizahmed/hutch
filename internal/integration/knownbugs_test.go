@@ -17,11 +17,7 @@ type knownBug struct {
 	cells   string // one a line, in full; "@made,wake" is that cell at each
 }
 
-var knownBugs = []knownBug{
-	{ticket: "HUTCH-296", cells: `
-		refusals/snapshot-number-fork
-		refusals/snapshot-number-restore`},
-}
+var knownBugs []knownBug
 
 // expand is the cells a line names: one, or one a phase after its @.
 func expand(cells string) []string {

@@ -791,7 +791,7 @@ func (s *Server) requestProfile(req createBoxHTTPRequest) string {
 	if environment != "" {
 		environment, _ = s.resolveEnvironmentRef(environment)
 	}
-	p, _, err := s.pickProfile(req.Profile, cmp.Or(req.FromBox, req.From), environment)
+	p, _, err := s.pickProfile(req.Profile, cmp.Or(req.WorkFrom, req.From), environment)
 	if err != nil {
 		return req.Profile // refused where it's used, with its name
 	}

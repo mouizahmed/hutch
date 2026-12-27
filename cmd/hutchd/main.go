@@ -28,6 +28,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/agent"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/client"
+	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/disk"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/image"
@@ -40,8 +41,8 @@ import (
 const usage = `usage: hutchd [--root DIR] [--firecracker VERSION] [--socket PATH] <command>
 
 commands:
-  box boot <id> [--image NAME] [--cpus N] [--mem MIB]   cold boot a new box from an image
-  box fork <src> <id>                                    new box from a sleeping box's snapshot
+  box boot <id> [--image NAME] [--cpu N] [--memory SIZE] cold boot a new box from an image
+  box fork <src> <id>                                    new box from a sleeping box
   box sleep | wake | archive | rm <id>
   box checkpoint <id> | --running                       checkpoint without stopping boxes
   box ls
@@ -181,13 +182,17 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 	case "boot":
 		fs := flag.NewFlagSet("boot", flag.ExitOnError)
 		image := fs.String("image", "base", "image name")
-		cpus := fs.Int("cpus", 2, "vCPUs")
-		mem := fs.Int("mem", 2048, "memory in MiB")
+		cpus := fs.Int("cpu", 2, "vCPUs")
+		memory := fs.String("memory", "2G", "memory, like 8G")
 		id, err := oneArg(fs, rest, "box boot <id>")
 		if err != nil {
 			return err
 		}
-		return done(w.Boot(ctx, id, *image, *cpus, *mem, 0, worker.Idle{}, nil, nil, false))
+		mem, err := config.ParseSize(*memory)
+		if err != nil {
+			return fmt.Errorf("--memory: %w", err)
+		}
+		return done(w.Boot(ctx, id, *image, *cpus, int(mem>>20), 0, worker.Idle{}, nil, nil, false))
 	case "fork":
 		if len(rest) != 2 {
 			return fmt.Errorf("usage: hutchd box fork <src> <id>")
@@ -287,7 +292,7 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 }
 
 func oneArg(fs *flag.FlagSet, args []string, use string) (string, error) {
-	// Accept flags after the positional argument too: `box boot web --mem 4096`.
+	// Accept flags after the positional argument too: `box boot web --memory 4G`.
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		args = append(args[1:], args[0])
 	}

@@ -5,7 +5,7 @@ import { elapsed } from "../lib/oplog";
 import { DataTable } from "./DataTable";
 import { FoldingCard } from "./Sections";
 
-/** The environment's past setups, builds, snapshots and doctor runs, the newest first; each opens its log. */
+/** The environment's past setups, builds, publishes and doctor runs, the newest first; each opens its log. */
 export function HistoryCard({
   environmentId,
   refreshSeq,
@@ -41,7 +41,7 @@ export function HistoryCard({
       {error ? (
         <div className="px-5 py-4 text-ui-body text-err">{error}</div>
       ) : ops && past.length === 0 ? (
-        <div className="px-5 py-4 text-ui-body text-ink-3">Nothing yet. Builds, snapshots and doctor runs show here with their logs.</div>
+        <div className="px-5 py-4 text-ui-body text-ink-3">Nothing yet. Builds, publishes and doctor runs show here with their logs.</div>
       ) : (
         <DataTable
           columns={[{ header: "Run" }, { header: "Result" }, { header: "Took" }, { header: "Started", right: true }]}

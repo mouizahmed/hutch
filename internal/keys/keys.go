@@ -21,7 +21,7 @@ import (
 )
 
 // Port is where the proxy listens in each box's network, at its gateway address.
-// It's part of what a box's snapshot remembers, so it doesn't change.
+// It's part of what a box's saved memory remembers, so it doesn't change.
 const Port = 3128
 
 // Gateway is a box's gateway address, the same in every box.

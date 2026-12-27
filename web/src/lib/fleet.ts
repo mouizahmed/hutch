@@ -79,14 +79,14 @@ const TEMPLATE_OPS: Partial<Record<string, string>> = {
   environment_create: "Setting up",
   template_box: "Booting template box",
   template_build: "Building template",
-  template_snapshot: "Snapshotting template",
+  template_publish: "Publishing template",
   template_doctor: "Checking template",
 };
 
 /** What an ended operation was, and what came of it. */
 export function pastOperation(op: OperationInfo): { title: string; outcome: string; bad: boolean } {
   const title =
-    { environment_create: "Setup", template_box: "Template box", template_build: "Build", template_snapshot: "Snapshot", template_doctor: "Doctor" }[op.kind] ?? op.kind;
+    { environment_create: "Setup", template_box: "Template box", template_build: "Build", template_publish: "Publish", template_doctor: "Doctor" }[op.kind] ?? op.kind;
   if (op.state !== "done") return { title, outcome: op.error && op.state === "failed" ? (op.error.split("\n")[0] ?? "") : op.state, bad: op.state !== "canceled" };
   const problems = op.result?.checks?.checks.filter((c) => c.status === "fail").length ?? 0;
   if (problems) return { title, outcome: `${problems} ${problems === 1 ? "problem" : "problems"}`, bad: true };

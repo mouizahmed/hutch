@@ -126,7 +126,7 @@ func (s *Server) addGrant(ctx context.Context, box, login string) error {
 // or an inactive sign-in. An agent would take itself for signed in and
 // fail, since the keys proxy won't swap their placeholders. Those placeholders
 // are how they're found, so it holds for a disk older than the box's grants (a
-// snapshot), and a login made by hand in the box stays. What's left of a login
+// save), and a login made by hand in the box stays. What's left of a login
 // without its tokens goes too: Claude Code empties them when they're refused.
 // GitHub's login isn't a profile's: writeGitHub replaces it.
 func (s *Server) dropOtherLogins(ctx context.Context, w *workerConn, box string, creds []string) error {

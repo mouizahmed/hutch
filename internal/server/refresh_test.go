@@ -238,16 +238,16 @@ func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
 	}
 }
 
-// A refresh and a template snapshot finishing in either order get distinct
+// A refresh and a template publish finishing in either order get distinct
 // version numbers; a refresh that finds a newer version published gives way.
-func TestRefreshRacesSnapshot(t *testing.T) {
-	for _, snapshotFirst := range []bool{false, true} {
-		t.Run(fmt.Sprintf("snapshotFirst=%t", snapshotFirst), func(t *testing.T) {
+func TestRefreshRacesPublish(t *testing.T) {
+	for _, publishFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("publishFirst=%t", publishFirst), func(t *testing.T) {
 			s := newTestServer(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			second := "app-v1-refresh" // held at its snapshot until the other has published
-			if !snapshotFirst {
+			second := "app-v1-refresh" // held at its backup until the other has published
+			if !publishFirst {
 				second = "app-template"
 			}
 			published, refreshForked := make(chan struct{}), make(chan struct{})
@@ -267,7 +267,7 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 			snap := make(chan error, 1)
 			go func() {
 				raw, _ := json.Marshal(api.TemplateParams{Environment: refreshEnvironment, Commits: map[string]string{api.RootPath: "c2"}, QuietTimeout: time.Second})
-				_, err := s.templateSnapshot(ctx, raw, rpc.NewOutWriters(io.Discard, io.Discard))
+				_, err := s.templatePublish(ctx, raw, rpc.NewOutWriters(io.Discard, io.Discard))
 				snap <- err
 			}()
 			if err := forkStale(ctx, s, "work"); err != nil {
@@ -298,8 +298,8 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 			for _, v := range versions {
 				got = append(got, fmt.Sprintf("v%d@%s", v.Version, v.RootCommit()))
 			}
-			want := []string{"v3@c2", "v2@c1", "v1@c1"} // the refresh first, then the snapshot
-			if snapshotFirst {
+			want := []string{"v3@c2", "v2@c1", "v1@c1"} // the refresh first, then the backup
+			if publishFirst {
 				want = []string{"v2@c2", "v1@c1"} // the refresh of v1 gave way
 				rw.mu.Lock()
 				calls := rw.touched["app-v1-refresh"]

@@ -24,18 +24,18 @@ A box name has up to 63 lowercase letters, digits and hyphens, and starts with a
 | `--profile work` | Take this [credential profile](agents.md#credential-profiles)'s logins, default agent and model, instead of the environment's or the default one. |
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
-| `--from <box>` | Copy a box, running or asleep, as `hutch fork` does (below), and start an agent in the copy. Takes `--branch`, `--cpus` and `--mem` too. |
-| `--cpus <n>`, `--mem <MiB>` | With `--image` or `--from`. A box of an environment is the size its template was built with: these are refused, so change `size.cpu` and `size.memory` in its `hutch.toml` and rebuild, or `hutch resize` the box. |
-| `--ttl 2h` | Remove the box after this long, running or asleep, with its snapshots; `hutch ls` shows when. Unpushed work goes with it. |
+| `--from <box>` | Copy a box, running or asleep, as `hutch fork` does (below), and start an agent in the copy. Takes `--branch`, `--cpu` and `--memory` too. |
+| `--cpu <n>`, `--memory <size>` | With `--image` or `--from`. A box of an environment is the size its template was built with: these are refused, so change `size.cpu` and `size.memory` in its `hutch.toml` and rebuild, or `hutch resize` the box. |
+| `--ttl 2h` | Remove the box after this long, running or asleep, with its backups; `hutch ls` shows when. Unpushed work goes with it. |
 | `--dry-run` | Say which template, logins, and network access the box would get, and start nothing. |
 
 Outside an environment, or with `--image base`, a box boots from an image instead of a template: no checkout, nothing installed beyond the image. Such a box has no agent CLIs either: requesting one tells you it's missing and keeps the box so you can start a shell with `--cmd bash`:
 
 ```sh
-hutch new --image base --cpus 1 --mem 1024 --cmd bash --name scratch
+hutch new --image base --cpu 1 --memory 1G --cmd bash --name scratch
 ```
 
-A box outside an environment is backed up, moved and restored like any other. Its snapshots are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
+A box outside an environment is backed up, moved and restored like any other. Its backups are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
 
 A new box outside an environment is a fork of its machine's default template, the default image with the agents installed. The first one builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A stop of `hutchd` waits for the new boxes that need it, and a build that nobody waits for is cut short and started again later. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
 
@@ -130,10 +130,10 @@ A box is **being created** until it's set up and its `on-create.sh` has ended. `
 | While | Asked for | What happens |
 | --- | --- | --- |
 | Hutch sets the box up | Delete, or its `--ttl` passes | The create is cancelled and says its box was deleted |
-| | Anything else: sleep, resize, move, copy, publish, network change, snapshot, command, terminal, files, ports | Refused: `<box> is still being created` |
+| | Anything else: sleep, resize, move, copy, publish, network change, command, terminal, files, ports | Refused: `<box> is still being created` |
 | `on-create.sh` runs | Command, terminal, files, ports | Works |
 | | Delete | As above; a box with unsaved work needs `--force` |
-| | Sleep, resize, move, copy, publish, network change, snapshot | Refused |
+| | Sleep, resize, move, copy, publish, network change | Refused |
 | Sleep | Command or wake that wakes | Runs after the sleep, waking the box |
 | | Command that doesn't wake | Told the box is asleep |
 | | Sleep | Both succeed |
@@ -148,12 +148,12 @@ A box that goes while something waits for it answers as any missing box. A calle
 ## Fork a box
 
 ```sh
-hutch fork <box> [--name <name>] [--branch <branch>] [--cpus <n>] [--mem <MiB>] [--on <machine>] [--ttl <duration>]
+hutch fork <box> [--name <name>] [--branch <branch>] [--cpu <n>] [--memory <size>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is forked from its snapshot. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
 
-That holds however a box is copied: fork, `--from`, or restoring a snapshot as a new box. A box made with `--from-box` follows the same network rules for the box whose work it takes, and gets no logins that box lacks. It gets the branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy), and keeps only the `network.allow` targets the environment and your grants still give. A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
+That holds however a box is copied: fork or `--from`. A box made with `--work-from` follows the same network rules for the box whose work it takes, and gets no logins that box lacks. It gets the branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy), and keeps only the `network.allow` targets the environment and your grants still give. A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
 
 In an environment it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork`, `POST /v1/boxes` with `from` and the MCP `hutch_fork_box` tool do the same and take the same options; `hutch new --from <box>` also starts an agent in the copy.
 
@@ -164,7 +164,7 @@ hutch move <box> --to <machine>
 hutch resize <box> --cpu 8 --memory 16G --disk 100G
 ```
 
-A move is warm between machines of the same snapshot class, and cold otherwise. A resize is always a cold boot: running processes restart, and each agent's terminal waits at its session picker. CPU and memory can go up or down; the disk only grows. A box that no longer fits its machine moves to one that does.
+A move is warm between machines of the same machine class, and cold otherwise. A resize is always a cold boot: running processes restart, and each agent's terminal waits at its session picker. CPU and memory can go up or down; the disk only grows. A box that no longer fits its machine moves to one that does.
 
 Both run on `hutchd`, not your terminal. Ctrl-C stops following and the operation goes on; `hutch operations` lists what is running, `hutch operations <id>` shows one, and `hutch operations cancel <id>` cancels it. See [long operations](api-and-mcp.md#long-operations).
 
@@ -174,7 +174,7 @@ Both run on `hutchd`, not your terminal. Ctrl-C stops following and the operatio
 hutch rm <box>
 ```
 
-This deletes the box and all its snapshots. Its name is free at once. When its machine is offline or the bucket doesn't answer, the box is deleted all the same, and the answer says what is still to be freed: that is done when the machine connects again, and tried every minute otherwise. `hutch doctor` lists what is left after five minutes. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced. A box made with `--ttl` (or `ttl` in the API) is removed this way, forced, once it expires.
+This deletes the box and all its backups. Its name is free at once. When its machine is offline or the bucket doesn't answer, the box is deleted all the same, and the answer says what is still to be freed: that is done when the machine connects again, and tried every minute otherwise. `hutch doctor` lists what is left after five minutes. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced. A box made with `--ttl` (or `ttl` in the API) is removed this way, forced, once it expires.
 
 ## Name, branch, and base
 

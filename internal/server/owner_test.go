@@ -31,7 +31,7 @@ func TestOwnersNeverCollide(t *testing.T) {
 	}
 	latest := func() (string, int) {
 		t.Helper()
-		owner, gen, err := s.latestSnapshot(ctx, store)
+		owner, gen, err := s.latestBackup(ctx, store)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,9 +48,9 @@ func TestOwnersNeverCollide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Until its restore is recorded, a claim's copy isn't a snapshot.
+	// Until its restore is recorded, a claim's copy isn't a backup.
 	if owner, gen := latest(); owner != "" || gen != 5 {
-		t.Fatalf("during the claim: got %q %d, want the box's own snapshot", owner, gen)
+		t.Fatalf("during the claim: got %q %d, want the box's own backup", owner, gen)
 	}
 	if err := s.store.dropIntent(moveID(claimed)); err != nil { // its restore is recorded
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestOwnersNeverCollide(t *testing.T) {
 	}
 
 	// Retention keeps the newest by owner, then generation.
-	if _, err := pruneBoxSnapshots(ctx, mem, 2, false, nil); err != nil {
+	if _, err := pruneBoxBackups(ctx, mem, 2, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	objs, _ := mem.List(ctx, store.Prefix+"/")

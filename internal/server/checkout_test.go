@@ -116,7 +116,7 @@ func TestNewBoxesStartOnTheLatestBase(t *testing.T) {
 				v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "e",
 					"repos":  []map[string]any{{"repo": "github.com/acme/app", "path": "."}, {"repo": "github.com/acme/lib", "path": "lib"}},
 					"recipe": map[string]string{"hutch.toml": toml}}, http.StatusCreated)
-				version := v.snapshot("e", map[string]any{})
+				version := v.template("e", map[string]any{})
 				built := v.ws(version.Box)
 				want := map[string]string{".": change(v, "app", built), "lib": change(v, "lib", built+"/lib")}
 				check := func(way, id string) {
@@ -166,7 +166,7 @@ func TestNewBoxRefusesADeletedBase(t *testing.T) {
 				}
 				v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "e", "repos": repos,
 					"recipe": map[string]string{"hutch.toml": toml}}, http.StatusCreated)
-				version := v.snapshot("e", map[string]any{})
+				version := v.template("e", map[string]any{})
 				// As a build that had it checked out.
 				for _, dir := range []string{v.ws(version.Box), v.ws(version.Box) + "/lib"} {
 					if _, err := os.Stat(dir); err == nil {
@@ -180,7 +180,7 @@ func TestNewBoxRefusesADeletedBase(t *testing.T) {
 					t.Errorf("refused with %s", body)
 				}
 				// A build of it says so too, rather than take the old commit.
-				resp := doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/e/template-snapshot", v.token, map[string]any{})
+				resp := doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/e/template-publish", v.token, map[string]any{})
 				defer resp.Body.Close()
 				done := readBody[opDoneHTTPResponse](t, resp)
 				if done.Template != nil {
@@ -197,7 +197,7 @@ func TestNewBoxKeepsASecretOverATrackedFile(t *testing.T) {
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "e",
 		"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}}}, http.StatusCreated)
 	v.call(http.MethodPost, "/v1/environments/e/secrets/file", map[string]any{"path": "README", "text": "secret\n"}, http.StatusOK)
-	v.snapshot("e", map[string]any{})
+	v.template("e", map[string]any{})
 	v.push("app", "README", "new\n")
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": "e"}, http.StatusCreated)
 	if got := contents(v.ws("work") + "/README"); got != "secret\n" {
@@ -220,7 +220,7 @@ func TestSubmodules(t *testing.T) {
 			v.push("app", "NEW", "x\n")
 			v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "e",
 				"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}}, "recipe": map[string]string{"hutch.toml": toml}}, http.StatusCreated)
-			version := v.snapshot("e", map[string]any{})
+			version := v.template("e", map[string]any{})
 			if got := contents(v.ws(version.Box) + "/mod/README"); got != "sub\n" {
 				t.Errorf("template: %q", got)
 			}
@@ -239,7 +239,7 @@ func TestSubmodules(t *testing.T) {
 			if err := capture.Run(); err != nil || !strings.Contains(warned.String(), "warning: the submodule mod") {
 				t.Errorf("capture: %v %q", err, warned.String())
 			}
-			if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: "moved", FromBox: "work", Credentials: []string{"*"}}), nil); err != nil {
+			if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: "moved", WorkFrom: "work", Credentials: []string{"*"}}), nil); err != nil {
 				t.Fatalf("work from a box: %v", err)
 			}
 			if got := contents(v.ws("moved") + "/mod/README"); got != "sub\n" {
@@ -247,7 +247,7 @@ func TestSubmodules(t *testing.T) {
 			}
 			// A secret file in a submodule is as hidden from Git as any other.
 			v.call(http.MethodPost, "/v1/environments/e/secrets/file", map[string]any{"path": "mod/.env", "text": "A=1"}, http.StatusOK)
-			t2 := v.snapshot("e", map[string]any{})
+			t2 := v.template("e", map[string]any{})
 			if got := gitIn(t, v.ws(t2.Box)+"/mod", "status", "--porcelain"); got != "" {
 				t.Errorf("secret in a submodule shows: %q", got)
 			}
@@ -266,7 +266,7 @@ func TestSubmodules(t *testing.T) {
 			v := newRepoVM(t, "app")
 			v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "e",
 				"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}}}, http.StatusCreated)
-			v.snapshot("e", map[string]any{})
+			v.template("e", map[string]any{})
 			app := filepath.Join(v.tmp, "work", "app")
 			write(t, app, ".gitmodules", "[submodule \"mod\"]\n\tpath = mod\n\turl = "+url+"\n")
 			gitIn(t, app, "add", ".gitmodules")

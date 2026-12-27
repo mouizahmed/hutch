@@ -14,7 +14,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A worker's refused-snapshot wake reaches both the event log and notify.command,
+// A worker's refused-memory wake reaches both the event log and notify.command,
 // once; the next report carries no cold wakes. The reason is untrusted shell text.
 func TestReportColdWakeNotifies(t *testing.T) {
 	for _, connected := range []bool{true, false} {
@@ -40,7 +40,7 @@ func TestReportColdWakeNotifies(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			msg := "b's processes restarted from its disk on " + machine + " because this machine refused its memory snapshot: " + reason
+			msg := "b's processes restarted from its disk on " + machine + " because this machine refused its saved memory: " + reason
 			events := eventsOf(t, s, "b")
 			if len(events) != 1 || events[0].Kind != "woke-cold" || events[0].Message != msg {
 				t.Fatalf("events = %+v; want one woke-cold with %q", events, msg)

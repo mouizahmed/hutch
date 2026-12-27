@@ -50,7 +50,7 @@ func CPUTemplate(vendor string) (json.RawMessage, error) {
 	return templates.ReadFile("templates/" + vendor + ".json")
 }
 
-// SnapshotClass names the set of hosts that can restore each other's memory snapshots.
-func SnapshotClass(vendor, fcVersion string) string {
+// MachineClass names the set of hosts that can restore each other's memory snapshots.
+func MachineClass(vendor, fcVersion string) string {
 	return fmt.Sprintf("x86_64-%s-%s/fc-%s", vendor, TemplateName, strings.TrimPrefix(fcVersion, "v"))
 }

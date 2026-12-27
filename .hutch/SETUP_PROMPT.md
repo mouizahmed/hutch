@@ -38,7 +38,7 @@ It is thrown away when the template is built; only what is in `.hutch/` survives
 2. **`.hutch/services`** (optional): one command per line for services every box runs,
    started as `dev` by Hutch's init and restarted if they exit, for example
    `postgres -D /var/lib/postgresql/data` or `redis-server`. They are running in the
-   template snapshot, so every box starts with them up.
+   template publish, so every box starts with them up.
 3. **`.hutch/on-create.sh`** (optional): runs as `dev` in `/workspace` after checkout, in
    the template and again in every new box, whose branch may be newer than the
    template. Install the project's dependencies and generated files here, incrementally

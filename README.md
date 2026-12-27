@@ -4,7 +4,7 @@
 
 [Website](https://usehutch.dev) · [Documentation](https://docs.usehutch.dev)
 
-Every coding agent gets its own computer, on a Linux machine you rent or own. Hutch clones boxes from snapshots of your environment, keeps terminals running when you disconnect, and sleeps idle boxes. Machines with KVM run boxes as Firecracker microVMs; others use gVisor sandboxes.
+Every coding agent gets its own computer, on a Linux machine you rent or own. Hutch clones boxes from a template of your environment, keeps terminals running when you disconnect, and sleeps idle boxes. Machines with KVM run boxes as Firecracker microVMs; others use gVisor sandboxes.
 
 <p align="center"><img src="docs/assets/console.png" alt="The Boxes page in the Hutch console, showing a box and its terminal." width="100%"></p>
 
@@ -37,7 +37,7 @@ hutch login gh
 hutch user sync
 cd /path/to/your/checkout
 hutch init                     # an agent writes the recipe; review and save it
-hutch template snapshot
+hutch template publish
 hutch new "Run the tests and fix any that fail"
 hutch web                      # the console
 ```

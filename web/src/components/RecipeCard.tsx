@@ -32,7 +32,7 @@ export function RecipeCard({
   refreshSeq: number;
   /** A file to show, asked for from elsewhere on the page; a new object each time. */
   open: { file: string } | null;
-  /** Builds and snapshots the template. */
+  /** Builds and publishes the template. */
   onBuild: () => void;
   onChanged: () => Promise<void>;
 }) {

@@ -4,7 +4,6 @@ export type Route =
   | { page: "box"; id: string }
   | { page: "git"; id: string; wt?: string | undefined; file?: string | undefined }
   | { page: "files"; id: string }
-  | { page: "snapshots" }
   | { page: "machines" }
   | { page: "environments" }
   | { page: "environment"; id: string; tab?: string | undefined }
@@ -22,7 +21,6 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   box: { path: "boxes/:id" },
   git: { path: "boxes/:id/git", query: ["wt", "file"] },
   files: { path: "boxes/:id/files" },
-  snapshots: { path: "snapshots" },
   machines: { path: "machines" },
   environments: { path: "environments" },
   environment: { path: "environments/:id", query: ["tab"] },

@@ -109,7 +109,7 @@ func (m *fakeMachine) connect(t *testing.T, s *Server, boxes []api.Box, mux rpc.
 }
 
 // cutOff is a lead with box x's create begun on w1 and no longer run, as after
-// hutchd was killed, and a snapshot of it in the bucket. recorded says the
+// hutchd was killed, and a backup of it in the bucket. recorded says the
 // machine had answered.
 func cutOff(t *testing.T, uid string, recorded bool) (*Server, *bucket.Mem, *api.Store) {
 	t.Helper()
@@ -599,8 +599,8 @@ func TestMoveSettledAgain(t *testing.T) {
 	if !hasManifest(t, mem, store, claimed.Owner, 3) {
 		t.Fatal("the bucket isn't down")
 	}
-	if owner, gen, err := s.latestSnapshot(t.Context(), store); err != nil || owner != "" || gen != 4 {
-		t.Fatalf("the newest snapshot while the claim's copy is there: %q %d %v", owner, gen, err)
+	if owner, gen, err := s.latestBackup(t.Context(), store); err != nil || owner != "" || gen != 4 {
+		t.Fatalf("the newest backup while the claim's copy is there: %q %d %v", owner, gen, err)
 	}
 	down.fail.Store(false)
 	s.finishRemovals(t.Context())

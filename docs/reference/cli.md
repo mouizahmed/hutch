@@ -120,7 +120,7 @@ hutch exec <box> -- <command> [args...] [flags]
 
 ### hutch fork
 
-Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is forked from its snapshot. The copy is named `--name` (default: the box's name, cut to fit 63 characters, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
+Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is copied as it was saved. The copy is named `--name` (default: the box's name, cut to fit 63 characters, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
 
 ```text
 hutch fork <box> [flags]
@@ -128,14 +128,14 @@ hutch fork <box> [flags]
 
 | Flag | |
 | --- | --- |
-| `--branch <string>` | the copy's branch in an environment (default: hutch/ and its name) |
-| `--cpus <int>` | the copy's vCPUs (default: the box's) |
+| `--branch <string>` | a copy's branch in an environment (default: hutch/ and its name) |
+| `--cpu <int>` | vCPUs (default: a copy's source's, or size.cpu with `--image`) |
 | `--json` | print as JSON |
-| `--mem <int>` | the copy's memory in MiB (default: the box's) |
-| `--name <string>` | the copy's name (default: the box's name plus -fork- and four hex digits) |
-| `--on <string>` | the machine to make it on; only the one the box is on |
-| `--profile <string>` | credential profile the copy's logins come from (default: the box's) |
-| `--ttl <string>` | remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's |
+| `--memory <string>` | memory, like 8G (default: a copy's source's, or size.memory with `--image`) |
+| `--name <string>` | the new box's name (default: a copy has its source's plus -fork- and four hex digits; others are generated, like quiet-fox) |
+| `--on <string>` | the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is |
+| `--profile <string>` | credential profile of the new box's logins, default agent and model (default: a copy's source's, else the environment's, else the default profile) |
+| `--ttl <string>` | remove the new box after this long, running or asleep, with its backups (like 1h or 2d); a copy never takes its source's |
 
 ### hutch forward
 
@@ -181,7 +181,7 @@ hutch move <box> [flags]
 
 Create a box and start an agent in it.
 
-With `--from-box`, start from the running source box's environment template. The new box gets the source's checked-out branch, commits, staged and unstaged changes, and untracked files that Git doesn't ignore. The source stays running and its checkout is unchanged.
+With `--work-from`, start from the running source box's environment template. The new box gets the source's checked-out branch, commits, staged and unstaged changes, and untracked files that Git doesn't ignore. The source stays running and its checkout is unchanged.
 
 ```text
 hutch new ["<prompt>"] [flags]
@@ -190,26 +190,26 @@ hutch new ["<prompt>"] [flags]
 | Flag | |
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
-| `--branch <string>` | with `--from`, the copy's branch in an environment (default: hutch/ and its name) |
+| `--branch <string>` | a copy's branch in an environment (default: hutch/ and its name) |
 | `--cmd <string>` | run any terminal command instead of an agent |
-| `--cpus <int>` | vCPUs (with `--image`, default: size.cpu; with `--from`, default: the source's) |
+| `--cpu <int>` | vCPUs (default: a copy's source's, or size.cpu with `--image`) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
 | `--from <string>` | box to copy, running or asleep, as hutch fork does (default: this environment's template; outside an environment, the base image) |
-| `--from-box <string>` | running environment box whose branch and uncommitted Git work the new box starts with |
-| `--from-worktree <string>` | with `--from-box`, take the work from that box's worktree with this branch checked out |
+| `--from-worktree <string>` | with `--work-from`, take the work from that box's worktree with this branch checked out |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
-| `--mem <int>` | memory in MiB (with `--image`, default: size.memory; with `--from`, default: the source's) |
+| `--memory <string>` | memory, like 8G (default: a copy's source's, or size.memory with `--image`) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
-| `--name <string>` | box name (default: generated, like quiet-fox) |
-| `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else the default profile) |
+| `--name <string>` | the new box's name (default: a copy has its source's plus -fork- and four hex digits; others are generated, like quiet-fox) |
+| `--on <string>` | the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is |
+| `--profile <string>` | credential profile of the new box's logins, default agent and model (default: a copy's source's, else the environment's, else the default profile) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
-| `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
+| `--ttl <string>` | remove the new box after this long, running or asleep, with its backups (like 1h or 2d); a copy never takes its source's |
+| `--work-from <string>` | running environment box whose branch and uncommitted Git work the new box starts with |
 
 ### hutch operations
 
-List the long operations hutchd is running: moves, resizes, template builds and new boxes. They run on hutchd, not on your terminal: Ctrl-C stops following one, and cancels only a new box that still waits for room. hutchd stopping waits for them. `--all` adds the ended ones still kept: 24 hours of them. `--env` lists the last 20 setups, builds, snapshots and doctor runs of an environment's template, however old. With an operation's ID, show it, or with `--log` what it printed.
+List the long operations hutchd is running: moves, resizes, template builds and new boxes. They run on hutchd, not on your terminal: Ctrl-C stops following one, and cancels only a new box that still waits for room. hutchd stopping waits for them. `--all` adds the ended ones still kept: 24 hours of them. `--env` lists the last 20 setups, builds, publishes and doctor runs of an environment's template, however old. With an operation's ID, show it, or with `--log` what it printed.
 
 ```text
 hutch operations [id] [flags]
@@ -246,7 +246,7 @@ hutch pr <box> [-- <gh pr create flags>] [flags]
 
 Show a box's credential profile, or move the box to another.
 
-The box keeps its name, files, branch and snapshots. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account is its environment's, so that doesn't change.
+The box keeps its name, files, branch and backups. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account is its environment's, so that doesn't change.
 
 An agent that's already running keeps the login it started with, which no longer works, until it's restarted. Those terminals are listed, and you're asked whether to restart each one on its agent's conversation picker. `--restart` restarts them all without asking, waking a sleeping box.
 
@@ -274,7 +274,7 @@ hutch resize <box> [flags]
 
 ### hutch rm
 
-Delete a box and its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm or pass `--force`; branches it pushed stay on origin. With `--force`, a sleep, wake or save of the box under way is cut short, not waited for.
+Delete a box and its backups. A box with uncommitted files or unpushed commits is refused unless you confirm or pass `--force`; branches it pushed stay on origin. With `--force`, a sleep, wake or save of the box under way is cut short, not waited for.
 
 ```text
 hutch rm <box> [flags]
@@ -300,13 +300,13 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default: your autonomy setting and the environment's) |
-| `--cpus <int>` | with `--push` and `--image` or `--from`: vCPUs (default: size.cpu, or the source's) |
+| `--cpu <int>` | with `--push` and `--image` or `--from`: vCPUs (default: size.cpu, or the source's) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
 | `--from <string>` | with `--push`: box to copy, running or asleep (default: the base image) |
 | `--image <string>` | with `--push`: cold boot from this image on the machine instead |
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--keep` | with `--push`: leave the box when the command ends |
-| `--mem <int>` | with `--push` and `--image` or `--from`: memory in MiB (default: size.memory, or the source's) |
+| `--memory <string>` | with `--push` and `--image` or `--from`: memory, like 8G (default: size.memory, or the source's) |
 | `--model <string>` | the agent's model (default: the box's credential profile's for the agent, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
@@ -372,7 +372,7 @@ hutch shell <box>
 
 ### hutch sleep
 
-Snapshot a box and stop its VM.
+Save a box and stop its VM.
 
 ```text
 hutch sleep <box>
@@ -743,6 +743,22 @@ hutch template build [flags]
 | `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |
 | `--ref <string>` | branch, tag or commit of the repository at /workspace to build (default: the environment's) |
 
+### hutch template publish
+
+Freeze the environment as a new template version (builds it if needed).
+
+```text
+hutch template publish [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--cpu <int>` | vCPUs of the template and its boxes, instead of hutch.toml's |
+| `--disk <string>` | disk of the template and its boxes, like 50G, instead of hutch.toml's |
+| `--env <string>` | environment ID or slug (default: this repository) |
+| `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |
+| `--ref <string>` | branch, tag or commit of the repository at /workspace to build (default: the environment's) |
+
 ### hutch template rm
 
 Remove an old template version (v2 or 2): its box for each class and its record, as pruning does. It refuses the newest version, which new boxes start from, and a version boxes were forked from, since moving or handing those boxes off later builds on it; `--force` removes that anyway.
@@ -767,22 +783,6 @@ hutch template shell [flags]
 | Flag | |
 | --- | --- |
 | `--env <string>` | environment ID or slug (default: this repository) |
-
-### hutch template snapshot
-
-Freeze the environment as a new template version (builds it if needed).
-
-```text
-hutch template snapshot [flags]
-```
-
-| Flag | |
-| --- | --- |
-| `--cpu <int>` | vCPUs of the template and its boxes, instead of hutch.toml's |
-| `--disk <string>` | disk of the template and its boxes, like 50G, instead of hutch.toml's |
-| `--env <string>` | environment ID or slug (default: this repository) |
-| `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |
-| `--ref <string>` | branch, tag or commit of the repository at /workspace to build (default: the environment's) |
 
 ### hutch template versions
 
@@ -1328,7 +1328,7 @@ hutch machine forget-stale <ssh-host>
 
 ### hutch machine gc
 
-Delete old box snapshots and bucket chunks nothing uses.
+Delete old box backups and bucket chunks nothing uses.
 
 ```text
 hutch machine gc
@@ -1381,7 +1381,7 @@ hutch machine logs <name> [flags]
 
 ### hutch machine reset
 
-Delete every local box, snapshot, environment, login, setting, and machine identity on the SSH host. This permanently deletes work kept only there. Installed runtimes, images, build cache, and the storage mount are kept; the bucket is untouched. The daemon is stopped and disabled until setup runs again.
+Delete every local box, backup, environment, login, setting, and machine identity on the SSH host. This permanently deletes work kept only there. Installed runtimes, images, build cache, and the storage mount are kept; the bucket is untouched. The daemon is stopped and disabled until setup runs again.
 
 Remove a worker with hutch machine rm first. A lead with enrolled workers must hand over the lead or remove its workers before it can be reset. Requires `--yes`; the SSH host is always explicit, even for your configured machine.
 
@@ -1395,7 +1395,7 @@ hutch machine reset <ssh-host> [flags]
 
 ### hutch machine restore
 
-Set up a new machine and restore your old machine's state onto it from the bucket, with your recovery passphrase. Boxes come back from their newest snapshots the first time you use them. Then the new machine is your machine.
+Set up a new machine and restore your old machine's state onto it from the bucket, with your recovery passphrase. Boxes come back from their newest backups the first time you use them. Then the new machine is your machine.
 
 ```text
 hutch machine restore <ssh-host> [flags]
@@ -1414,7 +1414,7 @@ hutch machine restore <ssh-host> [flags]
 
 Move a machine's boxes to the others, then remove it; it's refused from then on.
 
-With `--lost`, for a machine that's gone: its boxes come back elsewhere from their newest snapshots in the bucket (work since then is lost). First the machine is fenced over SSH, so it can't keep running its copies: its hutchd restarts with every box asleep. If it can't be reached, `--down` confirms it's off or cut off from the bucket and the other machines (stopped, unplugged, firewalled); Hutch can't check that for you, and a machine that's still running its boxes would keep two copies of each working.
+With `--lost`, for a machine that's gone: its boxes come back elsewhere from their newest backups in the bucket (work since then is lost). First the machine is fenced over SSH, so it can't keep running its copies: its hutchd restarts with every box asleep. If it can't be reached, `--down` confirms it's off or cut off from the bucket and the other machines (stopped, unplugged, firewalled); Hutch can't check that for you, and a machine that's still running its boxes would keep two copies of each working.
 
 ```text
 hutch machine rm <name> [flags]

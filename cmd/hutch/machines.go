@@ -121,7 +121,7 @@ func machineRmCommand() *cobra.Command {
 		Long: `Move a machine's boxes to the others, then remove it; it's refused from then on.
 
 With --lost, for a machine that's gone: its boxes come back elsewhere from their
-newest snapshots in the bucket (work since then is lost). First the machine is
+newest backups in the bucket (work since then is lost). First the machine is
 fenced over SSH, so it can't keep running its copies: its hutchd restarts with
 every box asleep. If it can't be reached, --down confirms it's off or cut off
 from the bucket and the other machines (stopped, unplugged, firewalled); Hutch

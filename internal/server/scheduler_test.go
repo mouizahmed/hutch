@@ -28,7 +28,7 @@ func TestChoose(t *testing.T) {
 		t.Fatalf("got %s, want the fullest worker that fits", got)
 	}
 
-	// A fork needs its snapshot class; a template already on a worker beats fullness.
+	// A fork needs its machine class; a template already on a worker beats fullness.
 	fork := need{memMiB: 4096, vcpus: 2, class: "intel", strict: true, version: "app-v3"}
 	cs = []candidate{
 		{id: "amd", freeMiB: 5000, admitMiB: 4096, cpus: 8, diskOK: true, classes: []string{"amd"}},
@@ -44,7 +44,7 @@ func TestChoose(t *testing.T) {
 }
 
 // machine.disk_reserve: a machine whose free disk is below the reserve takes no
-// boxes, before snapshots fill it.
+// boxes, before saves fill it.
 func TestDiskAboveReserve(t *testing.T) {
 	for _, c := range []struct {
 		d    api.Disk
@@ -65,7 +65,7 @@ func TestDiskAboveReserve(t *testing.T) {
 	}
 }
 
-// A template isn't snapshotted while a service is down or just restarted: every
+// A template isn't published while a service is down or just restarted: every
 // box from it would start with that service down.
 func TestServicesDown(t *testing.T) {
 	now := time.Now()

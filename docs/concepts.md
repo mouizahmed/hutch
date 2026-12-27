@@ -31,7 +31,7 @@ With more than one machine, one is the **lead**: it keeps the state, places boxe
 
 An **environment** describes what boxes are made from: zero or more Git repositories and where each is checked out under `/workspace`, a recipe, secret files, and settings. It has a permanent `env_` ID and a slug that names its boxes. One repository can be in several environments.
 
-An environment's **recipe** is a Dockerfile, optional services, and scripts that install dependencies and check that the code works. Hutch keeps it, with every earlier revision. Building the recipe runs it in a fresh box, the **template box**; taking a **snapshot** of that box makes a numbered **template version**. See [environments and templates](templates.md).
+An environment's **recipe** is a Dockerfile, optional services, and scripts that install dependencies and check that the code works. Hutch keeps it, with every earlier revision. Building the recipe runs it in a fresh box, the **template box**; **publishing** that box makes a numbered **template version**. See [environments and templates](templates.md).
 
 A **box** is one agent's computer. New boxes start as copies of the newest template version, so they come up with dependencies installed and services running, in seconds. The copy is cheap: its disk is a copy-on-write clone of the template's, and so is its memory, so a new box only uses space for what it changes. Each box has its own files, processes, and services, and its own branch, `hutch/<box>`, checked out at `/workspace`. Changing one box never changes another, or the template. See [boxes and terminals](boxes.md).
 
@@ -52,13 +52,13 @@ Hutch runs boxes with one of two runtimes, chosen per machine:
 | Isolation | The VM boundary, by KVM, with Firecracker run in a jail | gVisor's boundary, which intercepts every system call |
 | The box's kernel | Hutch's guest kernel (`uname -r`: `6.1.…-hutch`) | gVisor's (`uname -r`: `4.19.0-gvisor`) |
 | Speed | Close to the machine's | Builds and system-call-heavy work run slower: setup estimates about 1.5× for builds |
-| Saving a running box: a sleep, a copy, or a regular snapshot | Writes the memory that changed since the last save | Writes all the memory in use, with the box paused |
+| Saving a running box: a sleep, a copy, or a regular checkpoint | Writes the memory that changed since the last save | Writes all the memory in use, with the box paused |
 
 Setup picks Firecracker when the machine has `/dev/kvm`, and gVisor when it doesn't. Bare-metal servers have KVM; most cloud instances don't, unless their type supports nested virtualization and it's turned on.
 
 gVisor implements most of Linux, but not all of it, so a program that depends on unusual kernel features, or on kernel modules, may behave differently or fail. Run your environment's `verify.sh` on the machine you'll use: a template build that passes there is the test that matters. See the [security model](security.md) for how the two isolate boxes.
 
-So a gVisor box that uses much memory stops for a moment at each regular snapshot. On a cloud VM's ordinary disk, one with 100 MB in use paused for 0.1 s, and one with 900 MB for 3.5 s, writing as much to the disk each time. If that's in the way, raise [`checkpoint.interval`](reference/settings.md): boxes pause less often, and losing the machine loses more work.
+So a gVisor box that uses much memory stops for a moment at each regular checkpoint. On a cloud VM's ordinary disk, one with 100 MB in use paused for 0.1 s, and one with 900 MB for 3.5 s, writing as much to the disk each time. If that's in the way, raise [`checkpoint.interval`](reference/settings.md): boxes pause less often, and losing the machine loses more work.
 
 Machines of different runtimes can work together: boxes are placed on any machine that fits. What can't cross is a box's memory, as the next section explains.
 
@@ -78,26 +78,26 @@ A terminal keeps running when you close your terminal or browser, or your comput
 
 ## Sleep and wake
 
-A box with nothing happening for `idle_timeout` (10 minutes by default) **sleeps**: Hutch saves a snapshot of it, memory included, and stops it, so it stops using memory and CPU. A box counts as active while its CPU use is above `idle.cpu_threshold` (5% by default), as an agent's is while it works, while you're attached to one of its terminals, and while a forwarded connection to it is open. An agent waiting for you at its prompt doesn't keep a box awake.
+A box with nothing happening for `idle_timeout` (10 minutes by default) **sleeps**: Hutch saves it, memory included, and stops it, so it stops using memory and CPU. A box counts as active while its CPU use is above `idle.cpu_threshold` (5% by default), as an agent's is while it works, while you're attached to one of its terminals, and while a forwarded connection to it is open. An agent waiting for you at its prompt doesn't keep a box awake.
 
 Waking a box is usually **warm**: its memory comes back, and every program carries on where it was, mid-command. Sometimes a wake is **cold**: the box boots from its disk, so files are kept but processes start again, and agent terminals wait at the agent's session picker. A wake is cold:
 
 - after a box has slept for `archive_after` (30 days), when its memory is dropped to save space;
 - after a resize, since its memory no longer fits;
-- after a move to a machine of a different **snapshot class**.
+- after a move to a machine of a different **machine class**.
 
-A snapshot class is a runtime and its version, and the CPU vendor a memory snapshot depends on; gVisor snapshots also check the CPU's features. A box's memory restores only on a machine of the same class: a Firecracker box can't wake warm under gVisor, nor on a CPU from the other vendor. `hutch machine` shows each machine's class.
+A machine class is a runtime and its version, and the CPU vendor saved memory depends on; gVisor saves also check the CPU's features. A box's memory restores only on a machine of the same class: a Firecracker box can't wake warm under gVisor, nor on a CPU from the other vendor. `hutch machine` shows each machine's class.
 
 ## Where your data lives
 
 | Where | What | Without it |
 | --- | --- | --- |
 | Your computer | Your config, Hutch's SSH key, the recovery file, and your own checkouts | Install Hutch again and run `hutch machine join`; nothing on the machine is lost |
-| Each machine's disk | Its boxes: their disks, memory snapshots, and template versions | Without a bucket, its boxes are gone |
+| Each machine's disk | Its boxes: their disks, saved memory, and template versions | Without a bucket, its boxes are gone |
 | The lead | Hutch's state: environments, boxes, logins, uploaded files, and settings, encrypted | Restore it from the bucket |
 | The bucket | Encrypted copies of all of the above but your computer's | Losing a machine loses its boxes |
 
-A **snapshot** is a box saved on its machine, for sleeping and waking, and for template versions. A **backup** is a copy in the bucket, for when a machine is lost: awake boxes are checkpointed to it every `checkpoint.interval` (15 minutes), and the lead's state every `backup.interval` (1 minute) when it changes. See [backups and recovery](backups.md).
+A box is **saved** on its machine to sleep, wake, move and resize, and a template version is kept the same way. A **backup** is a copy in the bucket, for when a machine is lost: awake boxes are checkpointed to it every `checkpoint.interval` (15 minutes), and the lead's state every `backup.interval` (1 minute) when it changes. See [backups and recovery](backups.md).
 
 ## Your work and Git
 

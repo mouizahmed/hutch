@@ -126,14 +126,14 @@ func setupCommands() []*cobra.Command {
 
 	gc := &cobra.Command{
 		Use:   "gc",
-		Short: "Delete old box snapshots and bucket chunks nothing uses",
+		Short: "Delete old box backups and bucket chunks nothing uses",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var r api.GCResult
 			if err := callOperation(ctx, sess, api.ServerGC, struct{}{}, &r, os.Stderr, os.Stderr); err != nil {
 				return err
 			}
-			fmt.Printf("%d manifests (%d old snapshots pruned); deleted %d of %d chunks (%d MB)\n", r.Manifests, r.Pruned, r.Deleted, r.Chunks, r.Bytes>>20)
+			fmt.Printf("%d manifests (%d old backups pruned); deleted %d of %d chunks (%d MB)\n", r.Manifests, r.Pruned, r.Deleted, r.Chunks, r.Bytes>>20)
 			return nil
 		}),
 	}

@@ -27,7 +27,7 @@ import (
 // changing are the calls that change the lead's state. A handover waits for
 // those under way and refuses new ones; the rest (reads, sessions in boxes,
 // sleep and wake, which workers' reports carry over) go on.
-var changing = []string{api.BoxBoot, api.BoxFork, api.BoxForkNow, api.BoxRm, api.BoxMove, api.BoxResize, api.BoxProfile, api.UserPutConfig,
+var changing = []string{api.BoxBoot, api.BoxFork, api.BoxRm, api.BoxMove, api.BoxResize, api.BoxProfile, api.UserPutConfig,
 	api.AuthOAuthComplete, api.ProviderAdd, api.ProviderRm, api.ProviderKeyPut, api.ProviderKeyRm, api.ProviderKeyUse, api.ProviderSignInRm, api.ProviderSignInUse, api.AgentProvider, api.ProfileCreate, api.ProfileUpdate, api.ProfileRm, api.ProfileDefault,
 	api.EnvironmentRm, api.EnvironmentProfile, api.EnvironmentGitHub,
 	api.GitHubAdd, api.GitHubUpdate, api.GitHubRm, api.GitHubMain,

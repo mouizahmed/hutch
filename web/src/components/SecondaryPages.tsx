@@ -37,7 +37,6 @@ import {
   type NotifyTestResult,
   type Environment,
   type PublicIdentity,
-  type Snapshot,
   type Webhook,
   type Worker,
   type WorkerMetricSample,
@@ -125,7 +124,7 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
           {report && (
             <>
               {report.dryRun ? "Would delete" : "Deleted"}{" "}
-              {report.result.pruned} snapshot {report.result.pruned === 1 ? "manifest" : "manifests"} and{" "}
+              {report.result.pruned} backup {report.result.pruned === 1 ? "manifest" : "manifests"} and{" "}
               {report.result.deleted} {report.result.deleted === 1 ? "chunk" : "chunks"}{" "}
               ({(report.result.pruned_bytes + report.result.bytes).toLocaleString()} bytes).
             </>
@@ -311,133 +310,18 @@ function BucketPanel({
   );
 }
 
-export function SnapshotsPage({
-  isAdmin,
-  onNotify,
-  onFork,
-  onRestore,
-}: {
-  isAdmin: boolean;
-  onNotify: (msg: string) => void;
-  onFork: (snap: Snapshot) => void;
-  onRestore: (snap: Snapshot) => void;
-}) {
-  const [filter, setFilter] = useState<"all" | "box" | "template">("all");
-  const [load, reload] = useLoad(() => api.listSnapshots(), [], "Failed to load snapshots");
-  const [bucketLoad, reloadBucket] = useLoad(
-    () => (isAdmin ? api.getBucket() : Promise.resolve(null)),
-    [isAdmin],
-    "Failed to load backup bucket",
-  );
-  const snapshots = load.data ?? [];
-  const loading = load.status === "loading" || (isAdmin && bucketLoad.status === "loading");
-
-  const visible = snapshots.filter((s) => {
-    if (filter === "template") return s.kind === "template";
-    if (filter === "box") return s.kind !== "template";
-    return true;
-  });
-
-  const handleRefresh = () => {
-    void reload();
-    if (isAdmin) void reloadBucket();
-  };
-
+/** BackupBucket shows where boxes are backed up, and collects what nothing uses. */
+function BackupBucket({ onNotify }: { onNotify: (msg: string) => void }) {
+  const [load, reload] = useLoad(() => api.getBucket(), [], "Failed to load backup bucket");
   return (
-    <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Snapshots</h1>
-        </div>
-        <button
-          type="button"
-          onClick={handleRefresh}
-          className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
-      </div>
-
-      {isAdmin && (
-        <BucketPanel
-          bucket={bucketLoad.data ?? null}
-          loading={bucketLoad.status === "loading"}
-          error={bucketLoad.status === "error" ? bucketLoad.error : null}
-          onNotify={onNotify}
-          onCollected={handleRefresh}
-        />
-      )}
-
-      <div className="mb-4 inline-flex overflow-hidden rounded-[2px] border border-line-2 bg-surface">
-        {(
-          [
-            ["all", "All"],
-            ["box", "Box snapshots"],
-            ["template", "Templates"],
-          ] as const
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => setFilter(k)}
-            className={`h-11 border-r border-line px-4 text-ui-body last:border-r-0 ${
-              filter === k ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <DataTable
-        columns={[
-          { header: "Snapshot" },
-          { header: "Kind" },
-          { header: "Storage" },
-          { header: "Machine" },
-          { header: "Size" },
-          { header: "Actions", right: true },
-        ]}
-        loading={visible.length === 0 && loading}
-        empty={visible.length === 0 ? (load.status === "error" ? load.error : "No snapshots recorded yet.") : null}
-      >
-        {visible.map((s) => (
-          <tr key={s.id} className="hover:bg-surface-2">
-            <td className="font-mono font-medium text-ink">{s.id}</td>
-            <td>
-              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
-                {s.kind}
-              </span>
-            </td>
-            <td className="font-mono text-ui-meta text-ink-2">
-              {s.local ? "local" : "remote"} · bucket: {s.bucket}
-            </td>
-            <td className="font-mono text-ui-meta text-ink-2">{s.worker || "—"}</td>
-            <td className="font-mono text-ui-meta text-ink-2">
-              {s.vcpus ? `${s.vcpus} vCPU / ${(s.mem_mib ?? 0) / 1024} GB` : "—"}
-            </td>
-            <td className="text-right">
-              <div className="inline-flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onFork(s)}
-                  className="ui-button-secondary px-4"
-                >
-                  Fork
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRestore(s)}
-                  className="ui-button-secondary px-4"
-                >
-                  Restore
-                </button>
-              </div>
-            </td>
-          </tr>
-        ))}
-      </DataTable>
+    <div className="mt-6">
+      <BucketPanel
+        bucket={load.data ?? null}
+        loading={load.status === "loading"}
+        error={load.status === "error" ? load.error : null}
+        onNotify={onNotify}
+        onCollected={() => void reload()}
+      />
     </div>
   );
 }
@@ -1228,6 +1112,7 @@ export function MachinesPage({
       {leadTarget && (
         <MakeLeadModal target={leadTarget} lead={lead} onClose={() => setLeadTarget(null)} onLeadMoved={onLeadMoved} />
       )}
+      {canLogs && <BackupBucket onNotify={onNotify} />}
       {canLogs && <TailnetPanel onNotify={onNotify} />}
       {canLogs && <MachineDoctorPanel load={doctorLoad} onRerun={() => void reloadDoctor()} panelRef={doctorRef} />}
     </div>

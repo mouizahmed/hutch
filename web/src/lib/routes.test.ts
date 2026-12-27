@@ -11,7 +11,6 @@ test("every route round-trips through its path", () => {
     { page: "git", id: "dev-1", wt: "wt/feature x" },
     { page: "git", id: "dev-1", file: "src/app.ts" },
     { page: "files", id: "dev-1" },
-    { page: "snapshots" },
     { page: "machines" },
     { page: "environments" },
     { page: "environment", id: "env_1" },

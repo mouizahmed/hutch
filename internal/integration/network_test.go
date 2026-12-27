@@ -124,14 +124,11 @@ func TestNetworkPolicy(t *testing.T) {
 		{"fork", func(name string) {
 			call("POST", "/v1/boxes/"+id+"/fork", fmt.Sprintf(`{"name":%q}`, name), nil)
 		}},
-		{"snapshot restore", func(name string) {
-			call("POST", "/v1/snapshots/"+id+"@0/restore", fmt.Sprintf(`{"name":%q}`, name), nil)
-		}},
 		{"hutch new --from", func(name string) {
 			mustCall(t, api.BoxFork, api.ForkParams{Source: id, ID: name, Credentials: []string{"*"}}, nil)
 		}},
 		{"hutch fork", func(name string) {
-			mustCall(t, api.BoxForkNow, api.ForkParams{Source: id, ID: name}, nil)
+			mustCall(t, api.BoxFork, api.ForkParams{Source: id, ID: name}, nil)
 		}},
 	} {
 		name := fmt.Sprintf("%s-copy-%d", id, i)

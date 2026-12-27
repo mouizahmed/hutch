@@ -57,7 +57,7 @@ func boxProfileCommand() *cobra.Command {
 		Short: "Show a box's credential profile, or move the box to another",
 		Long: `Show a box's credential profile, or move the box to another.
 
-The box keeps its name, files, branch and snapshots. The first profile's logins
+The box keeps its name, files, branch and backups. The first profile's logins
 stop working in it at once, and it gets the new one's; a sleeping box isn't
 woken, and gets them when it wakes. Its GitHub account is its environment's, so that
 doesn't change.

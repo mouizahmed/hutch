@@ -77,7 +77,7 @@ func runHutch(t *testing.T, args ...string) (string, error) {
 
 // testMachine is a real hutchd with a stand-in worker, which the commands reach
 // over its socket. It runs in a directory that is no Git checkout.
-func testMachine(t *testing.T) {
+func testMachine(t *testing.T) (asked func() []any) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "hutch")
 	if err != nil {
@@ -111,6 +111,18 @@ func testMachine(t *testing.T) {
 		return b
 	}
 	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
+	var askedMu sync.Mutex
+	var calls []any
+	record := func(p any) {
+		askedMu.Lock()
+		defer askedMu.Unlock()
+		calls = append(calls, p)
+	}
+	asked = func() []any {
+		askedMu.Lock()
+		defer askedMu.Unlock()
+		return slices.Clone(calls)
+	}
 	mux := rpc.Mux{
 		api.WorkerHello: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, nil
@@ -127,15 +139,21 @@ func testMachine(t *testing.T) {
 			return rpc.ExitCode(0), nil
 		}),
 		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			record(p)
 			return box(p.ID, api.BoxRunning), nil
 		}),
 		api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+			record(p)
 			return box(p.ID, api.BoxRunning), nil
 		}),
 		api.BoxSleep: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			b := box(p.ID, api.BoxAsleep)
 			b.Generation++
 			return b, nil
+		}),
+		api.BoxSave: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			record(p)
+			return box(p.ID, api.BoxRunning), nil
 		}),
 		api.BoxWake: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return box(p.ID, api.BoxRunning), nil
@@ -187,11 +205,12 @@ func testMachine(t *testing.T) {
 		err = rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws)
 		sess.Close()
 		if err == nil && slices.ContainsFunc(ws, func(w api.Worker) bool { return w.Online }) {
-			return
+			return asked
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the worker never connected")
+	return nil
 }
 
 func TestEnvironmentCommands(t *testing.T) {
@@ -258,7 +277,7 @@ func TestEnvironmentCommands(t *testing.T) {
 	// Outside any checkout, from a blank environment to a box.
 	fail("which environment", "template", "versions")
 	run(nil, "template", "build", "--env", "sand")
-	run([]string{"New boxes in this environment start from v1"}, "template", "snapshot", "--env", "sand")
+	run([]string{"New boxes in this environment start from v1"}, "template", "publish", "--env", "sand")
 	run([]string{"v1"}, "template", "ls", "--env", "sand")
 	run([]string{"v1"}, "env", "ls")
 	run([]string{"w1-box/1"}, "new", "--env", "sand", "--name", "w1-box", "--agent", "claude")
@@ -268,7 +287,7 @@ func TestEnvironmentCommands(t *testing.T) {
 	// An isolated environment's plan says what its box really gets.
 	run([]string{"third is isolated"}, "env", "isolated", "third", "on")
 	run([]string{"sand is isolated"}, "env", "isolated", "sand", "on")
-	run(nil, "template", "snapshot", "--env", "sand")
+	run(nil, "template", "publish", "--env", "sand")
 	plan := run([]string{"none (isolated)"}, "new", "--env", "sand", "--dry-run", "--name", "p")
 	if !strings.Contains(strings.Join(strings.Fields(plan), " "), "Egress deny") {
 		t.Fatalf("plan:\n%s", plan)

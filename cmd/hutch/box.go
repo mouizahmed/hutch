@@ -100,9 +100,53 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 	return boxes, rpc.Call(ctx, sess, api.BoxList, struct{}{}, &boxes)
 }
 
+// copyFlags name and place a new box, the same for fork and new, whose --from
+// copies a box with them.
+type copyFlags struct {
+	name, branch, on, ttl, profile string
+	size                           sizeFlags
+}
+
+func (f *copyFlags) register(c *cobra.Command) {
+	c.Flags().StringVar(&f.name, "name", "", "the new box's name (default: a copy has its source's plus -fork- and four hex digits; others are generated, like quiet-fox)")
+	c.Flags().StringVar(&f.branch, "branch", "", "a copy's branch in an environment (default: hutch/ and its name)")
+	c.Flags().StringVar(&f.on, "on", "", "the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is")
+	c.Flags().StringVar(&f.ttl, "ttl", "", "remove the new box after this long, running or asleep, with its backups (like 1h or 2d); a copy never takes its source's")
+	c.Flags().StringVar(&f.profile, "profile", "", "credential profile of the new box's logins, default agent and model (default: a copy's source's, else the environment's, else the default profile)")
+	f.size.register(c, "vCPUs (default: a copy's source's, or size.cpu with --image)", "memory, like 8G (default: a copy's source's, or size.memory with --image)")
+}
+
+// of is the copy of box source these flags ask for.
+func (f *copyFlags) of(source string, memMiB int) api.ForkParams {
+	return api.ForkParams{Source: source, ID: f.name, Branch: f.branch, VCPUs: f.size.cpu, MemMiB: memMiB, Worker: f.on, TTL: f.ttl, Profile: f.profile}
+}
+
+// sizeFlags are --cpu and --memory, as every command that sizes a box takes them.
+type sizeFlags struct {
+	cpu    int
+	memory string
+}
+
+func (f *sizeFlags) register(c *cobra.Command, cpu, memory string) {
+	c.Flags().IntVar(&f.cpu, "cpu", 0, cpu)
+	c.Flags().StringVar(&f.memory, "memory", "", memory)
+}
+
+// memMiB is --memory in MiB, 0 when it wasn't given.
+func (f *sizeFlags) memMiB() (int, error) {
+	if f.memory == "" {
+		return 0, nil
+	}
+	n, err := config.ParseSize(f.memory)
+	if err != nil {
+		return 0, fmt.Errorf("--memory: %w", err)
+	}
+	return int(n >> 20), nil
+}
+
 func boxCommands() []*cobra.Command {
-	var name, from, fromBox, fromWorktree, image, on, ttl, profile, envRef, branch string
-	var cpus, memMiB int
+	var from, workFrom, fromWorktree, image, envRef string
+	var made copyFlags
 	var dryRun bool
 	var agent agentFlags
 	newCmd := &cobra.Command{
@@ -110,14 +154,18 @@ func boxCommands() []*cobra.Command {
 		Short: "Create a box and start an agent in it",
 		Long: `Create a box and start an agent in it.
 
-With --from-box, start from the running source box's environment template. The new
+With --work-from, start from the running source box's environment template. The new
 box gets the source's checked-out branch, commits, staged and unstaged changes,
 and untracked files that Git doesn't ignore. The source stays running and its
 checkout is unchanged.`,
 		GroupID: "boxes",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			var err error
+			memMiB, err := made.size.memMiB()
+			if err != nil {
+				return err
+			}
+			name, profile, branch, cpus := made.name, made.profile, made.branch, made.size.cpu
 			if name == "" {
 				if name, err = newBoxName(ctx, sess); err != nil {
 					return err
@@ -158,20 +206,20 @@ checkout is unchanged.`,
 			if branch != "" && from == "" {
 				return fmt.Errorf("--branch needs --from")
 			}
-			if fromWorktree != "" && fromBox == "" {
-				return fmt.Errorf("--from-worktree needs --from-box")
+			if fromWorktree != "" && workFrom == "" {
+				return fmt.Errorf("--from-worktree needs --work-from")
 			}
-			if dryRun && (image != "" || from != "" || (repo == nil && fromBox == "" && envRef == "")) {
-				return fmt.Errorf("--dry-run needs an environment checkout or --from-box and cannot be used with --from or --image")
+			if dryRun && (image != "" || from != "" || (repo == nil && workFrom == "" && envRef == "")) {
+				return fmt.Errorf("--dry-run needs an environment checkout or --work-from and cannot be used with --from or --image")
 			}
-			if image == "" && from == "" && fromBox == "" && repo == nil && envRef == "" {
+			if image == "" && from == "" && workFrom == "" && repo == nil && envRef == "" {
 				image = api.DefaultImage
 			}
 			if image == "" && from == "" && (cpus != 0 || memMiB != 0) {
-				return errors.New("--cpus and --mem don't apply to a box of an environment, which is the size its template was built with: set size.cpu and size.memory in its hutch.toml and rebuild, or hutch resize the box once it's made")
+				return errors.New("--cpu and --memory don't apply to a box of an environment, which is the size its template was built with: set size.cpu and size.memory in its hutch.toml and rebuild, or hutch resize the box once it's made")
 			}
 			if image != "" {
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: on, Profile: profile, Agents: true, TTL: ttl}
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: made.on, Profile: profile, Agents: true, TTL: made.ttl}
 				// Shows building the machine's default template, when a box waits for it.
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
@@ -182,8 +230,8 @@ checkout is unchanged.`,
 					return err
 				}
 			} else if from == "" {
-				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Profile: profile, Worker: on, TTL: ttl}
-				if fromBox == "" && repo != nil {
+				p := api.ForkParams{WorkFrom: workFrom, FromWorktree: fromWorktree, ID: name, Profile: profile, Worker: made.on, TTL: made.ttl}
+				if workFrom == "" && repo != nil {
 					p.Environment, p.Path = repo.ID, laptopPath(repo.Root)
 				}
 				if envRef != "" {
@@ -196,7 +244,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Branch: branch, VCPUs: cpus, MemMiB: memMiB, Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, made.of(from, memMiB), &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 				// Nothing of the copy was shown as it was made.
@@ -216,29 +264,22 @@ checkout is unchanged.`,
 		}),
 	}
 	agent.register(newCmd)
-	newCmd.Flags().StringVar(&name, "name", "", "box name (default: generated, like quiet-fox)")
+	made.register(newCmd)
 	newCmd.Flags().StringVar(&from, "from", "", "box to copy, running or asleep, as hutch fork does (default: this environment's template; outside an environment, the base image)")
-	newCmd.Flags().StringVar(&fromBox, "from-box", "", "running environment box whose branch and uncommitted Git work the new box starts with")
-	newCmd.Flags().StringVar(&fromWorktree, "from-worktree", "", "with --from-box, take the work from that box's worktree with this branch checked out")
+	newCmd.Flags().StringVar(&workFrom, "work-from", "", "running environment box whose branch and uncommitted Git work the new box starts with")
+	newCmd.Flags().StringVar(&fromWorktree, "from-worktree", "", "with --work-from, take the work from that box's worktree with this branch checked out")
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
-	newCmd.Flags().IntVar(&cpus, "cpus", 0, "vCPUs (with --image, default: size.cpu; with --from, default: the source's)")
-	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image, default: size.memory; with --from, default: the source's)")
-	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
-	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
-	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else the default profile)")
 	newCmd.Flags().StringVar(&envRef, "env", "", "environment to create the box in, ID or slug (default: this checkout's)")
-	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image", "env")
-	newCmd.Flags().StringVar(&branch, "branch", "", "with --from, the copy's branch in an environment (default: hutch/ and its name)")
+	newCmd.MarkFlagsMutuallyExclusive("from", "work-from", "image", "env")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
-	var forkName, forkBranch, forkOn, forkTTL, forkProfile string
+	var forked copyFlags
 	var forkJSON bool
-	var forkCPUs, forkMem int
 	forkCmd := &cobra.Command{
 		Use:   "fork <box>",
 		Short: "Copy a box: its disk, and its memory if it is running",
 		Long: `Copy a box into a new one. A running box is checkpointed and forked with its
-memory as it is now, and runs on; a sleeping box is forked from its snapshot.
+memory as it is now, and runs on; a sleeping box is copied as it was saved.
 The copy is named --name (default: the box's name, cut to fit 63 characters,
 -fork-, and four hex digits);
 in an environment it starts a new branch, --branch (default: hutch/ and the copy's
@@ -246,9 +287,13 @@ name). The copy is made on the machine the box is on.`,
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			memMiB, err := forked.size.memMiB()
+			if err != nil {
+				return err
+			}
 			start := time.Now()
 			var b api.Box
-			if err := callOperation(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, VCPUs: forkCPUs, MemMiB: forkMem, Worker: forkOn, TTL: forkTTL, Profile: forkProfile}, &b, io.Discard, io.Discard); err != nil {
+			if err := callOperation(ctx, sess, api.BoxFork, forked.of(args[0], memMiB), &b, io.Discard, io.Discard); err != nil {
 				return err
 			}
 			if forkJSON {
@@ -261,14 +306,8 @@ name). The copy is made on the machine the box is on.`,
 			return nil
 		}),
 	}
-	forkCmd.Flags().StringVar(&forkName, "name", "", "the copy's name (default: the box's name plus -fork- and four hex digits)")
-	forkCmd.Flags().StringVar(&forkBranch, "branch", "", "the copy's branch in an environment (default: hutch/ and its name)")
-	forkCmd.Flags().StringVar(&forkOn, "on", "", "the machine to make it on; only the one the box is on")
-	forkCmd.Flags().StringVar(&forkTTL, "ttl", "", "remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's")
-	forkCmd.Flags().IntVar(&forkCPUs, "cpus", 0, "the copy's vCPUs (default: the box's)")
-	forkCmd.Flags().IntVar(&forkMem, "mem", 0, "the copy's memory in MiB (default: the box's)")
+	forked.register(forkCmd)
 	forkCmd.Flags().BoolVar(&forkJSON, "json", false, "print as JSON")
-	forkCmd.Flags().StringVar(&forkProfile, "profile", "", "credential profile the copy's logins come from (default: the box's)")
 
 	var lsJSON bool
 	ls := &cobra.Command{
@@ -539,8 +578,8 @@ cat -- "$p"`
 	var force bool
 	rm := &cobra.Command{
 		Use:     "rm <box>",
-		Short:   "Delete a box and its snapshots",
-		Long:    "Delete a box and its snapshots. A box with uncommitted files or unpushed commits\nis refused unless you confirm or pass --force; branches it pushed stay on origin. With --force, a\nsleep, wake or save of the box under way is cut short, not waited for.",
+		Short:   "Delete a box and its backups",
+		Long:    "Delete a box and its backups. A box with uncommitted files or unpushed commits\nis refused unless you confirm or pass --force; branches it pushed stay on origin. With --force, a\nsleep, wake or save of the box under way is cut short, not waited for.",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -572,7 +611,7 @@ cat -- "$p"`
 
 	return []*cobra.Command{
 		newCmd, forkCmd, ls, execCmd, commandCmd, cp, console,
-		state("sleep", "Snapshot a box and stop its VM", api.BoxSleep),
+		state("sleep", "Save a box and stop its VM", api.BoxSleep),
 		state("wake", "Restore a sleeping box", api.BoxWake),
 		rm,
 	}
@@ -788,7 +827,7 @@ func moveCommand() *cobra.Command {
 			case "warm":
 				fmt.Printf("Warm move from %s to %s: everything kept running, agents mid-conversation.\n", r.From, r.To)
 			default:
-				fmt.Printf("Cold move from %s to %s (another snapshot class): files kept, processes restarted; Enter on an agent's terminal reopens its conversations.\n", r.From, r.To)
+				fmt.Printf("Cold move from %s to %s (another machine class): files kept, processes restarted; Enter on an agent's terminal reopens its conversations.\n", r.From, r.To)
 			}
 			return nil
 		}),
@@ -798,8 +837,8 @@ func moveCommand() *cobra.Command {
 }
 
 func resizeCommand() *cobra.Command {
-	var cpus int
-	var memory, disk string
+	var size sizeFlags
+	var disk string
 	cmd := &cobra.Command{
 		Use:   "resize <box>",
 		Short: "Change one box's CPUs, memory, or disk (a cold boot; processes restart)",
@@ -809,14 +848,11 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p := api.ResizeParams{ID: args[0], VCPUs: cpus}
-			if memory != "" {
-				n, err := config.ParseSize(memory)
-				if err != nil {
-					return fmt.Errorf("--memory: %w", err)
-				}
-				p.MemMiB = int(n >> 20)
+			memMiB, err := size.memMiB()
+			if err != nil {
+				return err
 			}
+			p := api.ResizeParams{ID: args[0], VCPUs: size.cpu, MemMiB: memMiB}
 			if disk != "" {
 				n, err := config.ParseSize(disk)
 				if err != nil {
@@ -832,8 +868,7 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 			})(cmd, args)
 		},
 	}
-	cmd.Flags().IntVar(&cpus, "cpu", 0, "vCPUs")
-	cmd.Flags().StringVar(&memory, "memory", "", "memory, like 16G")
+	size.register(cmd, "vCPUs", "memory, like 16G")
 	cmd.Flags().StringVar(&disk, "disk", "", "disk, like 100G (only grows)")
 	return cmd
 }
@@ -879,7 +914,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent
 	rows := [][2]string{
 		{"Machine", where},
 		{"Why", plan.Why},
-		{"Start", "warm, from the template snapshot (" + plan.Class + ")"},
+		{"Start", "warm, from the template version (" + plan.Class + ")"},
 		{"Template", plan.Template},
 		{"Size", plan.Size},
 		{"Agent", agentName},
@@ -893,8 +928,8 @@ func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent
 	if plan.Inbound == api.InboundLocked {
 		rows = append(rows, [2]string{"Inbound", string(plan.Inbound)})
 	}
-	if p.FromBox != "" {
-		from := p.FromBox
+	if p.WorkFrom != "" {
+		from := p.WorkFrom
 		if p.FromWorktree != "" {
 			from += ", worktree " + p.FromWorktree
 		}

@@ -59,5 +59,5 @@ func (s *Server) checkCleanDisk(box, what string) error {
 	if err != nil || m.isolated {
 		return err
 	}
-	return rpc.Errorf(rpc.Conflict, "%s was made before its environment was isolated and may hold your logins and config: rebuild the template (hutch template snapshot)", what)
+	return rpc.Errorf(rpc.Conflict, "%s was made before its environment was isolated and may hold your logins and config: rebuild the template (hutch template publish)", what)
 }

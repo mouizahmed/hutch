@@ -136,7 +136,7 @@ func (s *suite) publishedEnvironment(name string) *world {
 	if w.template["svc"] == "" || w.template["disk"] == "" || w.template["logins"] == "0" || w.template["head"] != suiteOldCommit {
 		s.t.Fatalf("the template box isn't the fixture expected: %v", w.template)
 	}
-	if _, err := s.cli("template", "snapshot", "--env", w.env.Slug, "--ref", suiteOldCommit); err != nil {
+	if _, err := s.cli("template", "publish", "--env", w.env.Slug, "--ref", suiteOldCommit); err != nil {
 		s.t.Fatal(err)
 	}
 	// The image the version was built from serves boxes made without one.
@@ -195,8 +195,6 @@ sleep 0.3`, name)
 		egress, lock = "open", "proxy"
 	}
 	w.must("PATCH", "/v1/boxes/"+id+"/network", map[string]any{"egress": egress, "inbound": lock}, nil)
-	// A checkpoint, so that a way which copies the last one has something to copy.
-	w.must("POST", "/v1/boxes/"+id+"/snapshot", nil, nil)
 	if asleep {
 		// What the box holds is read while it runs.
 		w.sources[name+"#had"] = encode(mustObserve(w.t, id))
@@ -579,7 +577,7 @@ func ways() []way {
 		{"image/v1", "image", func(w *world, id, _ string) error {
 			return w.v1("POST", "/v1/boxes", map[string]any{"id": id, "image": w.image, "vcpus": 1, "mem_mib": 1024}, nil)
 		}},
-		{"image/cli", "image", hutch("new", "--image", "IMAGE", "--cpus", "1", "--mem", "1024", "--name", "ID", "--cmd", "sleep 600")},
+		{"image/cli", "image", hutch("new", "--image", "IMAGE", "--cpu", "1", "--memory", "1G", "--name", "ID", "--cmd", "sleep 600")},
 		{"image/mcp", "image", tool("hutch_create_box", func(w *world, id, _ string) map[string]any {
 			return map[string]any{"id": id, "image": w.image, "vcpus": 1, "mem_mib": 1024}
 		})},
@@ -587,7 +585,7 @@ func ways() []way {
 			return map[string]any{"image": w.image, "vcpus": 1, "mem_mib": 1024}
 		})},
 		{"image-run/mcp", "image", runOnceTool(func(w *world, _ string) map[string]any { return map[string]any{"image": w.image} })},
-		{"image-run/cli", "image", runPush("--image", "IMAGE", "--cpus", "1", "--mem", "1024")},
+		{"image-run/cli", "image", runPush("--image", "IMAGE", "--cpu", "1", "--memory", "1G")},
 		{"image-default/v1", "image-default", post("/v1/boxes", envBody)},
 		{"image-default/cli", "image-default", hutch("new", "--name", "ID", "--cmd", "sleep 600")},
 		{"image-default/mcp", "image-default", tool("hutch_create_box", func(_ *world, id, _ string) map[string]any {
@@ -596,9 +594,9 @@ func ways() []way {
 	}
 	work := func(w, _ string, make func(*world, string, string) error) way { return way{w, "work", make} }
 	all = append(all,
-		work("work/v1", "", post("/v1/boxes", func(id, s string) map[string]any { return map[string]any{"id": id, "from_box": s} })),
-		work("work/cli", "", hutch("new", "--from-box", "SOURCE", "--name", "ID", "--cmd", "sleep 600")),
-		work("work/mcp", "", tool("hutch_create_box", func(_ *world, id, s string) map[string]any { return map[string]any{"id": id, "from_box": s} })),
+		work("work/v1", "", post("/v1/boxes", func(id, s string) map[string]any { return map[string]any{"id": id, "work_from": s} })),
+		work("work/cli", "", hutch("new", "--work-from", "SOURCE", "--name", "ID", "--cmd", "sleep 600")),
+		work("work/mcp", "", tool("hutch_create_box", func(_ *world, id, s string) map[string]any { return map[string]any{"id": id, "work_from": s} })),
 	)
 	// Each way of copying a box, of a running and of a sleeping source.
 	copies := []way{
@@ -608,8 +606,6 @@ func ways() []way {
 		{"from/v1", "", post("/v1/boxes", func(id, s string) map[string]any { return map[string]any{"id": id, "from": s} })},
 		{"from/cli", "", hutch("new", "--from", "SOURCE", "--name", "ID", "--cmd", "sleep 600")},
 		{"from/mcp", "", tool("hutch_create_box", func(_ *world, id, s string) map[string]any { return map[string]any{"id": id, "from": s} })},
-		{"snapshot-fork/v1", "", post("/v1/snapshots/SOURCE/fork", func(id, _ string) map[string]any { return map[string]any{"name": id} })},
-		{"snapshot-restore/v1", "", post("/v1/snapshots/SOURCE/restore", func(id, _ string) map[string]any { return map[string]any{"mode": "new_box", "name": id} })},
 		{"run-from/v1", "", runOnce(func(_ *world, source string) map[string]any { return map[string]any{"from": source} })},
 		{"run-from/mcp", "", runOnceTool(func(_ *world, source string) map[string]any { return map[string]any{"from": source} })},
 		{"run-from/cli", "", runPush("--from", "SOURCE")},

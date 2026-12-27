@@ -296,7 +296,7 @@ func (r sandbox) coldStart(ctx context.Context, b *Box) error {
 	if features, err := r.w.gvisorCPUFeatures(b.GVisor); err == nil {
 		b.GVisorFeatures = features
 	} else {
-		log.Printf("%s: boots without CPU features, so its snapshots restore cold on other machines: %v", b.ID, err)
+		log.Printf("%s: boots without CPU features, so its saves restore cold on other machines: %v", b.ID, err)
 	}
 	if b.Token == "" {
 		b.Token = newToken()

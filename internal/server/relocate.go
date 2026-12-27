@@ -43,7 +43,7 @@ func (s *Server) workerLost(id string) (bool, error) {
 }
 
 // boxWorker returns the worker that has a box. When that worker has been lost,
-// the box is restored on another one from its newest snapshot in the bucket.
+// the box is restored on another one from its newest backup in the bucket.
 // The caller holds the box.
 func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box, error) {
 	if w, err := s.worker(b.Worker); err == nil {
@@ -68,7 +68,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	if err != nil {
 		return nil, b, err
 	}
-	owner, gen, err := s.latestSnapshot(ctx, store)
+	owner, gen, err := s.latestBackup(ctx, store)
 	if err != nil {
 		return nil, b, fmt.Errorf("%s can't move from lost worker %s: %w", b.ID, b.Worker, err)
 	}
@@ -86,7 +86,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	if err != nil {
 		return nil, b, fmt.Errorf("restore %s on %s: %w", b.ID, w.id, err)
 	}
-	msg := fmt.Sprintf("restored on %s from snapshot %d after worker %s was lost", w.id, gen, b.Worker)
+	msg := fmt.Sprintf("restored on %s from backup %d after worker %s was lost", w.id, gen, b.Worker)
 	s.store.event(b.ID, "moved", msg)
 	log.Printf("%s: %s", b.ID, msg)
 	if err := s.syncNetwork(ctx, w, b.ID); err != nil {
@@ -96,7 +96,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	return w, nb, nil
 }
 
-// storeOf is where a box's snapshots are in the bucket.
+// storeOf is where a box's backups are in the bucket.
 func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	// A version that a lead restored from before it was published took back is a box
 	// like others, but for its place: nobody else gives a box such a name.
@@ -121,15 +121,15 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	return s.boxStore(b.Environment, uid, b.Owner), nil
 }
 
-// newest returns the newest snapshot the bucket holds at a place, readable with the
+// newest returns the newest backup the bucket holds at a place, readable with the
 // key of its namespace, or nil when there is none or no bucket.
 func (s *Server) newest(ctx context.Context, at *api.Store) (m *durable.Manifest, owner string, gen int, err error) {
-	stored, err := s.listSnapshots(ctx, at)
+	stored, err := s.listBackups(ctx, at)
 	if err == nil && len(stored) > 0 {
-		owner, gen, err = s.latestSnapshot(ctx, at)
+		owner, gen, err = s.latestBackup(ctx, at)
 	}
 	if gen == 0 || err != nil {
-		if errors.Is(err, errNoSnapshot) || errors.Is(err, errNoBucket) {
+		if errors.Is(err, errNoBackup) || errors.Is(err, errNoBucket) {
 			err = nil
 		}
 		return nil, "", 0, err
@@ -211,7 +211,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		case err != nil && !s.store.removed(b):
 			// The namespace is the worker's word, and it decides which keys and
 			// logins the worker is sent: keep it only when the bucket has this
-			// box's snapshot sealed under that namespace's key, which a worker
+			// box's backup sealed under that namespace's key, which a worker
 			// can't make without having held the key. A box outside an environment
 			// can only claim its own namespace.
 			if b.Environment == "" && ns != "" && ns != storageNS("", b.UID) {
@@ -225,8 +225,8 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				cancel()
 			}
 			if ns != "" && stored == nil {
-				log.Printf("worker %s: adopting %s without its claimed environment %s: no snapshot of it there", w.id, b.ID, ns)
-				s.store.event(b.ID, "adopted", fmt.Sprintf("without the environment %s it claimed: no snapshot of it in that environment", ns))
+				log.Printf("worker %s: adopting %s without its claimed environment %s: no backup of it there", w.id, b.ID, ns)
+				s.store.event(b.ID, "adopted", fmt.Sprintf("without the environment %s it claimed: no backup of it in that environment", ns))
 				b.Environment, ns = "", ""
 			}
 			// The lead didn't make it, so its policy is the worker's word.
@@ -469,7 +469,7 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 }
 
 // expiryLoop removes boxes whose ttl has passed, as hutch rm --force does:
-// running or asleep, with their snapshots.
+// running or asleep, with their backups.
 func (s *Server) expiryLoop(ctx context.Context) {
 	for {
 		select {
@@ -594,20 +594,20 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 }
 
 // recoverCrash tells you a box's VM died and wakes it, with its files as they
-// were or, if its disk couldn't be used, from its last snapshot.
+// were or, if its disk couldn't be used, from its last save.
 func (s *Server) recoverCrash(workerID string, c api.Crash) {
 	// Of a copy left on a machine that was away, which isn't the box.
 	if b, err := s.store.box(c.Box); err != nil || b.Worker != workerID {
 		return
 	}
 	if c.State == api.BoxFailed {
-		msg := fmt.Sprintf("%s's VM died on %s (%s) before it had any snapshot; it can't be recovered (its pushed commits are on origin)", c.Box, workerID, c.How)
+		msg := fmt.Sprintf("%s's VM died on %s (%s) before it had ever been saved; it can't be recovered (its pushed commits are on origin)", c.Box, workerID, c.How)
 		s.store.event(c.Box, "crashed", msg)
 		s.notify("crashed", c.Box, "Box lost", msg)
 		return
 	}
 	if c.Slept {
-		title, msg := "Box rolled back", fmt.Sprintf("%s went back to its snapshot of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
+		title, msg := "Box rolled back", fmt.Sprintf("%s went back to its save of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
 		if c.State == api.BoxArchived {
 			title, msg = "Box lost its programs", fmt.Sprintf("%s kept its files and lost its running programs: %s", c.Box, c.How)
 		}
@@ -615,7 +615,7 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 		s.notify("crashed", c.Box, title, msg)
 		return
 	}
-	msg := fmt.Sprintf("%s's VM died on %s (%s); rolled back to its snapshot of %s (%s ago) and waking it",
+	msg := fmt.Sprintf("%s's VM died on %s (%s); rolled back to its save of %s (%s ago) and waking it",
 		c.Box, workerID, c.How, c.Since.UTC().Format(time.RFC3339), time.Since(c.Since).Round(time.Second))
 	title := "Box rolled back"
 	if c.Kept {

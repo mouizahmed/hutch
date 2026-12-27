@@ -17,16 +17,14 @@ import (
 // Each route, tool and command that makes a box, with the ways that cover it.
 var (
 	boxRoutes = map[string][]string{
-		"/v1/boxes":                   {"template/v1", "image/v1", "image-default/v1", "work/v1", "from-running/v1", "from-asleep/v1"},
-		"/v1/boxes/{id}/fork":         {"fork-running/v1", "fork-asleep/v1"},
-		"/v1/snapshots/{sid}/fork":    {"snapshot-fork-running/v1", "snapshot-fork-asleep/v1"},
-		"/v1/snapshots/{sid}/restore": {"snapshot-restore-running/v1", "snapshot-restore-asleep/v1"},
-		"/v1/run":                     {"image-run/v1", "run-from-asleep/v1"},
+		"/v1/boxes":           {"template/v1", "image/v1", "image-default/v1", "work/v1", "from-running/v1", "from-asleep/v1"},
+		"/v1/boxes/{id}/fork": {"fork-running/v1", "fork-asleep/v1"},
+		"/v1/run":             {"image-run/v1", "run-from-asleep/v1"},
 	}
 	// What a request says the box comes from. Any other field is an option of
 	// one of those.
-	boxSources = map[string]string{"environment": "template", "image": "image", "from": "from", "from_box": "work", "from_worktree": "work", "mode": "snapshot-restore"}
-	boxOptions = []string{"id", "name", "branch", "worker", "vcpus", "mem_mib", "disk_bytes", "egress", "domains", "credentials", "profile", "ttl", "thread", "dry_run", "from_state",
+	boxSources = map[string]string{"environment": "template", "image": "image", "from": "from", "work_from": "work", "from_worktree": "work"}
+	boxOptions = []string{"id", "name", "branch", "worker", "vcpus", "mem_mib", "disk_bytes", "egress", "domains", "credentials", "profile", "ttl", "thread", "dry_run",
 		"command", "argv", "dir", "env", "timeout", "files", "archive", "keep"}
 	boxTools = map[string][]string{
 		"hutch_create_box":  {"template/mcp", "image/mcp", "image-default/mcp", "work/mcp", "from-running/mcp", "from-asleep/mcp"},
@@ -41,16 +39,16 @@ var (
 		"cloud": {"cloud/cli"},
 	}
 	// The flags that say where `hutch new` and `hutch run` start a box from.
-	boxFlags = map[string][]string{"new": {"env", "from", "from-box", "from-worktree", "image"}, "run": {"from", "image", "push"}}
+	boxFlags = map[string][]string{"new": {"env", "from", "work-from", "from-worktree", "image"}, "run": {"from", "image", "push"}}
 )
 
 // otherPosts make no box, or only the environment's own template and doctor
 // boxes, which the table leaves out. A new route must be put here or above.
 var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers/{id}/drain /v1/workers/{id}/undrain /v1/workers/{id}/lead /v1/upgrade /v1/tailnet
 /v1/environments /v1/environments/{id}/repos /v1/environments/{id}/recipe/restore /v1/environments/{id}/recipe/import /v1/environments/{id}/template-box
-/v1/environments/{id}/template-build /v1/environments/{id}/template-snapshot /v1/environments/{id}/doctor /v1/environments/{id}/apply-config
+/v1/environments/{id}/template-build /v1/environments/{id}/template-publish /v1/environments/{id}/doctor /v1/environments/{id}/apply-config
 /v1/environments/{id}/secrets/file /v1/providers /v1/providers/{provider}/oauth /v1/mcp/found/promote /v1/mcp/oauth/start /v1/mcp/oauth/{id}/complete
-/v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/snapshot /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/exec
+/v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/exec
 /v1/boxes/{id}/run /v1/boxes/{id}/threads /v1/boxes/{id}/threads/{n}/send /v1/boxes/{id}/threads/{n}/resume /v1/boxes/{id}/ports/{port}/shares
 /v1/boxes/{id}/workspace/mkdir /v1/boxes/{id}/workspace/rename /v1/boxes/{id}/git/apply /v1/boxes/{id}/git/worktrees /v1/boxes/{id}/git/worktrees/remove
 /v1/boxes/{id}/git/{op} /v1/operations/{id}/cancel /v1/operations/{id}/give-up /v1/gc /v1/config/validate /v1/github/oauth /v1/github/accounts /v1/github/accounts/{login}/main

@@ -188,7 +188,7 @@ export interface CreateEnvironment {
   isolated?: boolean | undefined;
   profile?: string | undefined;
   github?: string | undefined;
-  mode?: "register" | "template_box" | "build_snapshot" | undefined;
+  mode?: "register" | "template_box" | "publish" | undefined;
   ref?: string | undefined;
   refs?: Record<string, string> | undefined;
   vcpus?: number | undefined;
@@ -454,8 +454,8 @@ export interface CreateBoxRequest {
   environment?: string | undefined;
   image?: string | undefined;
   from?: string | undefined;
-  from_box?: string | undefined;
-  /** The branch of from_box's worktree to copy instead of its main checkout. */
+  work_from?: string | undefined;
+  /** The branch of work_from's worktree to copy instead of its main checkout. */
   from_worktree?: string | undefined;
   branch?: string | undefined;
   worker?: string | undefined;
@@ -729,22 +729,6 @@ export interface BucketInfo {
   last_upload?: string;
   healthy: boolean;
   warning?: string;
-}
-
-export interface Snapshot {
-  id: string;
-  kind: "sleep" | "checkpoint" | "template";
-  box?: string;
-  environment?: string;
-  generation: number;
-  branch?: string;
-  created: string;
-  class?: string;
-  worker?: string;
-  local: boolean;
-  bucket: "uploaded" | "pending" | "none";
-  vcpus?: number;
-  mem_mib?: number;
 }
 
 export interface BoxPort {
@@ -1323,7 +1307,6 @@ export class HutchAPI {
       name?: string | undefined;
       branch?: string | undefined;
       worker?: string | undefined;
-      from?: "now" | "snapshot" | undefined;
       vcpus?: number | undefined;
       mem_mib?: number | undefined;
       profile?: string | undefined;
@@ -1333,9 +1316,6 @@ export class HutchAPI {
       method: "POST",
       body: JSON.stringify(body),
     });
-  }
-  snapshotBox(id: string) {
-    return this.request<Snapshot>(`/v1/boxes/${encodeURIComponent(id)}/snapshot`, { method: "POST" });
   }
 
   getNetwork(id: string) {
@@ -1574,25 +1554,6 @@ export class HutchAPI {
     );
   }
 
-  listSnapshots(filter?: { box?: string | undefined; kind?: string | undefined }) {
-    const q = new URLSearchParams();
-    if (filter?.box) q.set("box", filter.box);
-    if (filter?.kind) q.set("kind", filter.kind);
-    const qs = q.toString();
-    return this.request<Snapshot[]>(`/v1/snapshots${qs ? "?" + qs : ""}`);
-  }
-  forkSnapshot(sid: string, body: { name?: string | undefined; branch?: string | undefined }) {
-    return this.request<Box>(`/v1/snapshots/${encodeURIComponent(sid)}/fork`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-  }
-  restoreSnapshot(sid: string, body: { mode: "in_place" | "new_box"; name?: string | undefined; profile?: string | undefined }) {
-    return this.request<Box>(`/v1/snapshots/${encodeURIComponent(sid)}/restore`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-  }
 
   listSizes(size?: { cpu: number; memMiB: number }) {
     const query = size ? `?cpu=${size.cpu}&mem_mib=${size.memMiB}` : "";

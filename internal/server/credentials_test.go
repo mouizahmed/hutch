@@ -13,7 +13,7 @@ import (
 )
 
 // A proxy controls new requests; it cannot take raw secrets out of a source
-// snapshot. This also covers missing provenance and wildcard grants.
+// backup. This also covers missing provenance and wildcard grants.
 func TestInheritedLogins(t *testing.T) {
 	for _, tt := range []struct {
 		name       string

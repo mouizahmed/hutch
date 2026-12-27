@@ -20,7 +20,7 @@ import (
 // Git work of src when there is one.
 func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, src api.Box, stdout, stderr io.Writer) (api.Box, error) {
 	n := &newBox{ForkParams: p, source: src}
-	n.FromBox = src.ID
+	n.WorkFrom = src.ID
 	unpin, err := s.newFromTemplate(n)
 	if err != nil {
 		return api.Box{}, err
@@ -79,14 +79,14 @@ func TestHalfMadeTemplateBoxIsRemoved(t *testing.T) {
 // checkpoints counts the checkpoints taken of box id.
 func checkpoints(t *testing.T, s *Server, id string) (n int) {
 	t.Helper()
-	if err := s.store.readDB.QueryRow(`SELECT count(*) FROM events WHERE box_id = ? AND kind = ?`, id, api.BoxSnapshot).Scan(&n); err != nil {
+	if err := s.store.readDB.QueryRow(`SELECT count(*) FROM events WHERE box_id = ? AND kind = ?`, id, api.BoxSave).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
 }
 
-// Every way of copying a running box takes what it holds now, unless its last
-// snapshot is asked for; a refused copy takes no checkpoint.
+// Every way of copying a running box takes what it holds now; a refused copy
+// takes no checkpoint.
 func TestCopyOfRunningBoxIsCheckpointed(t *testing.T) {
 	e := newCopyEnv(t)
 	e.source(t, "src", "", keys.EgressDeny)
@@ -101,13 +101,7 @@ func TestCopyOfRunningBoxIsCheckpointed(t *testing.T) {
 	}{
 		{"/v1/boxes", map[string]any{"from": "src"}, 201, 1},
 		{"/v1/boxes/src/fork", map[string]any{}, 201, 1},
-		{"/v1/snapshots/src@0/restore", map[string]any{}, 200, 1},
-		{"/v1/boxes", map[string]any{"from": "src", "from_state": "snapshot"}, 201, 0},
-		{"/v1/boxes/src/fork", map[string]any{"from": "snapshot"}, 201, 0},
-		{"/v1/boxes", map[string]any{"from": "src", "from_state": "latest"}, 400, 0},
-		{"/v1/boxes/src/fork", map[string]any{"from": "latest"}, 400, 0},
 		{"/v1/boxes/src/fork", map[string]any{"vcpus": -3}, 400, 0},
-		{"/v1/boxes", map[string]any{"image": "base", "from_state": "snapshot"}, 400, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "dry_run": true}, 400, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "mem_mib": 900000}, 400, 0},
 		{"/v1/boxes/src/fork", map[string]any{"vcpus": 900}, 400, 0},
@@ -124,8 +118,8 @@ func TestCopyOfRunningBoxIsCheckpointed(t *testing.T) {
 			t.Errorf("%d: %s %v took %d checkpoints, want %d", i, tc.path, tc.body, n, tc.takes)
 		}
 	}
-	if boxes, err := e.s.store.boxes(); err != nil || len(boxes) != 6 {
-		t.Errorf("boxes = %d, %v: want the source and the five copies made", len(boxes), err)
+	if boxes, err := e.s.store.boxes(); err != nil || len(boxes) != 3 {
+		t.Errorf("boxes = %d, %v: want the source and the two copies made", len(boxes), err)
 	}
 }
 
@@ -134,7 +128,7 @@ func TestCopyOfRunningBoxIsCheckpointed(t *testing.T) {
 func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	v := newRepoVM(t, "app")
 	v.environment("app", map[string]string{".": "app"})
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	// As a box made with no logins from a template that has none.
 	e, err := v.s.lookupEnvironment("app")
 	if err != nil {
@@ -154,7 +148,7 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	// Its dry run says what it gets.
 	planned := func(from string) (p api.Plan) {
 		t.Helper()
-		if err := json.Unmarshal(v.call(http.MethodPost, "/v1/boxes", map[string]any{"from_box": from, "dry_run": true}, http.StatusOK), &p); err != nil {
+		if err := json.Unmarshal(v.call(http.MethodPost, "/v1/boxes", map[string]any{"work_from": from, "dry_run": true}, http.StatusOK), &p); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -162,22 +156,22 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	if p := planned("work"); p.Egress != keys.EgressDeny || p.Inbound != api.InboundLocked || p.Logins == nil || len(p.Logins) != 0 {
 		t.Errorf("planned egress %q, inbound %q, logins %v; want its source's deny, locked, none", p.Egress, p.Inbound, p.Logins)
 	}
-	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "other", "from_box": "work"}, http.StatusCreated)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "other", "work_from": "work"}, http.StatusCreated)
 	if egress, _, inbound := v.s.store.boxNetwork("other"); egress != keys.EgressDeny || inbound != api.InboundLocked {
-		t.Errorf("from_box has egress %q, inbound %q; want its source's deny, locked", egress, inbound)
+		t.Errorf("work_from has egress %q, inbound %q; want its source's deny, locked", egress, inbound)
 	}
 	if creds, err := v.s.store.boxCredentials("other"); err != nil || len(creds) != 0 {
-		t.Errorf("from_box holds %v, %v; its source holds nothing", creds, err)
+		t.Errorf("work_from holds %v, %v; its source holds nothing", creds, err)
 	}
 	// Asked for none, over the CLI's RPC too, it gets none.
 	if err := v.s.store.setBoxCredentials("work", []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{FromBox: "work", ID: "none", Credentials: []string{}}), nil); err != nil {
+	if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{WorkFrom: "work", ID: "none", Credentials: []string{}}), nil); err != nil {
 		t.Fatal(err)
 	}
 	if creds, err := v.s.store.boxCredentials("none"); err != nil || len(creds) != 0 {
-		t.Errorf("asked for no logins, from_box holds %v, %v", creds, err)
+		t.Errorf("asked for no logins, work_from holds %v, %v", creds, err)
 	}
 	if err := v.s.store.setBoxCredentials("work", []string{}); err != nil {
 		t.Fatal(err)
@@ -189,15 +183,15 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	if _, _, err := v.s.store.putConfig("user", 0, "version = 1\nnetwork.egress = \"deny\"\n"); err != nil {
 		t.Fatal(err)
 	}
-	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "settled", "from_box": "work"}, http.StatusCreated)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "settled", "work_from": "work"}, http.StatusCreated)
 	if egress, _, _ := v.s.store.boxNetwork("settled"); egress != keys.EgressDeny {
-		t.Errorf("from_box of an open box has egress %q though your settings deny", egress)
+		t.Errorf("work_from of an open box has egress %q though your settings deny", egress)
 	}
-	body := v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "more", "from_box": "work", "credentials": []string{"claude"}}, http.StatusBadRequest)
+	body := v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "more", "work_from": "work", "credentials": []string{"claude"}}, http.StatusBadRequest)
 	if !strings.Contains(string(body), "lacks") {
 		t.Errorf("granting a login the source lacks: %s", body)
 	}
-	v.call(http.MethodPost, "/v1/boxes", map[string]any{"from_box": "work", "credentials": []string{"claude"}, "dry_run": true}, http.StatusBadRequest)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"work_from": "work", "credentials": []string{"claude"}, "dry_run": true}, http.StatusBadRequest)
 }
 
 // An environment's agents setting wins over yours in what's installed for it.

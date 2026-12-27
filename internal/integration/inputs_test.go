@@ -272,7 +272,7 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 			body      map[string]any
 		}{
 			{"fork", "/v1/boxes/" + source + "/fork", map[string]any{}},
-			{"work", "/v1/boxes", map[string]any{"from_box": source}},
+			{"work", "/v1/boxes", map[string]any{"work_from": source}},
 		} {
 			id := box(t, "nest-"+c.way+"-"+s.nonce)
 			c.body[map[bool]string{true: "name", false: "id"}[c.way == "fork"]] = id

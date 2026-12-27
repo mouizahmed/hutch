@@ -175,13 +175,13 @@ func TestCopyBoxGitWork(t *testing.T) {
 
 func TestCreateFromBoxAccess(t *testing.T) {
 	s := newTestServer(t)
-	const request = `{"id":"copy","from_box":"source"}`
+	const request = `{"id":"copy","work_from":"source"}`
 	scoped := &api.APIToken{Scopes: []string{"boxes:read", "boxes:write"}, Boxes: []string{"copy"}}
 	reply := idemCall(t, s.httpCreateBox, scoped, "/v1/boxes", "", "", request)
 	if reply.status != 403 || reply.body["error"] != "forbidden: this token can't reach source" {
 		t.Fatalf("HTTP status=%d response=%v", reply.status, reply.body)
 	}
-	reply = idemCall(t, s.httpCreateBox, scoped, "/v1/boxes", "", "", `{"id":"copy","from_box":"source","dry_run":true}`)
+	reply = idemCall(t, s.httpCreateBox, scoped, "/v1/boxes", "", "", `{"id":"copy","work_from":"source","dry_run":true}`)
 	if reply.status != 403 || reply.body["error"] != "forbidden: this token can't reach source" {
 		t.Fatalf("HTTP dry run status=%d response=%v", reply.status, reply.body)
 	}
@@ -192,7 +192,7 @@ func TestCreateFromBoxAccess(t *testing.T) {
 	}
 
 	both := &api.APIToken{Scopes: scoped.Scopes, Boxes: []string{"source", "copy"}}
-	req := createBoxHTTPRequest{ID: "copy", FromBox: "source"}
+	req := createBoxHTTPRequest{ID: "copy", WorkFrom: "source"}
 	if _, status, err := s.createBoxFromReq(t.Context(), both, req); status != 403 || !strings.Contains(err.Error(), "can't start environment boxes") {
 		t.Fatalf("box-scoped creation status=%d err=%v", status, err)
 	}

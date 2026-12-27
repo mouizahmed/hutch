@@ -80,7 +80,7 @@ func (s *Server) coldWakeEvents(w *workerConn, workerID string, r api.Report) {
 		machine = w.info.Name
 	}
 	for _, wake := range r.WokeCold {
-		msg := fmt.Sprintf("%s's processes restarted from its disk on %s because this machine refused its memory snapshot: %s", wake.Box, machine, wake.Reason)
+		msg := fmt.Sprintf("%s's processes restarted from its disk on %s because this machine refused its saved memory: %s", wake.Box, machine, wake.Reason)
 		s.store.event(wake.Box, "woke-cold", msg)
 		s.notify("woke-cold", wake.Box, "Box woke cold", msg)
 	}

@@ -12,9 +12,9 @@ import (
 )
 
 // On a bucket with Object Lock, the lead also writes a head for each box
-// snapshot it records: a small object, sealed with the environment's key and locked
-// for retention.box_heads, named for the snapshot. A key holder can hide it but
-// not delete it, so a restore still finds the box's newest snapshot when the
+// backup it records: a small object, sealed with the environment's key and locked
+// for retention.box_heads, named for the backup. A key holder can hide it but
+// not delete it, so a restore still finds the box's newest backup when the
 // lead's own record is older, as after it's restored from an old backup.
 
 const headsPrefix = "heads/"
@@ -44,9 +44,9 @@ func (v *vault) locker(ctx context.Context) bucket.Locker {
 	return l
 }
 
-// recordSnapshot notes that the bucket has (owner, gen) of a box store: in the
+// recordBackup notes that the bucket has (owner, gen) of a box store: in the
 // lead's database, and in a locked head when the bucket has Object Lock.
-func (s *Server) recordSnapshot(ctx context.Context, st *api.Store, owner string, gen int) error {
+func (s *Server) recordBackup(ctx context.Context, st *api.Store, owner string, gen int) error {
 	raised, err := s.store.raiseAnchor(st.Prefix, owner, gen)
 	if err != nil || !raised {
 		return err
@@ -69,15 +69,15 @@ func (s *Server) recordSnapshot(ctx context.Context, st *api.Store, owner string
 	}
 	name := durable.ManifestName(headDir(st.Prefix), owner, gen)
 	sealed := s.master.EnvironmentKey(st.Environment).Seal(name, []byte("head"))
-	// The snapshot is stored either way: a head that fails is logged, and the
-	// next snapshot's head covers it.
+	// The backup is stored either way: a head that fails is logged, and the
+	// next backup's head covers it.
 	if err := l.PutLocked(ctx, name, sealed, time.Now().Add(cfg.Duration("retention.box_heads"))); err != nil {
 		log.Printf("lock the head of %s: %v", st.Prefix, err)
 	}
 	return nil
 }
 
-// lockedHead is the newest snapshot a box store's locked heads name, hidden
+// lockedHead is the newest backup a box store's locked heads name, hidden
 // ones included, counting only heads sealed with its environment's key.
 func (s *Server) lockedHead(ctx context.Context, st *api.Store) (owner string, gen int, ok bool, err error) {
 	v := s.vault.Load()

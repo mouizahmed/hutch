@@ -51,8 +51,8 @@ printf '\n$ hutch setup hutch-ci (explicit no-backup, blank-machine storage plan
 bash "$first_box_source/scripts/runtime-machine.sh"
 printf '\n$ hutch doctor\n'
 hutch doctor
-printf '\n$ hutch new --image base --cpus 1 --mem 1024 --cmd bash --name first-box\n'
-hutch new --image base --cpus 1 --mem 1024 --cmd bash --name first-box
+printf '\n$ hutch new --image base --cpu 1 --memory 1G --cmd bash --name first-box\n'
+hutch new --image base --cpu 1 --memory 1G --cmd bash --name first-box
 printf '\n$ hutch exec first-box -- sh -c "write and read a file"\n'
 hutch exec first-box -- sh -c 'printf hello-from-a-fresh-install > /workspace/first-box; cat /workspace/first-box; printf "\n"'
 first_box_elapsed=$((SECONDS-first_box_started))

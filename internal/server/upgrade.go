@@ -244,7 +244,7 @@ func (s *Server) checkpointLocalRunning(ctx context.Context) error {
 	}
 	for _, b := range boxes {
 		if b.Worker == s.local && b.State == api.BoxRunning {
-			if err := rpc.Call(ctx, wk.sess, api.BoxSnapshot, api.IDParams{ID: b.ID}, nil); err != nil {
+			if err := rpc.Call(ctx, wk.sess, api.BoxSave, api.IDParams{ID: b.ID}, nil); err != nil {
 				return fmt.Errorf("checkpoint %s: %w", b.ID, err)
 			}
 		}

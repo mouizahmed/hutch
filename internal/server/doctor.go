@@ -293,7 +293,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		check("boxes", "fit", nil, fmt.Sprintf("all %d fit %s", n, where), "")
 	}
 	if len(behind) > 0 {
-		warn("boxes", "backup", "new work isn't being backed up for "+strings.Join(behind, ", ")+": the bucket has newer snapshots, so their machines appear to have gone back to an earlier state",
+		warn("boxes", "backup", "new work isn't being backed up for "+strings.Join(behind, ", ")+": the bucket has newer backups, so their machines appear to have gone back to an earlier state",
 			"run hutch fork <box> for each, then remove the originals once the copies are backed up")
 	}
 	return r, nil
@@ -381,7 +381,7 @@ func bucketChecks(ctx context.Context, v *vault) []api.Check {
 	case p.Versioning == "Enabled":
 		c.Detail = "versioning on"
 	default:
-		c.Status, c.Detail = "warn", "off: objects the lead replaces or deletes, or bad snapshots a compromised worker writes of its boxes, can't be recovered"
+		c.Status, c.Detail = "warn", "off: objects the lead replaces or deletes, or bad backups a compromised worker writes of its boxes, can't be recovered"
 		c.Fix = "turn on versioning at your provider, with a lifecycle rule that expires noncurrent versions after 30 days"
 	}
 	out := []api.Check{c}

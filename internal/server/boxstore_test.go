@@ -158,7 +158,7 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 	so, _ := s.storeOf(go2)
 	if !s.readable(sm.Prefix+"/"+durable.ManifestName("", "", 1), map[string]bool{sm.Environment: true}) ||
 		s.readable(so.Prefix+"/"+durable.ManifestName("", "", 1), map[string]bool{sm.Environment: true}) {
-		t.Error("a worker hosting one box's namespace can read another's snapshots")
+		t.Error("a worker hosting one box's namespace can read another's backups")
 	}
 }
 
@@ -267,7 +267,7 @@ func TestDrainMovesBoxesOutsideEnvironments(t *testing.T) {
 
 // What a worker reports as a box's environment is its storage namespace; the lead
 // keeps no environment for a box outside one, and adopts a namespace only for the
-// box's own, with a snapshot in it sealed by its key.
+// box's own, with a backup in it sealed by its key.
 func TestReconcileBoxNamespaces(t *testing.T) {
 	ctx := t.Context()
 	s, err := New(Config{Dir: t.TempDir()})
@@ -310,7 +310,7 @@ func TestReconcileBoxNamespaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.store.setOwner("stale", "1.9")
-	// Snapshots: "backed" is its own, "victim" is another box's.
+	// Backups: "backed" is its own, "victim" is another box's.
 	for _, uid := range []string{"b-backed", "b-victim"} {
 		st := s.boxStore("", uid, "")
 		m := &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{}, Files: map[string]*durable.File{}}
@@ -343,7 +343,7 @@ func TestReconcileBoxNamespaces(t *testing.T) {
 		}
 	}
 	if b, err := s.store.box("backed"); err != nil || b.Worker != "w-old" {
-		t.Errorf("a box with its own snapshot wasn't adopted: %+v, %v", b, err)
+		t.Errorf("a box with its own backup wasn't adopted: %+v, %v", b, err)
 	}
 
 	// The stale copy is kept asleep as a new box with a namespace of its own.
@@ -463,7 +463,7 @@ func TestBackUnstoredBoxes(t *testing.T) {
 	}
 }
 
-// Removing a box outside an environment deletes its snapshots, and what its namespace
+// Removing a box outside an environment deletes its backups, and what its namespace
 // left: its record in the bucket and the key its worker was given.
 func TestRemoveBoxOutsideEnvironment(t *testing.T) {
 	ctx := t.Context()
@@ -491,7 +491,7 @@ func TestRemoveBoxOutsideEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	if left, _ := mem.List(ctx, store.Prefix+"/"); len(left) != 0 {
-		t.Errorf("snapshots left in the bucket: %v", left)
+		t.Errorf("backups left in the bucket: %v", left)
 	}
 	if _, err := mem.Head(ctx, s.environmentPrefix(store.Environment)+"/id"); err == nil {
 		t.Error("the namespace's record is still in the bucket")

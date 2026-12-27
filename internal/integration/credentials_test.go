@@ -99,7 +99,7 @@ func TestCredentialIsolation(t *testing.T) {
 	err = call(ctx, api.BoxFork, api.ForkParams{Source: granted, ID: granted + "-narrow", Credentials: []string{}}, nil)
 	cancel()
 	if err == nil || !strings.Contains(err.Error(), "not granted") {
-		t.Fatalf("snapshot grants were improperly narrowed: %v", err)
+		t.Fatalf("save grants were improperly narrowed: %v", err)
 	}
 	remotePython(t, `import errno,json,os,pathlib,sys
 root=pathlib.Path('/var/lib/hutch/boxes')
@@ -127,13 +127,13 @@ for name in sys.argv[3:]:
      if not block: break
      scanned_bytes+=len(block)
      data=tail+block
-     assert all(m not in data for m in markers), 'raw synthetic key found in guest snapshot'
+     assert all(m not in data for m in markers), 'raw synthetic key found in guest save'
      tail=data[-128:]
     pos=stop
   scanned+=1
- assert scanned>0 and scanned_bytes>0, 'no snapshot data was scanned'
- print(name,'snapshot files without raw markers:',scanned,'bytes:',scanned_bytes)`, first, rotated, source.ID, plain, granted)
+ assert scanned>0 and scanned_bytes>0, 'no save data was scanned'
+ print(name,'save files without raw markers:',scanned,'bytes:',scanned_bytes)`, first, rotated, source.ID, plain, granted)
 	mustCall(t, api.BoxWake, api.IDParams{ID: granted}, nil)
 	inspect(granted, true)
-	t.Log("MCP grants used placeholders; raw synthetic keys absent from guest files, environment and snapshot bytes; narrowing refused; rotation/wake preserved isolation")
+	t.Log("MCP grants used placeholders; raw synthetic keys absent from guest files, environment and save bytes; narrowing refused; rotation/wake preserved isolation")
 }

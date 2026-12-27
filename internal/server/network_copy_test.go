@@ -36,7 +36,7 @@ func newCopyEnv(t *testing.T) *copyEnv {
 		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
 			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, Created: time.Now().UTC()}, nil
 		}),
-		api.BoxSnapshot: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+		api.BoxSave: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return e.s.store.box(p.ID)
 		}),
 	}, nil)
@@ -139,23 +139,15 @@ func TestEveryCopyKeepsNetworkPolicy(t *testing.T) {
 			}
 		}
 		name := func() string { id++; return fmt.Sprintf("copy-%d", id) }
-		created, forked, restored := name(), name(), name()
+		created, forked := name(), name()
 		ways := map[string]func() (string, error){
-			"POST /v1/boxes from":              http("/v1/boxes", map[string]any{"id": created, "from": src, "credentials": []string{}}),
-			"POST /v1/boxes/{id}/fork":         http("/v1/boxes/"+src+"/fork", map[string]any{"name": forked, "credentials": []string{}}),
-			"POST /v1/snapshots/{sid}/fork":    http("/v1/snapshots/"+src+"@0/fork", map[string]any{"credentials": []string{}}),
-			"POST /v1/snapshots/{sid}/restore": http("/v1/snapshots/"+src+"@0/restore", map[string]any{"name": restored}),
-			"POST /v1/run from":                http("/v1/run", map[string]any{"from": src, "command": "true", "keep": true, "credentials": []string{}}),
-			// hutch new --from and hutch run --from.
+			"POST /v1/boxes from":      http("/v1/boxes", map[string]any{"id": created, "from": src, "credentials": []string{}}),
+			"POST /v1/boxes/{id}/fork": http("/v1/boxes/"+src+"/fork", map[string]any{"name": forked, "credentials": []string{}}),
+			"POST /v1/run from":        http("/v1/run", map[string]any{"from": src, "command": "true", "keep": true, "credentials": []string{}}),
+			// hutch fork, new --from and run --from.
 			"box.fork": func() (string, error) {
 				n := name()
 				_, err := e.s.boxFork(t.Context(), mustJSON(api.ForkParams{Source: src, ID: n}), nil)
-				return n, err
-			},
-			// hutch fork.
-			"box.fork_now": func() (string, error) {
-				n := name()
-				_, err := e.s.boxForkNow(t.Context(), mustJSON(api.ForkParams{Source: src, ID: n}), nil)
 				return n, err
 			},
 			"hutch_create_box from": func() (string, error) {

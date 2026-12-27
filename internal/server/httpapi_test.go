@@ -53,8 +53,8 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 	if mux[api.BoxExec] == nil {
 		mux[api.BoxExec] = func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
 	}
-	if mux[api.BoxSnapshot] == nil {
-		mux[api.BoxSnapshot] = rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) { return s.store.box(p.ID) })
+	if mux[api.BoxSave] == nil {
+		mux[api.BoxSave] = rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) { return s.store.box(p.ID) })
 	}
 	if mux[api.BoxSleep] == nil {
 		mux[api.BoxSleep] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
@@ -222,7 +222,7 @@ func TestHTTPHealthAndOpenAPI(t *testing.T) {
 		}
 	}
 	// Create and fork take an Idempotency-Key header.
-	for _, p := range []string{"/v1/boxes", "/v1/boxes/{id}/fork", "/v1/snapshots/{sid}/fork"} {
+	for _, p := range []string{"/v1/boxes", "/v1/boxes/{id}/fork"} {
 		op, _ := spec.Paths[p].(map[string]any)["post"].(map[string]any)
 		params, _ := json.Marshal(op["parameters"])
 		if !strings.Contains(string(params), `"in":"header"`) || !strings.Contains(string(params), `"name":"Idempotency-Key"`) {

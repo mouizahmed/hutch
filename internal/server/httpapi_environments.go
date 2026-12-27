@@ -92,7 +92,7 @@ type environmentCreateHTTPRequest struct {
 	Recipe   map[string]string     `json:"recipe,omitempty" doc:"Its recipe files, path to content"`
 	Refs     map[string]string     `json:"refs,omitempty" doc:"The ref to build of each repository, by path"`
 	Isolated bool                  `json:"isolated,omitempty"`
-	Mode     string                `json:"mode,omitempty"` // "register" (default), "template_box", "build_snapshot"
+	Mode     string                `json:"mode,omitempty"` // "register" (default), "template_box", "publish"
 	Ref      string                `json:"ref,omitempty"`  // "", "remote", "head", or git ref/branch/SHA
 	VCPUs    int                   `json:"vcpus,omitempty"`
 	MemMiB   int                   `json:"mem_mib,omitempty"`
@@ -599,9 +599,9 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 		mode = "register"
 	}
 	switch mode {
-	case "register", "template_box", "build_snapshot":
+	case "register", "template_box", "publish":
 	default:
-		return none, rpc.Errorf(rpc.Invalid, "invalid mode %q: expected register, template_box, or build_snapshot", mode)
+		return none, rpc.Errorf(rpc.Invalid, "invalid mode %q: expected register, template_box, or publish", mode)
 	}
 	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, Isolated: req.Isolated,
 		Profile: strings.TrimSpace(req.Profile), GitHub: strings.TrimSpace(req.GitHub)}
@@ -707,13 +707,13 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 			return done, nil
 		}
 
-		// mode == "build_snapshot"
+		// mode == "publish"
 		tp, err := s.templateBuildParams(ctx, environment, tplReq, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
 		raw, _ := json.Marshal(tp)
-		tmpl, err := s.templateSnapshot(ctx, raw, out)
+		tmpl, err := s.templatePublish(ctx, raw, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -1079,7 +1079,7 @@ func (s *Server) httpEnvironmentTemplateBuild(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+func (s *Server) httpEnvironmentTemplatePublish(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -1101,8 +1101,8 @@ func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	s.runTemplateOp(w, r, tok, api.OpTemplateSnapshot, req, func(ctx context.Context, _ api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
-		res, err := s.templateSnapshot(ctx, raw, out)
+	s.runTemplateOp(w, r, tok, api.OpTemplatePublish, req, func(ctx context.Context, _ api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+		res, err := s.templatePublish(ctx, raw, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -1398,7 +1398,7 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 }
 
 // templateBuildParams is what a build into the environment's template box takes.
-// A usable template box has the commits fetched in it, for a snapshot to compare
+// A usable template box has the commits fetched in it, for a publish to compare
 // with what it holds. With no usable box, the build resolves refs from its own clone.
 func (s *Server) templateBuildParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	id := templateBoxID(environment)

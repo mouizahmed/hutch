@@ -541,13 +541,13 @@ func TestOneTemplateOperationAtATime(t *testing.T) {
 	release := make(chan struct{})
 	wait := func(context.Context, *rpc.Out) (any, error) { <-release; return nil, nil }
 	start := func(kind, box string) (*operation, error) { return s.startOp(kind, box, wait) }
-	first, err := start(api.OpTemplateSnapshot, "app-template")
+	first, err := start(api.OpTemplatePublish, "app-template")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{api.OpTemplateSnapshot, api.OpTemplateBuild, api.OpTemplateBox} {
+	for _, kind := range []string{api.OpTemplatePublish, api.OpTemplateBuild, api.OpTemplateBox} {
 		_, err := start(kind, "app-template")
-		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "a snapshot of app is already running") || !strings.Contains(err.Error(), first.info.ID) {
+		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "a publish of app is already running") || !strings.Contains(err.Error(), first.info.ID) {
 			t.Fatalf("%s: %v", kind, err)
 		}
 	}
@@ -569,7 +569,7 @@ func TestOneTemplateOperationAtATime(t *testing.T) {
 	for _, op := range ops {
 		waitState(t, op, api.OperationDone)
 	}
-	again, err := start(api.OpTemplateSnapshot, "app-template")
+	again, err := start(api.OpTemplatePublish, "app-template")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +699,7 @@ func TestQueuedCreateOperation(t *testing.T) {
 					body,
 					`{"id":"queued","from":"full"}`,
 					`{"id":"queued","environment":"app"}`,
-					`{"id":"queued","from_box":"full"}`,
+					`{"id":"queued","work_from":"full"}`,
 				} {
 					dupCtx, cancel := context.WithTimeout(ctx, time.Second)
 					w := httptest.NewRecorder()

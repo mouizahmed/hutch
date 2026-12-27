@@ -310,7 +310,7 @@ export function EnvironmentDetailPage({
       },
     });
   const source = from === "refs" ? { refs: buildRefs(refs) } : {};
-  const snapshot = (body: Record<string, unknown>) => run("Snapshot template", "template-snapshot", body);
+  const publish = (body: Record<string, unknown>) => run("Publish template", "template-publish", body);
   const toggleTemplateBox = async ({ id, state }: Box) => {
     const awake = state === "running";
     setBoxBusy(awake ? "sleeping..." : "waking...");
@@ -342,7 +342,7 @@ export function EnvironmentDetailPage({
             type="button"
             disabled={templates.length === 0}
             onClick={() => onNewBoxForEnvironment(environmentId)}
-            title={templates.length === 0 ? "Snapshot a template version first" : undefined}
+            title={templates.length === 0 ? "Publish a template version first" : undefined}
             className="inline-flex ui-button-primary items-center gap-1.5 border border-cta px-4 leading-none disabled:opacity-40"
           >
             <Plus className="h-4 w-4 shrink-0" />
@@ -351,7 +351,7 @@ export function EnvironmentDetailPage({
         </div>
       </div>
 
-      <DriftBanners detail={detail} onRebuild={() => snapshot({})} onChanged={changed} />
+      <DriftBanners detail={detail} onRebuild={() => publish({})} onChanged={changed} />
 
       <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 pr-2.5 pl-5">
@@ -437,8 +437,8 @@ export function EnvironmentDetailPage({
                   <ActionButton icon={<Tools />} onClick={() => run("Build template", "template-build", source)}>
                     Build
                   </ActionButton>
-                  <ActionButton icon={<Camera />} onClick={() => snapshot(source)}>
-                    Snapshot
+                  <ActionButton icon={<Camera />} onClick={() => publish(source)}>
+                    Publish
                   </ActionButton>
                   <ActionButton icon={<Shield />} onClick={() => setChecking(true)}>
                     Doctor
@@ -509,7 +509,7 @@ export function EnvironmentDetailPage({
             needsBuild={templates.length === 0 || !!detail.template_stale}
             refreshSeq={refreshSeq}
             open={recipeOpen}
-            onBuild={() => snapshot({})}
+            onBuild={() => publish({})}
             onChanged={changed}
           />
           <SecretsCard environmentId={environmentId} isolated={!!environment.isolated} files={detail.secrets_files} onChanged={changed} onNotify={onNotify} />

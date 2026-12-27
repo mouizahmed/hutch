@@ -92,7 +92,7 @@ func initCommand() *cobra.Command {
 				fmt.Fprintln(os.Stderr, "warning: no agent started to write the recipe:", done.ThreadError)
 			}
 			if done.Thread != nil {
-				fmt.Printf("\n%s is writing the recipe there. Next:\n  hutch attach %s/%d\n  hutch env recipe import %[4]s --template-box\n  hutch template snapshot\n",
+				fmt.Printf("\n%s is writing the recipe there. Next:\n  hutch attach %s/%d\n  hutch env recipe import %[4]s --template-box\n  hutch template publish\n",
 					done.Thread.Agent, done.Thread.Box, done.Thread.N, e.Slug)
 			}
 			return nil
@@ -220,15 +220,14 @@ func environmentCommands() *cobra.Command {
 
 // buildFlags are what one build has instead of the recipe's or environment's own.
 type buildFlags struct {
-	env, ref, memory, disk string
-	cpu                    int
+	env, ref, disk string
+	size           sizeFlags
 }
 
 func (f *buildFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.env, "env", "", "environment ID or slug (default: this repository)")
 	c.Flags().StringVar(&f.ref, "ref", "", "branch, tag or commit of the repository at /workspace to build (default: the environment's)")
-	c.Flags().IntVar(&f.cpu, "cpu", 0, "vCPUs of the template and its boxes, instead of hutch.toml's")
-	c.Flags().StringVar(&f.memory, "memory", "", "memory of the template and its boxes, like 8G, instead of hutch.toml's")
+	f.size.register(c, "vCPUs of the template and its boxes, instead of hutch.toml's", "memory of the template and its boxes, like 8G, instead of hutch.toml's")
 	c.Flags().StringVar(&f.disk, "disk", "", "disk of the template and its boxes, like 50G, instead of hutch.toml's")
 }
 
@@ -238,22 +237,20 @@ func (f *buildFlags) run(ctx context.Context, sess *yamux.Session, route string,
 	if err != nil {
 		return e, err
 	}
-	req := map[string]any{"vcpus": f.cpu, "ref": f.ref}
-	for flag, set := range map[string]struct {
-		value, key string
-		unit       int64
-	}{
-		"--memory": {f.memory, "mem_mib", 1 << 20},
-		"--disk":   {f.disk, "disk_gb", 1 << 30},
-	} {
-		if set.value == "" {
-			continue
-		}
-		n, err := config.ParseSize(set.value)
+	req := map[string]any{"vcpus": f.size.cpu, "ref": f.ref}
+	memMiB, err := f.size.memMiB()
+	if err != nil {
+		return e, err
+	}
+	if f.size.memory != "" {
+		req["mem_mib"] = memMiB
+	}
+	if f.disk != "" {
+		n, err := config.ParseSize(f.disk)
 		if err != nil {
-			return e, fmt.Errorf("%s: %w", flag, err)
+			return e, fmt.Errorf("--disk: %w", err)
 		}
-		req[set.key] = n / set.unit
+		req["disk_gb"] = n >> 30
 	}
 	if note := notBuilt(e, f.ref); note != "" {
 		fmt.Fprintln(os.Stderr, note)
@@ -303,27 +300,27 @@ func templateCommands() *cobra.Command {
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			e, err := buildWith.run(ctx, sess, "template-build", &templateDone{})
 			if err == nil {
-				fmt.Printf("\nLook around: hutch template shell --env %[1]s\nFreeze it:   hutch template snapshot --env %[1]s\n", e.Slug)
+				fmt.Printf("\nLook around: hutch template shell --env %[1]s\nFreeze it:   hutch template publish --env %[1]s\n", e.Slug)
 			}
 			return err
 		}),
 	}
 	buildWith.register(build)
 
-	snapshot := &cobra.Command{
-		Use:   "snapshot",
+	publish := &cobra.Command{
+		Use:   "publish",
 		Short: "Freeze the environment as a new template version (builds it if needed)",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var done templateDone
-			e, err := snapWith.run(ctx, sess, "template-snapshot", &done)
+			e, err := snapWith.run(ctx, sess, "template-publish", &done)
 			if err == nil {
 				fmt.Printf("New boxes in this environment start from v%d: hutch new --env %s \"<prompt>\"\n", done.Template.Version, e.Slug)
 			}
 			return err
 		}),
 	}
-	snapWith.register(snapshot)
+	snapWith.register(publish)
 
 	var shellEnv, versionsEnv, rmEnv string
 	shell := &cobra.Command{
@@ -363,7 +360,7 @@ func templateCommands() *cobra.Command {
 				return enc.Encode(ts) // newest first: the one new boxes start from
 			}
 			if len(ts) == 0 {
-				fmt.Println("no template versions yet: hutch template snapshot")
+				fmt.Println("no template versions yet: hutch template publish")
 				return nil
 			}
 			return writeTable("VERSION\tRECIPE\tCOMMIT\tFROM\tSIZE\tCREATED", func(tw io.Writer) {
@@ -417,7 +414,7 @@ removes that anyway.`,
 	for c, ref := range map[*cobra.Command]*string{shell: &shellEnv, versions: &versionsEnv, rm: &rmEnv} {
 		c.Flags().StringVar(ref, "env", "", "environment ID or slug (default: this repository)")
 	}
-	tmpl.AddCommand(build, snapshot, shell, versions, rm)
+	tmpl.AddCommand(build, publish, shell, versions, rm)
 	return tmpl
 }
 

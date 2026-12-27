@@ -33,7 +33,6 @@ const (
 	BoxList     = "box.list"
 	BoxBoot     = "box.boot"
 	BoxFork     = "box.fork"
-	BoxForkNow  = "box.fork_now" // BoxFork of a box as it is now: a running source is checkpointed first (hutch fork)
 	BoxSleep    = "box.sleep"
 	BoxWake     = "box.wake"
 	BoxCreated  = "box.created" // hutchd only: a box's create has ended
@@ -61,7 +60,7 @@ const (
 	BoxStatus       = "box.status"
 	BoxDial         = "box.dial"
 	BoxNetwork      = "box.network"
-	BoxSnapshot     = "box.snapshot"
+	BoxSave         = "box.save"
 	// Events is a stream of Event: the current boxes, threads, and workers, then
 	// each change.
 	Events = "events"
@@ -218,7 +217,7 @@ const (
 	OpBoot              = "boot"
 	OpTemplateBox       = "template_box"
 	OpTemplateBuild     = "template_build"
-	OpTemplateSnapshot  = "template_snapshot"
+	OpTemplatePublish   = "template_publish"
 	OpTemplateDoctor    = "template_doctor"
 	OpEnvironmentCreate = "environment_create"
 	OpUpgrade           = "upgrade"
@@ -230,7 +229,7 @@ const (
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID          string         `json:"id"`
-	Kind        string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, environment_create, upgrade or default_template"`
+	Kind        string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_publish, template_doctor, environment_create, upgrade or default_template"`
 	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
 	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
@@ -424,7 +423,7 @@ type BucketInfo struct {
 	Region     string     `json:"region,omitempty" doc:"Bucket region"`
 	Versioning string     `json:"versioning,omitempty" doc:"enabled, suspended, off, or unknown"`
 	ObjectLock bool       `json:"object_lock" doc:"Whether S3 Object Lock is enabled"`
-	LastUpload *time.Time `json:"last_upload,omitempty" doc:"Time of the last successful backup or snapshot upload"`
+	LastUpload *time.Time `json:"last_upload,omitempty" doc:"Time of the last successful backup upload"`
 	Healthy    bool       `json:"healthy" doc:"Whether the bucket is configured and reachable"`
 	Warning    string     `json:"warning,omitempty" doc:"Warning when unconfigured, unreachable, or protection is off"`
 }
@@ -448,7 +447,7 @@ type ServerInitParams struct {
 	Address string `json:"address,omitempty"`
 }
 
-// GCResult counts the snapshot manifests and chunks removed (or eligible in a preview).
+// GCResult counts the backup manifests and chunks removed (or eligible in a preview).
 type GCResult struct {
 	Manifests   int   `json:"manifests"`
 	Pruned      int   `json:"pruned"` // manifests removed by retention or with no environment record
@@ -605,7 +604,7 @@ func NewWorkerSettings(c *config.Config) WorkerSettingsParams {
 		LeadCheck: c.Duration("machines.lead_check"), RegistryMirrors: c.List("machine.registry_mirrors")}
 }
 
-// Store places a box's snapshots in the bucket (see worker.Store).
+// Store places a box's backups in the bucket (see worker.Store).
 type Store struct {
 	Environment string `json:"project"` // the name saved boxes have it under
 	Prefix      string `json:"prefix"`
@@ -681,7 +680,7 @@ type Box struct {
 	// Allow, from a worker, is the box's network.allow.
 	Allow []string `json:"allow,omitempty"`
 	// Expires is when the lead removes the box, running or asleep, with its
-	// snapshots (set by a ttl at creation).
+	// backups (set by a ttl at creation).
 	Expires *time.Time `json:"expires,omitempty"`
 	// ConfigVersion is the environment's config_version the box is set up with.
 	ConfigVersion int `json:"config_version,omitempty"`
@@ -689,7 +688,7 @@ type Box struct {
 	// ended.
 	Creating string `json:"creating,omitempty" doc:"Set while the box is being created: setup, where only a delete is accepted, then on_create, where commands, terminals, files and ports work too"`
 	// StaleGuest, from a worker, says a fork cold booted because its template
-	// version's snapshot holds an older guest. The lead refreshes the version on
+	// version's saved memory holds an older guest. The lead refreshes the version on
 	// it and clears it: it's never stored or shown.
 	StaleGuest bool `json:"stale_guest,omitempty"`
 	// Rev, from a worker, rises with every change of its record of the box. The
@@ -906,7 +905,7 @@ type TemplateParams struct {
 	Image string `json:"image,omitempty"`
 	// Pins are the base images of the version being rebuilt, at their digests.
 	Pins []string `json:"pins,omitempty"`
-	// Worker pins the build to one worker: a template built for its snapshot class.
+	// Worker pins the build to one worker: a template built for its machine class.
 	Worker string `json:"worker,omitempty"`
 	// Twice makes doctor build again and compare the two.
 	Twice bool `json:"twice,omitempty"`
@@ -1513,7 +1512,7 @@ func ThreadBusy(state ThreadStatus) bool { return state == ThreadWorking || stat
 type Report struct {
 	Boxes []BoxReport `json:"boxes"`
 	Disk  Disk        `json:"disk"`
-	// Uploading counts boxes with snapshots not yet in the bucket; a worker isn't
+	// Uploading counts boxes with saves not yet in the bucket; a worker isn't
 	// stopped until it's zero.
 	Uploading int `json:"uploading"`
 	// The worker's memory in MiB, and, under overcommit, "high" when it asks the
@@ -1528,7 +1527,7 @@ type Report struct {
 	// again, since its last report, as its disk filled and emptied.
 	DiskPaused  []string `json:"disk_paused,omitempty"`
 	DiskResumed []string `json:"disk_resumed,omitempty"`
-	// WokeCold records successful cold wakes after the machine refused a memory snapshot.
+	// WokeCold records successful cold wakes after the machine refused its saved memory.
 	WokeCold []ColdWake `json:"woke_cold,omitempty"`
 	Crashed  []Crash    `json:"crashed,omitempty"`
 	// Usage is what the worker's keys proxy counted for its boxes since it
@@ -1536,20 +1535,20 @@ type Report struct {
 	Usage []keys.Usage `json:"usage,omitempty"`
 }
 
-// ColdWake names a box whose processes restarted, and why its snapshot was refused.
+// ColdWake names a box whose processes restarted, and why its saved memory was refused.
 type ColdWake struct {
 	Box    string `json:"box"`
 	Reason string `json:"reason"`
 }
 
-// Crash is a box whose VM died and was rolled back to its snapshot from Since
+// Crash is a box whose VM died and was rolled back to its save from Since
 // (asleep or archived), or failed when it had none.
 type Crash struct {
 	Box   string    `json:"box"`
 	State BoxState  `json:"state"`
 	Since time.Time `json:"since"`
 	How   string    `json:"how"` // how its VM ended, in a few words
-	// Slept: it was asleep, and its last snapshot was lost to a power cut.
+	// Slept: it was asleep, and its last save was lost to a power cut.
 	Slept bool `json:"slept,omitempty"`
 	// Kept: its files are as they were, and only its programs ended.
 	Kept bool `json:"kept,omitempty"`
@@ -1750,7 +1749,7 @@ type Worker struct {
 	CPUs     int       `json:"cpus,omitempty"`
 	MemMiB   int       `json:"mem_mib,omitempty"`
 	Arch     string    `json:"arch,omitempty"`
-	// Classes are the snapshot classes it restores warm; Class, the newest, is new boxes'.
+	// Classes are the machine classes it restores warm; Class, the newest, is new boxes'.
 	Classes []string `json:"classes,omitempty"`
 	Disk    Disk     `json:"disk"`
 	Boxes   []Box    `json:"boxes,omitempty"`
@@ -1823,11 +1822,11 @@ type Disk struct {
 	UsedPct float64 `json:"used_pct,omitempty"`
 }
 
-// GVisorClass reports whether a snapshot class is gVisor's: such a machine's boxes
+// GVisorClass reports whether a machine class is gVisor's: such a machine's boxes
 // take memory as they use it, their size a cap.
 func GVisorClass(class string) bool { return strings.Contains(class, "/gvisor-") }
 
-// FirecrackerClass reports whether class is a Firecracker snapshot class.
+// FirecrackerClass reports whether class is a Firecracker machine class.
 func FirecrackerClass(class string) bool { return strings.Contains(class, "/fc-") }
 
 // DefaultImage is the image environments without a Dockerfile use.
@@ -1888,9 +1887,9 @@ type BootParams struct {
 // ForkParams forks Source, or with Environment the environment's newest template version,
 // then checks out Base (empty: the repo's default branch) on branch hutch/<id>.
 type ForkParams struct {
-	// FromBox uses the running box's environment template and copies its Git work.
-	FromBox string `json:"from_box,omitempty"`
-	// FromWorktree is the branch of FromBox's worktree to copy instead of /workspace.
+	// WorkFrom uses the running box's environment template and copies its Git work.
+	WorkFrom string `json:"work_from,omitempty"`
+	// FromWorktree is the branch of WorkFrom's worktree to copy instead of /workspace.
 	FromWorktree string `json:"from_worktree,omitempty"`
 	Source       string `json:"source,omitempty"`
 	Environment  string `json:"environment,omitempty"`
@@ -1911,7 +1910,7 @@ type ForkParams struct {
 	Worker  string          `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
 	// FreshGuest, set by the server for a fork of a template version, makes the
 	// worker cold boot the fork with its own hutch-guest when the version's
-	// snapshot holds an older guest protocol.
+	// saved memory holds an older guest protocol.
 	FreshGuest bool `json:"fresh_guest,omitempty"`
 	// Creating, set by the server, is as BootParams'.
 	Creating bool `json:"creating,omitempty"`
@@ -1926,9 +1925,6 @@ type ForkParams struct {
 	// VCPUs and MemMiB resize a copy of Source; unset keeps the source's.
 	VCPUs  int `json:"vcpus,omitempty"`
 	MemMiB int `json:"mem_mib,omitempty"`
-	// LastSnapshot copies a running Source from its last snapshot instead of as
-	// it is now.
-	LastSnapshot bool `json:"last_snapshot,omitempty"`
 	// Inbound, set by the server for a copy, is its source's inbound setting.
 	Inbound InboundMode `json:"-"`
 }
@@ -2137,7 +2133,7 @@ type TokenCreateParams struct {
 	Name        string   `json:"name"`
 	Scopes      []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
 	Boxes       []string `json:"boxes,omitempty"`
-	Environment string   `json:"environment,omitempty" doc:"Optional environment slug or canonical repo (host/owner/repo); restricts the token to that environment's boxes, snapshots, and events."`
+	Environment string   `json:"environment,omitempty" doc:"Optional environment slug or canonical repo (host/owner/repo); restricts the token to that environment's boxes and events."`
 	// Profiles: nil allows every credential profile, and empty none.
 	Profiles []string `json:"profiles,omitzero" doc:"Optional credential profiles whose logins the token may give boxes; unset allows every profile, and [] none. Not for admin tokens."`
 	TTL      string   `json:"ttl,omitempty"`
@@ -2266,22 +2262,6 @@ type NetworkParams struct {
 	Egress  keys.EgressMode `json:"egress"`
 	Domains []string        `json:"domains,omitempty"`
 	Allow   []string        `json:"allow,omitempty"` // network.allow
-}
-
-type Snapshot struct {
-	ID          string    `json:"id"`
-	Kind        string    `json:"kind"` // "sleep", "checkpoint", "template"
-	Box         string    `json:"box,omitempty"`
-	Environment string    `json:"environment,omitempty"`
-	Generation  int       `json:"generation"`
-	Branch      string    `json:"branch,omitempty"`
-	Created     time.Time `json:"created"`
-	Class       string    `json:"class,omitempty"`
-	Worker      string    `json:"worker,omitempty"`
-	Local       bool      `json:"local"`
-	Bucket      string    `json:"bucket"` // "uploaded", "pending", "none"
-	VCPUs       int       `json:"vcpus,omitempty"`
-	MemMiB      int       `json:"mem_mib,omitempty"`
 }
 
 // NotifyTestResult is the outcome of a test notification: notify.command, when

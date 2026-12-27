@@ -15,9 +15,9 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// stoppedClaim is box x asleep on w-src with snapshot 3, claimed for a restore
+// stoppedClaim is box x asleep on w-src with backup 3, claimed for a restore
 // on w-dst by a hutchd that then stopped: a new hutchd on the same database
-// and bucket. The box takes snapshot 4 where it still is.
+// and bucket. The box takes backup 4 where it still is.
 func stoppedClaim(t *testing.T) (s *Server, mem *bucket.Mem, store, claimed *api.Store) {
 	t.Helper()
 	ctx := t.Context()
@@ -105,20 +105,20 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// The claim's copy outranks every snapshot the box takes where it is, so a stop
+// The claim's copy outranks every backup the box takes where it is, so a stop
 // before the restore was recorded must not leave it: the destination
 // reconnects without the box, and the copy goes.
 func TestStoppedClaimIsTakenBackWhenTheDestinationReconnectsEmpty(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
 	if !durable.Newer(claimed.Owner, 3, "", 4) {
-		t.Fatal("the stale copy doesn't outrank the box's later snapshot: this test shows nothing")
+		t.Fatal("the stale copy doesn't outrank the box's later backup: this test shows nothing")
 	}
 	connect(t, s, "w-dst", nil)
 	eventually(t, "the claim was kept", func() bool { return claimRows(t, s) == 0 })
 	eventually(t, "the claimed copy was kept", func() bool { return !hasManifest(t, mem, store, claimed.Owner, 3) })
-	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 4 {
-		t.Fatalf("the newest snapshot: %q %d %v, want the box's own 4", owner, gen, err)
+	if owner, gen, err := s.latestBackup(ctx, store); err != nil || owner != "" || gen != 4 {
+		t.Fatalf("the newest backup: %q %d %v, want the box's own 4", owner, gen, err)
 	}
 	if b, _ := s.store.box("x"); b.Worker != "w-src" || b.Owner != "" {
 		t.Fatalf("the box moved: %+v", b)
@@ -127,7 +127,7 @@ func TestStoppedClaimIsTakenBackWhenTheDestinationReconnectsEmpty(t *testing.T) 
 
 // The restore had finished and the source is lost: the destination reports the
 // box at the claimed number, reconcile adopts it, and the copy stays as the
-// box's snapshot.
+// box's backup.
 func TestStoppedClaimStaysWhenTheDestinationHasTheBox(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
@@ -142,8 +142,8 @@ func TestStoppedClaimStaysWhenTheDestinationHasTheBox(t *testing.T) {
 	if b, _ := s.store.box("x"); b.Worker != "w-dst" || b.Owner != claimed.Owner {
 		t.Fatalf("the box: %+v", b)
 	}
-	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != claimed.Owner || gen != 3 {
-		t.Fatalf("the newest snapshot: %q %d %v", owner, gen, err)
+	if owner, gen, err := s.latestBackup(ctx, store); err != nil || owner != claimed.Owner || gen != 3 {
+		t.Fatalf("the newest backup: %q %d %v", owner, gen, err)
 	}
 }
 
@@ -161,13 +161,13 @@ func TestStoppedClaimOfALostDestinationIsTakenBack(t *testing.T) {
 	}
 	connect(t, s, "w-src", []api.Box{{ID: "x", State: api.BoxAsleep, Environment: "p", UID: "b-x", Generation: 3}})
 	eventually(t, "the claim of a lost destination was kept", func() bool { return !hasManifest(t, mem, store, claimed.Owner, 3) && claimRows(t, s) == 0 })
-	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 4 {
-		t.Fatalf("the newest snapshot: %q %d %v", owner, gen, err)
+	if owner, gen, err := s.latestBackup(ctx, store); err != nil || owner != "" || gen != 4 {
+		t.Fatalf("the newest backup: %q %d %v", owner, gen, err)
 	}
 }
 
 // A destination that is offline but not lost may hold the box: the claim waits,
-// and meanwhile its copy is no snapshot of the box, so it can't roll the box back.
+// and meanwhile its copy is no backup of the box, so it can't roll the box back.
 func TestStoppedClaimWaitsForAnOfflineDestination(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
@@ -175,8 +175,8 @@ func TestStoppedClaimWaitsForAnOfflineDestination(t *testing.T) {
 	if !hasManifest(t, mem, store, claimed.Owner, 3) || claimRows(t, s) != 1 {
 		t.Fatal("the claim of an offline destination was resolved")
 	}
-	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 4 {
-		t.Fatalf("the newest snapshot: %q %d %v", owner, gen, err)
+	if owner, gen, err := s.latestBackup(ctx, store); err != nil || owner != "" || gen != 4 {
+		t.Fatalf("the newest backup: %q %d %v", owner, gen, err)
 	}
 	// Another machine reconnecting says nothing about it.
 	connect(t, s, "w-src", nil)
@@ -252,8 +252,8 @@ func TestMoveLeavesNoClaim(t *testing.T) {
 		t.Fatalf("a move left %d claims", n)
 	}
 	b, _ := s.store.box("x")
-	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != b.Owner || gen != 3 || b.Owner == "" {
-		t.Fatalf("after the move: newest snapshot %q %d %v, box owner %q", owner, gen, err, b.Owner)
+	if owner, gen, err := s.latestBackup(ctx, store); err != nil || owner != b.Owner || gen != 3 || b.Owner == "" {
+		t.Fatalf("after the move: newest backup %q %d %v, box owner %q", owner, gen, err, b.Owner)
 	}
 }
 

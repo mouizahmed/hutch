@@ -140,10 +140,10 @@ func TestHTTPBucket(t *testing.T) {
 		t.Fatalf("configured (Object Lock enabled) = %+v", locked)
 	}
 
-	// Recording a snapshot upload advances last_upload.
+	// Recording a backup upload advances last_upload.
 	prevUpload := *locked.LastUpload
 	time.Sleep(15 * time.Millisecond)
-	if err := s.recordSnapshot(t.Context(), &api.Store{Environment: "p1", Prefix: "environments/p1/boxes/b1"}, "1.1", 1); err != nil {
+	if err := s.recordBackup(t.Context(), &api.Store{Environment: "p1", Prefix: "environments/p1/boxes/b1"}, "1.1", 1); err != nil {
 		t.Fatal(err)
 	}
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/bucket", admin, nil)
@@ -154,7 +154,7 @@ func TestHTTPBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	if afterSnap.LastUpload == nil || !afterSnap.LastUpload.After(prevUpload) {
-		t.Fatalf("last_upload did not advance after recordSnapshot: prev=%v got=%v", prevUpload, afterSnap.LastUpload)
+		t.Fatalf("last_upload did not advance after recordBackup: prev=%v got=%v", prevUpload, afterSnap.LastUpload)
 	}
 
 	// Resetting in-memory lastUpload (simulating restart) falls back to server/backups/ in the bucket.

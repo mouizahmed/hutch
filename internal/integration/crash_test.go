@@ -180,7 +180,7 @@ func TestCrashPoints(t *testing.T) {
 		}
 	}
 
-	// Sleeping: with the snapshot's memory written and not its disk; written and the VM still there;
+	// Sleeping: with the save's memory written and not its disk; written and the VM still there;
 	// and the VM stopped, not yet recorded. Memory must be as it was last left,
 	// and the box usable (HUTCH-375).
 	sleeper := "crash-sleep-" + s.nonce
@@ -193,7 +193,7 @@ func TestCrashPoints(t *testing.T) {
 	}
 	for i, p := range []struct{ step, file string }{{"saving", "/snapshots/.%d.tmp/rootfs.ext4"}, {"committed", "/stopped"}, {"not-recorded", stopped}} {
 		mark := fmt.Sprint(i + 1)
-		// /dev/shm is memory: only a snapshot of it brings it through a sleep.
+		// /dev/shm is memory: only a save of it brings it through a sleep.
 		if _, err := sh(sleeper, "echo "+mark+" > /dev/shm/mark"); err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +257,7 @@ func TestCrashPoints(t *testing.T) {
 				t.Fatal(err)
 			}
 			version := env.Slug + "-v2"
-			publish := func() error { _, err := s.cli("template", "snapshot", "--env", env.Slug); return err }
+			publish := func() error { _, err := s.cli("template", "publish", "--env", env.Slug); return err }
 			if err := killAt(t, boxesDir+env.Slug+p.path, publish); err != nil {
 				t.Fatal(err)
 			}
@@ -284,7 +284,7 @@ func TestCrashPoints(t *testing.T) {
 			j.report(t, "publish/"+p.step, err)
 		})
 	}
-	// A version whose snapshot is damaged as it's written: no box can start from it.
+	// A version whose save is damaged as it's written: no box can start from it.
 	t.Run("publish-broken", func(t *testing.T) {
 		defer s.under(t)()
 		env := s.environment("broken", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
@@ -294,8 +294,8 @@ func TestCrashPoints(t *testing.T) {
 		}
 		saved := boxesDir + env.Slug + "-template/snapshots/1"
 		remote(t, "systemd-run", "--collect", "sh", "-c", quoteRemote("until [ -e "+saved+" ]; do :; done; find "+saved+" -type f ! -name rootfs.ext4 -size +4k -exec truncate -s 4096 {} +"))
-		out, err := s.cli("template", "snapshot", "--env", env.Slug)
-		t.Logf("publishing a damaged snapshot: %v: %s", err, tail(out))
+		out, err := s.cli("template", "publish", "--env", env.Slug)
+		t.Logf("publishing a damaged save: %v: %s", err, tail(out))
 		j.report(t, "publish/broken", func() error {
 			if err == nil || !strings.Contains(out, "doesn't start") {
 				return errorf("it was published, or failed for another reason: %v: %s", err, tail(out))
@@ -308,7 +308,7 @@ func TestCrashPoints(t *testing.T) {
 			if err := s.v1("POST", "/v1/boxes", map[string]any{"id": box, "environment": env.ID}, nil); err != nil {
 				return errorf("no box starts from the version in use: %v", err)
 			}
-			if _, err := s.cli("template", "snapshot", "--env", env.Slug); err != nil {
+			if _, err := s.cli("template", "publish", "--env", env.Slug); err != nil {
 				return errorf("publishing again fails: %v", err)
 			}
 			return nil

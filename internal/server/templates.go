@@ -37,7 +37,7 @@ const workspace = "/workspace"
 // Give an environment hook the same default time budget as a template build.
 const onCreateTimeout = time.Hour
 
-var errNoTemplate = errors.New("this environment has no template yet: hutch template snapshot, or hutch new --image base for a bare box without the checkout")
+var errNoTemplate = errors.New("this environment has no template yet: hutch template publish, or hutch new --image base for a bare box without the checkout")
 
 // addEnvironment makes an environment with its credential profile and GitHub
 // account, the main one when none is named.
@@ -601,7 +601,7 @@ func (s *Server) buildImage(ctx context.Context, w *workerConn, name string, p a
 	return img.Name, from, nil
 }
 
-func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+func (s *Server) templatePublish(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	environment, p, err := s.templateParams(params)
 	if err != nil {
 		return nil, err
@@ -685,7 +685,7 @@ func (s *Server) lockBuild(ctx context.Context, id string, out io.Writer) (unloc
 	return s.building.lockContext(ctx, id)
 }
 
-// publishVersion snapshots box id, a build of the environment at p's commits with its
+// publishVersion saves box id, a build of the environment at p's commits with its
 // services up, tries it, and makes it v: the environment's next template version, or
 // with v.Class a version's build for that class. With after set, it publishes only
 // while v<after> is still the newest version (errSuperseded).
@@ -706,7 +706,7 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 	}
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
 
-	step(stdout, "snapshot")
+	step(stdout, "publish")
 	defer s.setKind(ctx, id, holdSleep)()
 	b, err := s.store.box(id)
 	if err != nil {
@@ -746,7 +746,7 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 	return in.Publish.Template, nil
 }
 
-// tryBuild makes a box from the snapshotted build, as a user's would be, and removes
+// tryBuild makes a box from the saved build, as a user's would be, and removes
 // it: a version that no box can start from is never published. The lead records only
 // that the box was begun, so it's in no list, and one that was cut off goes.
 func (s *Server) tryBuild(ctx context.Context, w *workerConn, environment api.Environment, build api.Box, yield bool, stdout io.Writer) (err error) {
@@ -885,7 +885,7 @@ func (s *Server) finishPublish(ctx context.Context, w *workerConn, in intent) (b
 }
 
 // refreshTemplate starts making a fresh version of an environment's template v<version>,
-// whose snapshot holds an older guest than this machine's, so its forks stop
+// whose saved memory holds an older guest than this machine's, so its forks stop
 // cold booting. At most one runs per environment; forks never wait on it. It waits
 // in the background for room, up to an hour.
 func (s *Server) refreshTemplate(ctx context.Context, environment string, version int) {
@@ -925,7 +925,7 @@ func (s *Server) agentsOutdated(v api.Template) bool {
 	return err == nil && key != v.Agents
 }
 
-// refreshVersion snapshots a box forked from v<version>, the newest version, as
+// refreshVersion saves a box forked from v<version>, the newest version, as
 // the next one, with v<version>'s commit, secrets, image, logins and build
 // settings. The fork cold boots with this machine's guest. It never touches the
 // template box, which may hold work. It waits for room first, outside the gate.
@@ -966,7 +966,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 	}
 	raw, err := s.store.templateParams(environment, v.Version)
 	if err != nil || raw == "" {
-		return api.Template{}, fmt.Errorf("v%d predates stored build settings; hutch template snapshot makes a fresh version", v.Version)
+		return api.Template{}, fmt.Errorf("v%d predates stored build settings; hutch template publish makes a fresh version", v.Version)
 	}
 	var p api.TemplateParams
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
@@ -1057,7 +1057,7 @@ func (s *Server) waitRefreshRoom(ctx context.Context, environment string, versio
 	}
 }
 
-// servicesDown lists the services a template snapshot would catch down: not
+// servicesDown lists the services a template publish would catch down: not
 // running, or started less than 3 s ago (crash-looping, or still coming up).
 // Boxes run no systemd, so there are no queued jobs or timers to catch; the
 // box's init runs only these.
@@ -1072,7 +1072,7 @@ func servicesDown(st []guestproto.ServiceStatus, now time.Time) []string {
 }
 
 // waitQuiet waits until every service init runs has been up a few seconds: the
-// snapshot has them running, not starting.
+// save has them running, not starting.
 func (s *Server) waitQuiet(ctx context.Context, w *workerConn, box string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -1422,7 +1422,7 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	}
 	v := versions[i]
 	if i == 0 {
-		return "", rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
+		return "", rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; publish a newer one first", v.Version)
 	}
 	if !p.Force {
 		forks := s.forksInFlight()

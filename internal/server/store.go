@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS box_credentials (
 	box_id      TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	credentials TEXT NOT NULL
 );
--- The newest snapshot the lead knows each box store has in the bucket (by its
+-- The newest backup the lead knows each box store has in the bucket (by its
 -- prefix), so a restore never goes below it when newer manifests were deleted.
 CREATE TABLE IF NOT EXISTS box_anchor (
 	prefix TEXT PRIMARY KEY,
@@ -193,7 +193,7 @@ CREATE TABLE IF NOT EXISTS box_expiry (
 	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	expires TIMESTAMP NOT NULL
 );
--- A template version built again for another snapshot class, as its own box.
+-- A template version built again for another machine class, as its own box.
 CREATE TABLE IF NOT EXISTS template_builds (
 	environment_id TEXT NOT NULL,
 	version    INTEGER NOT NULL,
@@ -1762,7 +1762,7 @@ func (s *store) recordVersion(in intent, b api.Box) error {
 		if err != nil {
 			return nil, err
 		}
-		return nil, deleteBoxIn(tx, in.target, "snapshotted as "+v.Box)
+		return nil, deleteBoxIn(tx, in.target, "published as "+v.Box)
 	})
 	return err
 }
@@ -2292,7 +2292,7 @@ func (s *store) setBoxExpiry(id string, expires time.Time) error {
 	return err
 }
 
-// raiseAnchor records that the bucket has the snapshot (owner, gen) of the box
+// raiseAnchor records that the bucket has the backup (owner, gen) of the box
 // store at prefix, unless a newer one is recorded.
 func (s *store) raiseAnchor(prefix, owner string, gen int) (bool, error) {
 	if gen <= 0 {
@@ -2318,7 +2318,7 @@ func (s *store) raiseAnchor(prefix, owner string, gen int) (bool, error) {
 	return true, nil
 }
 
-// anchor is the newest snapshot recorded for the box store at prefix.
+// anchor is the newest backup recorded for the box store at prefix.
 func (s *store) anchor(prefix string) (owner string, gen int, ok bool, err error) {
 	return anchorIn(s.readDB, prefix)
 }
@@ -2331,7 +2331,7 @@ func anchorIn(q querier, prefix string) (owner string, gen int, ok bool, err err
 	return owner, gen, err == nil, err
 }
 
-// dropAnchors forgets the snapshots recorded at prefix and under it: a removed
+// dropAnchors forgets the backups recorded at prefix and under it: a removed
 // box's, or a removed environment's.
 func (s *store) dropAnchors(prefix string) error {
 	_, err := s.exec(`DELETE FROM box_anchor WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")

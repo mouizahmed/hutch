@@ -22,7 +22,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -767,14 +766,12 @@ func (s *Server) sleepUnsynced(ctx context.Context, w *workerConn, b api.Box, ca
 
 // ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────
 
-// forkHTTPRequest is a fork's options: its name, branch and machine, whether
-// a running source is checkpointed first ("now", the default) or forked from
-// its last snapshot, its size, its network if not the source's, and its ttl.
+// forkHTTPRequest is a fork's options: its name, branch and machine, its size,
+// its network if not the source's, and its ttl.
 type forkHTTPRequest struct {
 	Name    string   `json:"name"`
 	Branch  string   `json:"branch"`
 	Worker  string   `json:"worker"`
-	From    string   `json:"from" doc:"now (the default) checkpoints a running source first; snapshot forks from its last snapshot"`
 	VCPUs   int      `json:"vcpus"`
 	MemMiB  int      `json:"mem_mib"`
 	Egress  string   `json:"egress"`
@@ -784,7 +781,7 @@ type forkHTTPRequest struct {
 	Profile     string   `json:"profile,omitempty" doc:"Credential profile the fork's logins come from; empty keeps its source's"`
 	// TTL, like "1h", is how long the fork lives before the lead removes it. A
 	// fork never takes its source's.
-	TTL string `json:"ttl" doc:"How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when. A fork never takes its source's ttl."`
+	TTL string `json:"ttl" doc:"How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its backups, when that passes; the box's expires field says when. A fork never takes its source's ttl."`
 }
 
 func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -840,12 +837,9 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if req.VCPUs < 0 || req.MemMiB < 0 {
 		return api.Box{}, http.StatusBadRequest, errors.New("vcpus and mem_mib can't be negative")
 	}
-	if req.From != "" && req.From != "now" && req.From != "snapshot" {
-		return api.Box{}, http.StatusBadRequest, fmt.Errorf("copy which state: now or snapshot, not %q", req.From)
-	}
 	newID := strings.TrimSpace(req.Name)
 	if newID == "" {
-		newID = names.Fit(srcID, "-fork-"+randomHex(2), names.Max)
+		newID = copyName(srcID)
 	}
 	if !tok.AllowsBox(newID) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
@@ -873,8 +867,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		TTL:         req.TTL,
 		VCPUs:       req.VCPUs,
 		MemMiB:      req.MemMiB,
-		// A running source is copied as it is now unless its last snapshot is asked for.
-		LastSnapshot: req.From == "snapshot",
 	})
 	if err != nil {
 		return api.Box{}, 0, err
@@ -884,207 +876,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		return api.Box{}, 0, err
 	}
 	return res.(api.Box), 0, nil
-}
-
-// ── Snapshots (`POST /v1/boxes/{id}/snapshot`, `GET /v1/snapshots`, fork/restore) ──
-
-func boxSnapshotView(b api.Box) api.Snapshot {
-	kind := "sleep"
-	id := fmt.Sprintf("%s@%d", b.ID, b.Generation)
-	if b.Kind == api.BoxVersion {
-		kind = "template"
-		id = b.ID
-	} else if b.State == api.BoxRunning {
-		kind = "checkpoint"
-	}
-	bucketState := "none"
-	if b.Uploaded > 0 && b.Uploaded >= b.Generation {
-		bucketState = "uploaded"
-	} else if b.Uploaded > 0 {
-		bucketState = "pending"
-	}
-	workerName := b.Machine
-	if workerName == "" {
-		workerName = b.Worker
-	}
-	return api.Snapshot{
-		ID:          id,
-		Kind:        kind,
-		Box:         b.ID,
-		Environment: b.Environment,
-		Generation:  b.Generation,
-		Branch:      b.Branch,
-		Created:     b.Created,
-		Class:       b.Class,
-		Worker:      workerName,
-		Local:       b.Worker != "",
-		Bucket:      bucketState,
-		VCPUs:       b.VCPUs,
-		MemMiB:      b.MemMiB,
-	}
-}
-
-func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	id := r.PathValue("id")
-	if err := s.refuseCreating(r.Context(), id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	ctx, release, err := s.hold(r.Context(), id, holdOpen, "being saved", nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	defer release()
-	b, err := s.store.box(id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if b.State != api.BoxRunning {
-		writeJSONErrorCode(w, http.StatusConflict, "box_asleep", "an asleep box is already its latest snapshot")
-		return
-	}
-	wk, err := s.workerFor(id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	updated, err := s.callForBox(ctx, wk, api.BoxSnapshot, api.IDParams{ID: id})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, boxSnapshotView(updated))
-}
-
-func (s *Server) httpListSnapshots(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	res, err := s.boxList(r.Context(), nil, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	boxFilter := strings.TrimSpace(r.URL.Query().Get("box"))
-	kindFilter := strings.TrimSpace(r.URL.Query().Get("kind"))
-	environmentFilter := s.environmentRefOr(r.URL.Query().Get("environment"))
-
-	boxes := res.([]api.Box)
-	out := make([]api.Snapshot, 0)
-	for _, b := range boxes {
-		if !tok.AllowsBox(b.ID) || !tok.AllowsEnvironment(b.Environment) {
-			continue
-		}
-		if b.Kind == api.BoxTemplate || b.Kind == api.BoxDefault {
-			continue
-		}
-		if b.Generation <= 0 && b.Kind != api.BoxVersion {
-			continue
-		}
-		snap := boxSnapshotView(b)
-		if boxFilter != "" && snap.Box != boxFilter {
-			continue
-		}
-		if kindFilter != "" && snap.Kind != kindFilter {
-			continue
-		}
-		if environmentFilter != "" && snap.Environment != environmentFilter {
-			continue
-		}
-		out = append(out, snap)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func snapshotSourceBox(sid string) string {
-	if box, _, ok := strings.Cut(sid, "@"); ok {
-		return box
-	}
-	return sid
-}
-
-func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	sid := r.PathValue("sid")
-	boxID := snapshotSourceBox(sid)
-	if !tok.AllowsBox(boxID) {
-		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-		return
-	}
-	if tok.Environment != "" {
-		if b, err := s.store.box(boxID); err != nil || !tok.AllowsEnvironment(b.Environment) {
-			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-			return
-		}
-	}
-	r.SetPathValue("id", boxID)
-	s.httpForkBox(w, r, tok)
-}
-
-type restoreSnapshotHTTPRequest struct {
-	Mode string `json:"mode" doc:"new_box (the default) or in_place"`
-	Name string `json:"name" doc:"The new box's ID, for new_box"`
-	// Profile is the credential profile the new box takes.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the new box's logins come from, for new_box; empty keeps the snapshot's box's"`
-}
-
-func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	sid := r.PathValue("sid")
-	boxID := snapshotSourceBox(sid)
-	if !tok.AllowsBox(boxID) {
-		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-		return
-	}
-	if tok.Environment != "" {
-		if b, err := s.store.box(boxID); err != nil || !tok.AllowsEnvironment(b.Environment) {
-			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-			return
-		}
-	}
-	req, err := decodeBody[restoreSnapshotHTTPRequest](r, true)
-	if err != nil {
-		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
-		return
-	}
-	mode := strings.ToLower(strings.TrimSpace(req.Mode))
-	if mode == "" || mode == "new_box" {
-		id := cmp.Or(strings.TrimSpace(req.Name), names.Fit(boxID, "-restored-"+randomHex(2), names.Max))
-		if !tok.AllowsBox(id) {
-			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-			return
-		}
-		logins, status, err := s.requestLogins(tok, nil, boxID)
-		if err != nil {
-			writeJSONError(w, status, err.Error())
-			return
-		}
-		raw, _ := json.Marshal(api.ForkParams{ID: id, Source: boxID, Credentials: logins, Profile: req.Profile})
-		res, err := s.boxFork(r.Context(), raw, nil)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, s.enrichBox(res.(api.Box)))
-		return
-	}
-	if mode == "in_place" {
-		b, err := s.store.box(boxID)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if b.State == api.BoxRunning {
-			writeJSONErrorCode(w, http.StatusConflict, "box_running", "sleep the box before restoring in place")
-			return
-		}
-		raw, _ := json.Marshal(api.IDParams{ID: boxID})
-		res, err := s.boxWake(r.Context(), raw, nil)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, s.enrichBox(res.(api.Box)))
-		return
-	}
-	writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid restore mode %q (want \"in_place\" or \"new_box\")", req.Mode))
 }
 
 // ── Thread rename/delete, Worker drain/undrain, Agents, Usage, Config validate ──

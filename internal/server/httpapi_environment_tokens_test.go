@@ -151,25 +151,6 @@ func TestEnvironmentTokenListsAndBoxAccess(t *testing.T) {
 		t.Fatalf("GET /v1/environments = %+v, want only alpha", projs)
 	}
 
-	// GET /v1/snapshots lists only alpha snapshots.
-	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/snapshots", alphaTok.Secret, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /v1/snapshots status = %d", resp.StatusCode)
-	}
-	var snaps []api.Snapshot
-	if err := json.NewDecoder(resp.Body).Decode(&snaps); err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if len(snaps) == 0 {
-		t.Fatal("expected alpha snapshots")
-	}
-	for _, sn := range snaps {
-		if sn.Environment != "github.com/acme/alpha" {
-			t.Fatalf("unexpected snapshot from environment %q: %+v", sn.Environment, sn)
-		}
-	}
-
 	// Own box succeeds.
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/alpha-box", alphaTok.Secret, nil)
 	resp.Body.Close()
@@ -194,7 +175,6 @@ func TestEnvironmentTokenListsAndBoxAccess(t *testing.T) {
 			{http.MethodPost, "/v1/boxes/" + target + "/wake", nil},
 			{http.MethodPost, "/v1/boxes/" + target + "/sleep", nil},
 			{http.MethodPost, "/v1/boxes/" + target + "/fork", map[string]any{}},
-			{http.MethodPost, "/v1/boxes/" + target + "/snapshot", nil},
 			{http.MethodPost, "/v1/boxes/" + target + "/exec", map[string]any{"command": "id"}},
 			{http.MethodPost, "/v1/boxes/" + target + "/run", map[string]any{"prompt": "hi"}},
 			{http.MethodGet, "/v1/boxes/" + target + "/files?path=.", nil},
@@ -212,16 +192,7 @@ func TestEnvironmentTokenListsAndBoxAccess(t *testing.T) {
 		}
 	}
 
-	// Snapshot fork/restore on beta-box is refused (403).
-	for _, path := range []string{"/v1/snapshots/beta-box@1/fork", "/v1/snapshots/beta-box@1/restore"} {
-		resp := doHTTPJSON(t, http.MethodPost, ts.URL+path, alphaTok.Secret, map[string]any{})
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("POST %s status = %d, want 403", path, resp.StatusCode)
-		}
-	}
-
-	// Creating boxes outside alpha (different environment, no environment, scratch from, from_box) is refused (403).
+	// Creating boxes outside alpha (different environment, no environment, scratch from, work_from) is refused (403).
 	for _, body := range []map[string]any{
 		{"environment": "github.com/acme/beta"},
 		{"environment": "beta"},
@@ -229,7 +200,7 @@ func TestEnvironmentTokenListsAndBoxAccess(t *testing.T) {
 		{},
 		{"from": "beta-box"},
 		{"from": "scratch-box"},
-		{"from_box": "beta-box"},
+		{"work_from": "beta-box"},
 		{"environment": "github.com/acme/beta", "dry_run": true},
 		{"dry_run": true},
 	} {
@@ -351,7 +322,7 @@ func TestEnvironmentTokenRefusedOnMachineAndOtherEnvironmentEndpoints(t *testing
 		{http.MethodGet, "/v1/environments/beta", nil},
 		{http.MethodPost, "/v1/environments/github.com%2Facme%2Fbeta/template-box", map[string]any{}},
 		{http.MethodPost, "/v1/environments/github.com%2Facme%2Fbeta/template-build", map[string]any{}},
-		{http.MethodPost, "/v1/environments/github.com%2Facme%2Fbeta/template-snapshot", map[string]any{}},
+		{http.MethodPost, "/v1/environments/github.com%2Facme%2Fbeta/template-publish", map[string]any{}},
 		{http.MethodDelete, "/v1/environments/github.com%2Facme%2Fbeta/templates/v1", nil},
 		{http.MethodPost, "/v1/environments/github.com%2Facme%2Fbeta/doctor", map[string]any{}},
 		{http.MethodGet, "/v1/environments/github.com%2Facme%2Fbeta/secrets", nil},

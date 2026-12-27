@@ -29,7 +29,7 @@ func restore(r guestproto.Restore) (copied bool, err error) {
 }
 
 func identify(r guestproto.Restore, prev []byte) error {
-	// A box snapshotted before ssh sessions read the machine's environment.
+	// A box saved before ssh sessions read the machine's environment.
 	if _, err := os.Stat("/usr/sbin/sshd"); err == nil {
 		if err := sshEnvPAM(sshdPAMPath, sshPathConf); err != nil {
 			log.Printf("ssh environment: %v", err)

@@ -49,11 +49,11 @@ In your checkout:
 hutch init
 ```
 
-Init creates an [environment](templates.md) for the repository and starts its template box, where your default agent writes a recipe: a Dockerfile, the services, and scripts that install dependencies and check the project works. Follow it with the `hutch attach` command init prints. When it's done, review the recipe like any code you'd run and save it, then build and snapshot it, with the environment's name in place of `my-app`:
+Init creates an [environment](templates.md) for the repository and starts its template box, where your default agent writes a recipe: a Dockerfile, the services, and scripts that install dependencies and check the project works. Follow it with the `hutch attach` command init prints. When it's done, review the recipe like any code you'd run and save it, then build and publish it, with the environment's name in place of `my-app`:
 
 ```sh
 hutch env recipe import my-app --template-box
-hutch template snapshot
+hutch template publish
 ```
 
 The build shows each step, then `Built and verified …` and `Template v1`. A failing step leaves the template box running so you can look: `hutch template shell`. See [environments and templates](templates.md).

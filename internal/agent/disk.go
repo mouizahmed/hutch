@@ -37,7 +37,7 @@ func diskFrozen(freePct, reserve float64, frozen bool) bool {
 // watchDisk freezes the running boxes when the disk they write to is nearly
 // full, so no guest sees an I/O error and remounts its root read-only, and runs
 // them again when space returns. A frozen VM writes nothing; a sleep would need
-// room for its snapshot, which a full disk doesn't have.
+// room for its save, which a full disk doesn't have.
 func (m *monitor) watchDisk(ctx context.Context) {
 	t := time.NewTicker(diskCheckEvery)
 	defer t.Stop()

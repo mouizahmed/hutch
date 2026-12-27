@@ -248,8 +248,8 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/environments/{id}/template-build": {
 		"post": {summary: "Build an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
-	"/v1/environments/{id}/template-snapshot": {
-		"post": {summary: "Snapshot a prepared template box as the environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	"/v1/environments/{id}/template-publish": {
+		"post": {summary: "Publish a prepared template box as the environment's template version", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/environments/{id}/templates/{version}": {
 		"delete": {
@@ -339,15 +339,6 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/models": {
 		"get": {summary: "List the models of a credential profile grouped by provider, and by login, with the agents that can run each", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ModelsResult]()},
 	},
-	"/v1/snapshots": {
-		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("environment", "Only this environment's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},
-	},
-	"/v1/snapshots/{sid}/fork": {
-		"post": {summary: "Fork a new box from a snapshot", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
-	},
-	"/v1/snapshots/{sid}/restore": {
-		"post": {summary: "Restore a snapshot into a new box or, with mode=in_place, over its source box", body: ty[restoreSnapshotHTTPRequest](), resp: ty[api.Box]()},
-	},
 
 	"/v1/boxes": {
 		"get": {summary: "List boxes", resp: ty[[]api.Box]()},
@@ -377,9 +368,6 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/boxes/{id}/fork": {
 		"post": {summary: "Fork a box: copy its disk and, if it is running, its memory into a new box", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
 	},
-	"/v1/boxes/{id}/snapshot": {
-		"post": {summary: "Snapshot a running box now (an asleep box is already its latest snapshot)", status: http.StatusCreated, resp: ty[api.Snapshot]()},
-	},
 	"/v1/boxes/{id}/network": {
 		"get":   {summary: "Read a box's egress policy, allowed domains and inbound preview setting", resp: ty[networkHTTPResponse]()},
 		"patch": {summary: "Change a box's egress, domains or inbound setting", body: ty[networkPatchHTTPRequest](), resp: ty[networkHTTPResponse]()},
@@ -389,7 +377,7 @@ var apiOps = map[string]map[string]apiOp{
 			description: "The first profile's logins stop working in the box at once. A running box gets the new profile's logins now, a sleeping one when it wakes. restart lists the terminals whose agents hold the login they started with until they're restarted: POST /v1/boxes/{id}/threads/{n}/resume?restart=1. If it fails after the box changed profile, the same call again finishes it, and so does the box's next wake."},
 	},
 	"/v1/boxes/{id}/resize": {
-		"post": {summary: "Change a box's vCPUs, memory or disk; snapshots and reboots an awake box", query: []apiParam{streamParam}, body: ty[resizeHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {summary: "Change a box's vCPUs, memory or disk; saves and reboots an awake box", query: []apiParam{streamParam}, body: ty[resizeHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/boxes/{id}/move": {
 		"post": {summary: "Move a box to another machine, warm or cold", query: []apiParam{streamParam}, body: ty[moveHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
@@ -575,7 +563,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/operations": {
 		"get": {
 			summary:     "List long box operations: running ones, or with all, the ended ones still kept too",
-			description: "A move, resize, template build or snapshot, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished). Ended ones are kept for 24 hours, and the newest 20 of each environment's template work (setup, template box, build, snapshot, doctor) however old.",
+			description: "A move, resize, template build or publish, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished). Ended ones are kept for 24 hours, and the newest 20 of each environment's template work (setup, template box, build, publish, doctor) however old.",
 			query:       []apiParam{qBool("all", "Include the ended ones still kept"), q("environment", "Only this environment's template work: its ID, slug or root repository")},
 			resp:        ty[[]api.Operation](),
 		},
@@ -611,7 +599,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/gc": {
 		"post": {
 			summary:     "Preview or run backup bucket garbage collection (admin)",
-			description: "Set dry_run to true to preview without modifying the bucket, or false to recalculate and delete eligible snapshot manifests and unreferenced chunks. Chunk deletion honors gc.grace. Pruned and pruned_bytes count manifests, and deleted and bytes count chunks. Counts exclude internal maintenance of versioned snapshot head records.",
+			description: "Set dry_run to true to preview without modifying the bucket, or false to recalculate and delete eligible backup manifests and unreferenced chunks. Chunk deletion honors gc.grace. Pruned and pruned_bytes count manifests, and deleted and bytes count chunks. Counts exclude internal maintenance of versioned backup head records.",
 			body:        ty[gcHTTPRequest](), resp: ty[api.GCResult](),
 		},
 	},

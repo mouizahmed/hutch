@@ -79,15 +79,14 @@ func TestGrantsNeedLoginsScope(t *testing.T) {
 		{"run once", nil, "/v1/run", m{"image": "ubuntu", "command": "true", "credentials": []string{"*"}}, "", nil},
 		{"run once tool", nil, "hutch_run_once", m{"image": "ubuntu", "command": "true", "credentials": []string{"*"}}, "", nil},
 		{"fork", nil, "/v1/boxes/on-default/fork", m{"name": "n1", "credentials": []string{"*"}}, "n1", all},
-		{"fork a snapshot", nil, "/v1/snapshots/on-default@1/fork", m{"name": "n1", "credentials": []string{"*"}}, "n1", all},
 		{"fork tool", nil, "hutch_fork_box", m{"box": "on-default", "name": "n1", "credentials": []string{"*"}}, "n1", all},
 		{"template box", noBox, "/v1/environments/app/template-box", m{}, "app-template", all},
 		{"first template build", noBox, "/v1/environments/app/template-build", m{}, "app-template", all},
 		{"template build", nil, "/v1/environments/app/template-build", m{}, "app-template", all},
-		{"template snapshot", nil, "/v1/environments/app/template-snapshot", m{}, "app-v2", all},
-		{"template snapshot of a build", built, "/v1/environments/app/template-snapshot", m{}, "app-v2", all},
+		{"template publish", nil, "/v1/environments/app/template-publish", m{}, "app-v2", all},
+		{"template publish of a build", built, "/v1/environments/app/template-publish", m{}, "app-v2", all},
 		{"environment with a template box", nil, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "template_box"}, "new-template", all},
-		{"environment with a template", nil, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "build_snapshot"}, "new-v1", all},
+		{"environment with a template", nil, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "publish"}, "new-v1", all},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newScopeServer(t)
@@ -190,12 +189,12 @@ func TestNoGrantNeedsNoLoginsScope(t *testing.T) {
 		{"template box that's there", nil, "/v1/environments/app/template-box", m{}, "app-template", []string{"default:*"}},
 		{"first template build", noneNoBox, "/v1/environments/app/template-build", m{}, "app-template", []string{}},
 		{"template build", recipe, "/v1/environments/app/template-build", m{}, "app-template", []string{}},
-		{"template snapshot", recipe, "/v1/environments/app/template-snapshot", m{}, "app-v2", []string{}},
-		{"template snapshot of a build", func(t *testing.T, s *limitServer) { s.builtTemplateBox(t, []string{}) },
-			"/v1/environments/app/template-snapshot", m{}, "app-v2", []string{}},
+		{"template publish", recipe, "/v1/environments/app/template-publish", m{}, "app-v2", []string{}},
+		{"template publish of a build", func(t *testing.T, s *limitServer) { s.builtTemplateBox(t, []string{}) },
+			"/v1/environments/app/template-publish", m{}, "app-v2", []string{}},
 		{"environment", nil, "/v1/environments", m{"repos": []m{{"repo": "github.com/acme/new"}}}, "", nil},
 		{"environment with a template box", none, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "template_box"}, "new-template", []string{}},
-		{"environment with a template", none, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "build_snapshot"}, "new-v1", []string{}},
+		{"environment with a template", none, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "publish"}, "new-v1", []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newScopeServer(t)

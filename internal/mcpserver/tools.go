@@ -74,7 +74,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_create_environment",
-			Description: "Create an environment with no, one or several repositories. With mode template_box or build_snapshot it also starts an operation that builds; follow it with hutch_get_operation.",
+			Description: "Create an environment with no, one or several repositories. With mode template_box or publish it also starts an operation that builds; follow it with hutch_get_operation.",
 			InputSchema: object(map[string]any{
 				"name": text, "slug": map[string]any{"type": "string", "description": "Handle that names its boxes; made from the name or repository without one."},
 				"repos":    repoList,
@@ -82,7 +82,7 @@ func toolDefinitions() []toolDefinition {
 				"isolated": map[string]any{"type": "boolean", "description": "For untrusted code: its boxes get no logins or accounts and reach nothing unless its hutch.toml says so."},
 				"profile":  map[string]any{"type": "string", "description": "Credential profile its boxes take."},
 				"github":   map[string]any{"type": "string", "description": "GitHub account its boxes use. Omit for the main one. It has to see every repository; a refusal names an account that can."},
-				"mode":     map[string]any{"type": "string", "enum": []string{"register", "template_box", "build_snapshot"}, "description": "register (default) only creates it."},
+				"mode":     map[string]any{"type": "string", "enum": []string{"register", "template_box", "publish"}, "description": "register (default) only creates it."},
 			}),
 		},
 		{
@@ -177,7 +177,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_operations",
-			Description: "List the long operations hutchd is running (a box move or resize, a template build): they carry on if their caller goes away. By default the running ones; with all, the ended ones still kept too. Pass environment for the history of its template: setups, builds, snapshots and doctor runs. Read one with hutch_get_operation.",
+			Description: "List the long operations hutchd is running (a box move or resize, a template build): they carry on if their caller goes away. By default the running ones; with all, the ended ones still kept too. Pass environment for the history of its template: setups, builds, publishes and doctor runs. Read one with hutch_get_operation.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -249,18 +249,13 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional box ID to copy into the new box, as hutch_fork_box does: what it holds now, with its network, logins and size unless asked otherwise. branch then names the copy's branch.",
 					},
-					"from_state": map[string]any{
-						"type":        "string",
-						"enum":        []string{"now", "snapshot"},
-						"description": "With from: now (the default) checkpoints a running box first; snapshot copies its last snapshot.",
-					},
-					"from_box": map[string]any{
+					"work_from": map[string]any{
 						"type":        "string",
 						"description": "Optional running environment box ID. Use its environment template and copy its current branch, commits, and uncommitted Git work.",
 					},
 					"from_worktree": map[string]any{
 						"type":        "string",
-						"description": "With from_box, copy the work of that box's worktree with this branch checked out, instead of /workspace's.",
+						"description": "With work_from, copy the work of that box's worktree with this branch checked out, instead of /workspace's.",
 					},
 					"egress": map[string]any{
 						"type":        "string",
@@ -299,7 +294,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"ttl": map[string]any{
 						"type":        "string",
-						"description": "Optional lifetime, like 1h or 2d. The lead removes the box, running or asleep, with its snapshots, when it passes.",
+						"description": "Optional lifetime, like 1h or 2d. The lead removes the box, running or asleep, with its backups, when it passes.",
 					},
 				},
 				"additionalProperties": false,
@@ -592,11 +587,6 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional git branch for the new sandbox to work on.",
 					},
-					"from_state": map[string]any{
-						"type":        "string",
-						"enum":        []string{"now", "snapshot"},
-						"description": "now (the default) checkpoints a running source first; snapshot forks its last snapshot.",
-					},
 					"vcpus": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
@@ -619,12 +609,12 @@ func toolDefinitions() []toolDefinition {
 					},
 					"ttl": map[string]any{
 						"type":        "string",
-						"description": "Optional lifetime for the new sandbox, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when it passes. A fork never takes its source's.",
+						"description": "Optional lifetime for the new sandbox, like 1h or 2d. The lead removes it, running or asleep, with its backups, when it passes. A fork never takes its source's.",
 					},
 					"credentials": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Logins the fork is granted. Omit to grant none for non-admin tokens, or keep the source's for admins and direct CLI. Explicit grants require logins scope. A fork can't be granted a login its source lacks, and can't have fewer than its source (its snapshot may hold them): to run untrusted code with no logins, fork a box that was made with credentials [].",
+						"description": "Logins the fork is granted. Omit to grant none for non-admin tokens, or keep the source's for admins and direct CLI. Explicit grants require logins scope. A fork can't be granted a login its source lacks, and can't have fewer than its source (its memory or disk may hold them): to run untrusted code with no logins, fork a box that was made with credentials [].",
 					},
 					"profile": map[string]any{
 						"type":        "string",

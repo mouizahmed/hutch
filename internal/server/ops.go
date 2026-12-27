@@ -175,7 +175,7 @@ var templateWork = map[string]string{
 	api.OpEnvironmentCreate: "setup",
 	api.OpTemplateBox:       "boot",
 	api.OpTemplateBuild:     "build",
-	api.OpTemplateSnapshot:  "snapshot",
+	api.OpTemplatePublish:   "publish",
 }
 
 // templateWorkOf is the environment whose template an operation works on, "" for other work.

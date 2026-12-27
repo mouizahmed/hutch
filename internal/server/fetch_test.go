@@ -57,7 +57,7 @@ func TestLimitedBoxesAreFetchedFor(t *testing.T) {
 				"repos":  []map[string]any{{"repo": "github.com/acme/app", "path": "."}, {"repo": "github.com/acme/lib", "path": "lib"}},
 				"recipe": map[string]string{"hutch.toml": toml, "services": "web: true\n", "on-create.sh": "true\n", "verify.sh": "true\n"}}, http.StatusCreated)
 			v.call(http.MethodPost, "/v1/environments/lim/secrets/file", map[string]any{"path": ".env", "text": "A=1"}, http.StatusOK)
-			t1 := v.snapshot("lim", map[string]any{})
+			t1 := v.template("lim", map[string]any{})
 			v.limited("lim-template", egress)
 
 			// The build is open for Hutch's own setup alone.
@@ -116,14 +116,14 @@ func TestLimitedBoxesAreFetchedFor(t *testing.T) {
 				t.Errorf("cloud: origin/main %s, fetched by %q", got, v.fetched("cloud"))
 			}
 			// --work-from: the source's work, and its other repositories fetched.
-			if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: "moved", FromBox: "api", Credentials: []string{"*"}}), nil); err != nil {
+			if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: "moved", WorkFrom: "api", Credentials: []string{"*"}}), nil); err != nil {
 				t.Fatalf("work from a box: %v", err)
 			}
 			if got := gitIn(t, v.ws("moved")+"/lib", "rev-parse", "HEAD"); got != heads["lib"] || v.fetched("moved") != "lead" {
 				t.Errorf("work from a box: lib at %s, fetched by %q", got, v.fetched("moved"))
 			}
 			// A copy of a box keeps its code and fetches nothing.
-			v.call(http.MethodPost, "/v1/boxes/api/fork", map[string]any{"name": "copy", "from": "snapshot"}, http.StatusCreated)
+			v.call(http.MethodPost, "/v1/boxes/api/fork", map[string]any{"name": "copy"}, http.StatusCreated)
 			if got := v.fetched("copy"); got != "" {
 				t.Errorf("fork: fetched by %q", got)
 			}
@@ -145,7 +145,7 @@ func TestLimitedBoxesAreFetchedFor(t *testing.T) {
 			}
 			// The next build resolves what's newest in the limited template box.
 			heads["app"] = v.push("app", "NEWER", "x\n")
-			if t2 := v.snapshot("lim", map[string]any{}); t2.Commits["."] != heads["app"] {
+			if t2 := v.template("lim", map[string]any{}); t2.Commits["."] != heads["app"] {
 				t.Errorf("rebuilt at %v, want %s", t2.Commits, heads["app"])
 			}
 
@@ -184,7 +184,7 @@ func TestBoxesThatReachTheirRepositoryFetchThemselves(t *testing.T) {
 			}
 			v.call(http.MethodPost, "/v1/environments", map[string]any{"name": name,
 				"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}}, "recipe": map[string]string{"hutch.toml": toml}}, http.StatusCreated)
-			v.snapshot(name, map[string]any{})
+			v.template(name, map[string]any{})
 			v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": name, "credentials": []string{"*"}}, http.StatusCreated)
 			if got := v.fetched("work"); got != "itself" {
 				t.Errorf("fetched by %q", got)
@@ -199,7 +199,7 @@ func TestFetchForBoxFailsNamingTheHost(t *testing.T) {
 	v := newRepoVM(t, "app")
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "private",
 		"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}}, "recipe": map[string]string{"hutch.toml": "network.egress = \"deny\"\n"}}, http.StatusCreated)
-	v.snapshot("private", map[string]any{})
+	v.template("private", map[string]any{})
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="private"`)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -225,7 +225,7 @@ func TestLimitedBuildThatFailsIsNotLeftOpen(t *testing.T) {
 			body["repos"] = []map[string]any{{"repo": repo, "path": "."}}
 		}
 		v.call(http.MethodPost, "/v1/environments", body, http.StatusCreated)
-		resp := doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/"+name+"/template-snapshot", v.token, map[string]any{})
+		resp := doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/"+name+"/template-publish", v.token, map[string]any{})
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		got := string(raw)
@@ -248,7 +248,7 @@ func TestLimitedVersionKeepsItsAgents(t *testing.T) {
 		name := "agents-" + string(egress)
 		v.call(http.MethodPost, "/v1/environments", map[string]any{"name": name,
 			"recipe": map[string]string{"hutch.toml": "network.egress = \"" + string(egress) + "\"\n"}}, http.StatusCreated)
-		version := v.snapshot(name, map[string]any{})
+		version := v.template(name, map[string]any{})
 		version.Agents = "others"
 		if got := v.s.agentsOutdated(version); got != outdated {
 			t.Errorf("%s: outdated %v, want %v", egress, got, outdated)

@@ -135,7 +135,7 @@ func (d *deleting) backTo(older string) {
 	d.must(restored(d.t.Context(), d.s.store, d.down, ""))
 }
 
-func snapshotsOf(d *deleting, uid string) (n int) {
+func backupsOf(d *deleting, uid string) (n int) {
 	objs, err := d.down.List(d.t.Context(), "")
 	d.must(err)
 	for _, o := range objs {
@@ -147,7 +147,7 @@ func snapshotsOf(d *deleting, uid string) (n int) {
 }
 
 // whereIs fails unless the lead has x on a machine that has it, or on a lost one with
-// its snapshot in the bucket.
+// its backup in the bucket.
 func whereIs(d *deleting, id, uid string, machines ...*keeper) {
 	d.t.Helper()
 	b, err := d.s.store.box(id)
@@ -158,17 +158,17 @@ func whereIs(d *deleting, id, uid string, machines ...*keeper) {
 		}
 	}
 	if err != nil {
-		d.t.Fatalf("the lead has no %s: %v; machines: %q; %d of its snapshots in the bucket", id, err, on, snapshotsOf(d, uid))
+		d.t.Fatalf("the lead has no %s: %v; machines: %q; %d of its backups in the bucket", id, err, on, backupsOf(d, uid))
 	}
 	for _, m := range machines {
 		if _, ok := m.named(id); ok && m.id == b.Worker {
 			return
 		}
 	}
-	if lost, _ := d.s.workerLost(b.Worker); lost && snapshotsOf(d, uid) > 0 && len(on) == 0 {
+	if lost, _ := d.s.workerLost(b.Worker); lost && backupsOf(d, uid) > 0 && len(on) == 0 {
 		return
 	}
-	d.t.Fatalf("the lead has %s on %s (%s, owner %s); machines: %q; %d snapshots", id, b.Worker, b.State, b.Owner, on, snapshotsOf(d, uid))
+	d.t.Fatalf("the lead has %s on %s (%s, owner %s); machines: %q; %d backups", id, b.Worker, b.State, b.Owner, on, backupsOf(d, uid))
 }
 
 // cutCreate is x, whose create the restored lead has as begun on w1, though it ended
@@ -192,12 +192,12 @@ func cutCreate(t *testing.T) (d *deleting, w1, w2 *keeper) {
 	return d, w1, w2
 }
 
-// Undone, it would take the box's snapshots with it.
+// Undone, it would take the box's backups with it.
 func TestCutOffCreateOfABoxThatMoved(t *testing.T) {
 	for _, first := range []string{"w1", "w2"} {
 		t.Run(first+" connects first", func(t *testing.T) {
 			d, w1, w2 := cutCreate(t)
-			before := snapshotsOf(d, "b-x")
+			before := backupsOf(d, "b-x")
 			if first == "w1" {
 				w1.join(t, d.s)
 				w2.join(t, d.s)
@@ -206,9 +206,9 @@ func TestCutOffCreateOfABoxThatMoved(t *testing.T) {
 				w1.join(t, d.s)
 			}
 			eventually(t, "the intents are left", func() bool { return len(intentsLeft(t, d.s)) == 0 })
-			if n := snapshotsOf(d, "b-x"); n < before {
+			if n := backupsOf(d, "b-x"); n < before {
 				b, err := d.s.store.box("x")
-				t.Errorf("%d of x's %d snapshots are left; the lead has %s on %s, %v", n, before, b.ID, b.Worker, err)
+				t.Errorf("%d of x's %d backups are left; the lead has %s on %s, %v", n, before, b.ID, b.Worker, err)
 			}
 			whereIs(d, "x", "b-x", w1, w2)
 		})
@@ -276,7 +276,7 @@ func TestBoxMovedToAMachineLostWithTheLead(t *testing.T) {
 	d.must(d.s.store.setWorkerGone("w2"))
 	w1.join(t, d.s)
 	if _, err := d.s.store.box("x"); err != nil {
-		t.Fatalf("%v, though %d of its snapshots are in the bucket", err, snapshotsOf(d, "b-x"))
+		t.Fatalf("%v, though %d of its backups are in the bucket", err, backupsOf(d, "b-x"))
 	}
 	if _, err := d.s.awake(t.Context(), "x"); err != nil {
 		t.Fatal(err)
@@ -321,17 +321,17 @@ func TestLostMachineReturnsDuringARestore(t *testing.T) {
 // A bucket that can't be read decides nothing: the box is as the lead has it until it can.
 func TestNothingIsDecidedWithoutTheBucket(t *testing.T) {
 	d, w1, w2 := cutCreate(t)
-	before := snapshotsOf(d, "b-x")
+	before := backupsOf(d, "b-x")
 	d.s.vault.Store(&vault{bucket: unreadable{d.down}})
 	w1.join(t, d.s)
 	d.s.settleLost(t.Context())
-	if left := intentsLeft(t, d.s); len(left) != 1 || left[0].kind != intentCreate || snapshotsOf(d, "b-x") != before {
-		t.Fatalf("decided: %+v, %d of %d snapshots", left, snapshotsOf(d, "b-x"), before)
+	if left := intentsLeft(t, d.s); len(left) != 1 || left[0].kind != intentCreate || backupsOf(d, "b-x") != before {
+		t.Fatalf("decided: %+v, %d of %d backups", left, backupsOf(d, "b-x"), before)
 	}
 	d.s.vault.Store(&vault{bucket: d.down})
 	d.s.settleLost(t.Context())
-	if left := intentsLeft(t, d.s); len(left) != 0 || snapshotsOf(d, "b-x") != before {
-		t.Fatalf("left: %+v, %d of %d snapshots", left, snapshotsOf(d, "b-x"), before)
+	if left := intentsLeft(t, d.s); len(left) != 0 || backupsOf(d, "b-x") != before {
+		t.Fatalf("left: %+v, %d of %d backups", left, backupsOf(d, "b-x"), before)
 	}
 	whereIs(d, "x", "b-x", w1)
 	w2.join(t, d.s)
@@ -360,7 +360,7 @@ func TestBoxDeletedSinceTheBackup(t *testing.T) {
 	x, err := d.s.store.box("x")
 	d.must(err)
 	at, err := d.s.storeOf(x)
-	d.must(err, d.s.recordSnapshot(t.Context(), at, "", 1))
+	d.must(err, d.s.recordBackup(t.Context(), at, "", 1))
 	older := path.Join(d.s.cfg.Dir, "older.db")
 	d.must(d.s.store.copyTo(t.Context(), older))
 	d.rm("x")
@@ -377,7 +377,7 @@ func TestBoxDeletedSinceTheBackup(t *testing.T) {
 }
 
 // A lead restored to during a move that ended, whose destination is lost, by when the
-// bucket has only the snapshot the move made. That machine may be added again.
+// bucket has only the backup the move made. That machine may be added again.
 func TestEndedMoveToALostMachine(t *testing.T) {
 	for name, again := range map[string]bool{"used from the bucket": false, "its machine is added again": true} {
 		t.Run(name, func(t *testing.T) {
@@ -386,14 +386,14 @@ func TestEndedMoveToALostMachine(t *testing.T) {
 			w2.onRestore = func(api.RestoreParams) { d.must(d.s.store.copyTo(context.Background(), older)) }
 			_, err := d.s.move(t.Context(), "x", moveOpts{to: "w2"}, io.Discard, io.Discard)
 			d.must(err)
-			_, err = pruneBoxSnapshots(t.Context(), d.down, 1, false, nil)
+			_, err = pruneBoxBackups(t.Context(), d.down, 1, false, nil)
 			d.must(err)
 			d.backTo(older)
 			d.must(d.s.store.setWorkerGone("w2"))
 			w1.join(t, d.s)
 			d.s.settleLost(t.Context())
-			if n := snapshotsOf(d, "b-x"); n != 1 {
-				t.Fatalf("%d snapshots are left", n)
+			if n := backupsOf(d, "b-x"); n != 1 {
+				t.Fatalf("%d backups are left", n)
 			}
 			w9 := &keeper{fakeMachine: fakeMachine{id: "w9"}}
 			if again {
