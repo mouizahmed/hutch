@@ -47,7 +47,7 @@ export function DriftBanners({
         <div className={banner}>
           <span className="flex min-w-0 items-center gap-2.5">
             <AlertTriangle className="h-5 w-5 shrink-0 text-warn" />
-            {staleSummary(detail.stale_reasons, detail.templates.at(0)?.version)}
+            {staleSummary(detail.stale_reasons, detail.version_in_use)}
           </span>
           <button type="button" onClick={onRebuild} className="ui-button-secondary px-4">
             Rebuild template

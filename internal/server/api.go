@@ -86,6 +86,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.ModelsList:         s.modelsList,
 		api.TemplateList:       s.templateList,
 		api.TemplateRm:         s.templateRm,
+		api.TemplateUse:        s.templateUse,
 		api.MCPMessage:         s.mcpMessage,
 		api.EnvironmentRm:      s.environmentRm,
 		api.EnvironmentProfile: rpc.Typed(s.environmentProfile),
@@ -488,7 +489,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	return b, nil
 }
 
-// newFromTemplate makes n a box of its environment's newest template version,
+// newFromTemplate makes n a box of its environment's template version in use,
 // which stays pinned until n records it or the caller unpins.
 func (s *Server) newFromTemplate(n *newBox) (unpin func(), err error) {
 	v, unpin, err := s.selectTemplate(n.Environment)

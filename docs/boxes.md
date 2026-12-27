@@ -13,7 +13,7 @@ In a checkout of an environment's repository, once it has a template:
 hutch new "Fix the flaky login test"
 ```
 
-The box is a copy of the newest template version, on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. Boxes get a generated name like `quiet-fox` unless you give one with `--name`.
+The box is a copy of the [template version in use](templates.md#go-back-to-an-earlier-version), on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. Boxes get a generated name like `quiet-fox` unless you give one with `--name`.
 
 A box name has up to 63 lowercase letters, digits and hyphens, and starts with a letter or digit. An environment keeps some names for itself: with slug `app`, `app-template`, `app-resolve`, `app-v1`, `app-v2` and so on, and their `-refresh` and `-<six hex digits>[-build]` forms. A box can't be given one of those, and a new environment can't take a slug whose names a box already has. Where Hutch names a box after another (`-fork-1a2b`, `-restored-1a2b`, `-returned`), it cuts the first name to keep within 63.
 

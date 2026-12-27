@@ -254,7 +254,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/environments/{id}/templates/{version}": {
 		"delete": {
 			summary:     "Remove an environment template version",
-			description: "Accepts a positive version number such as 2 or v2. Requires boxes:write and a token without a box allowlist. The newest version cannot be removed.",
+			description: "Accepts a positive version number such as 2 or v2. Requires boxes:write and a token without a box allowlist. The version in use cannot be removed.",
 			query: []apiParam{
 				qBool("force", "Remove the version even if boxes were forked from it. Moving or handing off those boxes later may fail."),
 			},
@@ -263,8 +263,16 @@ var apiOps = map[string]map[string]apiOp{
 				http.StatusBadRequest: "Invalid version or force",
 				http.StatusForbidden:  "The token lacks boxes:write or has a box allowlist",
 				http.StatusNotFound:   "No such template version",
-				http.StatusConflict:   "The version is the newest, or boxes were forked from it and force is false",
+				http.StatusConflict:   "The version is in use, or boxes were forked from it and force is false",
 			},
+		},
+	},
+	"/v1/environments/{id}/templates/{version}/use": {
+		"post": {
+			summary:     "Start new boxes from a kept template version",
+			description: "Builds nothing and changes no box and no version; the next publish takes over. Requires boxes:write and a token without a box allowlist. recipe_differs says the version was built from another recipe than the current one, and recipe_revision which revision made it, absent when none is kept. restore_recipe restores it, and needs an admin token not limited to one environment.",
+			body:        ty[useTemplateHTTPRequest](),
+			resp:        ty[api.TemplateUseResult](),
 		},
 	},
 	"/v1/environments/{id}/doctor": {

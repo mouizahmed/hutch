@@ -161,13 +161,24 @@ When the agent's branch has an open pull request, the round goes on after `verif
 
 There's nothing to wait for, and the round ends as before, without an open pull request, or when the environment has no [GitHub account](agents.md#github-accounts). `verify.ci = false` turns this part off and keeps `verify.sh`. A message you send, or attaching to the terminal, ends the wait.
 
-`publish` builds first when needed, waits for the services to be up, and saves the next version. Building and publishing the same commit again reuses the build. New boxes start from the newest version; boxes that exist already keep their own environment.
+`publish` builds first when needed, waits for the services to be up, and saves the next version. Building and publishing the same commit again reuses the build. Publishing puts the new version in use: new boxes start from it, and boxes that exist already keep their own environment.
 
 ```sh
 hutch template versions
 ```
 
-Hutch keeps the newest `retention.template_versions` versions (3 by default), and any version a box was forked from.
+Hutch keeps the newest `retention.template_versions` versions (3 by default), the one in use, and any version a box was forked from.
+
+### Go back to an earlier version
+
+If a new version is bad, put an earlier kept one in use, with **Use this version** in the environment's **Template versions** card, or:
+
+```sh
+hutch template use v2                  # asks about the recipe at a terminal
+hutch template use v2 --restore-recipe
+```
+
+New boxes start from it until the next publish, with the environment's current [secret files](#files-outside-git). Nothing is built, and no box or version changes. If the version was built from another [recipe](#the-recipe) than the current one, you can restore that revision too; otherwise the recipe stays, so the next build still uses it. `hutch template versions` marks the version in use, and it can't be removed. When Hutch [publishes it again](install.md#upgrading) for a newer guest, the copy takes its place.
 
 ## Seeing what agents build
 
@@ -274,7 +285,7 @@ Mark an environment `isolated` (in the console's **Add environment** dialog, or 
 
 ## After a change to an environment
 
-Each change to what boxes are set up with raises the environment's `config_version`. The latest template is then `template_stale`, with `stale_reasons` (`repos`, `recipe`, `secrets`, `settings`), and boxes set up with older config are listed in `outdated_boxes`. **Apply config** on the environment's page (`POST /v1/environments/{id}/apply-config`) brings running boxes up to the current [secret files](#files-outside-git), logins and network policy without restarting them or their services. Sleeping boxes are reported and left alone. Changed repositories and recipes are on a box's disk: rebuild the template, and make new boxes from it.
+Each change to what boxes are set up with raises the environment's `config_version`. The template version in use is then `template_stale`, with `stale_reasons` (`repos`, `recipe`, `secrets`, `settings`), and boxes set up with older config are listed in `outdated_boxes`. **Apply config** on the environment's page (`POST /v1/environments/{id}/apply-config`) brings running boxes up to the current [secret files](#files-outside-git), logins and network policy without restarting them or their services. Sleeping boxes are reported and left alone. Changed repositories and recipes are on a box's disk: rebuild the template, and make new boxes from it.
 
 ## Remove an environment
 

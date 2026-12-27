@@ -45,7 +45,7 @@ var (
 // otherPosts make no box, or only the environment's own template and doctor
 // boxes, which the table leaves out. A new route must be put here or above.
 var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers/{id}/drain /v1/workers/{id}/undrain /v1/workers/{id}/lead /v1/upgrade /v1/tailnet
-/v1/environments /v1/environments/{id}/repos /v1/environments/{id}/recipe/restore /v1/environments/{id}/recipe/import /v1/environments/{id}/template-box
+/v1/environments /v1/environments/{id}/repos /v1/environments/{id}/recipe/restore /v1/environments/{id}/recipe/import /v1/environments/{id}/template-box /v1/environments/{id}/templates/{version}/use
 /v1/environments/{id}/template-build /v1/environments/{id}/template-publish /v1/environments/{id}/doctor /v1/environments/{id}/apply-config
 /v1/environments/{id}/secrets/file /v1/providers /v1/providers/{provider}/oauth /v1/mcp/found/promote /v1/mcp/oauth/start /v1/mcp/oauth/{id}/complete
 /v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/exec
@@ -58,7 +58,7 @@ var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers
 var otherTools = strings.Fields(`hutch_list_environments hutch_get_environment hutch_create_environment hutch_update_environment_repos hutch_apply_environment_config
 hutch_list_machines hutch_list_models hutch_list_providers hutch_list_mcp_sign_ins hutch_list_mcp_servers hutch_list_profiles hutch_drain_machine
 hutch_undrain_machine hutch_list_boxes hutch_get_box hutch_list_operations hutch_get_operation hutch_exec hutch_get_command hutch_run_agent
-hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box hutch_wait hutch_remove_box hutch_remove_template_version
+hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box hutch_wait hutch_remove_box hutch_remove_template_version hutch_use_template_version
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back`)
 
 var otherCommands = strings.Fields(`api attach auth command completion config console cp diff doctor env events exec forward github help init local login ls

@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS environments (
 	profile        TEXT NOT NULL DEFAULT '',
 	github         TEXT NOT NULL DEFAULT '',
 	peaks          TEXT NOT NULL DEFAULT '',
+	version_in_use INTEGER NOT NULL DEFAULT 0, -- the template version new boxes start from
+	last_version   INTEGER NOT NULL DEFAULT 0, -- the highest number a version had, also a removed one
 	created        TIMESTAMP NOT NULL
 );
 CREATE TABLE IF NOT EXISTS environment_repos (
@@ -1752,6 +1754,13 @@ func (s *store) recordVersion(in intent, b api.Box) error {
 				return nil, err
 			}
 		}
+		// A refresh takes its version's place only while that one is still in use.
+		if v.Refreshes > 0 {
+			var used bool
+			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM environments WHERE id = ? AND version_in_use = ?)`, v.Environment, v.Refreshes).Scan(&used); err != nil || !used {
+				return nil, cmp.Or(err, errSuperseded)
+			}
+		}
 		if v.Class != "" {
 			err = addTemplateBuild(tx, v.Environment, v.Version, v.Class, v.Box)
 		} else {
@@ -1770,27 +1779,38 @@ func (s *store) recordVersion(in intent, b api.Box) error {
 func addTemplate(x execer, t api.Template) error {
 	_, err := x.Exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Image, t.Agents)
+	if err != nil {
+		return err
+	}
+	// A publish finished late, after a newer one, doesn't take over.
+	_, err = x.Exec(`UPDATE environments SET version_in_use = ?1, last_version = ?1 WHERE id = ?2 AND last_version < ?1`, t.Version, t.Environment)
 	return err
 }
 
-// latestTemplate is an environment's newest template version, version 0 for none.
-func (s *store) latestTemplate(environment string) (api.Template, error) {
-	versions, err := s.templates(environment)
-	if err != nil || len(versions) == 0 {
-		return api.Template{}, err
+// versionInUse is the one of an environment's versions that new boxes start from,
+// version 0 for none.
+func versionInUse(versions []api.Template) api.Template {
+	if i := slices.IndexFunc(versions, func(t api.Template) bool { return t.InUse }); i >= 0 {
+		return versions[i]
 	}
-	return versions[0], nil
+	return api.Template{}
+}
+
+func (s *store) templateInUse(environment string) (api.Template, error) {
+	versions, err := s.templates(environment)
+	return versionInUse(versions), err
 }
 
 // templates lists an environment's versions, newest first.
 func (s *store) templates(environment string) ([]api.Template, error) {
 	return queryAll(s.readDB, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, image, agents,
-		(SELECT COALESCE(MAX(revision), 0) FROM recipe_revisions r WHERE r.environment_id = t.environment_id AND r.digest = t.recipe_digest AND r.created <= t.created)
+		(SELECT COALESCE(MAX(revision), 0) FROM recipe_revisions r WHERE r.environment_id = t.environment_id AND r.digest = t.recipe_digest AND r.created <= t.created),
+		EXISTS (SELECT 1 FROM environments e WHERE e.id = t.environment_id AND e.version_in_use = t.version)
 		FROM templates t WHERE environment_id = ? ORDER BY version DESC`,
 		func(rows *sql.Rows) (api.Template, error) {
 			t := api.Template{Environment: environment}
 			var commits string
-			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Image, &t.Agents, &t.RecipeRevision)
+			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Image, &t.Agents, &t.RecipeRevision, &t.InUse)
 			if err == nil {
 				err = json.Unmarshal([]byte(commits), &t.Commits)
 			}

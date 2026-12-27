@@ -520,7 +520,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	return err
 }
 
-// boxPlan says what forking the environment's newest template would do: which worker
+// boxPlan says what forking the environment's template version in use would do: which worker
 // and why, without starting anything.
 func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.PlanParams

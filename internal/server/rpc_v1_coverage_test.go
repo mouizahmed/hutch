@@ -100,6 +100,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.GitHubMain:         viaRoute("POST /v1/github/accounts/{login}/main"),
 	api.TemplateList:       viaRoute("GET /v1/environments/{id}"), // the environment's template versions
 	api.TemplateRm:         viaRoute("DELETE /v1/environments/{id}/templates/{version}"),
+	api.TemplateUse:        viaRoute("POST /v1/environments/{id}/templates/{version}/use"),
 	api.ThreadNew:          viaRoute("POST /v1/boxes/{id}/threads"),
 	api.ThreadRename:       viaRoute("PATCH /v1/boxes/{id}/threads/{n}"),
 	api.ThreadResume:       viaRoute("POST /v1/boxes/{id}/threads/{n}/resume"),

@@ -96,17 +96,17 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 			return none, rpc.Errorf(rpc.Invalid, "%s is not a box of %s", id, e.Slug)
 		}
 	}
-	latest, err := s.store.latestTemplate(e.ID)
+	current, err := s.store.templateInUse(e.ID)
 	if err != nil {
 		return none, err
 	}
-	changed, err := s.store.configChangedFor(e.ID, latest)
+	changed, err := s.store.configChangedFor(e.ID, current)
 	if err != nil {
 		return none, err
 	}
 	oldest := e.ConfigVersion
-	if latest.Version > 0 {
-		oldest = latest.ConfigVersion
+	if current.Version > 0 {
+		oldest = current.ConfigVersion
 	}
 	out := applyConfigHTTPResponse{ConfigVersion: e.ConfigVersion, Applied: []appliedBoxConfig{}}
 	for _, b := range targets {

@@ -761,7 +761,7 @@ hutch template publish [flags]
 
 ### hutch template rm
 
-Remove an old template version (v2 or 2): its box for each class and its record, as pruning does. It refuses the newest version, which new boxes start from, and a version boxes were forked from, since moving or handing those boxes off later builds on it; `--force` removes that anyway.
+Remove an old template version (v2 or 2): its box for each class and its record, as pruning does. It refuses the version in use, which new boxes start from, and a version boxes were forked from, since moving or handing those boxes off later builds on it; `--force` removes that anyway.
 
 ```text
 hutch template rm <version> [flags]
@@ -784,6 +784,19 @@ hutch template shell [flags]
 | --- | --- |
 | `--env <string>` | environment ID or slug (default: this repository) |
 
+### hutch template use
+
+Put a kept template version (v2 or 2) in use: new boxes start from it until the next publish. It builds nothing and changes no box and no version. When the version was built from another recipe than the current one, it asks whether to restore that revision; `--restore-recipe` does so without asking.
+
+```text
+hutch template use <version> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--env <string>` | environment ID or slug (default: this repository) |
+| `--restore-recipe` | also restore the recipe revision the version was built from |
+
 ### hutch template versions
 
 List template versions.
@@ -797,7 +810,7 @@ Also: `ls`, `list`.
 | Flag | |
 | --- | --- |
 | `--env <string>` | environment ID or slug (default: this repository) |
-| `--json` | print as JSON, newest (the one new boxes start from) first |
+| `--json` | print as JSON, newest first; in_use marks the one new boxes start from |
 
 ## Setup
 

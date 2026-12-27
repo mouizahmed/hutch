@@ -25,7 +25,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
 
-const templateRemovalBoxScopeError = "forbidden: removing a template version requires a token without a box allowlist"
+const templateBoxScopeError = "forbidden: removing or choosing a template version requires a token without a box allowlist"
 
 type httpGitRepo struct {
 	ID            string `json:"id"`
@@ -60,8 +60,8 @@ type httpEnvironmentSummary struct {
 	OutdatedBoxes    int                   `json:"outdated_boxes,omitempty" doc:"Boxes set up with older config"`
 	Isolated         bool                  `json:"isolated,omitempty"`
 	Peaks            *api.Peaks            `json:"peaks,omitempty"`
-	LatestVersion    int                   `json:"latest_version"`
-	LatestCommit     string                `json:"latest_commit,omitempty"`
+	VersionInUse     int                   `json:"version_in_use" doc:"The template version new boxes start from, 0 before one is published"`
+	CommitInUse      string                `json:"commit_in_use,omitempty"`
 	VersionsCount    int                   `json:"versions_count"`
 	TemplateBox      string                `json:"template_box,omitempty"`
 	TemplateBoxState api.BoxState          `json:"template_box_state,omitempty"`
@@ -76,11 +76,13 @@ type httpEnvironmentSummary struct {
 type httpEnvironmentDetailResp struct {
 	Environment   api.Environment   `json:"environment"`
 	Templates     []api.Template    `json:"templates"`
+	RecipeDigest  string            `json:"recipe_digest,omitempty" doc:"Of the current recipe, to compare with a template version's"`
 	TemplateBox   *api.Box          `json:"template_box,omitempty"`
 	SecretsFiles  []guestproto.File `json:"secrets_files"`
 	SecretsDigest string            `json:"secrets_digest,omitempty"`
 	ActiveBoxes   []api.Box         `json:"active_boxes"`
-	TemplateStale bool              `json:"template_stale" doc:"The config changed since the latest template was built"`
+	TemplateStale bool              `json:"template_stale" doc:"The config changed since the template version in use was built"`
+	VersionInUse  int               `json:"version_in_use" doc:"The template version new boxes start from, 0 before one is published"`
 	StaleReasons  []string          `json:"stale_reasons,omitempty" doc:"What changed since: repos, recipe, secrets, settings"`
 	OutdatedBoxes []string          `json:"outdated_boxes,omitempty" doc:"Boxes set up with older config"`
 }
@@ -434,10 +436,10 @@ func (s *Server) environmentSummaries(ctx context.Context, tok *api.APIToken) ([
 		}
 		if tmpls, err := s.store.templates(p.ID); err == nil {
 			summary.VersionsCount = len(tmpls)
-			if len(tmpls) > 0 {
-				summary.LatestVersion = tmpls[0].Version
-				summary.LatestCommit = tmpls[0].RootCommit()
-				summary.TemplateStale = templateStale(p, tmpls)
+			if v := versionInUse(tmpls); v.Version > 0 {
+				summary.VersionInUse = v.Version
+				summary.CommitInUse = v.RootCommit()
+				summary.TemplateStale = templateStale(p, v)
 			}
 		}
 		if files, _, err := s.environmentSecretFiles(p.ID); err == nil {
@@ -471,9 +473,9 @@ func environmentBoxes(e api.Environment, all []api.Box) (template *api.Box, work
 	return template, work, outdated
 }
 
-// templateStale says e's config changed since its newest template was built.
-func templateStale(e api.Environment, newestFirst []api.Template) bool {
-	return len(newestFirst) > 0 && e.ConfigVersion > newestFirst[0].ConfigVersion
+// templateStale says e's config changed since v, its version in use, was built.
+func templateStale(e api.Environment, v api.Template) bool {
+	return v.Version > 0 && e.ConfigVersion > v.ConfigVersion
 }
 
 // withoutData is files without what's in them.
@@ -534,12 +536,17 @@ func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id st
 	}
 	template, active, outdated := environmentBoxes(environment, allBoxes)
 	var stale []string
-	if templateStale(environment, tmpls) {
-		changed, err := s.store.configChangedFor(environment.ID, tmpls[0])
+	rec, err := s.store.recipe(environment.ID, 0)
+	if err != nil {
+		return none, err
+	}
+	current := versionInUse(tmpls)
+	if templateStale(environment, current) {
+		changed, err := s.store.configChangedFor(environment.ID, current)
 		if err != nil {
 			return none, err
 		}
-		stale = changedSince(changed, tmpls[0].ConfigVersion)
+		stale = changedSince(changed, current.ConfigVersion)
 	}
 	return httpEnvironmentDetailResp{
 		Environment:   environment,
@@ -548,7 +555,9 @@ func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id st
 		SecretsFiles:  withoutData(files),
 		SecretsDigest: digest,
 		ActiveBoxes:   active,
-		TemplateStale: templateStale(environment, tmpls),
+		TemplateStale: templateStale(environment, current),
+		VersionInUse:  current.Version,
+		RecipeDigest:  rec.digest,
 		StaleReasons:  stale,
 		OutdatedBoxes: outdated,
 	}, nil
@@ -1160,21 +1169,55 @@ func (s *Server) runTemplateOp(w http.ResponseWriter, r *http.Request, tok *api.
 	})
 }
 
-func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+// pathTemplateVersion is the version of a /v1/environments/{id}/templates/{version}
+// request the token may change; without one it has answered.
+func (s *Server) pathTemplateVersion(w http.ResponseWriter, r *http.Request, tok *api.APIToken) (environment string, version int, ok bool) {
 	if len(tok.Boxes) > 0 {
-		writeJSONError(w, http.StatusForbidden, templateRemovalBoxScopeError)
-		return
+		writeJSONError(w, http.StatusForbidden, templateBoxScopeError)
+		return "", 0, false
 	}
-	query := r.URL.Query()
-	environment, ok := s.authorizeEnvironment(w, tok, r.PathValue("id"))
+	environment, ok = s.authorizeEnvironment(w, tok, r.PathValue("id"))
 	if !ok {
-		return
+		return "", 0, false
 	}
 	version, err := strconv.Atoi(strings.TrimPrefix(r.PathValue("version"), "v"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "version must be a positive number, like v2")
+		return "", 0, false
+	}
+	return environment, version, true
+}
+
+type useTemplateHTTPRequest struct {
+	RestoreRecipe bool `json:"restore_recipe,omitempty" doc:"Also restore the recipe revision the version was built from; requires an admin token not limited to one environment"`
+}
+
+func (s *Server) httpUseTemplateVersion(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[useTemplateHTTPRequest](r, true)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	environment, version, ok := s.pathTemplateVersion(w, r, tok)
+	if !ok {
+		return
+	}
+	// As POST /v1/environments/{id}/recipe/restore.
+	if req.RestoreRecipe && (!tok.HasScope("admin") || tok.Environment != "") {
+		writeJSONError(w, http.StatusForbidden, "forbidden: restoring a recipe requires an admin token not limited to one environment")
+		return
+	}
+	out, err := s.useTemplateVersion(api.TemplateUseParams{Environment: environment, Version: version, RestoreRecipe: req.RestoreRecipe})
+	writeResult(w, http.StatusOK, out, err)
+}
+
+func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	environment, version, ok := s.pathTemplateVersion(w, r, tok)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	var err error
 	var force bool
 	if query.Has("force") {
 		force, err = strconv.ParseBool(query.Get("force"))

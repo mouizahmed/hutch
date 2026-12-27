@@ -89,6 +89,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/environments/{id}/template-build", s.withAuth("boxes:write", s.httpEnvironmentTemplateBuild))
 	mux.HandleFunc("POST /v1/environments/{id}/template-publish", s.withAuth("boxes:write", s.httpEnvironmentTemplatePublish))
 	mux.HandleFunc("DELETE /v1/environments/{id}/templates/{version}", s.withAuth("boxes:write", s.httpRemoveTemplateVersion))
+	mux.HandleFunc("POST /v1/environments/{id}/templates/{version}/use", s.withAuth("boxes:write", s.httpUseTemplateVersion))
 	mux.HandleFunc("POST /v1/environments/{id}/doctor", s.withAuth("admin", s.httpEnvironmentDoctor))
 	mux.HandleFunc("POST /v1/environments/{id}/apply-config", s.withAuth("admin", s.httpEnvironmentApplyConfig))
 	mux.HandleFunc("GET /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsGet))
@@ -611,7 +612,7 @@ func (s *Server) authorizeWorkFrom(tok *api.APIToken, req createBoxHTTPRequest) 
 }
 
 // forkSource is the box whose grants a fork starts from: the named source, or
-// the environment's newest template version. Empty when there is none to check.
+// the environment's template version in use. Empty when there is none to check.
 func (req createBoxHTTPRequest) forkSource(s *Server) string {
 	environment := req.Environment
 	if req.WorkFrom != "" {
@@ -622,10 +623,11 @@ func (req createBoxHTTPRequest) forkSource(s *Server) string {
 	if environment == "" {
 		return ""
 	}
-	if versions, err := s.store.templates(environment); err == nil && len(versions) > 0 {
-		return versions[0].Box
+	v, err := s.store.templateInUse(environment)
+	if err != nil {
+		return ""
 	}
-	return ""
+	return v.Box
 }
 
 // createLogins is requestLogins for a box of an environment. Unasked, an
@@ -2014,17 +2016,43 @@ func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment
 	if err := b.checkScope("boxes:write"); err != nil {
 		return "", err
 	}
-	if len(b.tok.Boxes) > 0 {
-		return "", errors.New(templateRemovalBoxScopeError)
-	}
-	if b.tok.Environment != "" {
-		id, err := b.s.resolveEnvironmentRef(environment)
-		if err != nil || !b.tok.AllowsEnvironment(id) {
-			return "", fmt.Errorf("forbidden: token is not allowed to access environment %q", environment)
-		}
-		environment = id
+	environment, err = b.templateEnvironment(environment)
+	if err != nil {
+		return "", err
 	}
 	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: version, Force: force})
+}
+
+// templateEnvironment is ref for a token that may change its template versions.
+func (b *tokenMCPBackend) templateEnvironment(ref string) (string, error) {
+	if len(b.tok.Boxes) > 0 {
+		return "", errors.New(templateBoxScopeError)
+	}
+	if b.tok.Environment != "" {
+		id, err := b.s.resolveEnvironmentRef(ref)
+		if err != nil || !b.tok.AllowsEnvironment(id) {
+			return "", fmt.Errorf("forbidden: token is not allowed to access environment %q", ref)
+		}
+		return id, nil
+	}
+	return ref, nil
+}
+
+func (b *tokenMCPBackend) UseTemplateVersion(_ context.Context, environment string, version int, restoreRecipe bool) (any, error) {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return nil, err
+	}
+	environment, err := b.templateEnvironment(environment)
+	if err != nil {
+		return nil, err
+	}
+	// Restoring is work on the recipe, with the same token.
+	if restoreRecipe {
+		if _, err := b.recipeEnvironment(environment); err != nil {
+			return nil, err
+		}
+	}
+	return b.s.useTemplateVersion(api.TemplateUseParams{Environment: environment, Version: version, RestoreRecipe: restoreRecipe})
 }
 
 // environment is the one ref names, for a token with scope that may reach it.
