@@ -48,6 +48,7 @@
         "pages": [
           "templates",
           "boxes",
+          "how-boxes-are-made",
           "console",
           "handoff",
           "git",

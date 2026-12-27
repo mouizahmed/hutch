@@ -13,9 +13,9 @@ In a checkout of an environment's repository, once it has a template:
 hutch new "Fix the flaky login test"
 ```
 
-The box is a copy of the [template version in use](templates.md#go-back-to-an-earlier-version), on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. A box you don't name gets a free one like `quiet-fox`, and an unnamed copy `<source>-fork-` and four hex digits, however you make it: `hutch`, `/v1`, MCP or the console.
+[What it gets](how-boxes-are-made.md) depends on how you make it. This one is a copy of the [template version in use](templates.md#go-back-to-an-earlier-version), on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. A box you don't name gets a free one like `quiet-fox`, and an unnamed copy `<source>-fork-` and four hex digits, however you make it: `hutch`, `/v1`, MCP or the console.
 
-A box name has up to 63 lowercase letters, digits and hyphens, and starts with a letter or digit. An environment keeps some names for itself: with slug `app`, `app-template`, `app-resolve`, `app-v1`, `app-v2` and so on, and their `-refresh` and `-<six hex digits>[-build]` forms. A box can't be given one of those, and a new environment can't take a slug whose names a box already has. Where Hutch names a box after another (`-fork-1a2b`, `-restored-1a2b`, `-returned`), it cuts the first name to keep within 63.
+A box name has up to 63 lowercase letters, digits and hyphens, and starts with a letter or digit. An environment keeps some names for itself: with slug `app`, `app-template`, `app-resolve`, `app-v1`, `app-v2` and so on, and their `-refresh` and `-<six hex digits>[-build]` forms. A box can't be given one of those, and a new environment can't take a slug whose names a box already has. Where Hutch names a box after another (`-fork-1a2b`, `-returned`), it cuts the first name to keep within 63.
 
 | Flag | |
 | --- | --- |
@@ -29,15 +29,17 @@ A box name has up to 63 lowercase letters, digits and hyphens, and starts with a
 | `--ttl 2h` | Remove the box after this long, running or asleep, with its backups; `hutch ls` shows when. Unpushed work goes with it. |
 | `--dry-run` | Say which template, logins, and network access the box would get, and start nothing. |
 
-Outside an environment, or with `--image base`, a box boots from an image instead of a template: no checkout, nothing installed beyond the image. Such a box has no agent CLIs either: requesting one tells you it's missing and keeps the box so you can start a shell with `--cmd bash`:
+Outside an environment, or with `--image`, a box has no template, checkout or secret files. See [what a new box gets](how-boxes-are-made.md).
+
+`--image base`, the default outside an environment, is a fork of its machine's default template: the default image with the agents installed. Another image boots cold, and Hutch then installs the agents in it; one that lacks what an agent needs is made anyway and [says so](#setup-problems).
 
 ```sh
-hutch new --image base --cpu 1 --memory 1G --cmd bash --name scratch
+hutch new --image node:22 --cpu 1 --memory 1G --cmd bash --name scratch
 ```
 
-A box outside an environment is backed up, moved and restored like any other. Its backups are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
+A box outside an environment is backed up, moved and restored like any other. Its backups are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's.
 
-A new box outside an environment is a fork of its machine's default template, the default image with the agents installed. It has the template's size and starts from its memory, unless you [set `size.cpu` or `size.memory`](configuration.md#grants) in your config or ask for another size. The first one builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A stop of `hutchd` waits for the new boxes that need it, and a build that nobody waits for is cut short and started again later. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
+The default template has its own size, which a box starts at unless you [set `size.cpu` or `size.memory`](configuration.md#grants) in your config or ask for another. The first box that needs it builds it, as does the first after an upgrade or a change of agents; others wait for that same build, which `hutch operations` lists and `hutch operations cancel` stops. A stop of `hutchd` waits for the new boxes that need it, and a build that nobody waits for is cut short and started again later. A step of it that makes no progress for a few minutes fails the build, `hutch doctor` shows why, and the next box builds again.
 
 If the machines are full, or `limits.awake_boxes` (8) boxes are already awake, a new box queues and starts when there's room. `hutch ls` shows why it's waiting.
 
@@ -167,9 +169,9 @@ A box that goes while something waits for it answers as any missing box. A calle
 hutch fork <box> [--name <name>] [--branch <branch>] [--cpu <n>] [--memory <size>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved: one that would wake cold, as after a resize, has its copy boot from its disk. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved: one that would wake cold, as after a resize, has its copy boot from its disk. The copy is made on the machine the box is on, and a size the machine can't hold fails and makes nothing. [What a new box gets](how-boxes-are-made.md) has what comes from the box: its files, logins, network policy and size.
 
-That holds however a box is copied: fork or `--from`. A box made with `--work-from` follows the same network rules for the box whose work it takes, and gets no logins that box lacks. It gets the branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy), and keeps only the `network.allow` targets the environment and your grants still give. A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
+A box made with `--work-from` instead starts from the template, with the other box's branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so.
 
 In an environment it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork`, `POST /v1/boxes` with `from` and the MCP `hutch_fork_box` tool do the same and take the same options; `hutch new --from <box>` also starts an agent in the copy.
 
@@ -188,7 +190,7 @@ A running box is saved first and runs on; a sleeping one isn't woken. The snapsh
 
 A snapshot's name is one no box or other snapshot has. It stays until you delete it: it never runs, is never cleaned up, and doesn't go with its box. `ls` shows how much disk each one takes, counting what it shares with its box, and whether it's in the [bucket](backups.md), where it outlives its machine. There's no limit on how many you keep. An environment that has snapshots can't be deleted until they are.
 
-A box started from one is a [copy](#fork-a-box), made on the machine the snapshot is on, with one difference: its secret files are the environment's as they are now, and those the environment no longer has are deleted. Its code is as it was saved, on a branch of its own, and `on-create.sh` doesn't run. Its network is the stricter of the box's when it was saved and the environment's now. `hutch new --from`, `hutch fork` and `hutch run --push --from` all take a snapshot's name.
+A box started from one is a [copy](#fork-a-box), made on the machine the snapshot is on, except that it gets the environment's secret files as they are now ([what a new box gets](how-boxes-are-made.md)). `hutch new --from`, `hutch fork` and `hutch run --push --from` all take a snapshot's name.
 
 Deleting a snapshot leaves the boxes started from it. `/v1/snapshots` and the MCP tools `hutch_save_snapshot`, `hutch_list_snapshots` and `hutch_remove_snapshot` do the same.
 
@@ -199,7 +201,7 @@ hutch move <box> --to <machine>
 hutch resize <box> --cpu 8 --memory 16G --disk 100G
 ```
 
-A move is warm between machines of the same machine class, and cold otherwise. A resize is always a cold boot: running processes restart, and each agent's terminal waits at its session picker. CPU and memory can go up or down; the disk only grows. A box that no longer fits its machine moves to one that does.
+A move is warm between machines of the same machine class, and cold otherwise. With one machine there is nowhere to move to, and it's refused. A resize is always a cold boot: running processes restart, and each agent's terminal waits at its session picker. CPU and memory can go up or down; the disk only grows. A box that no longer fits its machine moves to one that does.
 
 Both run on `hutchd`, not your terminal. Ctrl-C stops following and the operation goes on; `hutch operations` lists what is running, `hutch operations <id>` shows one, and `hutch operations cancel <id>` cancels it. See [long operations](api-and-mcp.md#long-operations).
 

@@ -12,7 +12,7 @@ An environment's recipe is the files its template is built from, kept by Hutch i
 | --- | --- | --- | --- | --- |
 | `Dockerfile` | no | the image build | on the machine, with the recipe as its context | Every build |
 | `services` | no | `dev` | box init | From the build on, in every box |
-| `on-create.sh` | no | `dev` | `/workspace` | Every build, and every new box |
+| `on-create.sh` | no | `dev` | `/workspace` | Every build, and every box [made from the template](../how-boxes-are-made.md) or with `--work-from` |
 | `verify.sh` | no, but recommended | `dev` | `/workspace` | Every build |
 | `hutch.toml` | no | read by Hutch | | Every build, and commands for the environment |
 | `fingerprint.sh` | no | `dev` | `/workspace` | `hutch doctor --template` only |
@@ -61,7 +61,7 @@ Services are running in the template version, so every box starts with them up. 
 
 ## on-create.sh
 
-Runs after checkout: in the build, where a failure fails the build, and again in every new box, on the box's own branch, which may be newer than the template. In a new box, a failure is reported and the box is created anyway.
+Runs after checkout: in the build, where a failure fails the build, and again in every box made from the template or with `--work-from`, on the box's own branch, which may be newer than the template. A copy of a box doesn't run it. In a new box, a failure is reported and the box is created anyway.
 
 Keep it incremental, so the template does the slow first run and boxes are quick: `npm install --prefer-offline`, pending migrations.
 

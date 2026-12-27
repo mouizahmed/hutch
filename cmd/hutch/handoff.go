@@ -122,7 +122,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		environment = len(versions) > 0
 	}
 	if !environment {
-		return res, fmt.Errorf("%s has no environment template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
+		return res, fmt.Errorf("%s has no environment template to start from: run hutch init in its Git repository, then hutch template publish, and retry hutch cloud", dir)
 	}
 	p.Environment, p.Path = ref, laptopPath(repo.Root)
 	if _, err := offerGrants(ctx, sess, ref); err != nil {

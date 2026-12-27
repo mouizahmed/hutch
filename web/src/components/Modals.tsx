@@ -325,8 +325,8 @@ export function CreateBoxModal({
   const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 
   return (
-    <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2">
+    <ModalFrame title="New box" onClose={onClose}>
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-1.5">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
@@ -469,7 +469,7 @@ export function CreateBoxModal({
                 </div>
                 <div>
                   <label className={label}>Memory (MiB)</label>
-                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} placeholder={imageSize?.memory ?? "default"} className={field} />
+                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} placeholder={imageSize ? String(Number.parseInt(imageSize.memory, 10) * (imageSize.memory.endsWith("GB") ? 1024 : 1)) : "default"} className={field} />
                 </div>
               </div>
             )}
@@ -521,7 +521,7 @@ export function CreateBoxModal({
                   </div>
                 </div>
                 <textarea
-                  rows={2}
+                  rows={1}
                   aria-label="Prompt"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
@@ -572,37 +572,7 @@ export function CreateBoxModal({
                   )}
                 </div>
               </Section>
-              {profiles.length > 1 && (
-                <Section id="profile" title={`Credential profile${profile && ` · ${profile}`}`}>
-                  <PixelSelect
-                    ariaLabel="Credential profile"
-                    value={profile}
-                    onChange={(v) => {
-                      setProfile(v);
-                      // Logins, models and custom providers are the profile's own.
-                      setTicked(null);
-                      setModel("");
-                      setProvider("");
-                    }}
-                    options={[
-                      {
-                        value: "",
-                        label:
-                          sourceType === "snapshot"
-                            ? "The snapshot's"
-                            : sourceType === "box" || sourceType === "live"
-                            ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
-                            : environmentProfile
-                              ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
-                              : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
-                      },
-                      ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
-                    ]}
-                  />
-                  <p className="text-ui-meta text-ink-3">Its logins, keys, providers, default agent and models.</p>
-                </Section>
-              )}
-              <Section id="network" title={`${sourceType === "image" && logins.offered.length > 0 ? "Logins and network" : "Outbound network"} · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}${credentials ? ` · ${credentials.length} of ${logins.offered.length} logins` : ""}`}>
+              <Section id="network" title={`${[profiles.length > 1 && `Profile${profile && ` ${profile}`}`, sourceType === "image" && logins.offered.length > 0 && "logins", "outbound network"].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase())} · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}${credentials ? ` · ${credentials.length} of ${logins.offered.length} logins` : ""}`}>
                 {sourceType === "image" && logins.offered.length > 0 && (
                   <div role="group" aria-label="Logins" className="flex max-h-16 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">
                     {logins.offered.map((l) => (
@@ -617,12 +587,41 @@ export function CreateBoxModal({
                     ))}
                   </div>
                 )}
-                <div className="grid grid-cols-3 gap-2">
+                <div className={`grid grid-cols-3 gap-2 ${profiles.length > 1 ? "sm:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,2fr)]" : ""}`}>
                   {(["open", "deny", "allowlist"] as const).map((m) => (
                     <button key={m} type="button" onClick={() => setEgress(egress === m ? "" : m)} className={seg(shownEgress === m)}>
                       {EGRESS[m]}
                     </button>
                   ))}
+                  {profiles.length > 1 && (
+                    <div className="col-span-3 min-w-0 sm:col-span-1">
+                    <PixelSelect
+                      ariaLabel="Credential profile"
+                      value={profile}
+                      onChange={(v) => {
+                        setProfile(v);
+                        // Logins, models and custom providers are the profile's own.
+                        setTicked(null);
+                        setModel("");
+                        setProvider("");
+                      }}
+                      options={[
+                        {
+                          value: "",
+                          label:
+                            sourceType === "snapshot"
+                              ? "The snapshot's"
+                              : sourceType === "box" || sourceType === "live"
+                              ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
+                              : environmentProfile
+                                ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
+                                : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
+                        },
+                        ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+                      ]}
+                    />
+                    </div>
+                  )}
                 </div>
                 {egress === "allowlist" && (
                   <input
@@ -639,7 +638,7 @@ export function CreateBoxModal({
           </>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-2">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => (plan ? setPlan(null) : void handlePlan())}

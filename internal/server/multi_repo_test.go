@@ -226,6 +226,12 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 			}
 			return b, err
 		}),
+		api.BoxStatus: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return guestproto.Status{}, nil },
+		api.BoxWake: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			b, err := s.store.box(p.ID)
+			b.State, b.Generation = api.BoxRunning, b.Generation+1
+			return b, err
+		}),
 		api.BoxSleep: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			b, err := s.store.box(p.ID)
 			b.State, b.Generation = api.BoxAsleep, b.Generation+1

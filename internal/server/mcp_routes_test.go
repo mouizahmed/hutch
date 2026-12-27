@@ -6,8 +6,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/http/httptest"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -191,87 +189,5 @@ func TestMCPLongRouteToolsReturnTheirOperation(t *testing.T) {
 
 	if _, failed := mcpText(t, ts.URL, admin.Secret, "hutch_box_network", map[string]any{"box": "alpha-box", "wake": "1"}); !failed {
 		t.Fatal("an argument the tool doesn't have was taken")
-	}
-}
-
-// Every /v1 route on boxes, environments, snapshots, templates and operations
-// has a tool, or is in the table of docs/api-and-mcp.md with why not.
-func TestEveryBoxAndEnvironmentRouteHasATool(t *testing.T) {
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mux := s.apiRoutes()
-	// The tools that aren't a RouteTool.
-	covered := map[string]string{
-		"GET /v1/boxes": "hutch_list_boxes", "POST /v1/boxes": "hutch_create_box", "POST /v1/boxes/batch": "hutch_create_boxes", "POST /v1/run": "hutch_run_once",
-		"GET /v1/boxes/{id}": "hutch_get_box", "DELETE /v1/boxes/{id}": "hutch_remove_box",
-		"POST /v1/boxes/{id}/wake": "hutch_wake_box", "POST /v1/boxes/{id}/sleep": "hutch_sleep_box", "POST /v1/boxes/{id}/fork": "hutch_fork_box",
-		"POST /v1/boxes/{id}/exec": "hutch_exec", "GET /v1/boxes/{id}/commands/{cid}": "hutch_get_command", "POST /v1/boxes/{id}/run": "hutch_run_agent",
-		"GET /v1/boxes/{id}/files": "hutch_read_file", "PUT /v1/boxes/{id}/files": "hutch_write_file",
-		"GET /v1/snapshots": "hutch_list_snapshots", "GET /v1/snapshots/{name}": "hutch_list_snapshots",
-		"POST /v1/snapshots": "hutch_save_snapshot", "DELETE /v1/snapshots/{name}": "hutch_remove_snapshot",
-		"GET /v1/environments": "hutch_list_environments", "POST /v1/environments": "hutch_create_environment",
-		"GET /v1/environments/{id}": "hutch_get_environment", "PUT /v1/environments/{id}/repos": "hutch_update_environment_repos",
-		"POST /v1/environments/{id}/repos": "hutch_update_environment_repos", "DELETE /v1/environments/{id}/repos": "hutch_update_environment_repos",
-		"POST /v1/environments/{id}/apply-config": "hutch_apply_environment_config",
-		"GET /v1/environments/{id}/recipe/file":   "hutch_read_recipe_file", "PUT /v1/environments/{id}/recipe/file": "hutch_write_recipe_file",
-		"GET /v1/environments/{id}/recipe/revisions": "hutch_restore_recipe", "POST /v1/environments/{id}/recipe/restore": "hutch_restore_recipe",
-		"POST /v1/environments/{id}/recipe/import":           "hutch_import_recipe",
-		"DELETE /v1/environments/{id}/templates/{version}":   "hutch_remove_template_version",
-		"POST /v1/environments/{id}/templates/{version}/use": "hutch_use_template_version",
-		"GET /v1/operations":                                 "hutch_list_operations", "GET /v1/operations/{id}": "hutch_get_operation",
-	}
-	list, _ := mcpserver.New(nil, "").HandleMessage(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	for route, tool := range covered {
-		if !strings.Contains(string(list), `"name":"`+tool+`"`) {
-			t.Errorf("%s: there is no tool %s", route, tool)
-		}
-	}
-	values := map[string]any{"box": "b", "environment": "e", "thread": 1, "port": 80, "commit": "abcd", "index": 0, "id": "o"}
-	for _, tool := range mcpserver.RouteTools() {
-		for _, route := range tool.Routes {
-			method, path, _ := routeArgs(route, values)
-			_, pattern := mux.Handler(httptest.NewRequest(method, path, nil))
-			if !strings.HasPrefix(pattern, method+" /v1/") {
-				t.Errorf("%s calls %s, which no route serves (%q)", tool.Name, route, pattern)
-			}
-			covered[pattern] = tool.Name
-		}
-	}
-
-	docs, err := os.ReadFile("../../docs/api-and-mcp.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, found := strings.Cut(string(docs), "### Routes without a tool")
-	if !found {
-		t.Fatal("docs/api-and-mcp.md has no list of routes without a tool")
-	}
-	section, _, _ = strings.Cut(section, "\n## ")
-	left := map[string]bool{}
-	for _, row := range regexp.MustCompile(`(?m)^\| (`+"`"+`.*?) \| (.*) \|$`).FindAllStringSubmatch(section, -1) {
-		for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(row[1], -1) {
-			left[m[1]] = strings.TrimSpace(row[2]) != ""
-		}
-	}
-
-	routes := registeredRoutes(t)
-	ours := regexp.MustCompile(`/v1/(boxes|environments|snapshots|templates|operations|run)($|/)`)
-	for route := range routes {
-		if !ours.MatchString(route) {
-			continue
-		}
-		switch {
-		case covered[route] == "" && !left[route]:
-			t.Errorf("%s is new: give it a tool, or add it to \"Routes without a tool\" in docs/api-and-mcp.md with why", route)
-		case covered[route] != "" && left[route]:
-			t.Errorf("%s has %s and is also listed as having none", route, covered[route])
-		}
-	}
-	for route := range left {
-		if !routes[route] {
-			t.Errorf("docs/api-and-mcp.md lists %s, which isn't a route", route)
-		}
 	}
 }

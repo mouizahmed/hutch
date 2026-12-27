@@ -34,13 +34,12 @@ hutch config validate                  # check every layer against the schema
 | Key | Layer | Default | |
 | --- | --- | --- | --- |
 | `default_agent` | environment | the credential profile's | Agent for the environment's new terminals |
-| `size.cpu`, `size.memory` | user, environment | `4`, `8G` | Each box's vCPUs and memory |
-| `disk.size` | environment | `50G` | Each box's disk, allocated as it's used |
+| `size.cpu`, `size.memory` | user, environment | `4`, `8G` | vCPUs and memory of a template and its boxes, and of a box from an image |
+| `disk.size` | environment | `50G` | Disk of a template and its boxes, allocated as it's used |
 | `idle_timeout` | environment | `10m` | A box sleeps after this long without activity |
 | `base` | environment | the default branch | Branch new boxes start from |
 | `autonomy` | user, environment request | `full` | `full`: agents run without asking permission; `ask`: they ask |
 | `credentials` | user, environment request | `["*"]` | Which of its credential profile's logins a box gets, and with `gh`, its GitHub account's |
-
 | `network.allow` | environment request | none | Private `host:port` targets boxes may reach |
 | `network.egress` | user, environment request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts (including granted `mcp/<name>` hosts) and `network.allow`, through the proxy; `deny`: only granted login hosts (including granted `mcp/<name>` hosts) and `network.allow` |
 | `network.domains` | user, environment request | none | Domains (and their subdomains) boxes may reach when `network.egress` is `allowlist` |
@@ -78,7 +77,8 @@ hutch config sync --theirs   # the machine's copy wins
 
 A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, `network.egress`, and `network.domains`. An environment gets what it asks for up to your own value, plus whatever you've granted it. `network.egress` runs from `deny`, the strictest, through `allowlist` to `open`, so an environment can always ask for a stricter one. While your own `network.egress` is `allowlist`, an environment's `network.domains` can narrow your list (a subdomain of one of yours counts) but not add to it without a grant; while it's `open`, it picks its own. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile an environment takes is yours to choose, with `hutch env profile`, and so is its GitHub account, with `hutch env github`.
 
-When an environment asks for more, the box is made with what's granted, and the answer says what was withheld: the `withheld` field of `/v1` and MCP, the console, and `hutch new --dry-run`. A template build prints it too. `hutch new` and `hutch cloud`, at a terminal, show the difference before making the box and ask whether to grant it. A grant is written to your user config, under `grants.<repository>` (like `github.com/me/app`), and applies to that repository only. 
+When an environment asks for more, the box is made with what's granted, and the answer says what was withheld: the `withheld` field of `/v1` and MCP, the console, and `hutch new --dry-run`. A template build prints it too. `hutch new` and `hutch cloud`, at a terminal, show the difference before making the box and ask whether to grant it. A grant is written to your user config, under `grants.<repository>` (like `github.com/me/app`), and applies to that repository only.
+
 ```sh
 hutch config grants                    # what you've granted each environment
 hutch config grants <repository> --revoke

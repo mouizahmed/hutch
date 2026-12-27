@@ -15,7 +15,7 @@ Firecracker boxes use KVM and a jailer. Machines without KVM use gVisor, which h
 
 Outbound public internet access is enabled. Private networks are blocked apart from explicitly granted `network.allow` targets. The keys proxy refuses machine addresses, loopback, metadata/link-local addresses, and the box slot networks even when named as allowed targets. With `network.egress = "allowlist"`, direct outbound traffic is dropped and the HTTPS proxy allows only `network.domains`, granted login hosts, and `network.allow`; `deny` allows only the last two. "Granted login hosts" are those of the logins granted to that box; a box created with `credentials: []` has none. Open egress, the default, allows exfiltration of data the box can read.
 
-The machine exposes SSH. Forwarding a box service uses a listener on your own computer and that SSH connection. No public token-protected port service is included in this phase.
+The machine exposes SSH. Forwarding a box service uses a listener on your own computer and that SSH connection. [Share links](networking.md#share-a-port) open one box port to anyone who has the link, on the preview listener.
 
 ## Credentials
 
