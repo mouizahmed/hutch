@@ -101,6 +101,7 @@ func splitLayer(l api.UserLayer) (meta []byte, also map[string][]byte, err error
 func (s *Server) adapters() agents.Set {
 	set := agents.Builtin()
 	delete(set, githubAdapter)
+	set[openCodeGo] = openCodeGoAdapter
 	return set
 }
 

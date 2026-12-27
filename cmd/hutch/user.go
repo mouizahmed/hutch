@@ -593,7 +593,7 @@ func loginState(a *agents.Adapter, logins map[string]api.Credentials) string {
 
 func loginProvider(name string) (provider, agent string, err error) {
 	switch name {
-	case "anthropic", "openai", "google", "gh":
+	case "anthropic", "openai", "google", "opencode-go", "gh":
 		return name, "", nil
 	case "claude":
 		return "anthropic", name, nil
@@ -602,13 +602,13 @@ func loginProvider(name string) (provider, agent string, err error) {
 	case "agy":
 		return "google", name, nil
 	default:
-		return "", "", fmt.Errorf("%s has no sign-in; use anthropic, openai, google or gh", name)
+		return "", "", fmt.Errorf("%s has no sign-in; use anthropic, openai, google, opencode-go or gh", name)
 	}
 }
 
 func loginCommand() *cobra.Command {
 	var profile string
-	cmd := &cobra.Command{Use: "login <provider>", Short: "Sign in to anthropic, openai, google or gh", GroupID: "setup", Args: cobra.ExactArgs(1),
+	cmd := &cobra.Command{Use: "login <provider>", Short: "Sign in to anthropic, openai, google, opencode-go or gh", GroupID: "setup", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			provider, agent, err := loginProvider(args[0])
 			if err != nil {

@@ -113,6 +113,9 @@ func (s *Server) borrowedSignInHeld(profile string, a *agents.Adapter, provider 
 }
 
 func (s *Server) signInInUse(profile string, set agents.Set, a *agents.Adapter) (bool, error) {
+	if a.Name == openCodeGo {
+		return true, nil
+	}
 	if _, active, err := s.heldCredentials(profile, a); err != nil || active != agents.CredentialKey {
 		return err == nil, err
 	}

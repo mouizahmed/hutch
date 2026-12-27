@@ -116,7 +116,7 @@ function AccountMenu({
                   </span>
                   {entry.active && <span className="shrink-0 text-ui-meta text-ink-3">in use</span>}
                   {(entry.health === "expired" || entry.health === "revoked") && (
-                    <span className="shrink-0 text-ui-meta text-err">{entry.health}</span>
+                    <span className="shrink-0 text-ui-meta text-err">{entry.health === "revoked" ? "sign in again" : entry.health}</span>
                   )}
                 </button>
                 <span className="pr-2">

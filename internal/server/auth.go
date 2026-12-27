@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -393,7 +394,9 @@ func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) 
 	}
 	s.loginWorks(profLogin(prof, agent))
 	s.pushKeys(ctx, nil)
-	if !done || !liveSwitch(agent) {
+	if agent == openCodeGo {
+		s.pushProviderKeyBoxes(ctx, prof, agent)
+	} else if !done || !liveSwitch(agent) {
 		s.pushSelectedAuth(ctx, prof, agent)
 	} else {
 		s.pushLiveSwitch(ctx, prof, agent)
@@ -897,8 +900,14 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	// hutchd writes the login files the tool's own login would leave, so boxes
 	// use them like a login the agent made itself.
 	var files []guestproto.File
+	var email string
 	var err error
 	switch id {
+	case openCodeGo:
+		email, err = auth.OpenCodeEmail(ctx, sess.deviceCfg, tok.AccessToken)
+		if err != nil {
+			return api.AuthEntry{}, err
+		}
 	case "agy":
 		if files, err = agyLoginFiles(tok); err != nil {
 			return api.AuthEntry{}, err
@@ -941,7 +950,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		}
 	}
 	slot := primaryAccount
-	account := loginAccount(files)
+	account := cmp.Or(email, loginAccount(files))
 	if account == "" {
 		account = jwtEmail(tok.IDToken)
 	}
@@ -964,6 +973,10 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		previous = current.secrets
 	}
 	secrets, err := sealLoginSecrets(a, files, previous)
+	if id == openCodeGo {
+		changes := keys.Placeholdered(map[string]any{"access_token": tok.AccessToken, "refresh_token": tok.RefreshToken}, keys.Login{Secrets: previous})
+		secrets = keys.ApplyChanges(previous, changes)
+	}
 	if err != nil {
 		s.keysMu.Unlock()
 		return api.AuthEntry{}, err
@@ -1004,7 +1017,9 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.loginWorks(profLogin(prof, id))
 	}
 	s.pushKeys(ctx, nil)
-	if selects && inUse {
+	if id == openCodeGo {
+		s.pushProviderKeyBoxes(ctx, prof, id)
+	} else if selects && inUse {
 		if slot == primaryAccount {
 			s.pushSelectedAuth(ctx, prof, id)
 		} else {
@@ -1022,7 +1037,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		Adapter:   a.Name,
 		Profile:   prof,
 		Kind:      "oauth",
-		Active:    selects && inUse && slot == primaryAccount,
+		Active:    selects && inUse && slot == primaryAccount && (id != openCodeGo || active != agents.CredentialKey),
 		Account:   account,
 		Health:    auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, authExpiringLead),
 		Hosts:     a.EffectiveHosts(),
@@ -1121,6 +1136,13 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		}
 		entry := fileLogin(a, c)
 		// An agent without a choice of credential uses its sign-in.
+		if a.Name == openCodeGo {
+			_, kind, err := s.heldCredentials(prof, a)
+			if err != nil {
+				return nil, err
+			}
+			inUse = kind == agents.CredentialSignIn
+		}
 		entry.Active = inUse && signInProvider(a) != "" || signInProvider(a) == "" && keepsSignIns(a)
 		entries = append(entries, entry)
 		if keepsSignIns(a) {
@@ -1262,7 +1284,11 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 				clientID = cmp.Or(clientID, a.OAuth.ClientID)
 				clientSecret = cmp.Or(clientSecret, a.OAuth.ClientSecret)
 			}
-			if _, err := s.keyProxy.ProactiveRefresh(ctx, login, clientID, clientSecret, nil); err != nil {
+			var transport http.RoundTripper
+			if a.Name == openCodeGo && s.authHTTPClient != nil {
+				transport = s.authHTTPClient.Transport
+			}
+			if _, err := s.keyProxy.ProactiveRefresh(ctx, login, clientID, clientSecret, transport); err != nil {
 				log.Printf("auth: proactive refresh %s: %v", login, err)
 				continue
 			}

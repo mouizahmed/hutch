@@ -9,14 +9,14 @@ export function offeredLogins({
 }: {
   agents: Pick<AgentInfo, "name" | "authenticated">[];
   github: number;
-  providers: Pick<Provider, "name" | "key_set">[];
+  providers: Pick<Provider, "name" | "key_set" | "sign_ins">[];
   mcp: (Pick<SharedMCPServer, "grant">)[];
 }): string[] {
   return [
     ...new Set([
       ...agents.filter((a) => a.authenticated).map((a) => a.name),
       ...(github ? ["gh"] : []),
-      ...providers.filter((p) => p.key_set).map((p) => `provider/${p.name}`),
+      ...providers.filter((p) => p.key_set || (p.name === "opencode-go" && p.sign_ins.length > 0)).map((p) => `provider/${p.name}`),
       ...mcp.map((s) => s.grant),
     ]),
   ];

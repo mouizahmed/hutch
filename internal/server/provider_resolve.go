@@ -91,6 +91,15 @@ func (s *Server) providerLogins() ([]keys.Login, error) {
 			if err != nil {
 				return nil, err
 			}
+			if id == openCodeGo {
+				if secrets, err := s.loginSecrets(profile, id); err != nil {
+					return nil, err
+				} else if len(secrets) > 0 {
+					out = append(out, keys.Login{Name: profLogin(profile, id), Adapter: providerGrant(profile, id),
+						Hosts: openCodeGoAdapter.Hosts, ExactHost: true, Headers: []string{providerKeyHeaders[id]},
+						Secrets: secrets, TokenURL: openCodeGoAdapter.TokenURL, RefreshJSON: true})
+				}
+			}
 			if key.Value == "" || len(key.Hosts) == 0 || len(key.Placeholders) == 0 {
 				continue
 			}
@@ -115,7 +124,7 @@ func (s *Server) providerLogins() ([]keys.Login, error) {
 // supports the provider natively with a key, and where it keeps a sign-in
 // beside the key, the key is the one in use.
 func (s *Server) agentUsesKey(profile string, a *agents.Adapter, provider string) (bool, error) {
-	if !a.Agent() || !slices.Contains(a.Providers[provider], agents.CredentialKey) {
+	if !a.Agent() || provider == openCodeGo && !nativeProvider(a, provider) || !slices.Contains(a.Providers[provider], agents.CredentialKey) {
 		return false, nil
 	}
 	signIn, err := s.usesSignIn(profile, a, provider)
@@ -170,7 +179,7 @@ func (s *Server) providerEnv(creds []string, a *agents.Adapter) (lines, unused [
 		return nil, nil, err
 	}
 	for _, id := range ids {
-		key, err := s.providerKey(profile, id)
+		key, _, err := s.providerCredential(profile, id, "opencode")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -197,7 +206,7 @@ func (s *Server) providerEnv(creds []string, a *agents.Adapter) (lines, unused [
 // several ("anthropic/claude-sonnet-5-5"), or "".
 func modelProvider(a *agents.Adapter, model string) string {
 	prefix, _, ok := strings.Cut(model, "/")
-	if _, known := builtinProviderSpecs[prefix]; !ok || !known || len(a.Providers) < 2 {
+	if _, known := builtinProviderSpecs[prefix]; !ok || !known || agentProviderCount(a) < 2 {
 		return ""
 	}
 	return prefix
@@ -244,7 +253,7 @@ func (s *Server) resolveProvider(profile string, a *agents.Adapter, provider, mo
 			return providerChoice{}, nil
 		}
 		choice.implied = true
-		if choice.native && len(a.Providers) < 2 {
+		if choice.native && agentProviderCount(a) < 2 {
 			return providerChoice{}, nil
 		}
 		return choice, nil
@@ -275,7 +284,7 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "no provider %q in credential profile %s: add it there, with its base URL and protocol (anthropic or openai); usable: %s",
 			name, profile, strings.Join(s.usableProviders(profile, a), ", "))
 	}
-	key, err := s.providerKey(profile, name)
+	key, _, err := s.providerCredential(profile, name, a.Name)
 	if err != nil {
 		return providerChoice{}, err
 	}
@@ -313,7 +322,15 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 // OpenRouter's two endpoints let multi-protocol agents match the model's wire
 // protocol while other native provider integrations keep their own routing.
 func nativeProvider(a *agents.Adapter, name string) bool {
-	return len(a.Providers[name]) != 0 && name != "openrouter"
+	return len(a.Providers[name]) != 0 && name != "openrouter" && (name != openCodeGo || a.Name == "opencode")
+}
+
+func agentProviderCount(a *agents.Adapter) int {
+	n := len(a.Providers)
+	if a.Name != "opencode" && len(a.Providers[openCodeGo]) != 0 {
+		n--
+	}
+	return n
 }
 
 func endpointProtocol(a *agents.Adapter, bp agents.BuiltinProvider, model string) string {
@@ -410,6 +427,21 @@ func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCr
 			result.Provider = choice.id
 			if !choice.native {
 				result.Protocol = choice.rec.Protocol
+			}
+			if choice.id == openCodeGo {
+				_, signIn, err := s.providerCredential(profile, choice.id, a.Name)
+				if !signIn || err != nil {
+					result.Credential = "key"
+					return result, err
+				}
+				result.Credential = "sign-in"
+				in, err := s.loadSignIn(profile, openCodeGo, primaryAccount)
+				if in != nil {
+					result.Account = in.label
+				}
+				return result, err
+			}
+			if !choice.native {
 				result.Credential = "key"
 				return result, nil
 			}
@@ -423,7 +455,7 @@ func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCr
 		switch p := signInProvider(a); {
 		case p == "":
 			result.Provider = providerForKey(a, a.Name)
-		case active != "" || len(a.Providers) == 1:
+		case active != "" || agentProviderCount(a) == 1:
 			result.Provider = p
 		}
 	}
@@ -450,7 +482,7 @@ func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCr
 }
 
 func nativeLaunch(a *agents.Adapter, c providerChoice, model string) (providerLaunch, error) {
-	if len(a.Providers) < 2 {
+	if agentProviderCount(a) < 2 {
 		return providerLaunch{model: model}, nil
 	}
 	if model == "" {

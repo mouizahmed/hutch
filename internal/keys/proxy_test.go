@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -503,5 +504,153 @@ func TestCustomHeaderSwappedOnlyOnNamedHosts(t *testing.T) {
 		if hdr != tc.want {
 			t.Errorf("host %s (seen %s): upstream got X-Subscription-Token=%q, want %q", tc.host, h, hdr, tc.want)
 		}
+	}
+}
+
+func TestOpenCodeGoRefreshPublishesAfterStore(t *testing.T) {
+	const host = "opencode.ai"
+	const tokenPath = "/console/auth/device/token"
+	l := refreshLogin("https://" + host + tokenPath)
+	l.Hosts = []string{host + "/inference/go/"}
+	l.Headers = []string{"X-Goog-Api-Key"}
+	l.ExactHost, l.RefreshJSON = true, true
+	headers := make(chan http.Header, 8)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tokenPath {
+			var body map[string]string
+			if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil ||
+				body["refresh_token"] != realRefresh || body["client_id"] != "opencode-cli" || body["grant_type"] != "refresh_token" {
+				t.Error("unexpected OpenCode refresh request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":86400}`))
+			return
+		}
+		headers <- r.Header.Clone()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	p, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}}, Logins: []Login{l}}, upstream, host)
+	defer p.Shutdown()
+	save := make(chan struct{})
+	var allow sync.Once
+	defer allow.Do(func() { close(save) })
+	stored := make(chan error, 1)
+	calls := 0
+	p.Refreshed = func(ctx context.Context, _ string, changes []Change, _ time.Time) error {
+		calls++
+		if calls == 1 {
+			return io.ErrUnexpectedEOF
+		}
+		select {
+		case <-save:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		updated := l
+		updated.Secrets = ApplyChanges(l.Secrets, changes)
+		if !slices.ContainsFunc(updated.Secrets, func(s Secret) bool { return s.Key == "refreshtoken" && s.Real == "rotated-refresh" }) {
+			t.Error("storage did not receive the rotated refresh token")
+		}
+		stored <- nil
+		return nil
+	}
+	request := func(path, token string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "https://"+host+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ph := l.Secrets[0].Placeholders[0]
+		req.Header.Set("Authorization", "Bearer "+ph)
+		req.Header.Set("X-Api-Key", ph)
+		req.Header.Set("X-Goog-Api-Key", ph)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		got := <-headers
+		if got.Get("Authorization") != "Bearer "+token || got.Get("X-Api-Key") != token || got.Get("X-Goog-Api-Key") != token {
+			t.Fatalf("wrong upstream credential on %s", path)
+		}
+	}
+	if _, err := p.ProactiveRefresh(t.Context(), l.Name, "opencode-cli", "", p.transport); err != nil {
+		t.Fatal(err)
+	}
+	request("/inference/go/google/v1/models", l.Secrets[0].Real)
+	request("/inference/openai/v1/responses", l.Secrets[0].Placeholders[0])
+	allow.Do(func() { close(save) })
+	select {
+	case err := <-stored:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("rotated credentials were never stored")
+	}
+	// The proxy has them without waiting for the server's next table.
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if sec, _ := p.allLogins()[0].refreshSecret(); sec.Real == "rotated-refresh" {
+			break
+		}
+	}
+	request("/inference/go/google/v1/models", "rotated-access")
+}
+
+// Only a refusal of the sign-in still in use ends it, and a spent refresh token
+// is always replaced.
+func TestOpenCodeGoRefreshAnswers(t *testing.T) {
+	const host, tokenPath = "opencode.ai", "/console/auth/device/token"
+	l := refreshLogin("https://" + host + tokenPath)
+	l.RefreshJSON = true
+	other := l
+	other.Secrets = slices.Clone(l.Secrets)
+	for i := range other.Secrets {
+		other.Secrets[i].Real += "-other"
+	}
+	for _, tc := range []struct {
+		name, answer    string
+		status          int
+		switched        bool
+		revoked, stored bool
+	}{
+		{"refused", `{"error":"invalid_grant"}`, 400, false, true, false},
+		{"refused after a switch", `{"error":"invalid_grant"}`, 400, true, false, false},
+		{"temporary", `{"error":"temporarily_unavailable"}`, 400, false, false, false},
+		{"no expiry", `{"access_token":"new-access","refresh_token":"new-refresh"}`, 200, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p *Proxy
+			table := Table{Grants: map[string][]string{"box": {"agent"}}, Logins: []Login{l}}
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.switched {
+					p.mu.Lock()
+					next := p.table
+					p.mu.Unlock()
+					next.Logins = []Login{other}
+					if err := p.Set(next); err != nil {
+						t.Error(err)
+					}
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.answer)
+			}))
+			defer upstream.Close()
+			p, _ = proxied(t, table, upstream, host)
+			defer p.Shutdown()
+			revoked, stored := false, false
+			p.Revoked = func(string) { revoked = true }
+			p.Refreshed = func(_ context.Context, _ string, changes []Change, expiresAt time.Time) error {
+				stored = slices.ContainsFunc(changes, func(c Change) bool { return c.New == "new-refresh" }) && time.Until(expiresAt) > time.Hour
+				return nil
+			}
+			p.ProactiveRefresh(t.Context(), l.Name, "opencode-cli", "", p.transport)
+			if revoked != tc.revoked || stored != tc.stored {
+				t.Fatalf("revoked %v, stored %v", revoked, stored)
+			}
+		})
 	}
 }

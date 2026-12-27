@@ -247,7 +247,7 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 				l.Agents = append(l.Agents, a.Name)
 			}
 		}
-		key, err := s.providerKey(prof, id)
+		key, _, err := s.providerCredential(prof, id, "")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -757,7 +757,7 @@ func groupModels(lists []api.ModelList, set agents.Set) []api.ModelProvider {
 		}
 		if id := providerForKey(a, l.Name); id != "" && l.Kind == "api_key" {
 			models := l.Models
-			if len(a.Providers) > 1 {
+			if agentProviderCount(a) > 1 {
 				models = slices.DeleteFunc(slices.Clone(models), func(m api.Model) bool {
 					prefix, _, ok := strings.Cut(m.ID, "/")
 					_, known := builtinProviderSpecs[prefix]
@@ -767,8 +767,11 @@ func groupModels(lists []api.ModelList, set agents.Set) []api.ModelProvider {
 			add(id, "", l, models)
 			continue
 		}
-		if len(a.Providers) == 1 {
+		if agentProviderCount(a) == 1 {
 			for id := range a.Providers {
+				if id == openCodeGo {
+					continue
+				}
 				add(id, "", l, l.Models)
 			}
 			continue

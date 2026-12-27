@@ -126,6 +126,7 @@ type refreshState struct {
 
 // storeCall is one refresh's store, kept in order until the server has it.
 type storeCall struct {
+	login     Login
 	changes   []Change
 	expiresAt time.Time
 }
@@ -892,7 +893,7 @@ func refreshRequest(r *http.Request, host, port string, logins []Login) (Login, 
 	var candidates []Login
 	for _, l := range logins {
 		u, err := url.Parse(l.TokenURL)
-		if err != nil || !l.Refreshes() || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), host) || cmp.Or(u.Port(), "443") != port || u.Path != r.URL.Path {
+		if err != nil || !l.Refreshes() || l.RefreshJSON || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), host) || cmp.Or(u.Port(), "443") != port || u.Path != r.URL.Path {
 			continue
 		}
 		candidates = append(candidates, l)
@@ -1034,9 +1035,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 		// A refused refresh (a revoked login) reaches the box, without real
 		// values, and the agent asks to log in again.
 		log.Printf("keys proxy: %s's refresh for %s refused upstream (%d): hutch login %s", l.Name, box, resp.StatusCode, l.Adapter)
-		if p.Revoked != nil && bytes.Contains(data, []byte("invalid_grant")) {
-			p.Revoked(l.Name)
-		}
+		p.refused(l, sec.Real, data)
 		scrub := scrubberOf(append([]Login{l}, p.allLogins()...))
 		h := http.Header{}
 		copyHeader(h, resp.Header)
@@ -1102,6 +1101,14 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	if !l.Refreshes() {
 		return time.Time{}, fmt.Errorf("login %q has no token_url", loginName)
 	}
+	if l.RefreshJSON {
+		st.storeMu.Lock()
+		pending := len(st.queue) != 0
+		st.storeMu.Unlock()
+		if pending {
+			return time.Time{}, errors.New("waiting to store rotated OAuth tokens")
+		}
+	}
 	sec, ok := l.refreshSecret()
 	if !ok || sec.Real == "" {
 		return time.Time{}, fmt.Errorf("login %q has no refresh_token", loginName)
@@ -1124,11 +1131,20 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.refreshTimeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(rctx, http.MethodPost, l.TokenURL, strings.NewReader(form.Encode()))
+	body, contentType := form.Encode(), "application/x-www-form-urlencoded"
+	if l.RefreshJSON {
+		fields := map[string]string{}
+		for k := range form {
+			fields[k] = form.Get(k)
+		}
+		data, _ := json.Marshal(fields)
+		body, contentType = string(data), "application/json"
+	}
+	req, err := http.NewRequestWithContext(rctx, http.MethodPost, l.TokenURL, strings.NewReader(body))
 	if err != nil {
 		return time.Time{}, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
 	rt := transport
@@ -1154,13 +1170,18 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	}
 	var m map[string]any
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &m) != nil {
-		if p.Revoked != nil && bytes.Contains(data, []byte("invalid_grant")) {
-			p.Revoked(l.Name)
-		}
+		p.refused(l, sec.Real, data)
 		return time.Time{}, fmt.Errorf("upstream refresh returned %d", resp.StatusCode)
 	}
 	expiresAt, hasExpiry := responseExpiry(m)
+	if l.RefreshJSON && expiresAt.IsZero() {
+		// The old refresh token is spent: keep the new one, and refresh again in a day.
+		expiresAt, hasExpiry = time.Now().UTC().Add(24*time.Hour), true
+	}
 	changes := Placeholdered(m, l)
+	if l.RefreshJSON && len(changes) == 0 {
+		return time.Time{}, errors.New("the refresh answered without tokens")
+	}
 	if len(changes) > 0 || hasExpiry {
 		p.keep(rctx, st, l, changes, expiresAt)
 	}
@@ -1171,6 +1192,20 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 		}
 	}
 	return expiresAt, nil
+}
+
+// refused reports that l's provider ended its sign-in, unless l has another
+// refresh token by now: another account, or a new sign-in.
+func (p *Proxy) refused(l Login, sent string, answer []byte) {
+	if p.Revoked == nil || !bytes.Contains(answer, []byte("invalid_grant")) {
+		return
+	}
+	for _, x := range p.allLogins() {
+		if sec, _ := x.refreshSecret(); x.Name == l.Name && sec.Real == sent {
+			p.Revoked(l.Name)
+			return
+		}
+	}
 }
 
 // responseExpiry reads an OAuth token response's expires_in, and reports
@@ -1200,23 +1235,25 @@ func (p *Proxy) keep(ctx context.Context, st *refreshState, l Login, changes []C
 		}
 	}
 	p.mu.Lock()
-	p.addPending(l, changes)
+	if saved || !l.RefreshJSON {
+		p.addPending(l, changes)
+	}
 	if !saved {
 		p.busy++
 	}
 	p.mu.Unlock()
 	if !saved {
-		p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
+		p.queueStore(st, l, changes, expiresAt)
 	}
 }
 
 // queueStore preserves refresh order while allowing the box to use the new
 // tokens immediately. An unavailable store must not let a later refresh overtake
 // the one whose tokens it used.
-func (p *Proxy) queueStore(st *refreshState, name string, changes []Change, expiresAt time.Time) {
+func (p *Proxy) queueStore(st *refreshState, l Login, changes []Change, expiresAt time.Time) {
 	st.storeMu.Lock()
 	defer st.storeMu.Unlock()
-	st.queue = append(st.queue, storeCall{changes: changes, expiresAt: expiresAt})
+	st.queue = append(st.queue, storeCall{login: l, changes: changes, expiresAt: expiresAt})
 	if len(st.queue) != 1 {
 		return
 	}
@@ -1225,7 +1262,12 @@ func (p *Proxy) queueStore(st *refreshState, name string, changes []Change, expi
 			st.storeMu.Lock()
 			call := st.queue[0]
 			st.storeMu.Unlock()
-			p.store(name, call)
+			p.store(call.login.refreshStoreName(), call)
+			if call.login.RefreshJSON {
+				p.mu.Lock()
+				p.addPending(call.login, call.changes)
+				p.mu.Unlock()
+			}
 			p.done()
 			st.storeMu.Lock()
 			st.queue[0] = storeCall{}

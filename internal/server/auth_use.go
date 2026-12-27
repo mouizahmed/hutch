@@ -22,7 +22,8 @@ type selection struct {
 	Credential agents.CredentialKind `json:"credential,omitempty"`
 	// Method is what Credential was called when it was stored: "login/primary"
 	// for the sign-in, "auth/primary" for the key.
-	Method string `json:"method,omitempty"`
+	Method     string                `json:"method,omitempty"`
+	OpenCodeGo agents.CredentialKind `json:"opencode_go,omitempty"`
 }
 
 func selectionPart(profile, agent string) string {
@@ -53,12 +54,17 @@ func (s *Server) writeSelection(profile, agent string, sel selection) error {
 
 // keepsSignIns is whether agent keeps a sign-in per account, one of them in
 // use: every agent hutchd signs in to itself.
-func keepsSignIns(a *agents.Adapter) bool { return a != nil && a.Agent() && a.OAuth != nil }
+func keepsSignIns(a *agents.Adapter) bool {
+	return a != nil && (a.Agent() || a.Name == openCodeGo) && a.OAuth != nil
+}
 
 // signInProvider is the provider a signs in to through hutchd, or "".
 func signInProvider(a *agents.Adapter) string {
 	if !keepsSignIns(a) {
 		return ""
+	}
+	if a.Name == openCodeGo {
+		return openCodeGo
 	}
 	return providerFor(a, nil, agents.CredentialSignIn)
 }
@@ -100,6 +106,9 @@ func (s *Server) heldCredentials(profile string, a *agents.Adapter) (held []agen
 // usesSignIn is whether a's threads on provider use a sign-in, a's own or one
 // it borrows, rather than the provider's key.
 func (s *Server) usesSignIn(profile string, a *agents.Adapter, provider string) (bool, error) {
+	if provider == openCodeGo {
+		return false, nil
+	}
 	if borrowedSignIn(a, provider) != "" {
 		return s.usesBorrowedSignIn(profile, a, provider)
 	}
@@ -111,7 +120,7 @@ func (s *Server) usesSignIn(profile string, a *agents.Adapter, provider string) 
 // key (including a replacement for a removed key) makes both kinds available.
 func (s *Server) preserveSignInSelections(profile, provider string, set agents.Set, put map[string][]byte) error {
 	for _, a := range set.Sorted() {
-		if !slices.Contains(a.Providers[provider], agents.CredentialSignIn) {
+		if provider == openCodeGo || !slices.Contains(a.Providers[provider], agents.CredentialSignIn) {
 			continue
 		}
 		// A borrowed sign-in is kept only as the default provider's.
@@ -196,7 +205,7 @@ func (s *Server) selectAccount(profile, agent, account string) (bool, error) {
 		return false, err
 	}
 	sel.Credential = agents.CredentialSignIn
-	return false, s.writeSelection(profile, agent, sel)
+	return agent == openCodeGo, s.writeSelection(profile, agent, sel)
 }
 
 // liveSwitch is whether switching between agent's sign-ins needs no restart:
@@ -207,7 +216,7 @@ func (s *Server) selectAccount(profile, agent, account string) (bool, error) {
 // account, so its boxes get the other account's files, and their terminals
 // restart.
 func liveSwitch(agent string) bool {
-	return agent == "claude" || agent == "codex" || agent == "opencode"
+	return agent == openCodeGo || agent == "claude" || agent == "codex" || agent == "opencode"
 }
 
 // pushLiveSwitch updates running boxes after a live switch between agent's
@@ -220,6 +229,9 @@ func liveSwitch(agent string) bool {
 // their files, whose placeholders the keys proxy now answers for the active
 // account, and get the active one's when they next wake.
 func (s *Server) pushLiveSwitch(ctx context.Context, profile, agent string) {
+	if agent == openCodeGo {
+		s.pushProviderKeyBoxes(ctx, profile, agent)
+	}
 	if agent == "claude" {
 		s.pushSelectedAuth(ctx, profile, agent)
 	}
@@ -332,7 +344,13 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 	}
 	next := active
 	signIn := choice.native && slices.Contains(a.Providers[choice.id], agents.CredentialSignIn)
-	if borrowedSignIn(a, choice.id) != "" {
+	if choice.id == openCodeGo {
+		held, _, err = s.heldCredentials(profile, openCodeGoAdapter)
+		if err != nil {
+			return false, err
+		}
+		signIn = true
+	} else if borrowedSignIn(a, choice.id) != "" {
 		// What the provider has, not a's own sign-in's provider.
 		key, err := s.providerKey(profile, choice.id)
 		if err != nil {
@@ -370,17 +388,26 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 	default:
 		return false, rpc.Errorf(rpc.Invalid, "credential must be sign-in or key")
 	}
-	if signInProvider(a) == "" {
+	if signInProvider(a) == "" && choice.id != openCodeGo {
 		next = agents.CredentialKey
 	}
 	prev, err := s.readSelection(profile, a.Name)
 	if err != nil {
 		return false, err
 	}
-	if prev.Provider == choice.id && prev.Credential == next {
-		return false, nil // unchanged: nothing to save or push
+	nextSelection := selection{Provider: choice.id, Credential: next, OpenCodeGo: prev.OpenCodeGo}
+	if choice.id == openCodeGo {
+		nextSelection.Credential = active
+		nextSelection.OpenCodeGo = agents.CredentialKind(credential)
+		if nextSelection == prev {
+			return false, nil
+		}
+		return true, s.writeSelection(profile, a.Name, nextSelection)
 	}
-	err = s.writeSelection(profile, a.Name, selection{Provider: choice.id, Credential: next})
+	if nextSelection == prev {
+		return false, nil
+	}
+	err = s.writeSelection(profile, a.Name, nextSelection)
 	// Boxes' files only change when the agent moves between its sign-in and its
 	// key, or onto or off a sign-in it borrows, whose files are the lender's.
 	borrowed := borrowedSignIn(a, prev.Provider) != "" || borrowedSignIn(a, choice.id) != ""
