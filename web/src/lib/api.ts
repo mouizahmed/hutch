@@ -494,12 +494,23 @@ export interface CreateBoxRequest {
   ttl?: string | undefined;
   /** The credential profile the box's logins come from. */
   profile?: string | undefined;
+  /** The logins it's granted; unset takes what it gets on its own. */
+  credentials?: string[] | undefined;
   thread?: CreateThreadOptions | undefined;
 }
 
 export interface CreatedBox extends Box {
   thread?: Thread;
   thread_error?: string;
+}
+
+export interface RunOnceResult {
+  box: string;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  timed_out: boolean;
+  warnings?: string[];
 }
 
 /** What became of one box of a batch. */
@@ -1336,6 +1347,10 @@ export class HutchAPI {
   planBox(body: CreateBoxRequest) {
     return this.request<BoxPlan>("/v1/boxes", { method: "POST", body: JSON.stringify({ ...body, dry_run: true }) });
   }
+  /** Runs a command in a new box that is removed when it ends, or when signal gives the call up. */
+  runOnce(body: { command: string; image: string }, signal: AbortSignal) {
+    return this.request<RunOnceResult>("/v1/run", { method: "POST", body: JSON.stringify(body), signal });
+  }
   wakeBox(id: string) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/wake`, { method: "POST" });
   }
@@ -1363,6 +1378,7 @@ export class HutchAPI {
       vcpus?: number | undefined;
       mem_mib?: number | undefined;
       profile?: string | undefined;
+      ttl?: string | undefined;
     },
   ) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/fork`, {

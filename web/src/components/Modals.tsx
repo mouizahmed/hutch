@@ -23,6 +23,7 @@ import {
   type CreateThreadOptions,
   type CreatedBox,
   type LeadHandover,
+  type RunOnceResult,
   type Snapshot,
   type Environment,
   type GitWorktree,
@@ -32,6 +33,7 @@ import {
 } from "../lib/api";
 import { useAction, useLoad, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
 import { withheldSummary } from "../lib/configEffective";
+import { askedLogins, offeredLogins, ownLogins } from "../lib/logins";
 import { consoleAfterHandover } from "../lib/fleet";
 import { Spinner } from "./Loading";
 import { useEnvironmentName } from "../lib/environmentNames";
@@ -105,6 +107,7 @@ const EGRESS = { open: "Open", deny: "Deny all", allowlist: "Allow list" };
 export function CreateBoxModal({
   environments,
   boxes = [],
+  workers = [],
   initialEnvironment,
   initialSnapshot,
   onClose,
@@ -113,6 +116,7 @@ export function CreateBoxModal({
 }: {
   environments: Environment[];
   boxes?: Box[] | undefined;
+  workers?: Worker[] | undefined;
   initialEnvironment?: string | undefined;
   initialSnapshot?: string | undefined;
   onClose: () => void;
@@ -142,6 +146,10 @@ export function CreateBoxModal({
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
   const [ttl, setTtl] = useState("");
+  // "" leaves the machine to hutchd.
+  const [workerPicked, setWorker] = useState("");
+  // null until a login is ticked or unticked.
+  const [ticked, setTicked] = useState<string[] | null>(null);
   const [countRaw, setCount] = useState("");
   const count = Number.parseInt(countRaw, 10) || 1;
   const [branch, setBranch] = useState("");
@@ -184,6 +192,13 @@ export function CreateBoxModal({
   const chosenAgent = agents.includes(agentChoice) ? agentChoice : "";
   const start = startChoice === "agent" && agents.length === 0 ? "none" : startChoice;
   const offers = useProfileModels(listProfile);
+  // A copy is made where its source is, with its source's logins. A template's
+  // disk may hold logins, so only a box of an image can be granted fewer.
+  const placed = sourceType === "environment" || sourceType === "live" || sourceType === "image";
+  const worker = placed && workers.length > 1 ? workerPicked : "";
+  const logins = useLogins(listProfile, sourceType === "image");
+  const tickedLogins = ticked ?? logins.own;
+  const credentials = sourceType === "image" ? askedLogins(ticked, logins.own) : undefined;
 
   const liveBoxAvailable = liveSources.some((b) => b.id === liveBox);
   useEffect(() => {
@@ -255,6 +270,8 @@ export function CreateBoxModal({
       domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
       ttl: ttl.trim() || undefined,
       profile: profile || undefined,
+      worker: worker || undefined,
+      credentials,
       thread,
     };
   };
@@ -512,7 +529,7 @@ export function CreateBoxModal({
             )}
 
             <Sections>
-              <Section id="name" title={["Name and lifetime", count > 1 && `${count} boxes`, name.trim(), ttl.trim() && `removed after ${ttl.trim()}`].filter(Boolean).join(" · ")}>
+              <Section id="name" title={[placed && workers.length > 1 ? "Name, lifetime and machine" : "Name and lifetime", count > 1 && `${count} boxes`, name.trim(), ttl.trim() && `removed after ${ttl.trim()}`, worker && `on ${worker}`].filter(Boolean).join(" · ")}>
                 <div className="grid grid-cols-[1fr_2fr_2fr] gap-3">
                   <label>
                     <span className={label}>Count</span>
@@ -527,6 +544,21 @@ export function CreateBoxModal({
                     <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className={field} />
                   </label>
                 </div>
+                {placed && workers.length > 1 && (
+                  <PixelSelect
+                    ariaLabel="Machine"
+                    value={workerPicked}
+                    onChange={setWorker}
+                    options={[
+                      { value: "", label: "Hutch chooses the machine" },
+                      ...workers.map((w) => ({
+                        value: w.name || w.id,
+                        label: `${w.name || w.id}${w.class ? ` · ${w.class}` : ""}${!w.online ? " · offline" : w.draining ? " · draining" : ""}`,
+                        disabled: !w.online || w.draining,
+                      })),
+                    ]}
+                  />
+                )}
               </Section>
               {profiles.length > 1 && (
                 <Section id="profile" title={`Credential profile${profile && ` · ${profile}`}`}>
@@ -535,7 +567,8 @@ export function CreateBoxModal({
                     value={profile}
                     onChange={(v) => {
                       setProfile(v);
-                      // Models and custom providers are the profile's own.
+                      // Logins, models and custom providers are the profile's own.
+                      setTicked(null);
                       setModel("");
                       setProvider("");
                     }}
@@ -555,6 +588,22 @@ export function CreateBoxModal({
                     ]}
                   />
                   <p className="text-ui-meta text-ink-3">Its logins, keys, providers, default agent and models.</p>
+                </Section>
+              )}
+              {sourceType === "image" && logins.offered.length > 0 && (
+                <Section id="logins" title={`Logins${credentials ? ` · ${credentials.join(", ") || "none"}` : ""}`}>
+                  <div className="grid max-h-32 grid-cols-2 gap-x-3 gap-y-1.5 overflow-y-auto sm:grid-cols-3">
+                    {logins.offered.map((l) => (
+                      <label key={l} className="flex min-w-0 items-center gap-2 text-ui-body text-ink">
+                        <input
+                          type="checkbox"
+                          checked={tickedLogins.includes(l)}
+                          onChange={(e) => setTicked(e.target.checked ? [...tickedLogins, l] : tickedLogins.filter((x) => x !== l))}
+                        />
+                        <span className="truncate">{l}</span>
+                      </label>
+                    ))}
+                  </div>
                 </Section>
               )}
               <Section id="network" title={`Outbound network · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}`}>
@@ -612,6 +661,84 @@ export function CreateBoxModal({
   );
 }
 
+/** The logins a box of an image can be granted from a profile, and those it gets
+ * unasked; none for a caller who can't list them. */
+function useLogins(profile: string, wanted: boolean): { offered: string[]; own: string[] } {
+  const [state, setState] = useState<{ profile: string; offered: string[]; own: string[] }>({ profile: "", offered: [], own: [] });
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    Promise.all([api.listAgents(profile || undefined), api.listGitHubAccounts(), api.listProviders(profile), api.listMCPServers(profile), api.explainConfig()]).then(
+      ([agents, github, providers, mcp, config]) => {
+        if (!live) return;
+        const offered = offeredLogins({ agents, github: github.accounts.length, providers: providers.providers, mcp: mcp.servers });
+        const setting = config.settings.find((s) => s.key === "credentials")?.value;
+        setState({ profile, offered, own: ownLogins(offered, Array.isArray(setting) ? setting.map(String) : []) });
+      },
+      () => live && setState({ profile, offered: [], own: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [profile, wanted]);
+  // Never another profile's while this one's load.
+  return state.profile === profile ? state : { offered: [], own: [] };
+}
+
+/** RunOnceModal runs one command in a new box, which hutchd removes when it ends. */
+export function RunOnceModal({ onClose }: { onClose: () => void }) {
+  const [command, setCommand] = useState("");
+  const [image, setImage] = useState("base");
+  const [result, setResult] = useState<RunOnceResult | null>(null);
+  const { busy, error, run } = useAction();
+  // Closing gives the call up, which stops the command and removes its box.
+  const call = useRef<AbortController | null>(null);
+  useEffect(() => () => call.current?.abort(), []);
+
+  const submit = async (e: React.SubmitEvent) => {
+    e.preventDefault();
+    const { signal } = (call.current = new AbortController());
+    setResult(null);
+    await run("Run failed", async () => setResult(await api.runOnce({ command, image: image.trim() || "base" }, signal)));
+  };
+  const output = "max-h-24 overflow-auto rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-ui-meta whitespace-pre-wrap break-words";
+
+  return (
+    <ModalFrame title="Run once" footerHint="POST /v1/run" dismissable={false} onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} className="space-y-3">
+        <p className="text-ui-meta text-ink-3">Runs a command in a new box. The box is deleted when the command ends, or when you close this.</p>
+        <label className="block">
+          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Command</span>
+          <input type="text" autoFocus value={command} onChange={(e) => setCommand(e.target.value)} placeholder="uname -a" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="ui-input w-full" />
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Image</span>
+          <input type="text" value={image} onChange={(e) => setImage(e.target.value)} className="ui-input w-full" />
+        </label>
+        {error && <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
+        {result && (
+          <div role="status" className="space-y-2">
+            <div className={`text-ui-body ${result.exit_code === 0 && !result.timed_out ? "text-ok" : "text-err"}`}>
+              {result.timed_out ? "Timed out" : `Exit code ${result.exit_code}`}
+            </div>
+            {result.stdout && <pre aria-label="Output" className={`${output} text-ink`}>{result.stdout}</pre>}
+            {result.stderr && <pre aria-label="Errors" className={`${output} text-warn`}>{result.stderr}</pre>}
+            {!!result.warnings?.length && <p className="text-ui-meta text-warn">{result.warnings.join("; ")}</p>}
+          </div>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="ui-button-secondary px-4">
+            {result ? "Close" : "Cancel"}
+          </button>
+          <button type="submit" disabled={busy || !command.trim()} className="ui-button-primary px-4 disabled:opacity-45">
+            {busy ? "Running..." : "Run"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
 /** ForkProfileField picks the credential profile a fork takes; it's hidden while there's only one. */
 function ForkProfileField({ value, onChange, source }: { value: string; onChange: (v: string) => void; source: string }) {
   const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
@@ -654,6 +781,7 @@ export function ForkModal({
   const [vcpus, setVcpus] = useState("");
   const [memMib, setMemMib] = useState("");
   const [profile, setProfile] = useState("");
+  const [ttl, setTtl] = useState("");
   const { busy: submitting, error, run } = useAction();
 
   const handleFork = async (e: React.SubmitEvent) => {
@@ -665,6 +793,7 @@ export function ForkModal({
         vcpus: Number.parseInt(vcpus, 10) || undefined,
         mem_mib: Number.parseInt(memMib, 10) || undefined,
         profile: profile || undefined,
+        ttl: ttl.trim() || undefined,
       });
       onForked(res);
       onClose();
@@ -740,6 +869,11 @@ export function ForkModal({
           onChange={setProfile}
           source={box.profile ? `The source box's (${box.profile})` : "The source box's"}
         />
+
+        <label className="block">
+          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Remove after</span>
+          <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className="ui-input w-full" />
+        </label>
 
         <p className="text-ui-meta text-ink-3">
           Made on {box.machine || "the source's machine"}, copy-on-write. Inherits network policy ({box.egress || "open"}) and login grants.
