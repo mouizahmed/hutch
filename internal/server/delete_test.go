@@ -113,9 +113,9 @@ func TestDeletePlans(t *testing.T) {
 		{"snapshot", "/v1/snapshots/saved", "hutch_remove_snapshot", "saved from desktop", map[string]any{"name": "saved"}, false, false},
 		{"snapshot being saved", "/v1/snapshots/saving", "hutch_remove_snapshot", "saving from desktop", map[string]any{"name": "saving"}, false, false},
 		{"version", versionPath + "1", "hutch_remove_template_version", "all its builds", map[string]any{"environment": templateRmEnvironment, "version": 1}, false, false},
-		{"environment", "/v1/environments/quiet", "", "recipe and revisions, secret files, and history", nil, false, false},
+		{"environment", "/v1/environments/quiet", "hutch_remove_environment", "recipe and revisions, secret files, and history", map[string]any{"environment": "quiet"}, false, false},
 		{"version in use", versionPath + "4", "hutch_remove_template_version", "all its builds", map[string]any{"environment": templateRmEnvironment, "version": 4}, false, true},
-		{"environment with unsaved work", "/v1/environments/" + url.PathEscape(env.ID), "", "secret files", nil, true, false},
+		{"environment with unsaved work", "/v1/environments/" + url.PathEscape(env.ID), "hutch_remove_environment", "secret files", map[string]any{"environment": env.ID}, true, false},
 		{"template box", "/v1/boxes/" + templateBox, "hutch_remove_box", "its disk, and its backups", map[string]any{"id": templateBox}, true, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {

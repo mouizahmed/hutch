@@ -56,7 +56,7 @@ Add `--profiles <p1>,<p2>` (`profiles` on `POST /v1/tokens`) to limit a token to
 
 `DELETE /v1/boxes/{id}`, `DELETE /v1/snapshots/{name}`, `DELETE /v1/environments/{id}/templates/{version}`, and `DELETE /v1/environments/{id}` accept `?dry_run=true`. The response has `goes` (what is deleted), `lost` (work or capabilities that cannot be recovered after deletion), and `blocked` (why deletion cannot proceed, or an empty string). A real delete recalculates these effects. If there is a blocker or a loss that requires confirmation, it returns HTTP 409 with the same response. Pass `?force=true` to accept the losses. Blockers still apply.
 
-The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, and `hutch_remove_template_version` accept `dry_run: true` and return the same preview. A refusal includes the plan in the tool error.
+The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, `hutch_remove_template_version`, and `hutch_remove_environment` accept `dry_run: true` and return the same preview. A refusal includes the plan in the tool error.
 
 ### Key Endpoints
 
