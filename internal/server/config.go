@@ -31,16 +31,14 @@ func (s *Server) configGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (
 	if c.User, err = s.store.config("user"); err != nil {
 		return nil, err
 	}
-	ws, err := s.store.workers()
+	ws, err := s.store.listedWorkers()
 	if err != nil {
 		return nil, err
 	}
 	c.On = map[string]api.ConfigDoc{}
 	for _, w := range ws {
-		if !w.Gone {
-			if c.On[w.Name], err = s.store.config(machineDoc(w.ID)); err != nil {
-				return nil, err
-			}
+		if c.On[w.Name], err = s.store.config(machineDoc(w.ID)); err != nil {
+			return nil, err
 		}
 	}
 	return c, nil
@@ -51,12 +49,12 @@ func machineDoc(workerID string) string { return "machine/" + workerID }
 
 // machineNamed finds a machine by name (or ID).
 func (s *Server) machineNamed(name string) (api.Worker, error) {
-	ws, err := s.store.workers()
+	ws, err := s.store.listedWorkers()
 	if err != nil {
 		return api.Worker{}, err
 	}
 	for _, w := range ws {
-		if !w.Gone && (w.Name == name || w.ID == name) {
+		if w.Name == name || w.ID == name {
 			return w, nil
 		}
 	}

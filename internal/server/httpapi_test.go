@@ -1556,3 +1556,144 @@ func TestHTTPDoctor(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovedMachineEventsAndConfig(t *testing.T) {
+	for _, mode := range []string{"drain", "lost", "down"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newTestServer(t)
+			const override = "machine.max_boxes = 3\n"
+			for _, id := range []string{"offline", "removed"} {
+				if id == "removed" && mode == "drain" {
+					serveWorkerWithStreams(t, s, id, api.Worker{Name: id}, rpc.Mux{}, nil)
+				} else if err := s.store.ensureWorker(id, id); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := s.store.putConfig(machineDoc(id), 0, override); err != nil {
+					t.Fatal(err)
+				}
+			}
+			admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := httptest.NewServer(s.HTTPHandler())
+			t.Cleanup(ts.Close)
+
+			events := func() func() api.Event {
+				t.Helper()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				t.Cleanup(cancel)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/events", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+admin.Secret)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { resp.Body.Close() })
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("GET /v1/events = %d", resp.StatusCode)
+				}
+				scanner := bufio.NewScanner(resp.Body)
+				return func() api.Event {
+					t.Helper()
+					for scanner.Scan() {
+						if data, ok := strings.CutPrefix(scanner.Text(), "data: "); ok {
+							var e api.Event
+							if err := json.Unmarshal([]byte(data), &e); err != nil {
+								t.Fatal(err)
+							}
+							return e
+						}
+					}
+					t.Fatalf("reading /v1/events: %v", scanner.Err())
+					return api.Event{}
+				}
+			}
+			snapshot := func(next func() api.Event) map[string]api.Worker {
+				ws := map[string]api.Worker{}
+				for e := next(); e.Type != api.EventSynced; e = next() {
+					if e.Worker != nil {
+						ws[e.Worker.ID] = *e.Worker
+					}
+				}
+				return ws
+			}
+			next := events()
+			if _, ok := snapshot(next)["removed"]; !ok {
+				t.Fatal("machine missing from initial state before removal")
+			}
+			switch mode {
+			case "drain", "lost":
+				path := ts.URL + "/v1/workers/removed"
+				if mode == "lost" {
+					path += "?lost=true"
+				}
+				r := doHTTPJSON(t, http.MethodDelete, path, admin.Secret, nil)
+				defer r.Body.Close()
+				if r.StatusCode != http.StatusOK {
+					t.Fatalf("DELETE /v1/workers/removed = %d", r.StatusCode)
+				}
+			case "down":
+				if _, err := s.workerRm(t.Context(), mustJSON(api.MachineRmParams{ID: "removed", Lost: true, Down: true}), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if ws := snapshot(events()); len(ws) != 1 || ws["offline"].ID != "offline" || ws["offline"].Online {
+				t.Errorf("new stream started with %+v, want only the offline machine", ws)
+			}
+			for e := next(); ; e = next() {
+				if e.Type == api.EventWorkerRemoved && e.ID == "removed" {
+					break
+				}
+				if e.Worker != nil && e.Worker.ID == "removed" && e.Worker.Gone {
+					t.Error("live stream sent a gone worker instead of worker_removed")
+					break
+				}
+			}
+			for _, path := range []string{"/v1/workers", "/v1/config"} {
+				r := doHTTPJSON(t, http.MethodGet, ts.URL+path, admin.Secret, nil)
+				defer r.Body.Close()
+				if r.StatusCode != http.StatusOK {
+					t.Fatalf("GET %s = %d", path, r.StatusCode)
+				}
+				if path == "/v1/workers" {
+					var ws []api.Worker
+					if err := json.NewDecoder(r.Body).Decode(&ws); err != nil {
+						t.Fatal(err)
+					}
+					if len(ws) != 1 || ws[0].ID != "offline" || ws[0].Online {
+						t.Errorf("GET %s = %+v, want only the offline machine", path, ws)
+					}
+				} else {
+					var c api.Configs
+					if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+						t.Fatal(err)
+					}
+					if len(c.On) != 1 || c.On["offline"].Content != override {
+						t.Errorf("GET %s overrides = %+v, want only the offline machine's override", path, c.On)
+					}
+				}
+			}
+			if _, _, err := s.store.putConfig(machineDoc("removed"), 0, override); rpc.KindOf(err) != rpc.NotFound {
+				t.Errorf("writing a late override for a removed machine: %v, want not found", err)
+			}
+			if doc, err := s.store.config(machineDoc("removed")); err != nil || doc.Version != 0 {
+				t.Errorf("removed machine's override is still stored (version %d, err %v)", doc.Version, err)
+			}
+			if err := s.store.enrollWorker("replacement", "removed", ""); err != nil {
+				t.Fatal(err)
+			}
+			res, err := s.configGet(t.Context(), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc, ok := res.(api.Configs).On["removed"]; !ok || doc.Content != "" || doc.Version != 0 {
+				t.Errorf("re-enrolled machine's override = %+v, want a blank override", doc)
+			}
+		})
+	}
+}

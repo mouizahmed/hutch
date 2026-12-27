@@ -1156,7 +1156,10 @@ func (s *Server) abandonMove(ctx context.Context, claimed *api.Store) {
 // here or elsewhere when used), and the term is claimed afresh. With address,
 // other machines dial this one there.
 func restored(ctx context.Context, db *store, b bucket.Bucket, address string) error {
-	if _, err := db.writeDB.Exec(`UPDATE workers SET gone = 1 WHERE linked = 0; UPDATE link SET term = 0`); err != nil {
+	if _, err := db.setWorkersGone("linked = 0"); err != nil {
+		return err
+	}
+	if _, err := db.writeDB.Exec(`UPDATE link SET term = 0`); err != nil {
 		return err
 	}
 	if address != "" {
@@ -1176,7 +1179,7 @@ func restored(ctx context.Context, db *store, b bucket.Bucket, address string) e
 			return err
 		}
 		if ok {
-			if _, err := db.writeDB.Exec(`UPDATE workers SET gone = 1 WHERE id = ?`, r.WorkerID); err != nil {
+			if err := db.setWorkerGone(r.WorkerID); err != nil {
 				return err
 			}
 		}

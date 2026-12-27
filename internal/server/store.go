@@ -628,21 +628,44 @@ func (s *store) setDraining(id string, on bool) error {
 }
 
 func (s *store) setWorkerGone(id string) error {
-	_, err := s.execOnDisk(`UPDATE workers SET gone = 1 WHERE id = ?`, id)
+	_, err := s.setWorkersGone("id = ?", id)
 	return err
 }
 
 // setEmptyWorkerGone is setWorkerGone for a machine with nothing left on it but
 // template versions the bucket has, and nothing begun there.
 func (s *store) setEmptyWorkerGone(id string) (gone bool, err error) {
-	res, err := s.execOnDisk(`UPDATE workers SET gone = 1 WHERE id = ?1
+	return s.setWorkersGone(`id = ?1
 		AND NOT EXISTS (SELECT 1 FROM boxes LEFT JOIN box_meta ON box_id = id WHERE worker_id = ?1 AND (COALESCE(kind, '') != ?2 OR uploaded < generation))
 		AND NOT EXISTS (SELECT 1 FROM intents WHERE worker_id = ?1 AND kind NOT IN (?3, ?4, ?5))`, id, api.BoxVersion, intentRemove, intentPurge, intentCopy)
-	if err != nil {
-		return false, err
+}
+
+func (s *store) setWorkersGone(condition string, args ...any) (bool, error) {
+	var removed []string
+	err := s.onDisk(func(tx *sql.Tx) error {
+		var err error
+		removed, err = queryAll(tx, `UPDATE workers SET gone = 1 WHERE `+condition+` RETURNING id`,
+			func(rows *sql.Rows) (string, error) {
+				var id string
+				err := rows.Scan(&id)
+				return id, err
+			}, args...)
+		if err != nil {
+			return err
+		}
+		for _, id := range removed {
+			if _, err := tx.Exec(`DELETE FROM configs WHERE name = ?`, machineDoc(id)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && len(removed) > 0 {
+		s.configGen.Add(1)
+		s.changed()
+		return true, nil
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	return false, err
 }
 
 // workerSeen records a worker's capacity as of its connection, and when it was last seen.
@@ -705,12 +728,21 @@ func queryAll[T any](db querier, query string, scan func(*sql.Rows) (T, error), 
 }
 
 func (s *store) workers() ([]api.Worker, error) {
-	return queryAll(s.readDB, `SELECT id, name, class, version, last_seen, cpus, mem_mib, arch, disk_bytes, gone, draining, ssh FROM workers ORDER BY created`,
+	return s.workerRecords(true)
+}
+
+func (s *store) listedWorkers() ([]api.Worker, error) {
+	return s.workerRecords(false)
+}
+
+func (s *store) workerRecords(includeGone bool) ([]api.Worker, error) {
+	return queryAll(s.readDB, `SELECT id, name, class, version, last_seen, cpus, mem_mib, arch, disk_bytes, gone, draining, ssh
+		FROM workers WHERE ? OR gone = 0 ORDER BY created`,
 		func(rows *sql.Rows) (api.Worker, error) {
 			var w api.Worker
 			err := rows.Scan(&w.ID, &w.Name, &w.Class, &w.Version, &w.LastSeen, &w.CPUs, &w.MemMiB, &w.Arch, &w.Disk.Total, &w.Gone, &w.Draining, &w.SSH)
 			return w, err
-		})
+		}, includeGone)
 }
 
 // putBoxSQL is the one place that orders what machines say about a box: the
@@ -1173,6 +1205,15 @@ func configIn(q querier, name string) (api.ConfigDoc, error) {
 func (s *store) putConfig(name string, base int64, content string) (api.ConfigDoc, bool, error) {
 	cur, next := api.ConfigDoc{Name: name}, api.ConfigDoc{Name: name, Version: base + 1, Content: content}
 	err := s.onDisk(func(tx *sql.Tx) error {
+		if id, ok := strings.CutPrefix(name, "machine/"); ok {
+			var exists bool
+			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM workers WHERE id = ? AND gone = 0)`, id).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return rpc.Errorf(rpc.NotFound, "no machine %q", id)
+			}
+		}
 		err := tx.QueryRow(`SELECT version, content FROM configs WHERE name = ?`, name).Scan(&cur.Version, &cur.Content)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
