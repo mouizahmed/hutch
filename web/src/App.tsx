@@ -48,6 +48,7 @@ import { GitView } from "./components/GitView";
 import {
   AddMachineModal,
   CreateBoxModal,
+  RunOnceModal,
   CreateKeyModal,
   DeleteBoxModal,
   ForkModal,
@@ -76,6 +77,7 @@ type Overlay =
   | { kind: "createBox"; environment?: string | undefined; snapshot?: string | undefined }
   | { kind: "saveSnapshot"; box: Box }
   | { kind: "addEnvironment" }
+  | { kind: "runOnce" }
   | { kind: "fork"; box: Box }
   | { kind: "delete"; box: Box }
   | { kind: "createKey"; box?: string | undefined }
@@ -1020,16 +1022,21 @@ export function App() {
             <div className="w-full">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
                 <h1 className="text-ui-title font-medium tracking-[-0.01em] text-ink">Boxes</h1>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverlay({ kind: "createBox" });
-                  }}
-                  className="inline-flex ui-button-primary items-center gap-2 px-5"
-                >
-                  <Plus className="h-4 w-4" />
-                  New
-                </button>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setOverlay({ kind: "runOnce" })} className="ui-button-secondary px-4">
+                    Run once
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverlay({ kind: "createBox" });
+                    }}
+                    className="inline-flex ui-button-primary items-center gap-2 px-5"
+                  >
+                    <Plus className="h-4 w-4" />
+                    New
+                  </button>
+                </div>
               </div>
 
               <div className="mb-5 flex flex-wrap items-center gap-2.5">
@@ -1206,6 +1213,7 @@ export function App() {
               environmentId={route.id}
               tab={route.tab}
               onTab={(tab) => navigate({ page: "environment", id: route.id, tab })}
+              onSlugChanged={(slug) => navigate({ page: "environment", id: slug, tab: "settings" })}
               refreshSeq={environmentRefreshSeq}
               operations={operations}
               onFollowOperation={(title, subtitle, op) =>
@@ -1374,6 +1382,7 @@ export function App() {
         <CreateBoxModal
           environments={environments}
           boxes={boxes}
+          workers={workers}
           initialEnvironment={overlay.environment}
           initialSnapshot={overlay.snapshot}
           onClose={close}
@@ -1407,6 +1416,8 @@ export function App() {
           }}
         />
       )}
+
+      {overlay?.kind === "runOnce" && <RunOnceModal onClose={close} />}
 
       {overlay?.kind === "fork" && (
         <ForkModal

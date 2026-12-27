@@ -8,9 +8,10 @@ import {
   PixelShield as Shield,
   PixelSliders as SlidersHorizontal,
 } from "./PixelIcons";
-import { api, type Box, type BoxNetwork, type EgressMode, type InboundMode } from "../lib/api";
+import { api, errText, type Box, type EgressMode, type InboundMode } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { normalizeDomain } from "../lib/domain";
+import { reloadNetwork, unsaved, type NetworkDraft, type NetworkForm } from "../lib/network";
 
 interface NetworkCardProps {
   box: Box;
@@ -19,42 +20,38 @@ interface NetworkCardProps {
 }
 
 export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
-  const [net, setNet] = useState<BoxNetwork | null>(null);
-  const [egress, setEgress] = useState<EgressMode>("open");
-  const [domains, setDomains] = useState<string[]>([]);
-  const [inbound, setInbound] = useState<InboundMode>("proxy");
+  const [form, setForm] = useState<NetworkForm | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retries, setRetries] = useState(0);
   const [domainInput, setDomainInput] = useState("");
   const [domainErr, setDomainErr] = useState<string | null>(null);
   const { busy: saving, error, setError, run } = useAction();
+  const boxDomains = box.domains?.join() ?? "";
 
   useEffect(() => {
     let cancelled = false;
-    void api
-      .getNetwork(box.id)
-      .then((res) => {
+    api.getNetwork(box.id).then(
+      (res) => {
         if (cancelled) return;
-        setNet(res);
-        setEgress(res.egress);
-        setDomains(res.domains);
-        setInbound(res.inbound);
-      })
-      .catch(() => {
-        // Fallback to cached Box fields if /network fails.
-        if (cancelled) return;
-        setEgress(box.egress || "open");
-        setDomains(box.domains ?? []);
-        setInbound(box.inbound || "proxy");
-      });
+        setLoadError(null);
+        setForm((f) => reloadNetwork(f, res));
+      },
+      (e: unknown) => !cancelled && setLoadError(errText(e, "no answer")),
+    );
     return () => {
       cancelled = true;
     };
-  }, [box.id, box.egress, box.domains, box.inbound]);
+  }, [box.id, box.egress, boxDomains, box.inbound, retries]);
 
-  const dirty =
-    net !== null &&
-    (egress !== net.egress ||
-      inbound !== net.inbound ||
-      JSON.stringify(domains) !== JSON.stringify(net.domains));
+  const net = form?.saved;
+  const egress = form?.draft.egress ?? "open";
+  const domains = form?.draft.domains ?? [];
+  const inbound = form?.draft.inbound ?? "proxy";
+  const edit = (change: Partial<NetworkDraft>) => setForm((f) => f && { ...f, draft: { ...f.draft, ...change } });
+  const setEgress = (next: EgressMode) => edit({ egress: next });
+  const setDomains = (next: string[]) => edit({ domains: next });
+  const setInbound = (next: InboundMode) => edit({ inbound: next });
+  const dirty = form !== null && unsaved(form);
 
   const addDomainsFromRaw = (raw: string) => {
     const parts = raw
@@ -85,10 +82,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
         domains: egress === "allowlist" ? domains : [],
         inbound,
       });
-      setNet(updated);
-      setEgress(updated.egress);
-      setDomains(updated.domains);
-      setInbound(updated.inbound);
+      setForm(reloadNetwork(null, updated));
       onUpdated();
       onNotify(
         updated.applied === "live"
@@ -100,19 +94,13 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
 
   const handleDiscard = () => {
     if (!net) return;
-    setEgress(net.egress);
-    setDomains(net.domains);
-    setInbound(net.inbound);
+    setForm(reloadNetwork(null, net));
     setDomainErr(null);
     setError(null);
   };
 
   const badgeLabel =
-    (net?.egress ?? egress) === "allowlist"
-      ? `Allow list (${(net?.domains ?? domains).length})`
-      : (net?.egress ?? egress) === "deny"
-        ? "Deny all"
-        : "Open";
+    net?.egress === "allowlist" ? `Allow list (${net.domains.length})` : net?.egress === "deny" ? "Deny all" : "Open";
 
   return (
     <div className="rounded-[2px] bg-surface">
@@ -121,12 +109,33 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           <Globe className="h-5 w-5 text-ink-2" />
           Network
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 py-1 text-ui-meta text-ink-2">
-          {badgeLabel}
-        </span>
+        {net && !loadError && (
+          <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 py-1 text-ui-meta text-ink-2">
+            {badgeLabel}
+          </span>
+        )}
       </div>
 
+      {loadError ? (
+        <div className="space-y-3 p-5">
+          <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
+            Couldn't load the network policy: {loadError}
+          </div>
+          <button type="button" onClick={() => setRetries((n) => n + 1)} className="ui-button-secondary px-4">
+            Retry
+          </button>
+        </div>
+      ) : !form ? (
+        <div role="status" className="p-5 text-ui-meta text-ink-3">
+          Loading...
+        </div>
+      ) : (
       <div className="space-y-5 p-5">
+        {form.changedElsewhere && (
+          <div role="status" className="rounded-[2px] border border-warn px-3 py-2 text-ui-meta text-ink">
+            This box's network was changed elsewhere. Your edits are kept: Apply saves them, Discard shows what it has now.
+          </div>
+        )}
         <div className="flex items-center gap-2.5 rounded-[2px] bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
           <SlidersHorizontal className="h-5 w-5 shrink-0 text-ink-3" />
           <span>
@@ -209,7 +218,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                     <button
                       type="button"
                       aria-label={`Remove ${d}`}
-                      onClick={() => setDomains((prev) => prev.filter((x) => x !== d))}
+                      onClick={() => setDomains(domains.filter((x) => x !== d))}
                       className="text-ink-3 hover:text-err"
                     >
                       <X className="h-5 w-5" />
@@ -228,7 +237,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                       e.preventDefault();
                       addDomainsFromRaw(domainInput);
                     } else if (e.key === "Backspace" && !domainInput && domains.length > 0) {
-                      setDomains((prev) => prev.slice(0, -1));
+                      setDomains(domains.slice(0, -1));
                     }
                   }}
                   onBlur={() => {
@@ -316,6 +325,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           </span>
         </div>
       </div>
+      )}
     </div>
   );
 }

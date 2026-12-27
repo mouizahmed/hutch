@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 func TestStoreIndexesExist(t *testing.T) {
@@ -364,5 +366,47 @@ func TestLateEventLeavesARemovedBoxRemoved(t *testing.T) {
 	}
 	if b, err := st.box("b"); err == nil {
 		t.Fatalf("a removed box is back: %+v", b)
+	}
+}
+
+// A client learns of a network policy changed by someone else from the box's event.
+func TestNetworkChangeIsInBoxEvents(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w1", "host1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setBoxNetwork("b1", keys.EgressOpen, nil, api.InboundProxy); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.refreshEvents(); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := s.events.subscribe()
+	defer s.events.unsubscribe(ch)
+
+	for _, want := range []api.Box{
+		{Egress: keys.EgressOpen, Inbound: api.InboundLocked},
+		{Egress: keys.EgressAllowlist, Domains: []string{"example.com"}, Inbound: api.InboundLocked},
+	} {
+		if err := s.store.setBoxNetwork("b1", want.Egress, want.Domains, want.Inbound); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.refreshEvents(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case e := <-ch:
+			if e.Type != api.EventBox || e.Box.Egress != want.Egress || e.Box.Inbound != want.Inbound || !slices.Equal(e.Box.Domains, want.Domains) {
+				t.Fatalf("event = %+v, box %+v; want %+v", e, e.Box, want)
+			}
+		default:
+			t.Fatalf("no event for %+v", want)
+		}
 	}
 }

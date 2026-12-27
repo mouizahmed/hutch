@@ -184,6 +184,7 @@ export function EnvironmentDetailPage({
   environmentId,
   tab,
   onTab,
+  onSlugChanged,
   onBack,
   onOpenBox,
   onOpenBoxConsole,
@@ -201,6 +202,8 @@ export function EnvironmentDetailPage({
   /** The section the address names, if any. */
   tab: string | undefined;
   onTab: (tab: string) => void;
+  /** The page was opened by a slug the environment no longer has. */
+  onSlugChanged: (slug: string) => void;
   onBack: () => void;
   onOpenBox: (boxId: string) => void;
   onOpenBoxConsole: (box: Box) => void;
@@ -510,7 +513,15 @@ export function EnvironmentDetailPage({
           <SecretsCard environmentId={environmentId} isolated={!!environment.isolated} files={detail.secrets_files} onChanged={changed} onNotify={onNotify} />
         </TabSection>
         <TabSection id="settings">
-          <SettingsCard environment={environment} refreshSeq={refreshSeq} onChanged={changed} onNotify={onNotify} onDelete={() => setDeleting(true)} />
+          <SettingsCard
+            environment={environment}
+            refreshSeq={refreshSeq}
+            onChanged={changed}
+            onRenamed={(from, to) => {
+              // Its address may be the slug it had.
+              if (environmentId === from) onSlugChanged(to);
+            }}
+            onNotify={onNotify} onDelete={() => setDeleting(true)} />
         </TabSection>
       </PageTabs>
 

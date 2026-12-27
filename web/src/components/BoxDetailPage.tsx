@@ -614,7 +614,7 @@ export function BoxDetailPage({
 
       {/* Live 3-way Network Card */}
       <div className="mb-5">
-        <NetworkCard box={box} onNotify={onNotify} onUpdated={onRefresh} />
+        <NetworkCard key={box.id} box={box} onNotify={onNotify} onUpdated={onRefresh} />
       </div>
 
       {/* Listening ports + Box-scoped API keys side by side */}

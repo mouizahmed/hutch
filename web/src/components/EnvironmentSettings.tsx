@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, errText, type Environment, type EnvironmentGitHubAccount } from "../lib/api";
-import { useProfiles } from "../lib/hooks";
+import { useAction, useProfiles } from "../lib/hooks";
 import { PixelSelect } from "./PixelSelect";
 
 function Row({ title, help, warning, children }: { title: string; help: string; warning?: string | undefined; children: ReactNode }) {
@@ -16,17 +16,62 @@ function Row({ title, help, warning, children }: { title: string; help: string; 
   );
 }
 
-/** What the environment's boxes run as: its GitHub account, credential profile and isolation. */
+/** A name typed over, saved with its own button; a refusal is shown under it. */
+function TextRow({ title, help, value, onSave }: { title: string; help: string; value: string; onSave: (next: string) => Promise<void> }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
+  const next = typed ?? value;
+  return (
+    <Row title={title} help={help}>
+      <form
+        className="flex w-full max-w-[280px] gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(`Failed to change the ${title.toLowerCase()}`, async () => {
+            await onSave(next);
+            setTyped(null);
+          });
+        }}
+      >
+        <input
+          type="text"
+          aria-label={title}
+          value={next}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            setError(null);
+          }}
+          autoCapitalize="off"
+          spellCheck={false}
+          className="ui-input min-w-0 flex-1"
+        />
+        <button type="submit" disabled={busy || next === value} className="ui-button-secondary px-4 disabled:opacity-45">
+          Save
+        </button>
+      </form>
+      {error && (
+        <p role="alert" className="w-full text-ui-meta text-err">
+          {error}
+        </p>
+      )}
+    </Row>
+  );
+}
+
+/** What the environment is called, and what its boxes run as: its GitHub account, credential profile and isolation. */
 export function SettingsCard({
   environment,
   refreshSeq,
   onChanged,
+  onRenamed,
   onNotify,
   onDelete,
 }: {
   environment: Environment;
   refreshSeq: number;
   onChanged: () => Promise<void>;
+  /** Its slug changed. */
+  onRenamed: (from: string, to: string) => void;
   onNotify: (msg: string) => void;
   /** Asks first. */
   onDelete: () => void;
@@ -71,12 +116,21 @@ export function SettingsCard({
   const { slug, github = "", profile = "" } = environment;
   const access = accounts?.find((a) => a.login === github)?.access;
 
+  const rename = async (change: { name: string } | { slug: string }) => {
+    const res = await api.updateEnvironment(environment.id, change);
+    onNotify(`Saved ${res.slug}`);
+    if (res.slug !== slug) onRenamed(slug, res.slug);
+    await onChanged();
+  };
+
   return (
     <div className="rounded-[2px] bg-surface">
       <div className="ui-card-header">
         <h2 className="text-ui-section font-medium text-ink">Settings</h2>
       </div>
       <div className="divide-y-2 divide-bg">
+        <TextRow title="Name" help="What the console calls it." value={environment.name ?? slug} onSave={(name) => rename({ name })} />
+        <TextRow title="Slug" help="Its short name in commands and box names. It can't change while the environment has boxes." value={slug} onSave={(next) => rename({ slug: next })} />
         {!environment.isolated && (
           <Row
             title="GitHub account"
