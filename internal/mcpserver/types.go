@@ -386,6 +386,7 @@ type Backend interface {
 	CreateBox(ctx context.Context, req CreateBoxRequest) (any, error)
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
+	PreviewDelete(ctx context.Context, kind, id string, version int) (api.DeletePlan, error)
 	RemoveBox(ctx context.Context, id string, force bool) (pending string, err error)
 	RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) (pending string, err error)
 	UseTemplateVersion(ctx context.Context, environment string, version int, restoreRecipe bool) (any, error)

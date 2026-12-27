@@ -75,9 +75,15 @@ func (m *publisher) set(old string, b api.Box) api.Box {
 func (m *publisher) join(t *testing.T, s *Server) {
 	t.Helper()
 	call := func(name string, do func(raw json.RawMessage) (string, func() (any, error))) rpc.Handler {
-		return func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		return func(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			m.op.Lock()
 			defer m.op.Unlock()
+			// Nothing is made for a caller that gave up, however soon it did.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
 			box, run := do(raw)
 			m.at(name, box, "before")
 			r, err := run()
@@ -716,7 +722,7 @@ func TestEnvironmentDeletedDuringAPublish(t *testing.T) {
 			t.Run(kind+", "+step, func(t *testing.T) {
 				d, m, e := newPublishing(t, p.build)
 				remove := func() error {
-					_, err := d.s.environmentRm(context.Background(), mustJSON(api.EnvironmentParams{Environment: e.ID}), nil)
+					_, err := d.s.environmentRm(context.Background(), mustJSON(api.EnvironmentRmParams{Environment: e.ID, Force: true}), nil)
 					return err
 				}
 				var once sync.Once
@@ -772,7 +778,7 @@ func TestEnvironmentDeletedAfterACutOffPublish(t *testing.T) {
 				if err := ends(t, done); err == nil {
 					t.Fatal("a killed lead published")
 				}
-				_, err = d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: e.ID}), nil)
+				_, err = d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentRmParams{Environment: e.ID, Force: true}), nil)
 				d.must(err)
 				_, err = d.s.store.addEnvironment(api.Environment{Slug: "app"}, true)
 				d.must(err)
@@ -848,9 +854,9 @@ func TestUnknownVersionIsPurgedWithItsBox(t *testing.T) {
 // The machine's link goes dead without closing as the trial box is removed. It dials
 // again, and is taken in just as the lead gives up on that removal.
 func TestPublishBegunOverAReplacedConnection(t *testing.T) {
-	old := removeLimit
-	removeLimit = time.Second
-	t.Cleanup(func() { removeLimit = old })
+	old := defaultWaits
+	defaultWaits.remove = time.Second
+	t.Cleanup(func() { defaultWaits = old })
 	d, m, e := newPublishing(t, "app-template")
 	w, err := d.s.worker("w1")
 	d.must(err)
@@ -928,9 +934,9 @@ var rawDB = regexp.MustCompile(`(?i)constraint|sqlite|sql:|SQL logic`)
 
 // Everything that makes or removes a version at once, with a machine that comes and goes.
 func TestVersionsUnderStress(t *testing.T) {
-	old, oldRm := roomPoll, removeLimit
-	roomPoll, removeLimit = 20*time.Millisecond, time.Second
-	t.Cleanup(func() { roomPoll, removeLimit = old, oldRm })
+	old := defaultWaits
+	defaultWaits.room, defaultWaits.remove = 20*time.Millisecond, time.Second
+	t.Cleanup(func() { defaultWaits = old })
 	for seed := range 6 {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()

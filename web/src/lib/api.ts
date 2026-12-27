@@ -25,6 +25,12 @@ export interface Deleted {
   pending?: string;
 }
 
+export interface DeletePlan {
+  goes: string[];
+  lost: string[];
+  blocked: string;
+}
+
 /** A copy of a box kept under a name (api.Snapshot). */
 export interface Snapshot {
   name: string;
@@ -1199,6 +1205,7 @@ export class APIError extends Error {
     message: string,
     public status: number,
     public code?: string,
+    public deletePlan?: DeletePlan,
   ) {
     super(message);
   }
@@ -1209,14 +1216,19 @@ function apiError(resp: Response, text: string): APIError {
   // A proxy's HTML error page is no message.
   let msg = text && !text.trimStart().startsWith("<") ? text.trim() : `${resp.status} ${resp.statusText}`;
   let code: string | undefined;
+  let deletePlan: DeletePlan | undefined;
   try {
-    const obj = JSON.parse(text) as { error?: string; code?: string };
+    const obj = JSON.parse(text) as { error?: string; code?: string } & Partial<DeletePlan>;
+    if (resp.status === 409 && Array.isArray(obj.goes) && Array.isArray(obj.lost) && typeof obj.blocked === "string") {
+      deletePlan = { goes: obj.goes, lost: obj.lost, blocked: obj.blocked };
+      msg = obj.blocked || obj.lost.join(" ");
+    }
     if (obj.error) msg = obj.error;
     code = obj.code;
   } catch {
     // not JSON: the text is the message
   }
-  return new APIError(msg, resp.status, code);
+  return new APIError(msg, resp.status, code, deletePlan);
 }
 
 async function readOpStream(resp: Response, onEvent: (ev: OpStreamEvent) => void): Promise<OpStreamEvent | null> {
@@ -1317,21 +1329,17 @@ export class HutchAPI {
   sleepBox(id: string) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/sleep`, { method: "POST" });
   }
-  // The console confirms by typing the box's name, so it always forces.
-  removeBox(id: string) {
-    return this.request<Deleted>(`/v1/boxes/${encodeURIComponent(id)}?force=true`, { method: "DELETE" });
+  previewDelete(path: string) {
+    return this.request<DeletePlan>(`${path}?dry_run=true`, { method: "DELETE" });
+  }
+  delete(path: string, force: boolean) {
+    return this.request<Deleted>(force ? `${path}?force=true` : path, { method: "DELETE" });
   }
   listSnapshots(environment?: string) {
     return this.request<Snapshot[]>(`/v1/snapshots${environment ? `?environment=${encodeURIComponent(environment)}` : ""}`);
   }
-  getSnapshot(name: string) {
-    return this.request<Snapshot>(`/v1/snapshots/${encodeURIComponent(name)}`);
-  }
   saveSnapshot(box: string, name: string) {
     return this.request<Snapshot>("/v1/snapshots", { method: "POST", body: JSON.stringify({ box, name }) });
-  }
-  deleteSnapshot(name: string) {
-    return this.request<Deleted>(`/v1/snapshots/${encodeURIComponent(name)}`, { method: "DELETE" });
   }
   forkBox(
     id: string,
@@ -1729,21 +1737,10 @@ export class HutchAPI {
       body: JSON.stringify(boxes ? { boxes } : {}),
     });
   }
-  deleteEnvironment(id: string) {
-    return this.request<Deleted>(`/v1/environments/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-  }
   useTemplateVersion(environment: string, version: number, restoreRecipe: boolean) {
     return this.request<{ version: number }>(`/v1/environments/${encodeURIComponent(environment)}/templates/${version}/use`, {
       method: "POST",
       body: JSON.stringify({ restore_recipe: restoreRecipe }),
-    });
-  }
-  removeTemplateVersion(environment: string, version: number, force: boolean) {
-    const query = force ? "?force=true" : "";
-    return this.request<Deleted>(`/v1/environments/${encodeURIComponent(environment)}/templates/${version}${query}`, {
-      method: "DELETE",
     });
   }
   upsertEnvironmentSecret({ environment, ...body }: {

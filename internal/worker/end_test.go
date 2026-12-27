@@ -185,6 +185,11 @@ func TestNothingStartsOnABoxBeingEnded(t *testing.T) {
 		t.Fatal("an operation started on a box being ended")
 	}
 	release()
+	gaveUp, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := w.begin(gaveUp, "a"); err == nil {
+		t.Fatal("an operation started for a caller that gave up")
+	}
 	_, done, err := w.begin(t.Context(), "a")
 	if err != nil {
 		t.Fatal(err)

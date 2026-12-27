@@ -807,10 +807,18 @@ func (s *Server) httpEnvironmentDelete(w http.ResponseWriter, r *http.Request, t
 	if !ok {
 		return
 	}
-	raw, _ := json.Marshal(api.EnvironmentParams{Environment: environment.ID})
-	res, err := s.environmentRm(r.Context(), raw, nil)
+	dryRun, force, ok := deleteQuery(w, r)
+	if !ok {
+		return
+	}
+	if dryRun {
+		plan, _, err := s.environmentDeletePlan(r.Context(), environment, false)
+		writeResult(w, http.StatusOK, plan, err)
+		return
+	}
+	res, err := s.removeEnvironment(r.Context(), environment, force)
 	if err != nil {
-		writeErr(w, err)
+		writeDeleteErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, environmentDeletedHTTPResponse{Deleted: environment.ID, Pending: res.(api.RmResult).Pending})
@@ -1223,19 +1231,23 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	query := r.URL.Query()
-	var err error
-	var force bool
-	if query.Has("force") {
-		force, err = strconv.ParseBool(query.Get("force"))
+	dryRun, force, ok := deleteQuery(w, r)
+	if !ok {
+		return
+	}
+	if dryRun {
+		v, err := s.templateForRemoval(environment, version)
 		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "force must be a boolean")
+			writeErr(w, err)
 			return
 		}
+		plan, err := s.templateVersionDeletePlan(v)
+		writeResult(w, http.StatusOK, plan, err)
+		return
 	}
 	pending, err := s.removeTemplateVersion(r.Context(), api.TemplateRmParams{Environment: environment, Version: version, Force: force})
 	if err != nil {
-		writeErr(w, err)
+		writeDeleteErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, Pending: pending})

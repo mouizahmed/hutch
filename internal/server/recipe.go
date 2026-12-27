@@ -475,8 +475,15 @@ func (s *Server) recipeInBox(ctx context.Context, box string) (map[string][]byte
 	if err != nil {
 		return nil, err
 	}
+	return s.readBoxRecipe(ctx, w, box)
+}
+
+// readBoxRecipe is the recipe folder of a running box, empty in one whose build
+// hasn't put it there.
+func (s *Server) readBoxRecipe(ctx context.Context, w *workerConn, box string) (map[string][]byte, error) {
 	// The box's code can write anything there, so no more is read than a recipe holds.
-	out, err := s.diagnosticOutput(ctx, w, box, []string{"tar", "-C", recipeDir, "-cf", "-", "."}, 2*maxRecipeBytes)
+	read := "[ -e " + recipeDir + " ] || exit 0; exec tar -C " + recipeDir + " -cf - ."
+	out, err := s.diagnosticOutput(ctx, w, box, []string{"sh", "-c", read}, 2*maxRecipeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read the template box's recipe: %w", err)
 	}

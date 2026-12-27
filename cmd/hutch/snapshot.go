@@ -81,8 +81,8 @@ too. Start a box from it with hutch new --from <name>.`,
 		Short: "Delete a snapshot and its backup; boxes started from it stay",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			var r api.RmResult
-			if err := v1Do(ctx, sess, http.MethodDelete, "/v1/snapshots/"+url.PathEscape(args[0]), nil, &r); err != nil {
+			r, err := v1Delete(ctx, sess, "/v1/snapshots/"+url.PathEscape(args[0]), false, false, "")
+			if err != nil {
 				return err
 			}
 			fmt.Println(args[0], "deleted")

@@ -214,7 +214,7 @@ hostname >> "$HOME/oncreate.log"
 		t.Cleanup(func() {
 			removeBox(t, slug+"-template")
 			removeBox(t, slug+"-v1")
-			if err := cleanupCall(api.EnvironmentRm, api.EnvironmentParams{Environment: slug}, nil); err != nil {
+			if err := cleanupCall(api.EnvironmentRm, api.EnvironmentRmParams{Environment: slug, Force: true}, nil); err != nil {
 				t.Log(err)
 			}
 		})

@@ -27,9 +27,9 @@ import {
   type GitWorktree,
   type Worker,
   errText,
-  type Deleted,
+  type DeletePlan,
 } from "../lib/api";
-import { useAction, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
+import { useAction, useLoad, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
 import { withheldSummary } from "../lib/configEffective";
 import { consoleAfterHandover } from "../lib/fleet";
 import { Spinner } from "./Loading";
@@ -772,24 +772,22 @@ export function DeletedModal({ title, pending, onClose }: { title: string; pendi
 
 export function DeleteModal({
   name,
-  footerHint,
-  children,
-  onDelete,
+  path,
   onDeleted,
   onClose,
 }: {
   name: string;
-  footerHint: string;
-  /** What goes with it. */
-  children: React.ReactNode;
-  onDelete: () => Promise<Deleted>;
+  path: string;
   onDeleted: () => void;
   onClose: () => void;
 }) {
+  const [preview] = useLoad(() => api.previewDelete(path), [path], "Failed to preview deletion");
+  const [refused, setRefused] = useState<DeletePlan>();
   const [typed, setTyped] = useState("");
   const { busy, error, run } = useAction();
-  const confirmed = typed.trim() === name;
   const [pending, setPending] = useState("");
+  const plan = refused ?? preview.data;
+  const confirmed = typed.trim() === name && preview.status === "ready" && !plan?.blocked;
   const done = () => {
     onDeleted();
     onClose();
@@ -798,43 +796,58 @@ export function DeleteModal({
   const submit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!confirmed || busy) return;
-    let left: string | undefined;
-    const deleted = await run(`Failed to delete ${name}`, async () => {
-      left = (await onDelete()).pending;
+    await run(`Failed to delete ${name}`, async () => {
+      try {
+        const { pending } = await api.delete(path, Boolean(refused?.lost.length));
+        if (pending) setPending(pending);
+        else done();
+      } catch (err) {
+        if (!(err instanceof APIError) || !err.deletePlan) throw err;
+        setRefused(err.deletePlan);
+        setTyped("");
+      }
     });
-    if (deleted && left) {
-      setPending(left);
-    } else if (deleted) {
-      done();
-    }
   };
 
   if (pending) return <DeletedModal title={`${name} is deleted`} pending={pending} onClose={done} />;
 
   return (
-    <ModalFrame title={`Delete ${name} permanently`} footerHint={footerHint} onClose={() => !busy && onClose()}>
+    <ModalFrame title={`Delete ${name} permanently`} footerHint={`DELETE ${path}`} onClose={() => !busy && onClose()}>
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-ui-meta text-err">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-          <div>{children}</div>
-        </div>
+        {preview.status === "loading" && <p role="status" className="text-ui-meta">Checking what will be deleted…</p>}
+        {preview.status === "error" && <p role="alert" className="text-ui-meta text-err">{preview.error}</p>}
+        {plan && (
+          <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-ui-meta text-err">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+            <div className="min-w-0 space-y-1 break-words">
+              {plan.goes.map((line) => <p key={line}>{line}</p>)}
+              {plan.lost.map((line) => <p key={line} className="font-medium">{line}</p>)}
+              {plan.blocked && <p role="alert">{plan.blocked}</p>}
+            </div>
+          </div>
+        )}
 
         {error && <div role="alert" className="text-ui-meta text-err">{error}</div>}
 
-        <label className="block">
-          <span className="mb-1.5 block text-ui-meta text-ink-2">
-            Type <span className="font-mono text-ink">{name}</span> to confirm
-          </span>
-          <input type="text" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} className="ui-input w-full" />
-        </label>
+        {!plan?.blocked && (
+          <label className="block">
+            <span className="mb-1.5 block text-ui-meta text-ink-2">
+              {refused ? "Type again to confirm the loss of work: " : "Type to confirm: "}
+              <span className="font-mono text-ink">{name}</span>
+            </span>
+            <input type="text" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} className="ui-input w-full" />
+          </label>
+        )}
 
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" disabled={busy} onClick={onClose} className="ui-button-secondary px-4">
-            Cancel
+            {plan?.blocked ? "Close" : "Cancel"}
           </button>
-          <button type="submit" disabled={!confirmed || busy} className="ui-button border border-err-line bg-err px-4 text-white disabled:opacity-40">
-            {busy ? "Deleting..." : "Delete permanently"}
-          </button>
+          {!plan?.blocked && (
+            <button type="submit" disabled={!confirmed || busy} className="ui-button border border-err-line bg-err px-4 text-white disabled:opacity-40">
+              {busy ? "Deleting..." : "Delete permanently"}
+            </button>
+          )}
         </div>
       </form>
     </ModalFrame>
@@ -842,21 +855,7 @@ export function DeleteModal({
 }
 
 export function DeleteBoxModal({ box, onClose, onDeleted }: { box: Box; onClose: () => void; onDeleted: () => void }) {
-  const hasWork = (box.changes ?? 0) > 0 || (box.unpushed ?? 0) > 0;
-  return (
-    <DeleteModal name={box.id} footerHint={`DELETE /v1/boxes/${box.id}`} onDelete={() => api.removeBox(box.id)} onDeleted={onDeleted} onClose={onClose}>
-      Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk on{" "}
-      <span className="font-mono">{box.machine || "host"}</span>.
-      {hasWork && (
-        <div className="mt-1">
-          Unsaved work will be lost: {box.changes ?? 0} changed files and {box.unpushed ?? 0} unpushed commits.
-        </div>
-      )}
-      {box.kind === "template" && (
-        <div className="mt-1">Recipe changes made in it and not saved are lost. The saved recipe and the template versions stay.</div>
-      )}
-    </DeleteModal>
-  );
+  return <DeleteModal name={box.id} path={`/v1/boxes/${encodeURIComponent(box.id)}`} onDeleted={onDeleted} onClose={onClose} />;
 }
 
 const SCOPES = ["boxes:read", "boxes:write", "exec", "run", "events", "logins", "admin"] as const;

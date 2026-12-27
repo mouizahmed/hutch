@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Box, type Environment, type Snapshot } from "../lib/api";
 import { useEnvironmentName } from "../lib/environmentNames";
 import { useAction, useLoad } from "../lib/hooks";
-import { filterSnapshots, NONE, snapshotGoes, snapshotSize } from "../lib/snapshots";
+import { filterSnapshots, NONE, snapshotSize } from "../lib/snapshots";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { useFilter } from "./Filter";
@@ -84,13 +84,7 @@ export function SnapshotTable({
 
 function DeleteSnapshotModal({ snapshot, onClose, onDeleted }: { snapshot: Snapshot; onClose: () => void; onDeleted: () => void }) {
   const { name } = snapshot;
-  // Where it is may have changed since the list was loaded.
-  const [now] = useLoad(() => api.getSnapshot(name), [name], "Failed to load the snapshot");
-  return (
-    <DeleteModal name={name} footerHint={`DELETE /v1/snapshots/${name}`} onDelete={() => api.deleteSnapshot(name)} onDeleted={onDeleted} onClose={onClose}>
-      {snapshotGoes(now.data ?? snapshot)}
-    </DeleteModal>
-  );
+  return <DeleteModal name={name} path={`/v1/snapshots/${encodeURIComponent(name)}`} onDeleted={onDeleted} onClose={onClose} />;
 }
 
 export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose: () => void; onSaved: (snapshot: Snapshot) => void }) {

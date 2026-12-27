@@ -108,8 +108,8 @@ func TestTemplateRm(t *testing.T) {
 
 	// A version a box was forked from is refused without --force, naming the box.
 	err = rm(api.TemplateRmParams{Version: 2})
-	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "box-from-v2") || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("rm in-use v2 = %v, want a conflict naming box-from-v2 and --force", err)
+	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "box-from-v2") {
+		t.Fatalf("rm in-use v2 = %v, want a conflict naming box-from-v2", err)
 	}
 	err = rm(api.TemplateRmParams{Version: 3})
 	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "box-from-v3") {

@@ -98,6 +98,9 @@ func newIntegrationHarness(t *testing.T) *integrationHarness {
 			b.State = "running"
 			return b, nil
 		},
+		api.BoxStatus: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return guestproto.Status{}, nil
+		},
 		api.BoxRm: func(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 			return nil, nil
 		},

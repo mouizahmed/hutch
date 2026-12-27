@@ -301,7 +301,7 @@ hutch resize <box> [flags]
 
 ### hutch rm
 
-Delete a box and its backups. A box with uncommitted files or unpushed commits is refused unless you confirm or pass `--force`; branches it pushed stay on origin. With `--force`, a sleep, wake or save of the box under way is cut short, not waited for.
+Delete a box and its backups. Confirm loss of work that exists only in the box, or pass `--force`. With `--force`, a sleep, wake or save under way is cut short.
 
 ```text
 hutch rm <box> [flags]
@@ -309,7 +309,7 @@ hutch rm <box> [flags]
 
 | Flag | |
 | --- | --- |
-| `-f`, `--force` | remove it even with uncommitted files or unpushed commits |
+| `-f`, `--force` | remove it even with work that exists only in the box |
 
 ### hutch run
 
@@ -557,8 +557,12 @@ hutch env github [<account>] [flags]
 An isolated environment is for untrusted code: its boxes get no logins, user layer, GitHub account or credential profile, and reach nothing unless its hutch.toml says so. Running boxes keep what they have until hutch env apply.
 
 ```text
-hutch env isolated <environment> on|off
+hutch env isolated <environment> on|off [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--yes` | turn off isolation without asking |
 
 ### hutch env ls
 

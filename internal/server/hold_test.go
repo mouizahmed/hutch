@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -191,6 +192,9 @@ func TestBoxBeingCreated(t *testing.T) {
 					}
 					return api.Box{ID: p.ID, State: api.BoxRunning, Creating: api.CreatingSetup, Created: time.Now().UTC()}, nil
 				}),
+				api.BoxStatus: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+					return guestproto.Status{}, nil
+				},
 				api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 				api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 					hook := slices.Contains(p.Argv, recipeDir+"/on-create.sh")

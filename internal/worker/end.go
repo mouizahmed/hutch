@@ -35,6 +35,10 @@ func (w *Worker) lockVM(ctx context.Context, id string) (context.Context, func()
 
 // begin registers an operation on box id, whose lock the caller holds.
 func (w *Worker) begin(ctx context.Context, id string) (context.Context, func(), error) {
+	// Its caller may have given up as it waited for the lock.
+	if err := context.Cause(ctx); err != nil {
+		return nil, nil, err
+	}
 	w.opsMu.Lock()
 	defer w.opsMu.Unlock()
 	if w.ending[id] > 0 {

@@ -65,9 +65,9 @@ func RouteTools() []RouteTool {
 		},
 		{
 			Name:        "hutch_remove_environment",
-			Description: "Remove an environment, its templates and recipe. Refused while it has boxes. Requires admin scope.",
+			Description: "Remove an environment, its templates and recipe. Refused while it has boxes or snapshots, and without force when recipe changes would be lost. Use dry_run to see what deletion takes with it. Requires admin scope.",
 			Routes:      map[string]string{"": "DELETE " + env},
-			properties:  map[string]any{"environment": envRef},
+			properties:  map[string]any{"environment": envRef, "dry_run": deleteDryRun, "force": boolean},
 		},
 		{
 			Name:        "hutch_environment_secrets",
@@ -274,6 +274,9 @@ func (s *Server) toolRoute(ctx context.Context, t RouteTool, raw json.RawMessage
 	_ = json.Unmarshal(reply, &v)
 	object, isObject := v.(map[string]any)
 	if status >= 300 {
+		if object["lost"] != nil {
+			return toolJSONResult(json.RawMessage(reply), object, true), nil
+		}
 		if msg, ok := object["error"].(string); ok {
 			return toolErrorResult(errors.New(msg)), nil
 		}

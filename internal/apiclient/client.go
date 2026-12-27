@@ -56,6 +56,7 @@ func New(baseURL, token string, opts ...Option) *Client {
 type APIError struct {
 	StatusCode int
 	Message    string
+	Body       []byte
 }
 
 func (e *APIError) Error() string {
@@ -484,7 +485,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, auth bool, req
 
 func decodeAPIError(resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	apiErr := &APIError{StatusCode: resp.StatusCode}
+	apiErr := &APIError{StatusCode: resp.StatusCode, Body: body}
 
 	var envelope struct {
 		Error string `json:"error"`

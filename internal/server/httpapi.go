@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -957,11 +956,19 @@ type deletedHTTPResponse struct {
 
 func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	force, _ := strconv.ParseBool(r.URL.Query().Get("force"))
+	dryRun, force, ok := deleteQuery(w, r)
+	if !ok {
+		return
+	}
+	if dryRun {
+		plan, err := s.boxDeletePlan(r.Context(), id)
+		writeResult(w, http.StatusOK, plan, err)
+		return
+	}
 	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
 	res, err := s.boxRm(r.Context(), raw, nil)
 	if err != nil {
-		writeErr(w, err)
+		writeDeleteErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id, Pending: res.(api.RmResult).Pending})
@@ -2077,6 +2084,40 @@ func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment
 		return "", err
 	}
 	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: version, Force: force})
+}
+
+func (b *tokenMCPBackend) PreviewDelete(ctx context.Context, kind, id string, version int) (api.DeletePlan, error) {
+	switch kind {
+	case "box":
+		if err := b.checkBox("boxes:write", id); err != nil {
+			return api.DeletePlan{}, err
+		}
+		return b.s.boxDeletePlan(ctx, id)
+	case "snapshot":
+		if err := b.checkBox("boxes:write", id); err != nil {
+			return api.DeletePlan{}, err
+		}
+		return b.s.snapshotDeletePlan(id)
+	case "template version":
+		if err := b.checkScope("boxes:write"); err != nil {
+			return api.DeletePlan{}, err
+		}
+		ref, err := b.templateEnvironment(id)
+		if err != nil {
+			return api.DeletePlan{}, err
+		}
+		environment, err := b.s.resolveEnvironmentRef(ref)
+		if err != nil {
+			return api.DeletePlan{}, err
+		}
+		v, err := b.s.templateForRemoval(environment, version)
+		if err != nil {
+			return api.DeletePlan{}, err
+		}
+		return b.s.templateVersionDeletePlan(v)
+	default:
+		return api.DeletePlan{}, fmt.Errorf("unknown deletion kind %q", kind)
+	}
 }
 
 // templateEnvironment is ref for a token that may change its template versions.

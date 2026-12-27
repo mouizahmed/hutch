@@ -782,7 +782,8 @@ func environmentApplyCommand() *cobra.Command {
 }
 
 func environmentIsolatedCommand() *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+	cmd := &cobra.Command{
 		Use:   "isolated <environment> on|off",
 		Short: "Keep an environment's boxes from your logins, accounts and network",
 		Long: "An isolated environment is for untrusted code: its boxes get no logins, user layer,\n" +
@@ -792,6 +793,10 @@ func environmentIsolatedCommand() *cobra.Command {
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
 			if args[0] != "on" && args[0] != "off" {
 				return fmt.Errorf("%q: say on or off", args[0])
+			}
+			if e.Isolated && args[0] == "off" && !yes &&
+				!(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Turn off isolation? Its boxes can then use your logins, GitHub access and synced config, with normal egress.")) {
+				return errors.New("isolation unchanged (pass --yes to skip the question)")
 			}
 			var now api.Environment // fresh: false is left out of the answer
 			if err := v1Do(ctx, sess, http.MethodPatch, environmentPath(e.ID), map[string]any{"isolated": args[0] == "on"}, &now); err != nil {
@@ -805,6 +810,8 @@ func environmentIsolatedCommand() *cobra.Command {
 			return nil
 		}),
 	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "turn off isolation without asking")
+	return cmd
 }
 
 // environmentSlug names environments by slug where a command shows the ID of

@@ -21,7 +21,7 @@ import (
 )
 
 func (d *deleting) rmEnvironment(ctx context.Context, id string) (string, error) {
-	r, err := d.s.environmentRm(ctx, mustJSON(api.EnvironmentParams{Environment: id}), nil)
+	r, err := d.s.environmentRm(ctx, mustJSON(api.EnvironmentRmParams{Environment: id, Force: true}), nil)
 	if err != nil {
 		return "", err
 	}
@@ -316,8 +316,8 @@ func TestStartsRaceAnEnvironmentDelete(t *testing.T) {
 }
 
 func TestEnvironmentDeleteSaysWhatDidNotStop(t *testing.T) {
-	defer func(d time.Duration) { stopLimit = d }(stopLimit)
-	stopLimit = 50 * time.Millisecond
+	defer func(was waitLimits) { defaultWaits = was }(defaultWaits)
+	defaultWaits.stop = 50 * time.Millisecond
 	d := newDeleting(t)
 	d.rm("x")
 	env := d.environment(map[string]api.BoxKind{"app-template": api.BoxTemplate})

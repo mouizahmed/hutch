@@ -513,7 +513,7 @@ func (s *suite) environmentOf(repo, name string, recipe map[string]string) *test
 				removeBox(t, b.ID)
 			}
 		}
-		if err := cleanupCall(api.EnvironmentRm, api.EnvironmentParams{Environment: e.ID}, nil); err != nil && rpc.KindOf(err) != rpc.NotFound {
+		if err := cleanupCall(api.EnvironmentRm, api.EnvironmentRmParams{Environment: e.ID, Force: true}, nil); err != nil && rpc.KindOf(err) != rpc.NotFound {
 			t.Errorf("remove environment %s: %v", e.Slug, err)
 		}
 		// What a failed build or a stray version leaves isn't the environment's.

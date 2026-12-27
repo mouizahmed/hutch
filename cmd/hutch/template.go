@@ -200,11 +200,8 @@ func environmentCommands() *cobra.Command {
 			if id == "" {
 				return errors.New("which environment? hutch env rm <environment>")
 			}
-			if !yes && !(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Remove "+id+" and all its template versions from the machine? Builds and boxes still being made in it are stopped.")) {
-				return errors.New("not removed (pass --yes to skip the question)")
-			}
-			var r api.RmResult
-			if err := rpc.Call(ctx, sess, api.EnvironmentRm, api.EnvironmentParams{Environment: id}, &r); err != nil {
+			r, err := v1Delete(ctx, sess, environmentPath(id), yes, true, "--yes")
+			if err != nil {
 				return err
 			}
 			fmt.Println(id, "removed")
@@ -399,9 +396,8 @@ removes that anyway.`,
 			if err != nil {
 				return err
 			}
-			p := api.TemplateRmParams{Environment: ref, Version: n, Force: rmForce}
-			var r api.RmResult
-			if err := rpc.Call(ctx, sess, api.TemplateRm, p, &r); err != nil {
+			r, err := v1Delete(ctx, sess, environmentPath(ref, "templates", strconv.Itoa(n)), rmForce, false, "--force")
+			if err != nil {
 				return err
 			}
 			fmt.Printf("removed v%d\n", n)

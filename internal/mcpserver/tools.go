@@ -671,10 +671,11 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_remove_box",
-			Description: "Remove a Hutch sandbox. A sandbox with uncommitted files or unpushed commits is refused unless force is true. pending in the result says what of it is still to be freed.",
+			Description: "Remove a Hutch sandbox. A sandbox with uncommitted files or unpushed commits is refused unless force is true. pending in the result says what of it is still to be freed. Use dry_run to see what deletion takes with it.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"dry_run": deleteDryRun,
 					"id": map[string]any{
 						"type":        "string",
 						"description": "Sandbox ID.",
@@ -721,15 +722,19 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_remove_snapshot",
-			Description: "Remove a snapshot, on its machine and in the bucket. Sandboxes started from it stay. pending in the result says what of it is still to be freed.",
-			InputSchema: object(map[string]any{"name": map[string]any{"type": "string", "description": "The snapshot's name."}}, "name"),
+			Description: "Remove a snapshot, on its machine and in the bucket. Sandboxes started from it stay. pending in the result says what of it is still to be freed. Use dry_run to see what deletion takes with it.",
+			InputSchema: object(map[string]any{
+				"name":    map[string]any{"type": "string", "description": "The snapshot's name."},
+				"dry_run": deleteDryRun,
+			}, "name"),
 		},
 		{
 			Name:        "hutch_remove_template_version",
-			Description: "Remove an environment's template version. The version in use is protected. The tool refuses a version used by boxes unless force is true.",
+			Description: "Remove an environment's template version. The version in use is protected. The tool refuses a version used by boxes unless force is true. Use dry_run to see what deletion takes with it.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"dry_run":     deleteDryRun,
 					"environment": map[string]any{"type": "string", "description": "Environment ID, slug or repository."},
 					"version":     map[string]any{"type": "integer", "minimum": 1, "description": "Template version number."},
 					"force": map[string]any{
@@ -910,6 +915,16 @@ func toolJSONResult(textPayload any, structured any, isError bool) *toolCallResu
 		StructuredContent: structured,
 		IsError:           isError,
 	}
+}
+
+var deleteDryRun = map[string]any{"type": "boolean", "description": "Preview deletion without deleting anything."}
+
+func deleteToolError(err error) *toolCallResult {
+	var plan *api.DeletePlan
+	if errors.As(err, &plan) {
+		return toolJSONResult(plan, plan, true)
+	}
+	return toolErrorResult(err)
 }
 
 func toolErrorResult(err error) *toolCallResult {
@@ -1383,8 +1398,9 @@ func (s *Server) toolSleepBox(ctx context.Context, raw json.RawMessage) (*toolCa
 
 func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		ID    string `json:"id"`
-		Force bool   `json:"force"`
+		ID     string `json:"id"`
+		Force  bool   `json:"force"`
+		DryRun bool   `json:"dry_run"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -1395,9 +1411,14 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
+	if args.DryRun {
+		return s.call(func() (any, error) {
+			return s.backend.PreviewDelete(ctx, "box", args.ID, 0)
+		})
+	}
 	pending, err := s.backend.RemoveBox(ctx, args.ID, args.Force)
 	if err != nil {
-		return toolErrorResult(err), nil
+		return deleteToolError(err), nil
 	}
 	out := map[string]any{
 		"ok": true,
@@ -1465,7 +1486,8 @@ func (s *Server) toolListSnapshots(ctx context.Context, raw json.RawMessage) (*t
 
 func (s *Server) toolRemoveSnapshot(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		DryRun bool   `json:"dry_run"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -1476,9 +1498,14 @@ func (s *Server) toolRemoveSnapshot(ctx context.Context, raw json.RawMessage) (*
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
+	if args.DryRun {
+		return s.call(func() (any, error) {
+			return s.backend.PreviewDelete(ctx, "snapshot", args.Name, 0)
+		})
+	}
 	pending, err := s.backend.RemoveSnapshot(ctx, args.Name)
 	if err != nil {
-		return toolErrorResult(err), nil
+		return deleteToolError(err), nil
 	}
 	out := map[string]any{"ok": true, "name": args.Name}
 	if pending != "" {
@@ -1492,6 +1519,7 @@ func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMess
 		Environment string `json:"environment"`
 		Version     int    `json:"version"`
 		Force       bool   `json:"force"`
+		DryRun      bool   `json:"dry_run"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -1503,9 +1531,14 @@ func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMess
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
+	if args.DryRun {
+		return s.call(func() (any, error) {
+			return s.backend.PreviewDelete(ctx, "template version", args.Environment, args.Version)
+		})
+	}
 	pending, err := s.backend.RemoveTemplateVersion(ctx, args.Environment, args.Version, args.Force)
 	if err != nil {
-		return toolErrorResult(err), nil
+		return deleteToolError(err), nil
 	}
 	out := map[string]any{"ok": true, "environment": args.Environment, "version": args.Version}
 	if pending != "" {
