@@ -111,6 +111,7 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	// Boxes CRUD & lifecycle.
 	mux.HandleFunc("GET /v1/boxes", s.withAuth("boxes:read", s.httpListBoxes))
 	mux.HandleFunc("POST /v1/boxes", s.withAuth("boxes:write", s.httpCreateBox))
+	mux.HandleFunc("POST /v1/boxes/batch", s.withAuth("boxes:write", s.httpCreateBoxes))
 	mux.HandleFunc("POST /v1/run", s.withAuth("boxes:write", s.httpRunOnce))
 	mux.HandleFunc("GET /v1/boxes/{id}", s.withBoxAuth("boxes:read", s.httpGetBox))
 	mux.HandleFunc("DELETE /v1/boxes/{id}", s.withBoxAuth("boxes:write", s.httpDeleteBox))
@@ -1936,7 +1937,7 @@ func (b *tokenMCPBackend) ListBoxes(ctx context.Context) ([]mcpserver.BoxInfo, e
 }
 
 func opToMCPInfo(o api.Operation) mcpserver.OperationInfo {
-	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, Environment: o.Environment, State: string(o.State), Started: o.Started, Ended: o.Ended, Waiting: o.Waiting, Error: o.Error, Result: o.Result}
+	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, Environment: o.Environment, State: string(o.State), Started: o.Started, Ended: o.Ended, Waiting: o.Waiting, Progress: o.Progress, Error: o.Error, Result: o.Result}
 }
 
 func (b *tokenMCPBackend) ListOperations(_ context.Context, all bool, environment string) ([]mcpserver.OperationInfo, error) {
@@ -1975,10 +1976,8 @@ func (b *tokenMCPBackend) GetBox(ctx context.Context, id string) (mcpserver.BoxI
 	return boxToMCPInfo(box), nil
 }
 
-func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRequest) (any, error) {
-	if err := b.checkScope("boxes:write"); err != nil {
-		return nil, err
-	}
+// mcpCreateRequest is hutch_create_box's arguments as POST /v1/boxes's body.
+func mcpCreateRequest(req mcpserver.CreateBoxRequest) createBoxHTTPRequest {
 	hreq := createBoxHTTPRequest{
 		ID:           req.ID,
 		Environment:  req.Environment,
@@ -2001,6 +2000,14 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 	if t := req.Thread; t != nil {
 		hreq.Thread = &createThreadOpts{Agent: t.Agent, Cmd: t.Cmd, Model: t.Model, Provider: t.Provider, Prompt: t.Prompt}
 	}
+	return hreq
+}
+
+func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRequest) (any, error) {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return nil, err
+	}
+	hreq := mcpCreateRequest(req)
 	if hreq.DryRun {
 		plan, _, err := b.s.planBoxFromReq(ctx, b.tok, hreq)
 		if err != nil {
@@ -2012,11 +2019,36 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 	if err != nil {
 		return nil, err
 	}
+	return mcpCreatedBox(resp), nil
+}
+
+func (b *tokenMCPBackend) CreateBoxes(ctx context.Context, req mcpserver.CreateBoxesRequest) (any, error) {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return nil, err
+	}
+	hreq := createBoxesHTTPRequest{createBoxHTTPRequest: mcpCreateRequest(req.CreateBoxRequest), Count: req.Count}
+	res, _, _, err := b.s.createBoxes(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), hreq)
+	if err != nil {
+		return nil, err
+	}
+	out := mcpserver.CreateBoxesResult{Boxes: []mcpserver.CreatedBoxResult{}}
+	for _, one := range res.Boxes {
+		made := mcpserver.CreatedBoxResult{Name: one.Name, Error: one.Error}
+		if one.Box != nil {
+			box := mcpCreatedBox(createBoxHTTPResponse{Box: *one.Box, Thread: one.Thread, ThreadError: one.ThreadError})
+			made.Box = &box
+		}
+		out.Boxes = append(out.Boxes, made)
+	}
+	return out, nil
+}
+
+func mcpCreatedBox(resp createBoxHTTPResponse) mcpserver.CreateBoxResult {
 	out := mcpserver.CreateBoxResult{BoxInfo: boxToMCPInfo(resp.Box), ThreadError: resp.ThreadError, Withheld: resp.Withheld}
 	if th := resp.Thread; th != nil {
 		out.Thread = &mcpserver.ThreadInfo{N: th.N, Agent: th.Agent, Title: th.Title, State: string(th.State), Unread: th.Unread}
 	}
-	return out, nil
+	return out
 }
 
 func (b *tokenMCPBackend) WakeBox(ctx context.Context, id string) (mcpserver.BoxInfo, error) {

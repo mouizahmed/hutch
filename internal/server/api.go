@@ -26,6 +26,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.BoxList:            s.boxList,
 		api.BoxBoot:            s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
 		api.BoxFork:            s.nameCopy(s.asOp(api.OpFork, boxIDParam, s.boxFork)),
+		api.BoxNewBatch:        s.boxBatch,
 		api.EnvironmentList:    s.environmentList,
 		api.BoxSleep:           s.boxSleep,
 		api.BoxWake:            s.boxWake,

@@ -133,7 +133,7 @@ export function describeEvent(ev: SSEEvent): { type: string; subject: string; de
     case "worker_removed":
       return { type: ev.type, subject: ev.id, detail: ev.type };
     case "operation":
-      return { type: ev.type, subject: ev.operation.box || ev.operation.id, detail: `${ev.operation.kind} ${ev.operation.waiting || ev.operation.state}` };
+      return { type: ev.type, subject: ev.operation.box || ev.operation.id, detail: `${ev.operation.kind} ${ev.operation.waiting || ev.operation.progress || ev.operation.state}` };
     case "synced":
       return { type: ev.type, subject: "fleet", detail: ev.type };
   }

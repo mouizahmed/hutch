@@ -32,6 +32,7 @@ const (
 	idemCreateBox    = "create_box"
 	idemForkBox      = "fork_box"
 	idemSaveSnapshot = "save_snapshot"
+	idemCreateBoxes  = "create_boxes"
 )
 
 // errIdempotencyMismatch is a key reused with a different request; /v1 answers it with 422.
@@ -91,8 +92,14 @@ func validIdempotencyKey(key string) error {
 // kept, so a call that failed can be retried with its key. With no key it
 // just runs do.
 func idempotent[T any](s *Server, tok *api.APIToken, op, key string, req any, do func() (T, int, error)) (res T, status int, replayed bool, err error) {
+	return idempotentKept(s, tok, op, key, req, func(func(T)) (T, int, error) { return do() })
+}
+
+// idempotentKept is idempotent for work done in parts: what do hands to keep is
+// what a later call gets if hutchd stops before do returns.
+func idempotentKept[T any](s *Server, tok *api.APIToken, op, key string, req any, do func(keep func(T)) (T, int, error)) (res T, status int, replayed bool, err error) {
 	if key == "" {
-		res, status, err = do()
+		res, status, err = do(func(T) {})
 		return res, status, false, err
 	}
 	if err := validIdempotencyKey(key); err != nil {
@@ -128,16 +135,17 @@ func idempotent[T any](s *Server, tok *api.APIToken, op, key string, req any, do
 		}
 		return res, 0, true, nil
 	}
-	res, status, err = do()
+	// The box exists whether or not its key is kept: report the box.
+	keep := func(v T) {
+		if out, err := json.Marshal(v); err == nil {
+			_ = s.store.putIdempotencyKey(owner, op, key, fingerprint, string(out))
+		}
+	}
+	res, status, err = do(keep)
 	if err != nil {
 		return res, status, false, err
 	}
-	out, err := json.Marshal(res)
-	if err != nil {
-		return res, 0, false, err
-	}
-	// The box exists whether or not its key is kept: report the box.
-	_ = s.store.putIdempotencyKey(owner, op, key, fingerprint, string(out))
+	keep(res)
 	return res, status, false, nil
 }
 

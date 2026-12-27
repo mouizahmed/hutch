@@ -204,7 +204,7 @@ func TestEveryBoxAndEnvironmentRouteHasATool(t *testing.T) {
 	mux := s.apiRoutes()
 	// The tools that aren't a RouteTool.
 	covered := map[string]string{
-		"GET /v1/boxes": "hutch_list_boxes", "POST /v1/boxes": "hutch_create_box", "POST /v1/run": "hutch_run_once",
+		"GET /v1/boxes": "hutch_list_boxes", "POST /v1/boxes": "hutch_create_box", "POST /v1/boxes/batch": "hutch_create_boxes", "POST /v1/run": "hutch_run_once",
 		"GET /v1/boxes/{id}": "hutch_get_box", "DELETE /v1/boxes/{id}": "hutch_remove_box",
 		"POST /v1/boxes/{id}/wake": "hutch_wake_box", "POST /v1/boxes/{id}/sleep": "hutch_sleep_box", "POST /v1/boxes/{id}/fork": "hutch_fork_box",
 		"POST /v1/boxes/{id}/exec": "hutch_exec", "GET /v1/boxes/{id}/commands/{cid}": "hutch_get_command", "POST /v1/boxes/{id}/run": "hutch_run_agent",

@@ -70,6 +70,7 @@ type OperationInfo struct {
 	Started     time.Time       `json:"started"`
 	Ended       *time.Time      `json:"ended,omitempty"`
 	Waiting     string          `json:"waiting,omitempty"`
+	Progress    string          `json:"progress,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	Result      json.RawMessage `json:"result,omitempty"`
 }
@@ -101,6 +102,25 @@ type CreateBoxRequest struct {
 	// IdempotencyKey makes a retried call return the first call's box instead
 	// of making another; see POST /v1/boxes's Idempotency-Key header.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+// CreateBoxesRequest is hutch_create_boxes: CreateBoxRequest's fields, with ID
+// as the names' prefix, and how many to make.
+type CreateBoxesRequest struct {
+	CreateBoxRequest
+	Count int `json:"count"`
+}
+
+// CreateBoxesResult is what became of each sandbox, in order.
+type CreateBoxesResult struct {
+	Boxes []CreatedBoxResult `json:"boxes"`
+}
+
+// CreatedBoxResult is one sandbox of a CreateBoxesResult.
+type CreatedBoxResult struct {
+	Name  string           `json:"name"`
+	Box   *CreateBoxResult `json:"box,omitempty"`
+	Error string           `json:"error,omitempty"`
 }
 
 // CreateBoxThread is the terminal to start once the box exists: an agent
@@ -384,6 +404,7 @@ type Backend interface {
 	GetOperation(ctx context.Context, id string) (OperationInfo, error)
 	// CreateBox returns a CreateBoxResult, or the placement plan for a dry run.
 	CreateBox(ctx context.Context, req CreateBoxRequest) (any, error)
+	CreateBoxes(ctx context.Context, req CreateBoxesRequest) (any, error)
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	PreviewDelete(ctx context.Context, kind, id string, version int) (api.DeletePlan, error)

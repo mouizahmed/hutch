@@ -18,6 +18,7 @@ import (
 var (
 	boxRoutes = map[string][]string{
 		"/v1/boxes":           {"template/v1", "image/v1", "image-default/v1", "work/v1", "from-running/v1", "from-asleep/v1", "from-snapshot/v1"},
+		"/v1/boxes/batch":     {"batch/v1"},
 		"/v1/boxes/{id}/fork": {"fork-running/v1", "fork-asleep/v1", "fork-snapshot/v1"},
 		"/v1/run":             {"image-run/v1", "run-from-asleep/v1", "run-from-snapshot/v1"},
 	}
@@ -25,15 +26,16 @@ var (
 	// one of those.
 	boxSources = map[string]string{"environment": "template", "image": "image", "from": "from", "work_from": "work", "from_worktree": "work"}
 	boxOptions = []string{"id", "name", "branch", "worker", "vcpus", "mem_mib", "disk_bytes", "egress", "domains", "credentials", "profile", "ttl", "thread", "dry_run",
-		"command", "argv", "dir", "env", "timeout", "files", "archive", "keep"}
+		"command", "argv", "dir", "env", "timeout", "files", "archive", "keep", "count"}
 	boxTools = map[string][]string{
 		"hutch_create_box":  {"template/mcp", "image/mcp", "image-default/mcp", "work/mcp", "from-running/mcp", "from-asleep/mcp", "from-snapshot/mcp"},
+		"hutch_create_boxes": {"batch/mcp"},
 		"hutch_fork_box":    {"fork-running/mcp", "fork-asleep/mcp", "fork-snapshot/mcp"},
 		"hutch_run_once":    {"image-run/mcp", "run-from-asleep/mcp", "run-from-snapshot/mcp"},
 		"hutch_move_to_box": {"cloud/mcp"},
 	}
 	boxCommands = map[string][]string{
-		"new":   {"template/cli", "image/cli", "image-default/cli", "work/cli", "from-running/cli", "from-asleep/cli", "from-snapshot/cli"},
+		"new":   {"template/cli", "image/cli", "image-default/cli", "work/cli", "from-running/cli", "from-asleep/cli", "from-snapshot/cli", "batch/cli"},
 		"fork":  {"fork-running/cli", "fork-asleep/cli", "fork-snapshot/cli"},
 		"run":   {"image-run/cli", "run-from-asleep/cli", "run-from-snapshot/cli"},
 		"cloud": {"cloud/cli"},

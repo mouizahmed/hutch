@@ -52,6 +52,19 @@ type opChunk struct {
 	At     time.Time
 }
 
+// setProgress records how far the operation ctx is of has got, in memory.
+func (s *Server) setProgress(ctx context.Context, progress string) {
+	o, _ := ctx.Value(opKey{}).(*operation)
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.info.Progress = progress
+	info := o.info
+	o.mu.Unlock()
+	s.publishOp(info)
+}
+
 // An operation is running or finished work. Its metadata is in the database;
 // its output and typed result are kept here, until it is pruned or hutchd stops.
 // The output of an environment's is saved as it ends.
@@ -248,16 +261,19 @@ func (o *operation) wakeLocked() {
 func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error) {
 	now := time.Now().UTC()
 	o.mu.Lock()
-	o.info.Ended, o.info.Waiting = &now, ""
+	o.info.Ended, o.info.Waiting, o.info.Progress = &now, "", ""
 	o.err, o.result = err, res
+	// A batch that was canceled says what it had made.
+	if _, batch := res.(api.BoxBatch); batch || err == nil && res != nil {
+		if b, merr := json.Marshal(res); merr != nil {
+			log.Printf("operation %s: result: %v", o.info.ID, merr)
+		} else {
+			o.info.Result = b
+		}
+	}
 	switch {
 	case err == nil:
 		o.info.State = api.OperationDone
-		if b, merr := json.Marshal(res); merr != nil {
-			log.Printf("operation %s: result: %v", o.info.ID, merr)
-		} else if res != nil {
-			o.info.Result = b
-		}
 	case ctx.Err() != nil:
 		o.info.State = api.OperationCanceled
 		o.info.Error = rpc.Plain(err)

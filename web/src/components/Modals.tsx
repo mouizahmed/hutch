@@ -16,6 +16,7 @@ import {
   APIError,
   type APIToken,
   type Box,
+  type BatchedBox,
   type BoxPlan,
   type CreateBoxRequest,
   type CredentialProfile,
@@ -108,6 +109,7 @@ export function CreateBoxModal({
   initialSnapshot,
   onClose,
   onCreated,
+  onCreatedMany,
 }: {
   environments: Environment[];
   boxes?: Box[] | undefined;
@@ -115,6 +117,7 @@ export function CreateBoxModal({
   initialSnapshot?: string | undefined;
   onClose: () => void;
   onCreated: (box: CreatedBox) => void;
+  onCreatedMany: (boxes: BatchedBox[]) => void;
 }) {
   const forkable = boxes.filter((b) => !b.kind && !b.creating);
   const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
@@ -139,6 +142,8 @@ export function CreateBoxModal({
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
   const [ttl, setTtl] = useState("");
+  const [countRaw, setCount] = useState("");
+  const count = Number.parseInt(countRaw, 10) || 1;
   const [branch, setBranch] = useState("");
   // "" asks for nothing: your size settings decide.
   const [vcpus, setVcpus] = useState("");
@@ -271,8 +276,11 @@ export function CreateBoxModal({
     setSubmitting(true);
     setError(null);
     try {
-      const box = await api.createBox(buildRequest());
-      onCreated(box);
+      if (count > 1) {
+        onCreatedMany((await api.createBoxes({ ...buildRequest(), count })).boxes);
+      } else {
+        onCreated(await api.createBox(buildRequest()));
+      }
       onClose();
     } catch (err) {
       setError(errText(err, "Failed to create box"));
@@ -504,11 +512,15 @@ export function CreateBoxModal({
             )}
 
             <Sections>
-              <Section id="name" title={["Name and lifetime", name.trim(), ttl.trim() && `removed after ${ttl.trim()}`].filter(Boolean).join(" · ")}>
-                <div className="grid grid-cols-2 gap-3">
+              <Section id="name" title={["Name and lifetime", count > 1 && `${count} boxes`, name.trim(), ttl.trim() && `removed after ${ttl.trim()}`].filter(Boolean).join(" · ")}>
+                <div className="grid grid-cols-[1fr_2fr_2fr] gap-3">
+                  <label>
+                    <span className={label}>Count</span>
+                    <input type="number" min={1} max={20} value={countRaw} onChange={(e) => setCount(e.target.value)} placeholder="1" className={field} />
+                  </label>
                   <label>
                     <span className={label}>Name</span>
-                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="auto-generated" className={field} />
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={count > 1 ? "prefix: name-1, -2" : "auto-generated"} className={field} />
                   </label>
                   <label>
                     <span className={label}>Remove after</span>
@@ -591,7 +603,7 @@ export function CreateBoxModal({
               disabled={submitting || (sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable) || (sourceType === "snapshot" && !snapshot)}
               className="ui-button-primary px-4 disabled:opacity-45"
             >
-              {submitting ? "Creating..." : "Create box"}
+              {submitting ? "Creating..." : count > 1 ? `Create ${count} boxes` : "Create box"}
             </button>
           </div>
         </div>
