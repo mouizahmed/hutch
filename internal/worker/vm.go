@@ -151,8 +151,6 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 		if tail := fileTail(filepath.Join(jail, jailLog), 2048); tail != "" {
 			err = fmt.Errorf("%w; firecracker.log: %s", err, tail)
 		}
-		cmd.Process.Kill()
-		m.kill()
 		return nil, err
 	}
 	return m, nil
@@ -256,8 +254,6 @@ func (m *vm) resume(ctx context.Context) error {
 	defer cancel()
 	return m.api.Resume(ctx)
 }
-
-func (m *vm) kill() { m.w.killFirecracker(m.box) }
 
 // The jailer closes extra descriptors before joining its cgroup. Its stdin
 // still identifies this launch in that interval, before Firecracker takes over.

@@ -28,7 +28,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 // gVisor boxes, on machines without /dev/kvm: a box is a runsc sandbox whose root
@@ -344,80 +343,65 @@ var capNames = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "F
 
 func capName(i int) string { return "CAP_" + capNames[i] }
 
-// startSandbox sets up the box's network and disk and starts its sandbox: a cold
-// boot, or a restore from the checkpoint in from. It then sends hutch-guest the
-// restore message. On failure everything it created is undone.
+// startSandbox mounts the box's disk and starts its sandbox: a cold boot, or a
+// restore from the checkpoint in from.
 func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTimeout time.Duration) error {
-	s, err := w.newNetwork(b.ID, b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains})
-	if err != nil {
-		return err
-	}
-	b.Slot = int(s)
-	fail := func(err error) error {
-		w.killSandbox(b)
-		w.teardown(s)
-		b.Slot = 0
-		return err
-	}
-	if err := ensureCgroup(); err != nil {
-		return fail(err)
-	}
-	w.runsc(b.GVisor, "delete", "--force", sandboxID(b.ID)) // left by a hutchd that stopped mid-start
-	if err := w.mountDisk(b.ID); err != nil {
-		return fail(err)
-	}
-	if err := w.writeSpec(b, s); err != nil {
-		return fail(err)
-	}
-	console, err := os.OpenFile(w.ConsolePath(b.ID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return fail(err)
-	}
-	fmt.Fprintf(console, "\n--- hutchd: starting %s at %s ---\n", b.ID, time.Now().UTC().Format(time.RFC3339))
-	args := []string{"create", "--bundle", w.bundleDir(b.ID), sandboxID(b.ID)}
-	if from != "" {
-		// Pages load in the background: the box answers before all its memory is in.
-		args = []string{"restore", "--detach", "--background", "--bundle", w.bundleDir(b.ID), "--image-path", from, sandboxID(b.ID)}
-	}
-	cmd := exec.Command(filepath.Join(w.Root, "gvisor", b.GVisor, "runsc"), append(append([]string{}, runscFlags...), args...)...)
-	cmd.Stdout, cmd.Stderr = console, console
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	err = cmd.Run()
-	console.Close()
-	if err != nil {
-		return fail(fmt.Errorf("runsc %s: %w (the console of box %s says more)", args[0], err, b.ID))
-	}
-	if from == "" {
-		if _, err := w.runsc(b.GVisor, "start", sandboxID(b.ID)); err != nil {
-			return fail(err)
+	return w.start(ctx, b, guestTimeout, func(s slot) error {
+		if err := ensureCgroup(); err != nil {
+			return err
 		}
-	}
-	if b.PID, err = w.sandboxPID(b); err != nil {
-		return fail(err)
-	}
-	if err := w.guestRestore(ctx, b, guestTimeout); err != nil {
-		return fail(fmt.Errorf("guest: %w", err))
-	}
-	b.State, b.Checkpointed = Running, time.Now().UTC()
-	if err := w.save(b); err != nil {
-		return fail(err)
-	}
-	return nil
+		w.runsc(b.GVisor, "delete", "--force", sandboxID(b.ID)) // left by a hutchd that stopped mid-start
+		if err := w.mountDisk(b.ID); err != nil {
+			return err
+		}
+		if err := w.writeSpec(b, s); err != nil {
+			return err
+		}
+		console, err := os.OpenFile(w.ConsolePath(b.ID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(console, "\n--- hutchd: starting %s at %s ---\n", b.ID, time.Now().UTC().Format(time.RFC3339))
+		args := []string{"create", "--bundle", w.bundleDir(b.ID), sandboxID(b.ID)}
+		if from != "" {
+			// Pages load in the background: the box answers before all its memory is in.
+			args = []string{"restore", "--detach", "--background", "--bundle", w.bundleDir(b.ID), "--image-path", from, sandboxID(b.ID)}
+		}
+		cmd := exec.Command(filepath.Join(w.Root, "gvisor", b.GVisor, "runsc"), append(append([]string{}, runscFlags...), args...)...)
+		cmd.Stdout, cmd.Stderr = console, console
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		err = cmd.Run()
+		console.Close()
+		if err != nil {
+			return fmt.Errorf("runsc %s: %w (the console of box %s says more)", args[0], err, b.ID)
+		}
+		if from == "" {
+			if _, err := w.runsc(b.GVisor, "start", sandboxID(b.ID)); err != nil {
+				return err
+			}
+		}
+		st, err := w.sandboxState(context.Background(), b)
+		if err != nil {
+			return err
+		} else if st.PID == 0 || st.ID != sandboxID(b.ID) {
+			return fmt.Errorf("runsc state %s: no pid", b.ID)
+		}
+		b.PID = st.PID
+		return nil
+	})
 }
 
-func (w *Worker) sandboxPID(b *Box) (int, error) {
-	out, err := w.runsc(b.GVisor, "state", sandboxID(b.ID))
-	if err != nil {
-		return 0, err
+type sandboxState struct {
+	PID        int
+	ID, Status string
+}
+
+func (w *Worker) sandboxState(ctx context.Context, b *Box) (st sandboxState, err error) {
+	out, err := w.runscContext(ctx, b.GVisor, "state", sandboxID(b.ID))
+	if err == nil {
+		err = json.Unmarshal(out, &st)
 	}
-	var st struct {
-		PID int    `json:"pid"`
-		ID  string `json:"id"`
-	}
-	if err := json.Unmarshal(out, &st); err != nil || st.PID == 0 || st.ID != sandboxID(b.ID) {
-		return 0, fmt.Errorf("runsc state %s: no pid", b.ID)
-	}
-	return st.PID, nil
+	return st, err
 }
 
 // killSandbox stops a box's sandbox and unmounts its disk. It kills the processes

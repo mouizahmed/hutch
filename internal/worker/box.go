@@ -490,36 +490,31 @@ func (w *Worker) TakeColdWakes() []api.ColdWake {
 	return events
 }
 
-// start sets up the network and jail, runs boot (cold boot or restore), then sends
-// hutch-guest the restore message. On failure everything it created is undone.
-func (w *Worker) start(ctx context.Context, b *Box, links map[string]string, boot func(*vm) error, guestTimeout time.Duration) error {
+// start sets up the box's network, has launch start its VM or sandbox in it, then
+// sends hutch-guest the restore message. On failure everything it created is undone.
+func (w *Worker) start(ctx context.Context, b *Box, guestTimeout time.Duration, launch func(slot) error) error {
 	s, err := w.newNetwork(b.ID, b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains})
 	if err != nil {
 		return err
 	}
 	b.Slot = int(s)
-	fail := func(err error) error {
-		w.killFirecracker(b)
+	err = launch(s)
+	if err == nil {
+		if err = w.guestRestore(ctx, b, guestTimeout); err != nil {
+			err = fmt.Errorf("guest: %w", err)
+		}
+	}
+	if err == nil {
+		// Running only once the guest answers, so no report sees a box whose start fails.
+		b.State, b.Checkpointed = Running, time.Now().UTC()
+		err = w.save(b)
+	}
+	if err != nil {
+		w.runtime(b).stop(b)
 		w.teardown(s)
 		b.Slot = 0
-		return err
 	}
-	m, err := w.startJailer(ctx, b, s, links)
-	if err != nil {
-		return fail(err)
-	}
-	if err := boot(m); err != nil {
-		return fail(err)
-	}
-	if err := w.guestRestore(ctx, b, guestTimeout); err != nil {
-		return fail(fmt.Errorf("guest: %w", err))
-	}
-	// Running only once the guest answers, so no report sees a box whose start fails.
-	b.State, b.Checkpointed = Running, time.Now().UTC()
-	if err := w.save(b); err != nil {
-		return fail(err)
-	}
-	return nil
+	return err
 }
 
 func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration) error {
@@ -737,7 +732,7 @@ func (w *Worker) syncGuest(ctx context.Context, b *Box) {
 }
 
 func (w *Worker) running(b *Box) *vm {
-	return &vm{w: w, box: b, slot: slot(b.Slot), jail: w.jailRoot(b.ID), api: firecracker.NewClient(filepath.Join(w.jailRoot(b.ID), jailAPI))}
+	return &vm{w: w, box: b, slot: slot(b.Slot), jail: w.jailRoot(b.ID), api: firecracker.NewClient(w.jailAPIPath(b.ID))}
 }
 
 // snapshotGen pauses a running box and writes its next generation: the memory file
