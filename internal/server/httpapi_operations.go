@@ -13,7 +13,8 @@ import (
 func (s *Server) registerOperationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/operations", s.withAuth("boxes:read", s.httpOperations))
 	mux.HandleFunc("GET /v1/operations/{id}", s.withAuth("boxes:read", s.httpOperation))
-	mux.HandleFunc("POST /v1/operations/{id}/cancel", s.withAuth("boxes:write", s.httpOperationCancel))
+	mux.HandleFunc("POST /v1/operations/{id}/cancel", s.withAuth("boxes:write", s.httpOperationCancel(false)))
+	mux.HandleFunc("POST /v1/operations/{id}/give-up", s.withAuth("boxes:write", s.httpOperationCancel(true)))
 }
 
 // opVisible reports whether the token may see the operation: one on a box needs
@@ -108,15 +109,18 @@ func (s *Server) httpOperation(w http.ResponseWriter, r *http.Request, tok *api.
 	}
 }
 
-func (s *Server) httpOperationCancel(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	if _, _, err := s.visibleOp(tok, r.PathValue("id")); err != nil {
-		writeErr(w, err)
-		return
+func (s *Server) httpOperationCancel(waitingOnly bool) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+		id := r.PathValue("id")
+		if _, _, err := s.visibleOp(tok, id); err != nil {
+			writeErr(w, err)
+			return
+		}
+		info, err := s.cancelOp(r.Context(), id, waitingOnly)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, info)
 	}
-	info, err := s.cancelOp(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, info)
 }

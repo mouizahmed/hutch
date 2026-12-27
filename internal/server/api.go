@@ -123,6 +123,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.OperationList:      s.operationList,
 		api.OperationGet:       s.operationGet,
 		api.OperationCancel:    s.operationCancel,
+		api.OperationGiveUp:    s.operationGiveUp,
 	}
 	s.gated(mux)
 	return mux
@@ -343,14 +344,17 @@ type pendingExpiry struct {
 
 type pendingExpiryKey struct{}
 
-// withExpiry runs create, which records the new box's expiry as the box
-// appears when id is known, and here otherwise, when ttl is set. A bad ttl is
-// refused before anything is created.
-func (s *Server) withExpiry(ctx context.Context, id, ttl string, create func(context.Context) (any, error)) (any, error) {
+// createWithExpiry reserves the name while create runs. If ttl is set, the
+// expiry is recorded as the box appears, or after create returns.
+func (s *Server) createWithExpiry(ctx context.Context, id, ttl string, create func(context.Context) (any, error)) (any, error) {
 	d, err := parseTokenTTL(ttl)
 	if err != nil {
 		return nil, err
 	}
+	if _, taken := s.creatingNames.LoadOrStore(id, struct{}{}); taken {
+		return nil, rpc.Errorf(rpc.Conflict, "box %q is already being created", id)
+	}
+	defer s.creatingNames.Delete(id)
 	cctx := ctx
 	if d > 0 && id != "" {
 		cctx = context.WithValue(ctx, pendingExpiryKey{}, pendingExpiry{id, d})
@@ -382,7 +386,7 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.withExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.bootBox(ctx, params, out) })
+	return s.createWithExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.bootBox(ctx, params, out) })
 }
 
 func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
@@ -420,7 +424,7 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.withExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.forkBox(ctx, params, out) })
+	return s.createWithExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.forkBox(ctx, params, out) })
 }
 
 func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {

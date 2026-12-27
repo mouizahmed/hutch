@@ -121,3 +121,47 @@ func TestWaitForOperations(t *testing.T) {
 		t.Fatal("waited past Ctrl-C")
 	}
 }
+
+func TestCtrlCGivesUpAQueuedCreate(t *testing.T) {
+	for _, waiting := range []bool{true, false} {
+		want := "stopped following; the operation keeps running"
+		if waiting {
+			want = "canceled the queued create"
+		}
+		t.Run(want, func(t *testing.T) {
+			var called atomic.Bool
+			sess := operationsPeer(t, rpc.Mux{
+				api.BoxBoot: func(ctx context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
+					if err := out.Operation("op-7"); err != nil {
+						return nil, err
+					}
+					if err := out.Stderr([]byte("boot output\n")); err != nil {
+						return nil, err
+					}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+				api.OperationGiveUp: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+					var p api.IDParams
+					if err := json.Unmarshal(raw, &p); err != nil {
+						return nil, err
+					}
+					if p.ID != "op-7" {
+						t.Errorf("cancel was not conditional: %s", raw)
+					}
+					called.Store(true)
+					if !waiting {
+						return nil, rpc.Errorf(rpc.Conflict, "already started")
+					}
+					return api.Operation{State: api.OperationCanceled}, nil
+				},
+			})
+			ctx, interrupt := context.WithCancel(t.Context())
+			defer interrupt()
+			err := callOperation(ctx, sess, api.BoxBoot, api.BootParams{ID: "b"}, nil, io.Discard, interruptOnWrite(interrupt))
+			if err == nil || !strings.Contains(err.Error(), want) || !called.Load() {
+				t.Fatalf("Ctrl-C = %v, conditional cancel called = %v, want %q", err, called.Load(), want)
+			}
+		})
+	}
+}

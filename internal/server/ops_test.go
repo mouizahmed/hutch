@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -573,4 +574,174 @@ func TestOneTemplateOperationAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, again, api.OperationDone)
+}
+
+func TestQueuedCreateOperation(t *testing.T) {
+	for _, mode := range []string{"waiting", "log", "cancel", "admit", "duplicate"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newTestServer(t)
+			tok := &api.APIToken{ID: "admin", Scopes: []string{"admin"}}
+			entered, finish := make(chan struct{}), make(chan struct{})
+			var release sync.Once
+			defer release.Do(func() { close(finish) })
+			serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true, CPUs: 4, MemMiB: 4096}, rpc.Mux{
+				api.BoxBoot: rpc.Typed(func(ctx context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+					close(entered)
+					select {
+					case <-finish:
+						return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now()}, nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}),
+			}, nil)
+			if err := s.store.putBox(api.Box{ID: "full", Worker: "w1", State: api.BoxRunning, VCPUs: 1, MemMiB: 4096, Created: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+
+			recordOpen(t, s, "full")
+			if _, err := s.store.addTestEnvironment("env_app", "app"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.putMeta("full", boxMeta{environment: "env_app", kind: api.BoxWork}); err != nil {
+				t.Fatal(err)
+			}
+
+			const body = `{"id":"queued","image":"ubuntu","vcpus":1,"mem_mib":2048}`
+			ctx, stop := context.WithTimeout(t.Context(), 25*time.Second)
+			defer stop()
+			start := func(key string) <-chan *httptest.ResponseRecorder {
+				out := make(chan *httptest.ResponseRecorder, 1)
+				go func() {
+					req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/boxes", strings.NewReader(body))
+					req.Header.Set("Idempotency-Key", key)
+					w := httptest.NewRecorder()
+					s.httpCreateBox(w, req, tok)
+					out <- w
+				}()
+				return out
+			}
+			done := start("first")
+			t.Cleanup(func() { s.Drain(0) })
+			waitEvent(t, s, "queued", "queued", "no room")
+			w := httptest.NewRecorder()
+			s.httpOperations(w, httptest.NewRequest(http.MethodGet, "/v1/operations", nil), tok)
+			var ops []api.Operation
+			if err := json.Unmarshal(w.Body.Bytes(), &ops); err != nil || len(ops) != 1 {
+				t.Fatalf("operations = %v, %s", err, w.Body)
+			}
+			info := ops[0]
+			op, _, err := s.findOp(info.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			giveUp := func() *httptest.ResponseRecorder {
+				r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/operations/"+info.ID+"/give-up", nil)
+				r.SetPathValue("id", info.ID)
+				w := httptest.NewRecorder()
+				s.httpOperationCancel(true)(w, r, tok)
+				return w
+			}
+			makeRoom := func() {
+				t.Helper()
+				if err := s.store.deleteBox("full", "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			awaitWorker := func() {
+				t.Helper()
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					t.Fatal("worker did not start after room freed")
+				}
+			}
+			switch mode {
+			case "waiting":
+				if !strings.Contains(info.Waiting, "room") {
+					t.Errorf("GET /v1/operations waiting = %q, want a room wait", info.Waiting)
+				}
+				mcp, err := (&tokenMCPBackend{s: s, tok: tok}).GetOperation(ctx, info.ID)
+				data := mustJSON(mcp)
+				if err != nil || !strings.Contains(string(data), `"waiting":`) {
+					t.Errorf("MCP operation lacks waiting: %s (%v)", data, err)
+				}
+			case "log":
+				w := httptest.NewRecorder()
+				logCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+				defer cancel()
+				req := httptest.NewRequestWithContext(logCtx, http.MethodGet, "/v1/operations/"+info.ID, nil)
+				req.SetPathValue("id", info.ID)
+				req.Header.Set("Accept", "text/event-stream")
+				s.httpOperation(w, req, tok)
+				if log := w.Body.String(); !strings.Contains(log, "Queued: no room") || strings.Contains(log, "Ctrl-C") {
+					t.Fatalf("operation log = %q, want the queue message without terminal instructions", log)
+				}
+			case "cancel":
+				if got := giveUp(); got.Code != http.StatusOK {
+					t.Fatalf("giving up while queued = %d %s", got.Code, got.Body)
+				}
+				got := waitState(t, op, api.OperationCanceled)
+				makeRoom()
+				if got.Waiting != "" || s.queued.Load() != 0 {
+					t.Fatalf("canceled create still queued: %+v", got)
+				}
+				if _, err := s.store.box("queued"); rpc.KindOf(err) != rpc.NotFound {
+					t.Fatalf("canceled create left a box: %v", err)
+				}
+				select {
+				case <-entered:
+					t.Fatal("canceled create reached the worker")
+				default:
+				}
+			case "admit":
+				makeRoom()
+				awaitWorker()
+				if got := op.snapshot().Waiting; got != "" {
+					t.Errorf("worker started while waiting = %q", got)
+				}
+				if got := giveUp(); got.Code != http.StatusConflict {
+					t.Fatalf("giving up after worker started = %d %s, want conflict", got.Code, got.Body)
+				}
+				release.Do(func() { close(finish) })
+				waitState(t, op, api.OperationDone)
+			case "duplicate":
+				for _, req := range []string{
+					body,
+					`{"id":"queued","from":"full"}`,
+					`{"id":"queued","environment":"app"}`,
+					`{"id":"queued","from_box":"full"}`,
+				} {
+					dupCtx, cancel := context.WithTimeout(ctx, time.Second)
+					w := httptest.NewRecorder()
+					s.httpCreateBox(w, httptest.NewRequestWithContext(dupCtx, http.MethodPost, "/v1/boxes", strings.NewReader(req)), tok)
+					cancel()
+					if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "already being created") {
+						t.Errorf("second create %s = %d %s, want a create conflict", req, w.Code, w.Body)
+					}
+				}
+				got := idemCall(t, s.httpForkBox, tok, "/v1/boxes/full/fork", "full", "", `{"name":"queued"}`)
+				if got.status != http.StatusConflict || !strings.Contains(fmt.Sprint(got.body["error"]), "already being created") {
+					t.Errorf("second create via fork = %+v, want a create conflict", got)
+				}
+				if t.Failed() {
+					return
+				}
+				retry := start("first")
+				makeRoom()
+				awaitWorker()
+				release.Do(func() { close(finish) })
+				for i, resp := range []<-chan *httptest.ResponseRecorder{done, retry} {
+					select {
+					case got := <-resp:
+						if got.Code != http.StatusCreated || (got.Header().Get(idempotentReplayHeader) == "true") != (i == 1) {
+							t.Errorf("reply %d = %d %s, replayed %s", i, got.Code, got.Body, got.Header().Get(idempotentReplayHeader))
+						}
+					case <-ctx.Done():
+						t.Fatal("create or retry did not return")
+					}
+				}
+			}
+		})
+	}
 }

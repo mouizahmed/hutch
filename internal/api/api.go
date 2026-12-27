@@ -195,6 +195,7 @@ const (
 	OperationList   = "operation.list"
 	OperationGet    = "operation.get"
 	OperationCancel = "operation.cancel"
+	OperationGiveUp = "operation.give_up" // cancel only while a create waits for room
 )
 
 // OperationState is where a long operation is. A running operation ends done,

@@ -1285,6 +1285,7 @@ export function App() {
               live={sseLive}
               paused={eventsPaused}
               onTogglePause={() => setEventsPaused((p) => !p)}
+              onFollowOperation={(op) => runStreamingOp(`Create ${op.box || "box"}`, op.id, op)}
             />
           )}
 

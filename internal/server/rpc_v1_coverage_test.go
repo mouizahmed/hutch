@@ -87,6 +87,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.MachineMetrics:     viaRoute("GET /v1/workers/{id}/metrics"),
 	api.MachineToken:       viaRoute("POST /v1/workers/enroll"),
 	api.OperationCancel:    viaRoute("POST /v1/operations/{id}/cancel"),
+	api.OperationGiveUp:    viaRoute("POST /v1/operations/{id}/give-up"),
 	api.OperationGet:       viaRoute("GET /v1/operations/{id}"),
 	api.OperationList:      viaRoute("GET /v1/operations"),
 	api.EnvironmentList:    viaRoute("GET /v1/environments"),

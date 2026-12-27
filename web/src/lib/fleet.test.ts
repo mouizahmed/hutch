@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Box, OperationInfo, SSEEvent, Worker } from "./api.ts";
-import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, consoleAfterHandover, templateOperation } from "./fleet.ts";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, consoleAfterHandover, describeEvent, templateOperation } from "./fleet.ts";
 
 const worker = (id: string, extra: Partial<Worker> = {}): Worker => ({
   id,
@@ -50,4 +50,12 @@ test("a template box stays out of the list, and its open terminal keeps every th
   let open = applyBoxEvent([box], added);
   open = applyBoxEvent(open, { type: "box", box: { ...box, state: "asleep", threads: undefined } as unknown as Box });
   assert.deepEqual(open.map((b) => [b.state, b.threads?.map((t) => t.n)]), [["asleep", [1, 2]]]);
+});
+
+test("the events page shows what a box create waits for", () => {
+  const operation = { id: "op-1", kind: "fork", box: "queued", state: "running", started: "", waiting: "waiting for room" } as const;
+  const row = describeEvent({ type: "operation", operation });
+  assert.equal(row.detail, "fork waiting for room");
+  assert.equal(row.operation?.id, "op-1");
+  assert.equal(describeEvent({ type: "operation", operation: { ...operation, waiting: "" } }).detail, "fork running");
 });

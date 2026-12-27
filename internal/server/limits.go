@@ -61,16 +61,23 @@ var roomPoll = 10 * time.Second
 
 // placeWait places a box, waiting (queued, with a notification) while a limit is
 // reached or the workers (or the one requested) are full. It returns when the box can start, or ctx ends.
-func (s *Server) placeWait(ctx context.Context, n need, requested, box string, out io.Writer) (*workerConn, func(), error) {
+func (s *Server) placeWait(ctx context.Context, n need, requested, box string, out io.Writer) (worker *workerConn, reservation func(), err error) {
 	if requested != "" {
 		if err := s.checkFits(n, requested); err != nil {
 			return nil, nil, err
 		}
 	}
+	o, _ := ctx.Value(opKey{}).(*operation)
 	reason := ""
 	defer func() {
 		if reason != "" {
+			s.setOpWaiting(o, "", false)
 			s.queued.Add(-1)
+		}
+		// A cancel accepted before the wait cleared wins over the reservation.
+		if err == nil && ctx.Err() != nil {
+			reservation()
+			worker, reservation, err = nil, nil, ctx.Err()
 		}
 	}()
 	for {
@@ -88,7 +95,13 @@ func (s *Server) placeWait(ctx context.Context, n need, requested, box string, o
 				s.notify("queued", box, "Box queued", fmt.Sprintf("%s is queued: %v", box, err))
 			}
 			reason = err.Error()
-			fmt.Fprintf(out, "Queued: %v. %s starts when there's room (Ctrl-C to give up).\n", err, box)
+			line := fmt.Sprintf("Queued: %v. %s starts when there's room.\n", err, box)
+			s.setOpWaiting(o, "waiting for room: "+reason, n.creating)
+			if o != nil && out == io.Discard {
+				o.append(true, []byte(line))
+			} else {
+				fmt.Fprint(out, line)
+			}
 			s.store.event(box, "queued", reason)
 		}
 		select {
