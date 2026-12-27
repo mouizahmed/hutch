@@ -130,6 +130,10 @@ func (f *fakeBackend) GetBox(_ context.Context, id string) (BoxInfo, error) {
 	return b, nil
 }
 
+func (f *fakeBackend) CreateBoxes(context.Context, CreateBoxesRequest) (any, error) {
+	return CreateBoxesResult{}, nil
+}
+
 func (f *fakeBackend) CreateBox(_ context.Context, req CreateBoxRequest) (any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -583,6 +587,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_list_operations",
 		"hutch_get_operation",
 		"hutch_create_box",
+		"hutch_create_boxes",
 		"hutch_exec",
 		"hutch_run_once",
 		"hutch_get_command",

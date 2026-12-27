@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,7 +63,7 @@ func toolDefinitions() []toolDefinition {
 		}
 		return schema
 	}
-	tools := []toolDefinition{
+	tools := withCreateBoxes([]toolDefinition{
 		{
 			Name:        "hutch_list_environments",
 			Description: "List environments: what boxes are created in. Each has its repositories (none for a blank one), whether it is isolated, config_version, template_stale and outdated_boxes.",
@@ -785,7 +787,7 @@ func toolDefinitions() []toolDefinition {
 				"revision":    map[string]any{"type": "integer", "minimum": 1},
 			}, "environment"),
 		},
-	}
+	})
 	for _, t := range RouteTools() {
 		tools = append(tools, t.definition())
 	}
@@ -834,6 +836,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolGetOperation(ctx, args)
 	case "hutch_create_box":
 		return s.toolCreateBox(ctx, args)
+	case "hutch_create_boxes":
+		return s.toolCreateBoxes(ctx, args)
 	case "hutch_exec":
 		return s.toolExec(ctx, args)
 	case "hutch_run_once":
@@ -1176,6 +1180,38 @@ func (s *Server) toolCreateBox(ctx context.Context, raw json.RawMessage) (*toolC
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(box, box, false), nil
+}
+
+func (s *Server) toolCreateBoxes(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req CreateBoxesRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.CreateBoxes(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
+}
+
+// withCreateBoxes adds hutch_create_boxes, which takes hutch_create_box's
+// arguments, but for dry_run, and a count.
+func withCreateBoxes(tools []toolDefinition) []toolDefinition {
+	i := slices.IndexFunc(tools, func(t toolDefinition) bool { return t.Name == "hutch_create_box" })
+	schema := maps.Clone(tools[i].InputSchema)
+	props := maps.Clone(schema["properties"].(map[string]any))
+	delete(props, "dry_run")
+	props["count"] = map[string]any{"type": "integer", "minimum": 1, "maximum": api.MaxBoxBatch, "description": "How many sandboxes to create."}
+	props["id"] = map[string]any{"type": "string", "description": "Optional name prefix: the sandboxes are id-1, id-2 and so on."}
+	schema["properties"], schema["required"] = props, []string{"count"}
+	return slices.Insert(tools, i+1, toolDefinition{
+		Name:        "hutch_create_boxes",
+		Description: "Create several Hutch sandboxes from one source, each with its own name, branch and, with thread, the same prompt. They are made one at a time as one operation (hutch_list_operations says how many are done). The result lists every sandbox in order, with its error if it failed; the others stay.",
+		InputSchema: schema,
+	})
 }
 
 func (s *Server) toolExec(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

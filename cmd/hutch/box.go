@@ -149,11 +149,17 @@ func boxCommands() []*cobra.Command {
 	var from, workFrom, fromWorktree, image, envRef string
 	var made copyFlags
 	var dryRun bool
+	var count int
 	var agent agentFlags
 	newCmd := &cobra.Command{
 		Use:   `new ["<prompt>"]`,
 		Short: "Create a box and start an agent in it",
 		Long: `Create a box and start an agent in it.
+
+With --count, make several boxes from one source, each with its own name and
+branch and the same prompt. They are made one at a time as one operation
+(hutch operations says how many are done). One that fails leaves the others, and
+Ctrl-C does what it does for one box.
 
 With --work-from, start from the running source box's environment template. The new
 box gets the source's checked-out branch, commits, staged and unstaged changes,
@@ -167,7 +173,8 @@ checkout is unchanged.`,
 				return err
 			}
 			name, profile, branch, cpus := made.name, made.profile, made.branch, made.size.cpu
-			if name == "" {
+			// The server names a batch's boxes.
+			if name == "" && count == 1 {
 				if name, err = newBoxName(ctx, sess); err != nil {
 					return err
 				}
@@ -213,6 +220,14 @@ checkout is unchanged.`,
 			if dryRun && (image != "" || from != "" || (repo == nil && workFrom == "" && envRef == "")) {
 				return fmt.Errorf("--dry-run needs an environment checkout or --work-from and cannot be used with --from or --image")
 			}
+			if dryRun && count != 1 {
+				return errors.New("--dry-run plans one box: leave out --count")
+			}
+			many := func(p api.BoxBatchParams) error {
+				thread := threadParams("", agent, args)
+				p.Count, p.Name, p.Thread = count, made.name, &thread
+				return newBoxes(ctx, sess, p, asked)
+			}
 			if image == "" && from == "" && workFrom == "" && repo == nil && envRef == "" {
 				image = api.DefaultImage
 			}
@@ -221,6 +236,9 @@ checkout is unchanged.`,
 			}
 			if image != "" {
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: made.on, Profile: profile, Agents: true, TTL: made.ttl}
+				if count != 1 {
+					return many(api.BoxBatchParams{Boot: &p})
+				}
 				// Shows building the machine's default template, when a box waits for it.
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
@@ -241,11 +259,18 @@ checkout is unchanged.`,
 				if dryRun {
 					return printPlan(ctx, sess, p, agent, asked)
 				}
+				if count != 1 {
+					return many(api.BoxBatchParams{Fork: &p})
+				}
 				if err := callOperation(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, made.of(from, memMiB), &b, io.Discard, io.Discard); err != nil {
+				p := made.of(from, memMiB)
+				if count != 1 {
+					return many(api.BoxBatchParams{Fork: &p})
+				}
+				if err := callOperation(ctx, sess, api.BoxFork, p, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 				// Nothing of the copy was shown as it was made.
@@ -272,6 +297,7 @@ checkout is unchanged.`,
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
 	newCmd.Flags().StringVar(&envRef, "env", "", "environment to create the box in, ID or slug (default: this checkout's)")
 	newCmd.MarkFlagsMutuallyExclusive("from", "work-from", "image", "env")
+	newCmd.Flags().IntVar(&count, "count", 1, "make this many boxes, at most 20; with --name x they are x-1, x-2 and so on")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
 	var forked copyFlags
@@ -866,6 +892,40 @@ func printWarnings(warnings []string) {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
+}
+
+// newBoxes is hutch new --count: it makes p's boxes and says what became of each.
+func newBoxes(ctx context.Context, sess *yamux.Session, p api.BoxBatchParams, asked bool) error {
+	start := time.Now()
+	var res api.BoxBatch
+	if err := callOperation(ctx, sess, api.BoxNewBatch, p, &res, os.Stdout, os.Stderr); err != nil {
+		return err
+	}
+	made, failed := 0, 0
+	for _, one := range res.Boxes {
+		if one.Error != "" {
+			failed++
+			fmt.Fprintf(os.Stderr, "%s: %s\n", one.Name, one.Error)
+			continue
+		}
+		made++
+		printWarnings(one.Box.Warnings)
+		if !asked {
+			printWithheld(one.Box.Environment, one.Box.Withheld)
+			asked = true
+		}
+		if t := one.Thread; t != nil {
+			fmt.Printf("%s/%d %s started\n  hutch attach %s/%d\n", one.Name, t.N, threadAgent(*t), one.Name, t.N)
+		} else {
+			failed++
+			fmt.Fprintf(os.Stderr, "%s: box created, but its terminal failed: %s\n", one.Name, one.ThreadError)
+		}
+	}
+	fmt.Printf("%d of %d boxes made in %s\n", made, len(res.Boxes), time.Since(start).Round(time.Millisecond))
+	if failed > 0 {
+		return exitError(1)
+	}
+	return nil
 }
 
 // printPlan shows what hutch new would do: where the box goes and why, and what

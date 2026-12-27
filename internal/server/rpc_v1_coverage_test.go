@@ -58,6 +58,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ProfileRm:          viaRoute("DELETE /v1/credential-profiles/{name}"),
 	api.ProfileDefault:     viaRoute("POST /v1/credential-profiles/{name}/default"),
 	api.BoxBoot:            viaRoute("POST /v1/boxes"),
+	api.BoxNewBatch:        viaRoute("POST /v1/boxes/batch"),
 	api.ModelsList:         viaRoute("GET /v1/models"),
 	api.BoxCommand:         viaRoute("GET /v1/boxes/{id}/commands/{cid}"),
 	api.BoxConsole:         viaRoute("GET /v1/boxes/{id}/console"),

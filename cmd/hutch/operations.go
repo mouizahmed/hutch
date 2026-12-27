@@ -24,10 +24,13 @@ func callOperation(ctx context.Context, sess *yamux.Session, method string, para
 	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
 	if err != nil && ctx.Err() != nil && id != "" {
 		switch method {
-		case api.BoxBoot, api.BoxFork:
+		case api.BoxBoot, api.BoxFork, api.BoxNewBatch:
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			err := rpc.Call(c, sess, api.OperationGiveUp, api.IDParams{ID: id}, nil)
+			if err == nil && method == api.BoxNewBatch {
+				return fmt.Errorf("canceled the queued create; the boxes already made are kept (hutch ls)")
+			}
 			if err == nil {
 				return fmt.Errorf("canceled the queued create")
 			}
@@ -110,7 +113,7 @@ show it, or with --log what it printed.`,
 			}
 			return writeTable("ID\tKIND\tBOX\tSTATE\tSTARTED", func(tw io.Writer) {
 				for _, op := range ops {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", op.ID, op.Kind, op.Box, cmp.Or(op.Waiting, string(op.State)), ago(op.Started))
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", op.ID, op.Kind, op.Box, cmp.Or(op.Waiting, op.Progress, string(op.State)), ago(op.Started))
 				}
 			})
 		}),
@@ -154,6 +157,9 @@ func printOperation(op api.Operation) {
 		fmt.Printf(" for %s", time.Since(op.Started).Round(time.Second))
 	}
 	fmt.Println()
+	if op.Progress != "" {
+		fmt.Println(op.Progress)
+	}
 	if op.Waiting != "" {
 		fmt.Println(op.Waiting)
 	}

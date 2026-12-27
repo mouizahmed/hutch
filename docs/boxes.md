@@ -41,6 +41,20 @@ A new box outside an environment is a fork of its machine's default template, th
 
 If the machines are full, or `limits.awake_boxes` (8) boxes are already awake, a new box queues and starts when there's room. `hutch ls` shows why it's waiting.
 
+### Several at once
+
+```sh
+hutch new --count 3 --name fix "Fix the flaky login test"   # fix-1, fix-2, fix-3
+```
+
+`--count` makes up to 20 boxes from one source (the environment's template, an `--image`, or a box or snapshot with `--from`, or `--work-from`), each on its own branch, with the same prompt. Without `--name`, each is named as a single `hutch new` would name it. Every name is checked first, and one that's taken refuses them all.
+
+They are made one at a time, as one operation: `hutch operations` says how many are done. When the machines are full the rest queue, as one box does. A box that fails leaves the others, and the command lists each with its error. `hutch operations cancel` stops what hasn't been made and keeps what has; Ctrl-C does the same while the rest are queued, and otherwise leaves the operation running.
+
+With `--from <box>` or `--work-from`, the source is read once for each box: a running source pauses each time, as it does for one fork, and a box made later has what the source holds by then. Save a [snapshot](#snapshots) and use that to start them all from the same moment.
+
+The console has a count under "Name and lifetime" in New box; the API has `POST /v1/boxes/batch` and MCP `hutch_create_boxes`.
+
 ## Terminals
 
 A box has one terminal to start with, and any number more:

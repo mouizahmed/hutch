@@ -458,6 +458,8 @@ export interface OperationInfo {
   environment?: string;
   state: OperationState;
   waiting?: string;
+  /** How many boxes of a batch are made. */
+  progress?: string;
   started: string;
   ended?: string;
   error?: string;
@@ -498,6 +500,14 @@ export interface CreateBoxRequest {
 export interface CreatedBox extends Box {
   thread?: Thread;
   thread_error?: string;
+}
+
+/** What became of one box of a batch. */
+export interface BatchedBox {
+  name: string;
+  box?: Box;
+  thread_error?: string;
+  error?: string;
 }
 
 export interface BoxPlan {
@@ -1319,6 +1329,9 @@ export class HutchAPI {
   }
   createBox(body: CreateBoxRequest) {
     return this.request<CreatedBox>("/v1/boxes", { method: "POST", body: JSON.stringify(body) });
+  }
+  createBoxes(body: CreateBoxRequest & { count: number }) {
+    return this.request<{ boxes: BatchedBox[] }>("/v1/boxes/batch", { method: "POST", body: JSON.stringify(body) });
   }
   planBox(body: CreateBoxRequest) {
     return this.request<BoxPlan>("/v1/boxes", { method: "POST", body: JSON.stringify({ ...body, dry_run: true }) });

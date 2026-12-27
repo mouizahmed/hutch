@@ -196,6 +196,8 @@ hutch network <box> [flags]
 
 Create a box and start an agent in it.
 
+With `--count`, make several boxes from one source, each with its own name and branch and the same prompt. They are made one at a time as one operation (hutch operations says how many are done). One that fails leaves the others, and Ctrl-C does what it does for one box.
+
 With `--work-from`, start from the running source box's environment template. The new box gets the source's checked-out branch, commits, staged and unstaged changes, and untracked files that Git doesn't ignore. The source stays running and its checkout is unchanged.
 
 ```text
@@ -207,6 +209,7 @@ hutch new ["<prompt>"] [flags]
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
 | `--branch <string>` | a copy's branch in an environment (default: hutch/ and its name) |
 | `--cmd <string>` | run any terminal command instead of an agent |
+| `--count <int>` | make this many boxes, at most 20; with `--name` x they are x-1, x-2 and so on (default `1`) |
 | `--cpu <int>` | vCPUs (default: a copy's source's, or size.cpu with `--image`) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |

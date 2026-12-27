@@ -1377,6 +1377,17 @@ export function App() {
           initialEnvironment={overlay.environment}
           initialSnapshot={overlay.snapshot}
           onClose={close}
+          onCreatedMany={(all) => {
+            const made = all.flatMap((one) => (one.box ? [one.box] : []));
+            setBoxes((prev) => [...made, ...prev.filter((b) => !made.some((m) => m.id === b.id))]);
+            navigate({ page: "boxes" });
+            const bad = all.flatMap((one) => {
+              const why = one.error ?? (one.thread_error && `terminal failed: ${one.thread_error}`);
+              return why ? [`${one.name}: ${why}`] : [];
+            });
+            const msg = [`Created ${made.length} of ${all.length} boxes`, ...bad].join(". ");
+            notify(msg, bad.length ? 12000 : undefined);
+          }}
           onCreated={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });

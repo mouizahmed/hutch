@@ -361,6 +361,13 @@ var apiOps = map[string]map[string]apiOp{
 			alt: map[int]reflect.Type{http.StatusOK: ty[boxPlanHTTPResponse]()},
 		},
 	},
+	"/v1/boxes/batch": {
+		"post": {
+			summary:     "Create several boxes from one source, optionally starting a terminal in each (thread)",
+			description: "Takes POST /v1/boxes's body plus count, and makes the boxes one at a time as one operation, each held to what that route holds one to. id is their prefix. A box that fails leaves the others, and the answer lists every box in order with its error. Every name is checked before the first is made.",
+			idempotent:  true, body: ty[createBoxesHTTPRequest](), resp: ty[api.BoxBatch](),
+		},
+	},
 	"/v1/boxes/{id}": {
 		"get": {summary: "Get a box by ID", resp: ty[api.Box]()},
 		"delete": {

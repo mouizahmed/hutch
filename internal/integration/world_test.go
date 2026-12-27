@@ -614,6 +614,25 @@ func ways() []way {
 			return map[string]any{"id": id}
 		})},
 	}
+	// A batch of one is named ID-1.
+	batch := func(name string, make func(*world, string, string) error) way {
+		return way{name, "template", func(w *world, id, source string) error {
+			w.ran = id + "-1"
+			return make(w, id, source)
+		}}
+	}
+	all = append(all,
+		batch("batch/v1", func(w *world, id, _ string) error {
+			return w.v1("POST", "/v1/boxes/batch", map[string]any{"id": id, "count": 1, "environment": w.env.ID}, nil)
+		}),
+		batch("batch/cli", func(w *world, id, source string) error {
+			cleanupBox(w.t, id+"-2")
+			return hutch("new", "--env", "ENV", "--name", "ID", "--count", "2", "--cmd", "sleep 600")(w, id, source)
+		}),
+		batch("batch/mcp", tool("hutch_create_boxes", func(w *world, id, _ string) map[string]any {
+			return map[string]any{"id": id, "count": 1, "environment": w.env.Slug}
+		})),
+	)
 	work := func(w, _ string, make func(*world, string, string) error) way { return way{w, "work", make} }
 	all = append(all,
 		work("work/v1", "", post("/v1/boxes", func(id, s string) map[string]any { return map[string]any{"id": id, "work_from": s} })),

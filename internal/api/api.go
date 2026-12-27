@@ -33,6 +33,7 @@ const (
 	BoxList     = "box.list"
 	BoxBoot     = "box.boot"
 	BoxFork     = "box.fork"
+	BoxNewBatch = "box.batch"
 	BoxSleep    = "box.sleep"
 	BoxWake     = "box.wake"
 	BoxCreated  = "box.created" // hutchd only: a box's create has ended
@@ -216,6 +217,7 @@ const (
 	OpResize            = "resize"
 	OpFork              = "fork"
 	OpSnapshot          = "snapshot"
+	OpCreateBoxes       = "create_boxes"
 	OpBoot              = "boot"
 	OpTemplateBox       = "template_box"
 	OpTemplateBuild     = "template_build"
@@ -231,7 +233,7 @@ const (
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID          string         `json:"id"`
-	Kind        string         `json:"kind" doc:"move, resize, fork, snapshot, boot, template_box, template_build, template_publish, template_doctor, environment_create, upgrade or default_template"`
+	Kind        string         `json:"kind" doc:"move, resize, fork, snapshot, boot, create_boxes, template_box, template_build, template_publish, template_doctor, environment_create, upgrade or default_template"`
 	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
 	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
@@ -239,7 +241,9 @@ type Operation struct {
 	Ended       *time.Time     `json:"ended,omitempty"`
 	Error       string         `json:"error,omitempty" doc:"Why it failed, was canceled or was interrupted"`
 	Waiting     string         `json:"waiting,omitempty" doc:"What it is waiting for before it can go on, as another operation on its box"`
-	// Result is what the operation returned, as JSON, once it is done. It is what
+	Progress    string         `json:"progress,omitempty" doc:"How far it has got: how many boxes of a batch are made"`
+	// Result is what the operation returned, as JSON, once it is done, and what a
+	// canceled batch of boxes had made. It is what
 	// the endpoint that started it answers with: for a move, resize or environment
 	// operation, that endpoint's done event.
 	Result json.RawMessage `json:"result,omitempty"`
@@ -2420,4 +2424,31 @@ func SecretsDigest(files []guestproto.File) string {
 	}
 	var sum [sha256.Size]byte
 	return hex.EncodeToString(h.Sum(sum[:0]))
+}
+
+// MaxBoxBatch is how many boxes one call makes at most.
+const MaxBoxBatch = 20
+
+// BoxBatch is what became of each box of a call that made several, in order.
+type BoxBatch struct {
+	Boxes []BatchedBox `json:"boxes"`
+}
+
+// BatchedBox is one box of a batch: the box and its terminal, or why it wasn't made.
+type BatchedBox struct {
+	Name        string  `json:"name"`
+	Box         *Box    `json:"box,omitempty"`
+	Thread      *Thread `json:"thread,omitempty"`
+	ThreadError string  `json:"thread_error,omitempty"`
+	Error       string  `json:"error,omitempty"`
+}
+
+// BoxBatchParams is box.batch: count boxes, each booted as Boot or copied as
+// Fork says, with a terminal as Thread says. Name is their prefix.
+type BoxBatchParams struct {
+	Count  int           `json:"count"`
+	Name   string        `json:"name,omitempty"`
+	Boot   *BootParams   `json:"boot,omitempty"`
+	Fork   *ForkParams   `json:"fork,omitempty"`
+	Thread *ThreadParams `json:"thread,omitempty"`
 }
