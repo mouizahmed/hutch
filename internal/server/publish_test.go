@@ -932,6 +932,17 @@ func TestOldPublishLeavesANewerBuild(t *testing.T) {
 
 var rawDB = regexp.MustCompile(`(?i)constraint|sqlite|sql:|SQL logic`)
 
+// A box that picked a version just before it was removed is told so.
+func TestBuildOfARemovedVersion(t *testing.T) {
+	d, _, e := newPublishing(t, "")
+	w, err := d.s.worker("w1")
+	d.must(err)
+	err = d.s.buildForClass(t.Context(), api.Template{Environment: e.ID, Version: 9}, w, io.Discard)
+	if !errors.Is(err, errVersionRemoved) {
+		t.Fatalf("got %v, want %v", err, errVersionRemoved)
+	}
+}
+
 // Everything that makes or removes a version at once, with a machine that comes and goes.
 func TestVersionsUnderStress(t *testing.T) {
 	old := defaultWaits
