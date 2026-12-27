@@ -138,6 +138,7 @@ func TestRandomCrashes(t *testing.T) {
 	placing("drain") // the known bugs are shown on the lead
 	c.known()
 	placing("undrain")
+	c.sync() // a power cut may take it back
 	for n := 0; time.Since(c.started) < limit; n++ {
 		c.round = fmt.Sprintf("round %d:", n)
 		c.run(rand.New(rand.NewPCG(seed, uint64(n))))

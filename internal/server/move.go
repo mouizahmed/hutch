@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -278,7 +279,7 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			s.store.setDraining(w.ID, false)
 		}
 	}()
-	for {
+	for told := false; ; {
 		if err := s.moveOff(ctx, w, stdout, stderr); err != nil {
 			return err
 		}
@@ -290,6 +291,20 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			if gone, err := s.store.setEmptyWorkerGone(w.ID); err != nil || gone {
 				return err
 			}
+		}
+		if !told {
+			told = true
+			begun, err := s.store.intents(intentCreate, intentOnCreate, intentMove, intentBuild, intentPublish)
+			if err != nil {
+				return err
+			}
+			what := "what is being placed on it"
+			for _, in := range begun {
+				if in.worker == w.ID {
+					what = fmt.Sprintf("%s, whose %s isn't settled", in.target, strings.ReplaceAll(in.kind, "_", "-"))
+				}
+			}
+			fmt.Fprintf(stdout, "Waiting for %s, and anything else begun on %s...\n", what, w.Name)
 		}
 		select {
 		case <-ctx.Done():

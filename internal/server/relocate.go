@@ -219,7 +219,10 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			}
 			var stored *durable.Manifest
 			if store, err := s.storeOf(b); ns != "" && b.UID != "" && err == nil {
-				stored, _, _, _ = s.newest(ctx, store)
+				// The machine isn't taken in until it's answered.
+				actx, cancel := context.WithTimeout(ctx, askLimit)
+				stored, _, _, _ = s.newest(actx, store)
+				cancel()
 			}
 			if ns != "" && stored == nil {
 				log.Printf("worker %s: adopting %s without its claimed environment %s: no snapshot of it there", w.id, b.ID, ns)

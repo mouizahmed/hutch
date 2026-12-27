@@ -633,10 +633,10 @@ func (s *store) setWorkerGone(id string) error {
 }
 
 // setEmptyWorkerGone is setWorkerGone for a machine with nothing left on it but
-// template versions, and nothing begun there.
+// template versions the bucket has, and nothing begun there.
 func (s *store) setEmptyWorkerGone(id string) (gone bool, err error) {
 	res, err := s.execOnDisk(`UPDATE workers SET gone = 1 WHERE id = ?1
-		AND NOT EXISTS (SELECT 1 FROM boxes LEFT JOIN box_meta ON box_id = id WHERE worker_id = ?1 AND COALESCE(kind, '') != ?2)
+		AND NOT EXISTS (SELECT 1 FROM boxes LEFT JOIN box_meta ON box_id = id WHERE worker_id = ?1 AND (COALESCE(kind, '') != ?2 OR uploaded < generation))
 		AND NOT EXISTS (SELECT 1 FROM intents WHERE worker_id = ?1 AND kind NOT IN (?3, ?4, ?5))`, id, api.BoxVersion, intentRemove, intentPurge, intentCopy)
 	if err != nil {
 		return false, err

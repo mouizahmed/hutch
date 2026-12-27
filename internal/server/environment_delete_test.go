@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -56,8 +55,9 @@ var busyWork = map[string]struct {
 		return d.operation(api.OpTemplateSnapshot, d.s.templateSnapshot)
 	}, "rm before,rm after,boot after,sleep before,sleep after,fork before,fork after,exec before,rename before,rename after"},
 	"a refresh": {"", func(d *deleting, e api.Environment) error {
-		d.s.refreshTemplate(context.Background(), e.ID, 1)
-		for d.s.live.has("refresh " + e.ID) {
+		s := d.s // a restart replaces it
+		s.refreshTemplate(context.Background(), e.ID, 1)
+		for s.live.has("refresh " + e.ID) {
 			time.Sleep(time.Millisecond)
 		}
 		return nil
@@ -390,7 +390,7 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 		b.Generation = 7
 		m.set("y", b)
 		d.s.store.close()
-		d.must(os.Rename(older, d.s.store.path))
+		d.must(putBack(older, d.s.store.path))
 		d.restart()
 		if b, err := d.s.store.box("y"); err != nil || b.Creating != api.CreatingSetup {
 			t.Fatalf("%+v, %v", b, err)

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -141,4 +142,44 @@ func TestRmTakesWhatIsMadeMeanwhile(t *testing.T) {
 			t.Fatalf("begun on a removed machine: %v", err)
 		}
 	})
+}
+
+// It says what it waits for, once.
+func TestRmSaysWhatItWaitsFor(t *testing.T) {
+	defer func(was time.Duration) { drainPoll = was }(drainPoll)
+	drainPoll = 10 * time.Millisecond
+	d, _, _ := two(t)
+	d.must(d.s.store.putIntent(intent{id: "create y", kind: intentCreate, target: "y", worker: "w1", intentData: intentData{UID: "b-y"}}))
+	var said bytes.Buffer
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := d.s.workerRm(ctx, mustJSON(api.MachineRmParams{ID: "w1"}), rpc.NewOutWriters(&said, &said)); err == nil {
+		t.Fatal("removed")
+	}
+	if n := strings.Count(said.String(), "Waiting for y, whose create"); n != 1 {
+		t.Fatalf("said %d times: %q", n, said.String())
+	}
+}
+
+// A build that becomes a version during the drain is the only copy until it's uploaded.
+func TestRmWaitsForAVersionPublishedMeanwhile(t *testing.T) {
+	defer func(was time.Duration) { drainPoll = was }(drainPoll)
+	drainPoll = 10 * time.Millisecond
+	d, _, w2 := two(t)
+	env := d.environment(nil)
+	v := onMachine("app-v2", env, "b-v2", "")
+	v.Worker = "w1"
+	w2.onRestore = func(api.RestoreParams) {
+		d.must(d.s.store.putBox(v), d.s.store.putMeta("app-v2", boxMeta{environment: env, kind: api.BoxVersion, uid: "b-v2"}))
+	}
+	done := background(func() error {
+		_, err := d.s.workerRm(context.Background(), mustJSON(api.MachineRmParams{ID: "w1"}), rpcOut())
+		return err
+	})
+	eventually(t, "x hasn't moved", func() bool { b, err := d.s.store.box("x"); return err == nil && b.Worker == "w2" })
+	time.Sleep(200 * time.Millisecond)
+	waits(t, done)
+	v.Uploaded = 1
+	d.snapshot(d.s.versionStore(env, "b-v2"))
+	d.must(d.s.store.putBox(v), ends(t, done))
 }

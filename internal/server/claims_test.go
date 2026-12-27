@@ -147,17 +147,20 @@ func TestStoppedClaimStaysWhenTheDestinationHasTheBox(t *testing.T) {
 	}
 }
 
-// A destination lost for good never reports; the claim goes at startup.
-func TestStoppedClaimOfALostDestinationIsTakenBackAtStartup(t *testing.T) {
+// A destination lost for good never reports; the claim goes once the source is
+// connected, with the box.
+func TestStoppedClaimOfALostDestinationIsTakenBack(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
 	if err := s.store.setWorkerGone("w-dst"); err != nil {
 		t.Fatal(err)
 	}
 	s.settleLost(ctx)
-	if hasManifest(t, mem, store, claimed.Owner, 3) || claimRows(t, s) != 0 {
-		t.Fatal("the claim of a lost destination was kept")
+	if claimRows(t, s) != 1 {
+		t.Fatal("decided while the source is away")
 	}
+	connect(t, s, "w-src", []api.Box{{ID: "x", State: api.BoxAsleep, Environment: "p", UID: "b-x", Generation: 3}})
+	eventually(t, "the claim of a lost destination was kept", func() bool { return !hasManifest(t, mem, store, claimed.Owner, 3) && claimRows(t, s) == 0 })
 	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 4 {
 		t.Fatalf("the newest snapshot: %q %d %v", owner, gen, err)
 	}

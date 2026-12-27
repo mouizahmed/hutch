@@ -34,6 +34,7 @@ const (
 	intentPublish  = "publish"   // a build that was tried, becoming a template version on worker
 	intentRemove   = "remove"    // a copy of a box to remove from worker (removals.go)
 	intentPurge    = "purge"     // what the bucket has of a box, to delete
+	intentMissing  = "missing"   // a box its machine didn't have any more, to look for in the bucket
 )
 
 type intent struct {
@@ -385,27 +386,57 @@ func (s *Server) warnCutOff() {
 	}
 }
 
+// askLimit is how long a round of questions to the bucket may take: those left are
+// asked in the next one.
+var askLimit = 30 * time.Second
+
+// settleLost settles what was cut off or lost and couldn't be settled as a machine
+// connected: it waited for another machine, or for the bucket. It runs after each
+// connection, as a machine is lost, and every minute.
 func (s *Server) settleLost(ctx context.Context) {
-	publishes, err := s.store.intents(intentPublish)
-	left, lerr := s.store.intents(intentCreate, intentMove, intentBuild)
-	if err := errors.Join(err, lerr); err != nil {
+	left, err := s.store.intents(intentPublish, intentCreate, intentMove, intentBuild, intentMissing)
+	if err != nil {
 		log.Printf("intents: %v", err)
 		return
 	}
-	left = slices.DeleteFunc(append(publishes, left...), func(in intent) bool {
+	var ask []intent
+	for _, in := range left {
 		lost, err := s.workerLost(in.worker)
-		return err != nil || !lost || s.live.has(in.id)
-	})
-	for _, w := range s.connectedWorkers() {
-		for _, in := range w.unsettled {
-			if _, found, err := s.store.intent(in.id); in.kind == intentCreate && err == nil && found {
-				left = append(left, in)
-			}
+		w, away := s.worker(in.worker)
+		if err != nil || !lost && away != nil || s.live.has(in.id) {
+			continue
+		}
+		undecided := func(o intent) bool { return o.id == in.id }
+		switch {
+		case in.kind == intentMissing, in.kind == intentCreate && (lost || slices.ContainsFunc(w.unsettled, undecided)):
+			ask = append(ask, in)
+		case in.kind == intentMove && lost:
+			s.settleMove(ctx, in, &workerConn{id: in.worker}, nil, false)
+		case in.kind == intentMove:
+			s.settleMove(ctx, in, w, w.reported, false)
+		case lost:
+			s.undo(in)
 		}
 	}
-	for _, in := range left {
-		if kept, err := s.keepEnded(ctx, in); err != nil {
-			log.Printf("%s of %s, cut off: it's looked at again in a minute: %v", in.kind, in.target, err)
+	s.finishRemovals(ctx)
+	if len(ask) == 0 {
+		return
+	}
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	actx, cancel := context.WithTimeout(ctx, askLimit)
+	defer cancel()
+	for _, in := range ask {
+		// Another round may have settled it.
+		if now, found, err := s.store.intent(in.id); err != nil || !found || now.kind != in.kind {
+			continue
+		}
+		settle := s.settleMissing
+		if in.kind == intentCreate {
+			settle = s.keepEnded
+		}
+		if kept, err := settle(actx, in); err != nil {
+			log.Printf("%s of %s: the bucket is asked again in a minute: %v", in.kind, in.target, err)
 		} else if !kept {
 			s.giveUp(ctx, in)
 		}
@@ -442,8 +473,8 @@ func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
 		b, err := boxIn(tx, in.target)
 		if rpc.KindOf(err) == rpc.NotFound {
 			b = api.Box{ID: in.target, Image: m.Box.Image, Created: m.Created}
-		} else if err != nil {
-			return nil, err
+		} else if err != nil || b.UID == in.UID && b.Worker != in.worker {
+			return nil, err // that machine connected meanwhile
 		}
 		b.State, b.VCPUs, b.MemMiB, b.Class, b.Generation, b.Uploaded = api.BoxAsleep, m.Box.VCPUs, m.Box.MemMiB, m.Box.Class, gen, gen
 		// Its machine's reports, which outrank this, are over.
@@ -472,30 +503,62 @@ func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
 	return err == nil, err
 }
 
-// keepMissing keeps the boxes the lead has on w, which has just connected with only
-// those named here, if the bucket has them: a lead restored from a backup may have
-// missed that they moved. They're restored when used, unless a machine connects with
-// one first.
-func (s *Server) keepMissing(ctx context.Context, w *workerConn, here []api.Box) error {
+// loseMissing puts the boxes the lead has on w, which has just connected with only
+// those named here, on no known machine until settleMissing has asked the bucket: a lead
+// restored from a backup may have missed that they moved, or were deleted.
+func (s *Server) loseMissing(w *workerConn, here []api.Box) error {
 	boxes, err := s.store.boxes()
-	if err != nil {
+	if err != nil || s.vault.Load() == nil {
 		return err
 	}
 	for _, b := range boxes {
-		store, err := s.storeOf(b)
-		if err != nil || b.Worker != w.id || b.Kind != api.BoxWork || b.Creating == api.CreatingSetup ||
+		if _, err := s.storeOf(b); err != nil || b.Worker != w.id || b.Kind != api.BoxWork || b.Creating == api.CreatingSetup ||
 			slices.ContainsFunc(here, func(h api.Box) bool { return h.ID == b.ID }) {
 			continue
 		}
-		if stored, err := s.listSnapshots(ctx, store); err == nil && len(stored) == 0 || errors.Is(err, errNoBucket) {
-			continue // deleted since the backup, maybe
-		}
-		if err := s.store.inTx(func(tx *sql.Tx) error { return loseBoxIn(tx, b.ID, w.id) }); err != nil {
+		if _, err := s.store.decide(func(tx *sql.Tx) ([]intent, error) {
+			return []intent{{kind: intentMissing, target: b.ID, worker: unknownMachine}}, loseBoxIn(tx, b.ID, w.id)
+		}); err != nil {
 			return err
 		}
-		s.store.event(b.ID, "lost", fmt.Sprintf("%s doesn't have it any more: it's restored from the bucket when used", w.info.Name))
 	}
 	return nil
+}
+
+// settleMissing keeps the box of in, which its machine didn't have any more, if the
+// bucket has it: it's restored when used, unless a machine connects with it first. One
+// with nothing there was deleted.
+func (s *Server) settleMissing(ctx context.Context, in intent) (bool, error) {
+	_, release, busy := s.tryHold(ctx, in.target, holdOpen, "being looked for")
+	if busy != "" {
+		return false, fmt.Errorf("it's %s", busy)
+	}
+	defer release()
+	b, err := s.store.box(in.target)
+	if rpc.KindOf(err) == rpc.NotFound || err == nil && b.Worker != unknownMachine {
+		return true, s.store.dropIntent(in.id) // found, or deleted, meanwhile
+	} else if err != nil {
+		return false, err
+	}
+	store, err := s.storeOf(b)
+	if err != nil {
+		return false, err
+	}
+	stored, err := s.listSnapshots(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	// A machine being taken in may have it.
+	if !s.taking.TryLock() {
+		return false, errors.New("a machine is connecting")
+	}
+	defer s.taking.Unlock()
+	if len(stored) > 0 {
+		s.store.event(b.ID, "lost", "its machine doesn't have it any more: it's restored from the bucket when used")
+	} else if _, err := s.store.exec(`DELETE FROM boxes WHERE id = ? AND worker_id = ?`, b.ID, unknownMachine); err != nil {
+		return false, err
+	}
+	return true, s.store.dropIntent(in.id)
 }
 
 // unknownMachine stands for the lost one that has a box the lead can't place.
@@ -546,7 +609,7 @@ func (s *Server) settlePublishes(ctx context.Context, w *workerConn, boxes []api
 // settleConnected settles what waits on machine w, which has just connected with
 // boxes and isn't yet taken in: what was cut off is decided, and what's to be
 // removed is. It returns the boxes to leave out of what w has, and keeps in w
-// what can't be settled yet.
+// the creates that only the bucket can settle.
 func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api.Box) map[string]bool {
 	out := map[string]bool{}
 	here := func(box string) bool {
@@ -567,16 +630,12 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 				s.undo(in)
 			}
 		} else if in.kind == intentCreate && !live {
-			if err := s.settleCreate(ctx, in, boxes); err != nil {
-				log.Printf("%s, whose create was cut off: it's looked at again in a minute: %v", in.target, err)
+			if !s.settleCreate(in, boxes) {
 				w.unsettled = append(w.unsettled, in)
 			}
 		} else if live || !s.settleMove(ctx, in, w, boxes, false) {
 			// A live create gives itself up.
 			out[in.target] = !here(in.target)
-			if in.kind == intentMove {
-				w.unsettled = append(w.unsettled, in)
-			}
 		}
 	}
 	for _, b := range boxes {
@@ -613,37 +672,42 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 	return out
 }
 
-// settleLater is for the moves settleConnected couldn't settle: their operation
-// still ran, or something held the box. Creates wait for the bucket (settleLost).
+// settleLater settles what settleConnected couldn't, once w takes calls. It waits for
+// what holds the box of a move to it.
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
-	for _, in := range w.unsettled {
-		if in.kind == intentMove && !s.live.has(in.id) {
+	moves, err := s.store.intents(intentMove)
+	if err != nil {
+		log.Printf("intents: %v", err)
+	}
+	for _, in := range moves {
+		if in.worker == w.id && !s.live.has(in.id) {
 			s.settleMove(ctx, in, w, w.reported, true)
 		}
 	}
-	s.finishRemovals(ctx)
+	s.settleLost(ctx)
 }
 
 // settleCreate decides a create that hutchd stopped during, on its machine's word:
 // that clears its mark only once the create is recorded as ended, so a lead that
-// lost that record to a power cut keeps the box.
-func (s *Server) settleCreate(ctx context.Context, in intent, boxes []api.Box) error {
-	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.ID == in.target && b.UID == in.UID })
-	if i >= 0 && boxes[i].Creating == "" {
-		return s.store.dropIntent(in.id)
-	} else if i < 0 {
-		if kept, err := s.keepEnded(ctx, in); err != nil || kept {
-			return err
-		}
+// lost that record to a power cut keeps the box. Without it there, the bucket decides
+// (keepEnded), unless another has its name: then it was deleted since.
+func (s *Server) settleCreate(in intent, boxes []api.Box) bool {
+	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.ID == in.target })
+	if i < 0 && in.UID != "" {
+		return false
+	} else if i >= 0 && boxes[i].UID == in.UID && boxes[i].Creating == "" {
+		s.dropIntent(in.id)
+	} else {
+		s.undo(in)
 	}
-	s.undo(in)
-	return nil
+	return true
 }
 
-// settleMove decides a move that hutchd stopped during: a destination's copy used
-// since is the box, and so is any while its source isn't connected with a copy as
-// good: that may have gone already, by a lead restored from a backup since. wait has it
-// wait for whatever holds the box; else it says whether it could be decided.
+// settleMove decides a move to w that hutchd stopped during. A copy used there since is
+// the box. Else the box is still where it was if that machine is connected, as then it
+// has it, or used it since. If that machine is lost, or lost the box, the move had ended:
+// a lead restored from a backup missed that. While it's only away, nothing is decided.
+// wait has it wait for whatever holds the box; it says whether it could be decided.
 func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes []api.Box, wait bool) bool {
 	if !wait {
 		_, release, busy := s.tryHold(ctx, in.target, holdOpen, "being cleared up")
@@ -661,24 +725,37 @@ func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes
 		return err == nil
 	}
 	b, err := s.store.box(in.target)
-	if err != nil && rpc.KindOf(err) != rpc.NotFound {
+	gone, gerr := s.workerLost(w.id)
+	if err != nil && rpc.KindOf(err) != rpc.NotFound || gerr != nil {
 		return false
 	}
 	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.ID == in.target && b.Owner == in.Owner })
-	if err == nil && b.Worker != w.id && i >= 0 && durable.OwnerLess(b.Owner, in.Owner) {
+	if err == nil && b.Worker != w.id && (i >= 0 || gone) && durable.OwnerLess(b.Owner, in.Owner) {
 		lost, err := s.workerLost(b.Worker)
 		if err != nil {
 			return false
 		}
+		since := func(b api.Box) bool { return !b.State.Sleeping() || b.Generation != in.Gen }
+		there, used := b, false
+		there.State = api.BoxAsleep
+		if i >= 0 {
+			there, used = boxes[i], since(boxes[i])
+		}
 		_, away := s.worker(b.Worker)
-		source := away == nil || !b.State.Sleeping() || b.Generation != in.Gen
-		if there := boxes[i]; lost || !in.Relocation && (!source || !there.State.Sleeping() || there.Generation != in.Gen) {
+		// It may have connected since b was read, without the box.
+		if now, err := s.store.box(in.target); err != nil || now.Worker != b.Worker {
+			return false
+		}
+		stayed := away == nil || !in.Relocation && since(b)
+		if lost && !stayed || used && !in.Relocation {
 			there.Worker = w.id
 			if err := s.store.recordMove(in, there); err != nil {
 				log.Printf("intents: %v", err)
 				return false
 			}
 			return true
+		} else if !stayed {
+			return false
 		}
 	}
 	s.undo(in)

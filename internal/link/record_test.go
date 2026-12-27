@@ -181,3 +181,29 @@ func TestDialable(t *testing.T) {
 		}
 	}
 }
+
+type hung struct{ bucket.Bucket }
+
+func (hung) List(ctx context.Context, _ string) ([]bucket.Object, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A worker dials its lead again though the bucket doesn't answer.
+func TestFollowGivesUpOnABucketThatHangs(t *testing.T) {
+	defer func(was time.Duration) { followLimit = was }(followLimit)
+	followLimit = 50 * time.Millisecond
+	ca, _, err := pki.NewCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Dir(t.TempDir())
+	if err := os.WriteFile(filepath.Join(string(d), "ca.pem"), ca.PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if moved, err := follow(ctx, d, hung{bucket.NewMem()}); moved || err == nil || ctx.Err() != nil {
+		t.Fatalf("followed: %v, %v; the caller's time is up: %v", moved, err, ctx.Err())
+	}
+}

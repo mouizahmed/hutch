@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -538,7 +537,7 @@ func TestVersionNumberUsedAgain(t *testing.T) {
 
 	d.s.store.close()
 	db := d.s.store.path
-	d.must(os.Rename(backup, db))
+	d.must(putBack(backup, db))
 	d.restart()
 	m.join(t, d.s)
 	d.rm("app-v2")
@@ -725,11 +724,12 @@ func TestEnvironmentDeletedDuringAPublish(t *testing.T) {
 				m.at = func(call, _, when string) {
 					if call+" "+when == step {
 						once.Do(func() {
-							go func() { deleted <- remove() }()
+							var ended atomic.Bool
+							go func() { err := remove(); ended.Store(true); deleted <- err }()
 							eventually(t, "nothing is stopped", func() bool {
 								d.s.live.mu.Lock()
 								defer d.s.live.mu.Unlock()
-								return d.s.live.deleting[e.ID]
+								return d.s.live.deleting[e.ID] || ended.Load()
 							})
 						})
 					}
@@ -832,7 +832,7 @@ func TestUnknownVersionIsPurgedWithItsBox(t *testing.T) {
 	name := d.snapshot(d.s.versionStore(e.ID, first.UID))
 
 	d.s.store.close()
-	d.must(os.Rename(backup, d.s.store.path))
+	d.must(putBack(backup, d.s.store.path))
 	d.restart()
 	m.join(t, d.s)
 	if b, err := d.s.store.box("app-v2"); err != nil || b.Kind != api.BoxWork || b.Environment != e.ID || b.UID != first.UID {
@@ -913,7 +913,7 @@ func TestOldPublishLeavesANewerBuild(t *testing.T) {
 	m.has = []api.Box{real[0], {ID: "app-template", State: api.BoxAsleep, Class: "intel", Image: "another build", VCPUs: 1, MemMiB: 1024, Generation: 7, Created: time.Now()}}
 	m.mu.Unlock()
 	d.s.store.close()
-	d.must(os.Rename(backup, d.s.store.path))
+	d.must(putBack(backup, d.s.store.path))
 	d.restart()
 	m.join(t, d.s)
 	v, err := d.s.store.latestTemplate(e.ID)
