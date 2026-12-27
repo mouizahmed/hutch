@@ -1406,8 +1406,9 @@ type AgentProviderParams struct {
 }
 
 type FilesParams struct {
-	ID    string           `json:"id"`
-	Files guestproto.Files `json:"files"`
+	ID         string           `json:"id"`
+	Files      guestproto.Files `json:"files"`
+	Generation int              `json:"generation,omitempty"` // required when keeping workspace edits
 }
 
 type ThreadOpParams struct {

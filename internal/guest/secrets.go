@@ -127,7 +127,7 @@ func writeOne(root int, f guestproto.File, keep bool, uid, gid int) error {
 		}
 	}
 	if f.Remove {
-		return unix.Unlinkat(dir, name, 0)
+		return errors.Join(unix.Unlinkat(dir, name, 0), syncFolder(dir))
 	}
 
 	tmp := ".hutch-" + rand.Text()
@@ -137,12 +137,24 @@ func writeOne(root int, f guestproto.File, keep bool, uid, gid int) error {
 	}
 	file := os.NewFile(uintptr(fd), tmp)
 	_, err = file.Write(f.Data)
-	err = errors.Join(err, file.Chmod(os.FileMode(f.Mode)), file.Chown(uid, gid), file.Close())
+	err = errors.Join(err, file.Chmod(os.FileMode(f.Mode)), file.Chown(uid, gid), file.Sync(), file.Close())
 	if err == nil {
 		err = unix.Renameat(dir, tmp, dir, name)
 	}
 	if err != nil {
 		unix.Unlinkat(dir, tmp, 0)
+		return err
 	}
-	return err
+	return syncFolder(dir)
+}
+
+// syncFolder puts what changed in dir, an O_PATH descriptor, on disk: a box whose
+// VM dies keeps its disk, and mustn't come back with a secret that was replaced.
+func syncFolder(dir int) error {
+	fd, err := unix.Openat(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return unix.Fsync(fd)
 }

@@ -607,6 +607,9 @@ func (s *Server) recoverCrash(workerID string, c api.Crash) {
 		return
 	}
 	if c.Slept {
+		if c.State == api.BoxRunning {
+			return // the monitor still has to recover the VM
+		}
 		title, msg := "Box rolled back", fmt.Sprintf("%s went back to its save of %s: %s", c.Box, c.Since.UTC().Format(time.RFC3339), c.How)
 		if c.State == api.BoxArchived {
 			title, msg = "Box lost its programs", fmt.Sprintf("%s kept its files and lost its running programs: %s", c.Box, c.How)

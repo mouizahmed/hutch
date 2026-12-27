@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'USAGE'
 usage: scripts/test-machine.sh <name> firecracker|gvisor [run]   make one, from the newest green run on main or this one
-       scripts/test-machine.sh <name> install                   put the checkout's hutch and hutchd on it
+       scripts/test-machine.sh <name> install                   put the checkout's hutch, hutchd and hutch-guest on it
        scripts/test-machine.sh <name> test <pattern> [VAR=value]...   run the checkout's tests on it
        scripts/test-machine.sh <name> delete
 HUTCH_TEST_REGION (eastus2) and HUTCH_TEST_HOURS (3), after which it deletes itself, change the defaults.
@@ -26,9 +26,11 @@ case $what in
     exit ;;
   install)
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/mouizahmed/hutch/internal/version.Version=$(git describe --always --dirty)" \
-      -o "$dir/bin/" ./cmd/hutch ./cmd/hutchd
+      -o "$dir/bin/" ./cmd/hutch ./cmd/hutchd ./cmd/hutch-guest
     # With a new database: the one there may be of another build.
-    tar -C "$dir/bin" -cz hutch hutchd | "${ssh[@]}" "tar -xz -C /mnt/work/dist/runtime && sudo install /mnt/work/dist/runtime/hutchd /usr/local/bin/hutchd.new &&
+    # Images built from now on have the new guest; the default one keeps its own.
+    tar -C "$dir/bin" -cz hutch hutchd hutch-guest | "${ssh[@]}" "tar -xz -C /mnt/work/dist/runtime && sudo install /mnt/work/dist/runtime/hutchd /usr/local/bin/hutchd.new &&
+      sudo install /mnt/work/dist/runtime/hutch-guest /var/lib/hutch/layer/hutch-guest &&
       sudo mv /usr/local/bin/hutchd.new /usr/local/bin/hutchd && sudo systemctl stop hutchd &&
       sudo sh -c 'rm -f /var/lib/hutch/state/hutch.db*' && sudo systemctl start hutchd && hutchd version"
     exit ;;

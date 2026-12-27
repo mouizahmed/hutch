@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,11 +10,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // operator signs v's server in to a GitHub account and gives it a user layer.
@@ -436,6 +441,233 @@ func TestApplyConfigRemovesSecretFiles(t *testing.T) {
 	apply("none left")
 	if m, err := v.s.store.meta("work"); err != nil || len(m.secrets) != 0 {
 		t.Fatalf("recorded %v, %v", m.secrets, err)
+	}
+}
+
+func TestApplyConfigAfterDiskRollback(t *testing.T) {
+	for _, path := range []string{"VM crash", "renumbered fallback", "lost machine", "sleep and wake"} {
+		for _, scenario := range []string{"before save", "after save", "edited file", "normal sleep"} {
+			if (path == "sleep and wake") != (scenario == "normal sleep") ||
+				path == "renumbered fallback" && scenario != "before save" {
+				continue
+			}
+			t.Run(path+"/"+scenario, func(t *testing.T) {
+				v := newRepoVM(t, "app")
+				e := v.environment("app", map[string]string{".": "app"})
+				set := func(path, text string) {
+					v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": path, "text": text}, http.StatusOK)
+				}
+				apply := func() []appliedBoxConfig {
+					var out applyConfigHTTPResponse
+					if err := json.Unmarshal(v.call(http.MethodPost, "/v1/environments/app/apply-config", nil, http.StatusOK), &out); err != nil {
+						t.Fatal(err)
+					}
+					return out.Applied
+				}
+				snapshot := func() map[string]string {
+					files := map[string]string{}
+					for _, name := range []string{"replace.env", "remove.env"} {
+						data, err := os.ReadFile(v.ws("work") + "/" + name)
+						if err == nil {
+							files[name] = string(data)
+						} else if !os.IsNotExist(err) {
+							t.Fatal(err)
+						}
+					}
+					return files
+				}
+				restore := func(saved map[string]string) error {
+					for _, name := range []string{"replace.env", "remove.env"} {
+						file := v.ws("work") + "/" + name
+						if data, ok := saved[name]; ok {
+							if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+								return err
+							}
+						} else if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+							return err
+						}
+					}
+					return nil
+				}
+				gen := func(n int) api.Box {
+					b, err := v.s.store.box("work")
+					if err != nil {
+						t.Fatal(err)
+					}
+					b.Generation = n
+					if err := v.s.store.putBox(b); err != nil {
+						t.Fatal(err)
+					}
+					return b
+				}
+
+				set("replace.env", "old")
+				set("remove.env", "remove me")
+				v.template("app", map[string]any{})
+				v.fork(e.ID, "work")
+				b := gen(1)
+				if scenario == "edited file" {
+					if err := os.WriteFile(v.ws("work")+"/replace.env", []byte("edited"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				saved := snapshot()
+				if scenario == "edited file" {
+					if err := os.WriteFile(v.ws("work")+"/replace.env", []byte("old"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				set("replace.env", "intermediate")
+				if got := apply(); len(got) != 1 || got[0].Error != "" {
+					t.Fatalf("first apply = %+v", got)
+				}
+				set("replace.env", "new")
+				v.call(http.MethodDelete, "/v1/environments/app/secrets/file?path=remove.env", nil, http.StatusOK)
+				if got := apply(); len(got) != 1 || got[0].Error != "" {
+					t.Fatalf("second apply = %+v", got)
+				}
+				if got := snapshot(); len(got) != 1 || got["replace.env"] != "new" {
+					t.Fatalf("files after apply = %v", got)
+				}
+				if scenario == "after save" {
+					b = gen(2)
+					saved = snapshot()
+				}
+
+				switch path {
+				case "VM crash", "renumbered fallback":
+					if err := restore(saved); err != nil {
+						t.Fatal(err)
+					}
+					renumbered := path == "renumbered fallback"
+					if renumbered {
+						b.Generation = 3
+					}
+					b.State = api.BoxAsleep
+					_, err := v.s.workerMux(b.Worker)[api.WorkerReport](t.Context(), mustJSON(api.Report{
+						Boxes: []api.BoxReport{{Box: b}}, Crashed: []api.Crash{{Box: b.ID, State: b.State, Slept: renumbered}},
+					}), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if renumbered {
+						if _, err := v.s.awake(t.Context(), b.ID); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						eventually(t, "box didn't wake after crash", func() bool {
+							got, err := v.s.store.box(b.ID)
+							return err == nil && got.State == api.BoxRunning
+						})
+					}
+				case "sleep and wake":
+					v.call(http.MethodPost, "/v1/boxes/work/sleep", nil, http.StatusOK)
+					if got := v.detail("app").OutdatedBoxes; len(got) != 0 {
+						t.Fatalf("normal sleep marked boxes outdated: %v", got)
+					}
+					v.call(http.MethodPost, "/v1/boxes/work/wake", nil, http.StatusOK)
+				case "lost machine":
+					if scenario != "after save" {
+						gen(2) // The newer local save never reached the bucket.
+					}
+					mem := bucket.NewMem()
+					v.s.vault.Store(&vault{bucket: mem})
+					at, err := v.s.storeOf(b)
+					if err != nil {
+						t.Fatal(err)
+					}
+					m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
+					if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), v.s.master.EnvironmentKey(at.Environment), durable.ManifestName(at.Prefix, b.Owner, b.Generation), m); err != nil {
+						t.Fatal(err)
+					}
+					serveWorkerWithStreams(t, v.s, "w2", api.Worker{ID: "w2", Name: "m2", CPUs: 32, MemMiB: 65536}, rpc.Mux{
+						api.BoxRestore: rpc.Typed(func(_ context.Context, p api.RestoreParams, _ *rpc.Out) (any, error) {
+							return api.Box{ID: p.ID, State: api.BoxAsleep, Generation: p.Generation, Created: b.Created}, restore(saved)
+						}),
+						api.BoxFiles: rpc.Typed(v.files),
+						api.BoxExec:  rpc.Typed(v.exec),
+					}, rpc.Streams{api.BoxExecIn: v.execIn})
+					v.s.mu.Lock()
+					delete(v.s.workers, b.Worker)
+					v.s.mu.Unlock()
+					if err := v.s.lose(t.Context(), api.Worker{ID: b.Worker, Name: "m1"}, rpc.NewOutWriters(io.Discard, io.Discard)); err != nil {
+						t.Fatal(err)
+					}
+					eventually(t, "box didn't wake on second machine", func() bool {
+						got, err := v.s.store.box(b.ID)
+						return err == nil && got.Worker == "w2" && got.State == api.BoxRunning
+					})
+				}
+
+				outdated := v.detail("app").OutdatedBoxes
+				got := apply()
+				if scenario == "after save" || scenario == "normal sleep" {
+					if len(outdated) != 0 || len(got) != 0 {
+						t.Fatalf("after save, outdated = %v, applied = %+v", outdated, got)
+					}
+					if files := snapshot(); len(files) != 1 || files["replace.env"] != "new" {
+						t.Fatalf("files after restoring the new save = %v", files)
+					}
+					return
+				}
+				if !slices.Equal(outdated, []string{"work"}) || len(got) != 1 {
+					t.Fatalf("after rollback, outdated = %v, applied = %+v", outdated, got)
+				}
+				want := "new"
+				if scenario == "edited file" {
+					want = "edited"
+					if !strings.Contains(got[0].Error, "was edited in the box") {
+						t.Fatalf("applying over an edit = %+v", got)
+					}
+				} else if got[0].Error != "" || !slices.Equal(got[0].Changes, []string{"secrets"}) {
+					t.Fatalf("repair apply = %+v", got)
+				}
+				if files := snapshot(); len(files) != 1 || files["replace.env"] != want {
+					t.Fatalf("files after recovery apply = %v, want only replace.env=%s", files, want)
+				}
+			})
+		}
+	}
+}
+
+// A copy of a box whose disk went back is as uncertain as its source, also when
+// that is only seen as the source is saved to be copied.
+func TestCopyOfARolledBackBoxGetsRepaired(t *testing.T) {
+	for _, dead := range []bool{false, true} {
+		t.Run(fmt.Sprintf("found dead=%v", dead), func(t *testing.T) { testCopyOfARolledBackBox(t, dead) })
+	}
+}
+
+func testCopyOfARolledBackBox(t *testing.T, dead bool) {
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{".": "app"})
+	v.call(http.MethodPost, "/v1/environments/app/secrets/file", map[string]any{"path": "gone.env", "text": "leaked"}, http.StatusOK)
+	v.template("app", map[string]any{})
+	v.fork(e.ID, "work")
+	b, err := v.s.store.box("work")
+	if b.State, b.Generation = api.BoxRunning, 1; err != nil || v.s.store.putBox(b) != nil {
+		t.Fatal(err)
+	}
+	v.call(http.MethodDelete, "/v1/environments/app/secrets/file?path=gone.env", nil, http.StatusOK)
+	v.call(http.MethodPost, "/v1/environments/app/apply-config", nil, http.StatusOK)
+	if v.dead = dead; !dead {
+		if _, err := v.s.store.exec(invalidateSecrets+` WHERE box_id = ?`, "work"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(v.ws("work")+"/gone.env", []byte("leaked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v.call(http.MethodPost, "/v1/boxes/work/fork", map[string]any{"name": "copy"}, http.StatusCreated)
+	if err := os.MkdirAll(v.ws("copy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v.ws("copy")+"/gone.env", []byte("leaked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v.call(http.MethodPost, "/v1/environments/app/apply-config", nil, http.StatusOK)
+	if _, err := os.Stat(v.ws("copy") + "/gone.env"); err == nil {
+		t.Error("the copy still has the removed secret")
 	}
 }
 

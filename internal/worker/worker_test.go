@@ -99,6 +99,24 @@ func TestBootInterruptedDisk(t *testing.T) {
 	}
 }
 
+func TestWriteFilesChecksSaveGeneration(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	if err := os.MkdirAll(w.boxDir("probe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.save(&Box{ID: "probe", State: Running, Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	generation := 1
+	if err := w.WriteFiles(t.Context(), "probe", guestproto.Files{Keep: true}, generation); rpc.KindOf(err) != rpc.Conflict {
+		t.Fatalf("write at generation %d = %v, want conflict", generation, err)
+	}
+	generation = 2
+	if err := w.WriteFiles(t.Context(), "probe", guestproto.Files{Keep: true}, generation); err != nil {
+		t.Fatalf("write at generation %d: %v", generation, err)
+	}
+}
+
 // TestLockStabilityAcrossConcurrentRemove verifies that lock() re-acquires the
 // current path inode when another goroutine unlinks the lock file (as Remove or
 // Rename does), maintaining strict mutual exclusion.

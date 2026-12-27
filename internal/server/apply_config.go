@@ -212,8 +212,8 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 	if secretsErr != nil {
 		return changes, fmt.Errorf("secrets: %w", secretsErr)
 	}
-	m.configVersion = e.ConfigVersion
-	// The operator's files are on it once it has them.
-	m.isolated = m.isolated && (e.Isolated || !settings)
-	return changes, s.store.putMeta(b.ID, m)
+	// A report may have invalidated the disk while the rest of config was being applied.
+	_, err = s.store.exec(`UPDATE box_meta SET config_version = ?, isolated = ? WHERE box_id = ?
+		AND json_type(NULLIF(secrets, ''), '$.files') IS NOT 'null'`, e.ConfigVersion, m.isolated && (e.Isolated || !settings), b.ID)
+	return changes, err
 }

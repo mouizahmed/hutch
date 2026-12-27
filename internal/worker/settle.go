@@ -173,9 +173,10 @@ func (w *Worker) fallBack(b *Box) error {
 		return nil
 	}
 	gen, saved := w.newest(b.ID), b.Checkpointed
+	renumbered := gen > 0 && b.Uploaded > gen
 	// The bucket may have the lost one: the next is numbered after it, so that it's
 	// uploaded, and compared with what the bucket has.
-	if gen > 0 && b.Uploaded > gen {
+	if renumbered {
 		if err := os.Rename(w.genDir(b.ID, gen), w.genDir(b.ID, b.Uploaded+1)); err != nil {
 			return err
 		}
@@ -183,9 +184,10 @@ func (w *Worker) fallBack(b *Box) error {
 	}
 	b.Generation, b.Checkpointed = gen, w.savedAt(b.ID, gen)
 	if b.State == Running {
-		return w.save(b) // the monitor rolls it back, and says so
-	}
-	if err := w.rollBackStopped(b); err != nil {
+		if err := w.save(b); err != nil || !renumbered {
+			return err
+		}
+	} else if err := w.rollBackStopped(b); err != nil {
 		return err
 	}
 	how := fmt.Sprintf("the machine lost power before its save of %s was on disk", saved.UTC().Format(time.RFC3339))

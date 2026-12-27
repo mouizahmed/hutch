@@ -568,6 +568,14 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 			}); err != nil {
 				return nil, nil, fmt.Errorf("save %s: %w", n.source.ID, err)
 			}
+			// The save may have found its VM dead, and its disk gone back.
+			if n.meta.environment != "" {
+				m, err := s.store.meta(n.source.ID)
+				if err != nil {
+					return nil, nil, err
+				}
+				n.meta.secrets, n.meta.secretState, n.meta.configVersion = m.secrets, m.secretState, m.configVersion
+			}
 		}
 		return w, func() {}, nil
 	case diskImage, diskDefault:

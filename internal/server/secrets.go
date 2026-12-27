@@ -108,7 +108,13 @@ func recordOf(files []guestproto.File) secretRecord {
 
 func (r secretRecord) equal(o secretRecord) bool { return maps.EqualFunc(r, o, slices.Equal) }
 
-func (r secretRecord) encode() string {
+type secretState struct {
+	Known      secretRecord `json:"known"`
+	Files      secretRecord `json:"files"` // nil when the disk's contents are uncertain
+	Generation int          `json:"generation,omitempty"`
+}
+
+func (r secretState) encode() string {
 	data, _ := json.Marshal(r)
 	return string(data)
 }
@@ -128,29 +134,40 @@ func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environme
 		return false, err
 	}
 	want := recordOf(files)
-	if m.secrets.equal(want) {
+	state := m.secretState
+	if (state.Files != nil || state.Known == nil) && m.secrets.equal(want) {
 		return false, nil
 	}
+	if keep {
+		b, err := s.store.box(box)
+		if err != nil {
+			return false, err
+		}
+		state.Generation = b.Generation
+	}
 	step(stdout, "environment secrets (%d files)", len(files))
-	// Recorded first, as either: a write cut short must not pass for done, or for
-	// someone's edit.
-	either := maps.Clone(want)
-	for path, had := range m.secrets {
-		either[path] = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(had), either[path]...))))
-	}
-	if err := s.store.setBoxSecrets(box, either); err != nil {
-		return false, err
-	}
 	send := guestproto.Files{Root: workspace, Keep: keep}
+	was := state.Files
+	if was == nil {
+		was = state.Known
+	}
 	var paths []string
 	for _, f := range files {
 		paths = append(paths, f.Path)
-		send.Files = append(send.Files, guestproto.File{Path: f.Path, Mode: 0o600, Data: f.Data, Was: m.secrets[f.Path]})
+		send.Files = append(send.Files, guestproto.File{Path: f.Path, Mode: 0o600, Data: f.Data, Was: was[f.Path]})
 	}
-	for _, path := range slices.Sorted(maps.Keys(m.secrets)) {
+	for _, path := range slices.Sorted(maps.Keys(was)) {
 		if want[path] == nil {
-			send.Files = append(send.Files, guestproto.File{Path: path, Remove: true, Was: m.secrets[path]})
+			send.Files = append(send.Files, guestproto.File{Path: path, Remove: true, Was: was[path]})
 		}
+	}
+	either := maps.Clone(want)
+	for path, had := range state.Known {
+		either[path] = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(had), either[path]...))))
+	}
+	state.Known, state.Files = either, nil
+	if err := s.store.setBoxSecrets(box, state, false); err != nil {
+		return false, err
 	}
 	// Excluded before they're there to commit.
 	if len(paths) > 0 {
@@ -158,10 +175,11 @@ func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environme
 			return false, err
 		}
 	}
-	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: send}, nil); err != nil {
+	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: send, Generation: state.Generation}, nil); err != nil {
 		return false, err
 	}
-	return true, s.store.setBoxSecrets(box, want)
+	state.Files = want
+	return true, s.store.setBoxSecrets(box, state, keep)
 }
 
 // currentSecrets gives a box being set up its environment's secret files as
