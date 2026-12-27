@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,6 +138,7 @@ func TestHTTPEnvironmentRepos(t *testing.T) {
 // with github.com/acme/* served from bare repositories: the Git scripts run as
 // they would in a box, and everything else succeeds.
 type repoVM struct {
+	dead            bool // a box is found dead as it is saved, and goes back
 	t               *testing.T
 	s               *Server
 	tmp, url, token string
@@ -216,33 +218,13 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		}),
 		api.BoxExec:    rpc.Typed(v.exec),
 		api.ImageSweep: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
-		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
-			for _, f := range p.Files.Files {
-				v.mu.Lock()
-				v.wrote[p.ID] = append(v.wrote[p.ID], f.Path)
-				v.mu.Unlock()
-				to := ""
-				if p.Files.Root == workspace {
-					to = filepath.Join(v.ws(p.ID), f.Path)
-				} else if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
-					to = filepath.Join(v.ws(p.ID), rel)
-				} else if rel, ok := strings.CutPrefix(f.Path, recipeDir+"/"); ok && f.Mode == 0o644 {
-					to = filepath.Join(v.recipeDir(p.ID), rel)
-				}
-				if to != "" && f.Remove {
-					if err := os.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
-						return nil, err
-					}
-				} else if to != "" {
-					if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-						return nil, err
-					}
-					if err := os.WriteFile(to, f.Data, 0o600); err != nil {
-						return nil, err
-					}
-				}
+		api.BoxFiles:   rpc.Typed(v.files),
+		api.BoxSave: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			b, err := s.store.box(p.ID)
+			if v.dead {
+				b.State = api.BoxAsleep // at the save it had
 			}
-			return nil, nil
+			return b, err
 		}),
 		api.BoxSleep: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			b, err := s.store.box(p.ID)
@@ -307,6 +289,49 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 	t.Cleanup(ts.Close)
 	v.url, v.token = ts.URL, admin.Secret
 	return v
+}
+
+func (v *repoVM) files(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
+	var conflicts []error
+	for _, f := range p.Files.Files {
+		v.mu.Lock()
+		v.wrote[p.ID] = append(v.wrote[p.ID], f.Path)
+		v.mu.Unlock()
+		to := ""
+		if p.Files.Root == workspace {
+			to = filepath.Join(v.ws(p.ID), f.Path)
+		} else if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
+			to = filepath.Join(v.ws(p.ID), rel)
+		} else if rel, ok := strings.CutPrefix(f.Path, recipeDir+"/"); ok && f.Mode == 0o644 {
+			to = filepath.Join(v.recipeDir(p.ID), rel)
+		}
+		if to != "" && p.Files.Keep {
+			have, err := os.ReadFile(to)
+			if err == nil && !f.Remove && slices.Equal(f.Was, []string{fmt.Sprintf("%x", sha256.Sum256(f.Data))}) {
+				continue
+			}
+			if err == nil && (f.Remove || !bytes.Equal(have, f.Data)) && !slices.Contains(f.Was, fmt.Sprintf("%x", sha256.Sum256(have))) {
+				conflicts = append(conflicts, fmt.Errorf("%s was edited in the box", f.Path))
+				continue
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+		if to != "" && f.Remove {
+			if err := os.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		} else if to != "" {
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(to, f.Data, 0o600); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return nil, errors.Join(conflicts...)
 }
 
 func (v *repoVM) ws(box string) string        { return filepath.Join(v.tmp, "box-"+box) }

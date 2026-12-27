@@ -523,6 +523,9 @@ var migrations = []string{
 	`ALTER TABLE box_meta ADD COLUMN shared TEXT NOT NULL DEFAULT ''`,
 }
 
+const invalidateSecrets = `UPDATE box_meta SET secrets = json_set(secrets, '$.files', NULL),
+	config_version = MIN(config_version, MAX(1, COALESCE((SELECT config_version - 1 FROM environments WHERE id = environment_id), 1)))`
+
 func openStore(path string, userKey durable.Key) (*store, error) {
 	// synchronous=NORMAL can't damage a database in WAL mode; a power cut can
 	// lose its last commits.
@@ -539,6 +542,14 @@ func openStore(path string, userKey durable.Key) (*store, error) {
 		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
+		}
+	}
+	for _, event := range []string{"INSERT", "UPDATE"} {
+		if _, err := db.Exec(`CREATE TRIGGER IF NOT EXISTS box_secrets_after_` + event + ` AFTER ` + event + ` ON boxes
+			WHEN NEW.state IN ('asleep', 'archived') BEGIN ` + invalidateSecrets + `
+			WHERE box_id = NEW.id AND NEW.generation <= json_extract(NULLIF(secrets, ''), '$.generation'); END`); err != nil {
+			db.Close()
+			return nil, err
 		}
 	}
 	// A read-only connection can't recover a WAL: the writer is opened first.
@@ -1246,11 +1257,12 @@ type boxMeta struct {
 	uid           string // the box's name in the bucket; set once
 	verified      bool
 	secrets       secretRecord // the secret files Hutch put on its disk
-	version       int          // the template version a box was forked from
-	image         string       // a template box's image: what it was built from, pinned
-	isolated      bool         // its disk never held the operator's logins or user layer
-	agents        string       // a template box's agent set key: what it was installed with
-	shared        string       // the default template a box outside an environment shares chunks with
+	secretState   secretState
+	version       int    // the template version a box was forked from
+	image         string // a template box's image: what it was built from, pinned
+	isolated      bool   // its disk never held the operator's logins or user layer
+	agents        string // a template box's agent set key: what it was installed with
+	shared        string // the default template a box outside an environment shares chunks with
 }
 
 // errEnvironmentGone refuses a box in an environment that was deleted. Its delete
@@ -1270,6 +1282,13 @@ func (s *store) putMeta(box string, m boxMeta) error {
 }
 
 func putMetaIn(x execer, box string, m boxMeta) error {
+	secrets := secretState{Known: m.secrets, Files: m.secrets}
+	switch {
+	case m.secrets == nil && m.secretState.Known != nil:
+		secrets.Known = m.secretState.Known // of a source whose disk is uncertain
+	case m.secrets == nil:
+		secrets = secretState{Known: secretRecord{}, Files: secretRecord{}}
+	}
 	res, err := x.Exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared)
 		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE NOT EXISTS (`+environmentGone+`?2)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
@@ -1278,7 +1297,7 @@ func putMetaIn(x execer, box string, m boxMeta) error {
 			isolated = excluded.isolated,
 			shared = CASE WHEN excluded.shared = '' THEN box_meta.shared ELSE excluded.shared END,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets.encode(), m.version, m.uid, m.isolated, m.shared)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, secrets.encode(), m.version, m.uid, m.isolated, m.shared)
 	if err != nil {
 		return err
 	}
@@ -1290,13 +1309,14 @@ func putMetaIn(x execer, box string, m boxMeta) error {
 
 // setBoxSecrets records the secret files of a box, which putMeta sets only for
 // a box it first records.
-func (s *store) setBoxSecrets(box string, r secretRecord) error {
-	res, err := s.exec(`UPDATE box_meta SET secrets = ? WHERE box_id = ?`, r.encode(), box)
+func (s *store) setBoxSecrets(box string, r secretState, requireRunning bool) error {
+	res, err := s.execOnDisk(`UPDATE box_meta SET secrets = ? WHERE box_id = ?
+		AND (NOT ? OR EXISTS (SELECT 1 FROM boxes WHERE id = box_id AND state = 'running'))`, r.encode(), box, requireRunning)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return errors.Join(err, fmt.Errorf("%s has no record to keep its secret files in", box))
+		return errors.Join(err, fmt.Errorf("%s stopped or has no record to keep its secret files in", box))
 	}
 	return nil
 }
@@ -1350,7 +1370,8 @@ func (s *store) meta(box string) (boxMeta, error) {
 		err = json.Unmarshal([]byte(commits), &m.commits)
 	}
 	if err == nil && secrets != "" {
-		err = json.Unmarshal([]byte(secrets), &m.secrets)
+		err = json.Unmarshal([]byte(secrets), &m.secretState)
+		m.secrets = m.secretState.Files
 	}
 	return m, err
 }

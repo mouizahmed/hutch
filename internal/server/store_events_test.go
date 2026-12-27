@@ -255,7 +255,7 @@ func TestHubTypedEqualityAndEventStreamCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.close()
-	s := &Server{events: h, store: st}
+	s := &Server{events: h, store: st, ops: newOpRegistry()}
 	h.mu.Lock()
 	h.dirty = false
 	h.mu.Unlock()

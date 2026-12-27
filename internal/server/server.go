@@ -726,6 +726,14 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				}
 			}
 			s.mu.Unlock()
+			for _, c := range r.Crashed {
+				if c.Slept && !c.Kept && c.State != api.BoxFailed {
+					if _, err := s.store.execOnDisk(invalidateSecrets+` WHERE box_id = ? AND secrets != ''
+						AND EXISTS (SELECT 1 FROM boxes WHERE id = box_id AND worker_id = ?)`, c.Box, workerID); err != nil {
+						return nil, err
+					}
+				}
+			}
 			stored, err := s.store.putReport(workerID, r.Boxes, sameGit)
 			if err != nil {
 				return nil, err

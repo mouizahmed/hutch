@@ -918,10 +918,18 @@ func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout,
 
 // WriteFiles writes files into a running box and adds watch to the files its
 // status reports hashes of.
-func (w *Worker) WriteFiles(ctx context.Context, id string, f guestproto.Files) error {
+func (w *Worker) WriteFiles(ctx context.Context, id string, f guestproto.Files, generation int) error {
+	ctx, unlock, err := w.lockVM(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	b, err := w.loadRunning(id)
 	if err != nil {
 		return err
+	}
+	if f.Keep && b.Generation != generation {
+		return rpc.Errorf(rpc.Conflict, "%s's save changed while applying config; apply it again", id)
 	}
 	if len(f.Files) == 0 {
 		return nil

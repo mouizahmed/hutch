@@ -331,7 +331,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return w.Resize(p.ID, p.VCPUs, p.MemMiB, p.DiskBytes)
 		}),
 		api.BoxFiles: rpc.Typed(func(ctx context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
-			return nil, w.WriteFiles(ctx, p.ID, p.Files)
+			return nil, w.WriteFiles(ctx, p.ID, p.Files, p.Generation)
 		}),
 		api.BoxThreadOp: rpc.Typed(func(ctx context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {
 			return w.ThreadOp(ctx, p.ID, p.Op)

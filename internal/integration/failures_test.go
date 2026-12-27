@@ -523,6 +523,40 @@ i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; do
 	remote(t, "umount", "-l", saves)
 }
 
+// A box whose VM dies as soon as it has the environment's current secret files
+// keeps them, and not the ones they replaced (HUTCH-374).
+func TestSecretsOutliveTheVM(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", `agents = ["claude"]`)
+	e := s.environment("secrets", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
+	e.secret("replaced.env", "old")
+	e.secret("removed.env", "old")
+	e.mustPublish("")
+	applied, created := "applied-"+s.nonce, "created-"+s.nonce
+	cleanupBox(t, applied)
+	cleanupBox(t, created)
+	s.must("POST", "/v1/boxes", map[string]any{"id": applied, "environment": e.ID}, nil)
+	e.secret("replaced.env", "new")
+	s.must("DELETE", "/v1/environments/"+e.ID+"/secrets/file?path=removed.env", nil, nil)
+
+	kill := func(id string) {
+		remote(t, "sh", "-c", quoteRemote(`kill -9 $(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' `+boxesDir+id+`/box.json)`))
+	}
+	s.must("POST", "/v1/environments/"+e.ID+"/apply-config", map[string]any{"boxes": []string{applied}}, nil)
+	kill(applied)
+	s.must("POST", "/v1/boxes", map[string]any{"id": created, "environment": e.ID}, nil)
+	kill(created)
+	for _, id := range []string{applied, created} {
+		waitFor(t, 2*time.Minute, id+"'s return", func() bool {
+			b, err := s.box(id)
+			return err == nil && b.Generation > 0 && b.State == api.BoxRunning
+		})
+		if got, err := sh(id, "cd /workspace; cat replaced.env; ls removed.env 2>/dev/null || true"); err != nil || got != "new" {
+			t.Errorf("%s came back with %q, %v", id, got, err)
+		}
+	}
+}
+
 // A box that sleeps while its disk is busy has a working disk after a warm wake
 // (HUTCH-334). The more requests finish during the save, the likelier one is
 // caught by it: with Firecracker's Async engine this load hung within 5 rounds.
