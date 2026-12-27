@@ -1206,11 +1206,11 @@ func (s *store) putConfig(name string, base int64, content string) (api.ConfigDo
 	cur, next := api.ConfigDoc{Name: name}, api.ConfigDoc{Name: name, Version: base + 1, Content: content}
 	err := s.onDisk(func(tx *sql.Tx) error {
 		if id, ok := strings.CutPrefix(name, "machine/"); ok {
-			var exists bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM workers WHERE id = ? AND gone = 0)`, id).Scan(&exists); err != nil {
+			var gone bool
+			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM workers WHERE id = ? AND gone = 1)`, id).Scan(&gone); err != nil {
 				return err
 			}
-			if !exists {
+			if gone {
 				return rpc.Errorf(rpc.NotFound, "no machine %q", id)
 			}
 		}
