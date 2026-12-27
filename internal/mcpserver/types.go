@@ -364,6 +364,9 @@ type SaveSnapshotRequest struct {
 
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
+	// Route answers a /v1 request as the caller; one that starts an operation
+	// answers with its ID at once.
+	Route(ctx context.Context, method, target string, body []byte) (status int, reply []byte, err error)
 	ListMachines(ctx context.Context) ([]MachineInfo, error)
 	// ListModels is what GET /v1/models returns, for a credential profile
 	// ("" is the default).

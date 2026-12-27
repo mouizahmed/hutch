@@ -60,7 +60,9 @@ hutch_list_machines hutch_list_models hutch_list_providers hutch_list_mcp_sign_i
 hutch_undrain_machine hutch_list_boxes hutch_get_box hutch_list_operations hutch_get_operation hutch_exec hutch_get_command hutch_run_agent
 hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box hutch_wait hutch_remove_box hutch_remove_template_version hutch_use_template_version
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back
-hutch_save_snapshot hutch_list_snapshots hutch_remove_snapshot`)
+hutch_save_snapshot hutch_list_snapshots hutch_remove_snapshot
+hutch_update_environment hutch_remove_environment hutch_environment_secrets hutch_recipe_files hutch_template hutch_resize_box hutch_move_box
+hutch_box_network hutch_box_ports hutch_terminal hutch_git hutch_cancel_operation`)
 
 var otherCommands = strings.Fields(`api attach auth command completion config console cp diff doctor env events exec forward github help init local login ls
 machine mcp models move network notify operations pr preview profile resize rm send setup share shell sizes sleep snapshot ssh-config status template terminal user wake web webhook`)

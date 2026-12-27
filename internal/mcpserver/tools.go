@@ -61,7 +61,7 @@ func toolDefinitions() []toolDefinition {
 		}
 		return schema
 	}
-	return []toolDefinition{
+	tools := []toolDefinition{
 		{
 			Name:        "hutch_list_environments",
 			Description: "List environments: what boxes are created in. Each has its repositories (none for a blank one), whether it is isolated, config_version, template_stale and outdated_boxes.",
@@ -781,6 +781,10 @@ func toolDefinitions() []toolDefinition {
 			}, "environment"),
 		},
 	}
+	for _, t := range RouteTools() {
+		tools = append(tools, t.definition())
+	}
+	return tools
 }
 
 func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) (*toolCallResult, *rpcError) {
@@ -878,6 +882,11 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 	case "hutch_wait":
 		return s.toolWait(ctx, args)
 	default:
+		for _, t := range RouteTools() {
+			if t.Name == params.Name {
+				return s.toolRoute(ctx, t, args)
+			}
+		}
 		return nil, &rpcError{Code: errCodeMethodNotFound, Message: fmt.Sprintf("unknown tool: %s", params.Name)}
 	}
 }

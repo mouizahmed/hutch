@@ -360,6 +360,9 @@ func (s *sseOpStream) Error(err error) {
 	_ = s.rc.Flush()
 }
 
+// startOnly marks a request to be answered with its operation's ID, not followed.
+type startOnly struct{}
+
 // runOp runs fn as an operation of kind and answers the request with it: its
 // ID, its output and its result, as server-sent events or one JSON response.
 // The request ending stops the answer, not the operation.
@@ -369,6 +372,10 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string,
 	})
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if r.Context().Value(startOnly{}) != nil {
+		writeJSON(w, http.StatusAccepted, map[string]string{"operation": op.info.ID})
 		return
 	}
 	stream := newSSEOpStream(w, r)
