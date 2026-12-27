@@ -395,69 +395,51 @@ func (s *Server) archiveIdle(ctx context.Context) {
 	}
 }
 
-// maxAwakeLoop puts boxes to sleep that have been awake for limits.box_max_awake,
+// sleepOverdue puts boxes to sleep that have been awake for limits.box_max_awake,
 // even mid-task: a checkpoint loses nothing, and waking gives a fresh allowance.
-func (s *Server) maxAwakeLoop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Minute):
+func (s *Server) sleepOverdue(ctx context.Context) {
+	v, err := s.limits("limits.box_max_awake")
+	if err != nil {
+		return
+	}
+	max := v.(time.Duration)
+	since, err := s.store.statesSince()
+	if err != nil {
+		log.Printf("max awake: statesSince: %v", err)
+		return
+	}
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return
+	}
+	for _, b := range boxes {
+		// Only plain boxes: a template or the default template mid-build
+		// must not be put to sleep (as the archive sweep also skips them).
+		if b.State != api.BoxRunning || b.Kind != api.BoxWork || b.Creating != "" || time.Since(since[b.ID]) < max {
+			continue
 		}
-		v, err := s.limits("limits.box_max_awake")
+		w, err := s.worker(b.Worker)
 		if err != nil {
 			continue
 		}
-		max := v.(time.Duration)
-		since, err := s.store.statesSince()
-		if err != nil {
-			log.Printf("max awake: statesSince: %v", err)
+		hctx, release, busy := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
+		if busy != "" {
 			continue
 		}
-		boxes, err := s.store.boxes()
+		_, err = s.callForBox(hctx, w, api.BoxSleep, api.IDParams{ID: b.ID})
+		release()
 		if err != nil {
+			log.Printf("max awake %s: %v", b.ID, err)
 			continue
 		}
-		for _, b := range boxes {
-			// Only plain boxes: a template or the default template mid-build
-			// must not be put to sleep (as the archive sweep also skips them).
-			if b.State != api.BoxRunning || b.Kind != api.BoxWork || b.Creating != "" || time.Since(since[b.ID]) < max {
-				continue
-			}
-			w, err := s.worker(b.Worker)
-			if err != nil {
-				continue
-			}
-			hctx, release, busy := s.tryHold(ctx, b.ID, holdSleep, "being put to sleep")
-			if busy != "" {
-				continue
-			}
-			_, err = s.callForBox(hctx, w, api.BoxSleep, api.IDParams{ID: b.ID})
-			release()
-			if err != nil {
-				log.Printf("max awake %s: %v", b.ID, err)
-				continue
-			}
-			msg := fmt.Sprintf("%s was awake for %s (limits.box_max_awake) and was put to sleep; wake it to start it again", b.ID, max)
-			s.store.event(b.ID, "force-slept", msg)
-			s.notify("force-slept", b.ID, "Box put to sleep", msg)
-		}
+		msg := fmt.Sprintf("%s was awake for %s (limits.box_max_awake) and was put to sleep; wake it to start it again", b.ID, max)
+		s.store.event(b.ID, "force-slept", msg)
+		s.notify("force-slept", b.ID, "Box put to sleep", msg)
 	}
 }
 
-// expiryLoop removes boxes whose ttl has passed, as hutch rm --force does:
+// removeExpired removes boxes whose ttl has passed, as hutch rm --force does:
 // running or asleep, with their backups.
-func (s *Server) expiryLoop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(30 * time.Second):
-		}
-		s.removeExpired(ctx)
-	}
-}
-
 func (s *Server) removeExpired(ctx context.Context) {
 	boxes, err := s.store.boxes()
 	if err != nil {

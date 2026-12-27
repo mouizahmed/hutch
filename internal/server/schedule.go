@@ -114,14 +114,10 @@ func (sc *scheduler) due(now time.Time, tasks []scheduleTask) (fire []scheduleTa
 // leads.
 func (s *Server) scheduleLoop(ctx context.Context) {
 	sc := newScheduler()
-	for {
+	s.recur(ctx, nil, 0, func() time.Duration {
 		s.scheduleTick(ctx, sc, time.Now())
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(scheduleCheck):
-		}
-	}
+		return scheduleCheck
+	})
 }
 
 // scheduleTick fires the tasks due at now.

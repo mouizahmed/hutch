@@ -14,22 +14,10 @@ import (
 	"github.com/mouizahmed/hutch/internal/link"
 )
 
-// leadLoop reads the lead record every machines.lead_check: this machine writes
-// its term's record, claims a term after a restore, and stops leading when the
-// record names a higher term.
-func (s *Server) leadLoop(ctx context.Context) {
-	for {
-		every := s.leadTick(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
-		}
-	}
-}
-
-// leadTick checks the lead record and writes this lead's heartbeat, and
-// returns how long to wait before the next.
+// leadTick checks the lead record and writes this lead's heartbeat, and returns how
+// long to wait before the next: machines.lead_check. This machine writes its term's
+// record, claims a term after a restore, and stops leading when the record names a
+// higher term.
 func (s *Server) leadTick(ctx context.Context) time.Duration {
 	every := 30 * time.Second
 	if cfg, err := s.settings(); err == nil {

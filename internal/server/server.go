@@ -363,14 +363,23 @@ func (s *Server) Run(ctx context.Context) error {
 	})
 	go s.renewBucketURLs(ctx)
 	go s.archiveLoop(ctx)
-	go s.maxAwakeLoop(ctx)
-	go s.expiryLoop(ctx)
+	go s.recur(ctx, nil, time.Minute, func() time.Duration {
+		s.sleepOverdue(ctx)
+		return time.Minute
+	})
+	go s.recur(ctx, nil, 30*time.Second, func() time.Duration {
+		s.removeExpired(ctx)
+		return 30 * time.Second
+	})
 	go s.lostLoop(ctx)
 	go s.scheduleLoop(ctx)
 	go s.webhookLoop(ctx)
 	go s.linkLoop(ctx)
-	go s.leadLoop(ctx)
-	go s.authRefreshLoop(ctx)
+	go s.recur(ctx, nil, 0, func() time.Duration { return s.leadTick(ctx) })
+	go s.recur(ctx, nil, proactiveRefreshCadence, func() time.Duration {
+		s.checkProactiveRefreshes(ctx)
+		return proactiveRefreshCadence
+	})
 	select {
 	case <-ctx.Done():
 		return nil
