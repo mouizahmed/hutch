@@ -131,8 +131,8 @@ func (m *monitor) relieve(ctx context.Context, boxes []*worker.Box, report *api.
 }
 
 // killOrder tells the kernel which VM to kill if memory runs out faster than
-// pressure handling can react, by what each would lose: idle boxes with a snapshot
-// first, then working ones with a snapshot, and boxes with none (nothing to roll
+// pressure handling can react, by what each would lose: idle boxes with a save
+// first, then working ones with a save, and boxes with none (nothing to roll
 // back to) last. hutchd itself is never chosen before them.
 func (m *monitor) killOrder(boxes []*worker.Box) {
 	window := m.settings.Load().WorkingWindow

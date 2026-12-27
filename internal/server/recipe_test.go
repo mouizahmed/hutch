@@ -41,7 +41,7 @@ func TestSandboxWithoutRepositories(t *testing.T) {
 		"Dockerfile":   "FROM ubuntu\n",
 	}
 	var done opDoneHTTPResponse
-	body := call(http.MethodPost, "/v1/environments", map[string]any{"name": "sand", "mode": "build_snapshot", "recipe": recipe}, http.StatusCreated)
+	body := call(http.MethodPost, "/v1/environments", map[string]any{"name": "sand", "mode": "publish", "recipe": recipe}, http.StatusCreated)
 	if err := json.Unmarshal(body, &done); err != nil || done.Template == nil {
 		t.Fatalf("create: %s, %v", body, err)
 	}
@@ -93,14 +93,14 @@ func TestSandboxWithoutRepositories(t *testing.T) {
 	}
 	call(http.MethodPost, "/v1/environments/sand/template-build", map[string]any{}, http.StatusOK)
 	marker()
-	if t2 := v.snapshot("sand", map[string]any{}); !reused(t2) || t2.RecipeDigest != digest {
+	if t2 := v.template("sand", map[string]any{}); !reused(t2) || t2.RecipeDigest != digest {
 		t.Fatalf("unchanged recipe rebuilt: %+v", t2)
 	}
 	call(http.MethodPost, "/v1/environments/sand/template-build", map[string]any{}, http.StatusOK)
 	marker()
 	sha := contentDigest(stored.files["on-create.sh"])
 	call(http.MethodPut, "/v1/environments/sand/recipe/file", map[string]any{"path": "on-create.sh", "text": "echo new >> runs\n", "sha": sha}, http.StatusOK)
-	t3 := v.snapshot("sand", map[string]any{})
+	t3 := v.template("sand", map[string]any{})
 	if versions, err := v.s.store.templates(e.ID); err != nil || versions[0].RecipeRevision != 2 || versions[1].RecipeRevision != 1 {
 		t.Fatalf("templates = %+v, %v", versions, err)
 	}
@@ -279,7 +279,7 @@ func TestRecipeImport(t *testing.T) {
 func TestBoxPRInNestedRepository(t *testing.T) {
 	v := newRepoVM(t, "app", "lib")
 	e := v.environment("app", map[string]string{".": "app", "lib": "lib"})
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	v.fork(e.ID, "work")
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho \"https://github.com/acme/$(basename \"$(git config remote.origin.url)\" .git)/pull/1\"\n"), 0o755); err != nil {
@@ -306,7 +306,7 @@ func TestBoxPRInNestedRepository(t *testing.T) {
 func TestGitWithoutRepository(t *testing.T) {
 	v := newRepoVM(t)
 	e := v.environment("blank", nil)
-	v.snapshot("blank", map[string]any{})
+	v.template("blank", map[string]any{})
 	v.fork(e.ID, "work")
 	body := v.call(http.MethodGet, "/v1/boxes/work/git/status", nil, http.StatusNotFound)
 	if !strings.Contains(string(body), "no Git repository at /workspace") {

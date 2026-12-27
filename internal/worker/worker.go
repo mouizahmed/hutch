@@ -105,7 +105,7 @@ type Box struct {
 	PID        int       `json:"pid,omitempty"`
 	Generation int       `json:"generation"`
 	FCVersion  string    `json:"fc_version"`
-	Class      string    `json:"snapshot_class"`
+	Class      string    `json:"machine_class"`
 	Created    time.Time `json:"created"`
 	// BaseMem is the memory file the running VM was restored from (empty after a cold
 	// boot); the next diff snapshot is applied on top of a copy of it.
@@ -211,7 +211,7 @@ func (w *Worker) Class() string {
 	if w.GVisor != "" {
 		return gvisorClass(w.vendor, w.GVisor)
 	}
-	return firecracker.SnapshotClass(w.vendor, w.FCVersion)
+	return firecracker.MachineClass(w.vendor, w.FCVersion)
 }
 
 // Classes lists candidate runtime families, one per installed version kept side
@@ -225,7 +225,7 @@ func (w *Worker) Classes() []string {
 		return out
 	}
 	for _, v := range w.versions() {
-		out = append(out, firecracker.SnapshotClass(w.vendor, v))
+		out = append(out, firecracker.MachineClass(w.vendor, v))
 	}
 	return out
 }

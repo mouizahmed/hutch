@@ -117,7 +117,7 @@ var overlapOps = []overlapOp{
 	}, onBox(func(b *boxModel) { b.awake = true; b.ran++ })},
 	{"resize", boxRequest("POST", "/resize", map[string]any{"mem_mib": 1536}), onBox(func(b *boxModel) { b.mem = 1536 })},
 	{"publish", func(c overlapCase) (string, string, any) {
-		return "POST", "/v1/environments/" + c.env + "/template-snapshot", map[string]any{}
+		return "POST", "/v1/environments/" + c.env + "/template-publish", map[string]any{}
 	}, func(m *model) bool { m.version++; return true }},
 	{"network", boxRequest("PATCH", "/network", map[string]any{"egress": netDeny}), onBox(func(b *boxModel) { b.egress = netDeny })},
 	{"delete", boxRequest("DELETE", "?force=true", nil), func(m *model) bool {

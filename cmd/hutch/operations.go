@@ -24,7 +24,7 @@ func callOperation(ctx context.Context, sess *yamux.Session, method string, para
 	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
 	if err != nil && ctx.Err() != nil && id != "" {
 		switch method {
-		case api.BoxBoot, api.BoxFork, api.BoxForkNow:
+		case api.BoxBoot, api.BoxFork:
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			err := rpc.Call(c, sess, api.OperationGiveUp, api.IDParams{ID: id}, nil)
@@ -63,7 +63,7 @@ func operationsCommand() *cobra.Command {
 new boxes. They run on hutchd, not on your terminal: Ctrl-C stops following one,
 and cancels only a new box that still waits for room. hutchd stopping waits for
 them. --all adds the ended ones still
-kept: 24 hours of them. --env lists the last 20 setups, builds, snapshots and
+kept: 24 hours of them. --env lists the last 20 setups, builds, publishes and
 doctor runs of an environment's template, however old. With an operation's ID,
 show it, or with --log what it printed.`,
 		GroupID: "boxes",

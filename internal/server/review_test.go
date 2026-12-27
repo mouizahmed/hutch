@@ -96,7 +96,7 @@ func storedBox(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen 
 }
 
 // A move whose restore fails leaves no manifest at the new ownership number,
-// which would otherwise outrank the box's later snapshots where it stays.
+// which would otherwise outrank the box's later backups where it stays.
 func TestFailedMoveUnclaims(t *testing.T) {
 	ctx := t.Context()
 	s, err := New(Config{Dir: t.TempDir()})
@@ -121,8 +121,8 @@ func TestFailedMoveUnclaims(t *testing.T) {
 	if len(objs) != 1 {
 		t.Fatalf("after a failed move the bucket has %v", objs)
 	}
-	if owner, gen, err := s.latestSnapshot(ctx, store); err != nil || owner != "" || gen != 3 {
-		t.Fatalf("the newest snapshot: %q %d %v", owner, gen, err)
+	if owner, gen, err := s.latestBackup(ctx, store); err != nil || owner != "" || gen != 3 {
+		t.Fatalf("the newest backup: %q %d %v", owner, gen, err)
 	}
 }
 

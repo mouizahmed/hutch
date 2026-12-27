@@ -42,7 +42,7 @@ There is no repository: `/workspace` is empty. Ask me what the environment is fo
 2. **`services`** (optional): one command per line for services every box runs, started as
    `dev` by Hutch's init and restarted if they exit, for example
    `postgres -D /var/lib/postgresql/data` or `redis-server`. They are running in the
-   template snapshot, so every box starts with them up.
+   template publish, so every box starts with them up.
 3. **`on-create.sh`** (optional): runs as `dev` in `/workspace` once the code is there, in
    the template and again in every new box, whose branch may be newer than the template.
    Install dependencies and generated files here, incrementally

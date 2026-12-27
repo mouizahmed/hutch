@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AgentIcon,
   PixelArrowLeft as ArrowLeft,
-  PixelCamera as Camera,
   PixelCheck as Check,
   PixelChevronRight as ChevronRight,
   PixelCopy as Copy,
@@ -49,7 +48,6 @@ interface BoxDetailPageProps {
   onOpenMove: () => void;
   onWake: () => Promise<void>;
   onSleep: () => Promise<void>;
-  onSnapshot: () => Promise<void>;
   onNewThread: (agent?: string) => Promise<Thread | null>;
   onNotify: (msg: string) => void;
   onRefresh: () => void;
@@ -72,7 +70,6 @@ export function BoxDetailPage({
   onOpenMove,
   onWake,
   onSleep,
-  onSnapshot,
   onNewThread,
   onNotify,
   onRefresh,
@@ -347,13 +344,6 @@ export function BoxDetailPage({
         <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" disabled={creating} onClick={onOpenResize} />
         <ActionButton icon={<Server className="h-5 w-5" />} label="Move" disabled={creating} onClick={onOpenMove} />
 
-        <ActionButton
-          icon={<Camera className="h-5 w-5" />}
-          label={busy === "snap" ? "Snapshotting..." : "Snapshot"}
-          disabled={!isRunning || creating || busy !== null}
-          title={!isRunning ? "An asleep box is already its latest snapshot" : "Save checkpoint"}
-          onClick={() => void runAction("snap", onSnapshot)}
-        />
         <button
           type="button"
           onClick={onOpenDelete}
@@ -381,7 +371,7 @@ export function BoxDetailPage({
           <div className="text-ui-body text-ink">
             <span className="font-medium">Box is {box.state}.</span>{" "}
             <span className="text-ink-2">
-              Showing cached metadata{box.generation ? ` from snapshot gen ${box.generation}` : ""}. Reading this page does not wake the VM.
+              Showing cached metadata{box.generation ? ` from save gen ${box.generation}` : ""}. Reading this page does not wake the VM.
             </span>
           </div>
           <button
@@ -416,7 +406,7 @@ export function BoxDetailPage({
           <MetaItem label="Type" mono>
             {box.image || "base"} · {box.vcpus} vCPU / {(box.mem_mib / 1024).toFixed(0)} GB
           </MetaItem>
-          <MetaItem label="Snapshot" mono>
+          <MetaItem label="Saved" mono>
             {box.generation ? `gen ${box.generation}${box.uploaded ? " · bucket" : ""}` : "none"}
           </MetaItem>
           <MetaItem label="Network" mono>

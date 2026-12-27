@@ -32,9 +32,9 @@ func (s *suite) work(e *testEnv, kind string) <-chan error {
 		"box": func() error {
 			return s.v1("POST", "/v1/boxes", map[string]any{"id": "busy-" + e.Slug, "environment": e.ID}, nil)
 		},
-		"build":    func() error { _, err := s.cli("template", "build", "--env", e.Slug); return err },
-		"snapshot": func() error { _, err := s.cli("template", "snapshot", "--env", e.Slug); return err },
-		"doctor":   post("/doctor"),
+		"build":   func() error { _, err := s.cli("template", "build", "--env", e.Slug); return err },
+		"publish": func() error { _, err := s.cli("template", "publish", "--env", e.Slug); return err },
+		"doctor":  post("/doctor"),
 		// Made with other agents than there are now, its version is refreshed when a box
 		// is made of it, which then goes.
 		"refresh": func() error {
@@ -65,8 +65,8 @@ func TestEnvironmentDeletes(t *testing.T) {
 		{"build", 2 * time.Second, ""},
 		{"build", 8 * time.Second, "20ms"},
 		{"build", 8 * time.Second, "-template"},
-		{"snapshot", 12 * time.Second, ""},
-		{"snapshot", 12 * time.Second, "200ms"},
+		{"publish", 12 * time.Second, ""},
+		{"publish", 12 * time.Second, "200ms"},
 		{"doctor", 8 * time.Second, ""},
 		{"doctor", 8 * time.Second, "20ms"},
 		{"refresh", 0, ""},

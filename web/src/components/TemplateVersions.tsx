@@ -6,7 +6,7 @@ import { DataTable } from "./DataTable";
 import { DeletedModal, ModalFrame } from "./Modals";
 import { FoldingCard } from "./Sections";
 
-/** The environment's template snapshots, the newest first. */
+/** The environment's template versions, the newest first. */
 export function TemplateVersionsCard({
   environmentId,
   templates,
@@ -22,7 +22,7 @@ export function TemplateVersionsCard({
   return (
     <FoldingCard id="templates" title="Template versions" startOpen>
       {templates.length === 0 ? (
-        <div className="px-5 py-4 text-ui-body text-ink-3">None yet. Snapshot makes v1.</div>
+        <div className="px-5 py-4 text-ui-body text-ink-3">None yet. Publish makes v1.</div>
       ) : (
         <DataTable
           columns={[

@@ -95,7 +95,7 @@ func TestIsolatedEnvironment(t *testing.T) {
 	_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "sand", "isolated": true,
 		"recipe": map[string]string{"on-create.sh": "true\n"}}, http.StatusCreated), &done)
 	sand := *done.Environment
-	t1 := v.snapshot("sand", map[string]any{})
+	t1 := v.template("sand", map[string]any{})
 	v.clean("sand-template", keys.EgressDeny)
 	create := func(body map[string]any) {
 		t.Helper()
@@ -106,7 +106,7 @@ func TestIsolatedEnvironment(t *testing.T) {
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"environment": "sand", "credentials": []string{"claude"}}, http.StatusBadRequest)
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "http", "environment": "sand"}, http.StatusCreated)
 	v.clean("http", keys.EgressDeny)
-	v.call(http.MethodPost, "/v1/boxes/work/fork", map[string]any{"name": "disk", "from": "snapshot"}, http.StatusCreated)
+	v.call(http.MethodPost, "/v1/boxes/work/fork", map[string]any{"name": "disk"}, http.StatusCreated)
 	v.clean("disk", keys.EgressDeny)
 	if egress, _, _ := v.s.store.boxNetwork("disk"); egress != keys.EgressDeny {
 		t.Errorf("disk's recorded egress = %q", egress)
@@ -129,7 +129,7 @@ func TestIsolatedBuildLocksDownBeforeItsCode(t *testing.T) {
 		"repos":  []map[string]any{{"repo": "github.com/acme/app"}},
 		"recipe": map[string]string{"services": "web: true\n", "on-create.sh": "true\n", "verify.sh": "true\n"}}, http.StatusCreated)
 	v.call(http.MethodPost, "/v1/environments/third/secrets/file", map[string]any{"path": ".env", "text": "A=1"}, http.StatusOK)
-	v.snapshot("third", map[string]any{})
+	v.template("third", map[string]any{})
 	want := map[string]keys.EgressMode{
 		"git clone": keys.EgressOpen, string(agents.Tools): keys.EgressOpen,
 		excludeSecretsScript:    keys.EgressDeny, // run as the secrets are written
@@ -156,7 +156,7 @@ func TestIsolatedBuildLocksDownBeforeItsCode(t *testing.T) {
 	// The template box, cut off by now, isn't what the next build reads from.
 	v.call(http.MethodPost, "/v1/environments/third/template-box", map[string]any{}, http.StatusOK)
 	v.push("app", "NEW", "x\n")
-	if t2 := v.snapshot("third", map[string]any{}); t2.Commits["."] != gitIn(t, v.origin("app"), "rev-parse", "main") {
+	if t2 := v.template("third", map[string]any{}); t2.Commits["."] != gitIn(t, v.origin("app"), "rev-parse", "main") {
 		t.Fatalf("rebuilt at %v", t2.Commits)
 	}
 	if _, err := v.s.store.box("third-resolve"); err == nil {
@@ -176,7 +176,7 @@ func TestIsolatedBuildLocksDownBeforeItsCode(t *testing.T) {
 	// The recipe's allowlist is what it locks down to.
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "listed", "isolated": true,
 		"recipe": map[string]string{"hutch.toml": "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]\n", "on-create.sh": "true\n"}}, http.StatusCreated)
-	v.snapshot("listed", map[string]any{})
+	v.template("listed", map[string]any{})
 	v.clean("listed-template", keys.EgressAllowlist)
 }
 
@@ -185,7 +185,7 @@ func TestIsolatingAnEnvironment(t *testing.T) {
 	v.operator()
 	e := v.environment("sand", nil)
 	v.call(http.MethodPatch, "/v1/environments/sand", map[string]any{"github": "octocat", "profile": defaultProfile}, http.StatusOK)
-	v.snapshot("sand", map[string]any{})
+	v.template("sand", map[string]any{})
 	v.fork(e.ID, "before")
 	if !v.saw("before", "CLAUDE.md") || v.idents["before"] != "Octoocto@x" {
 		t.Fatalf("a box that isn't isolated: wrote %v, identity %q", v.wrote["before"], v.idents["before"])
@@ -198,7 +198,7 @@ func TestIsolatingAnEnvironment(t *testing.T) {
 	}
 	// Disks from before hold the operator's files.
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"environment": "sand"}, http.StatusConflict)
-	v.call(http.MethodPost, "/v1/boxes/before/fork", map[string]any{"name": "copy", "from": "snapshot"}, http.StatusConflict)
+	v.call(http.MethodPost, "/v1/boxes/before/fork", map[string]any{"name": "copy"}, http.StatusConflict)
 
 	var applied applyConfigHTTPResponse
 	_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments/sand/apply-config", nil, http.StatusOK), &applied)
@@ -209,7 +209,7 @@ func TestIsolatingAnEnvironment(t *testing.T) {
 		t.Fatalf("before: logins %v, egress %q, identity %q", creds, v.egress["before"], v.idents["before"])
 	}
 
-	v.snapshot("sand", map[string]any{})
+	v.template("sand", map[string]any{})
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "after", "environment": e.ID}, http.StatusCreated)
 	v.clean("after", keys.EgressDeny)
 }
@@ -245,7 +245,7 @@ func TestRestoredRecipeIsNoDrift(t *testing.T) {
 		}
 	}
 	edit("# a\n", "")
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	v.fork(e.ID, "work")
 	want("built", 0)
 	edit("# b\n", "# a\n")
@@ -276,7 +276,7 @@ func TestConfigDriftAndApply(t *testing.T) {
 			t.Fatalf("config_version = %d, want %d", got, want)
 		}
 	}
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	v.fork(e.ID, "work")
 	v.fork(e.ID, "napping")
 	if d := v.detail("app"); d.TemplateStale || len(d.StaleReasons) != 0 || len(d.OutdatedBoxes) != 0 || d.ActiveBoxes[0].ConfigVersion != 1 {
@@ -349,7 +349,7 @@ func TestConfigDriftAndApply(t *testing.T) {
 	if out := apply(map[string]any{"boxes": []string{"work"}}); !slices.Equal(out.NeedsRebuild, []string{"recipe", "repos"}) || out.Applied[0].Error != "" {
 		t.Fatalf("applied = %+v", out)
 	}
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	if d := v.detail("app"); d.TemplateStale {
 		t.Fatalf("rebuilt = %+v", d)
 	}
@@ -391,7 +391,7 @@ func TestIsolatedTemplateKeepsItsAgents(t *testing.T) {
 	v := newRepoVM(t)
 	for name, isolated := range map[string]bool{"plain": false, "locked": true} {
 		v.call(http.MethodPost, "/v1/environments", map[string]any{"name": name, "isolated": isolated}, http.StatusCreated)
-		tmpl := v.snapshot(name, map[string]any{})
+		tmpl := v.template(name, map[string]any{})
 		tmpl.Agents = "older"
 		if got := v.s.agentsOutdated(tmpl); got == isolated {
 			t.Errorf("%s: outdated = %v", name, got)
@@ -411,7 +411,7 @@ func TestApplyConfigRemovesSecretFiles(t *testing.T) {
 		v.call(http.MethodDelete, "/v1/environments/app/secrets/file?path="+path, nil, http.StatusOK)
 	}
 	set("old.env")
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": "app"}, http.StatusCreated)
 	apply := func(when string, have ...string) {
 		t.Helper()
@@ -465,7 +465,7 @@ func TestNewBoxGetsCurrentSecrets(t *testing.T) {
 			}
 			set(".env", "v1\n")
 			set("old.env", "old\n")
-			v.snapshot("app", map[string]any{})
+			v.template("app", map[string]any{})
 			// made creates a box and reports what was done to it beyond its code:
 			// whether files were sent and services restarted.
 			made := func(id string) (sent, restarted bool) {

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
-  PixelCamera as Camera,
   PixelClose as X,
   PixelFolder as FolderGit2,
   PixelKey as KeyRound,
@@ -25,7 +24,6 @@ import {
   type OpStreamEvent,
   type Environment,
   type SessionInfo,
-  type Snapshot,
   type SSEEvent,
   type Thread,
   type Worker,
@@ -52,7 +50,6 @@ import {
   CreateKeyModal,
   DeleteBoxModal,
   ForkModal,
-  RestoreSnapshotModal,
   ShortcutsModal,
 } from "./components/Modals";
 import { AddEnvironmentModal } from "./components/AddEnvironmentModal";
@@ -68,7 +65,6 @@ import {
   EventsPage,
   WebhooksPage,
   MachinesPage,
-  SnapshotsPage,
   type EventRow,
 } from "./components/SecondaryPages";
 import { Environments } from "./lib/environmentNames";
@@ -78,7 +74,6 @@ type Overlay =
   | { kind: "createBox"; environment?: string | undefined }
   | { kind: "addEnvironment" }
   | { kind: "fork"; box: Box }
-  | { kind: "restore"; snapshot: Snapshot }
   | { kind: "delete"; box: Box }
   | { kind: "createKey"; box?: string | undefined }
   | { kind: "addMachine" }
@@ -145,11 +140,11 @@ function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | unde
   );
 }
 
-const TEMPLATE_WORK = new Set(["environment_create", "template_box", "template_build", "template_snapshot"]);
+const TEMPLATE_WORK = new Set(["environment_create", "template_box", "template_build", "template_publish"]);
 
 /** What the log says when an operation is done. */
 function doneMessage(ev: OpStreamEvent): string {
-  if (ev.template) return `Snapshotted template v${ev.template.version} (${ev.template.box})`;
+  if (ev.template) return `Published template v${ev.template.version} (${ev.template.box})`;
   if (ev.checks) {
     const fails = ev.checks.checks.filter((c) => c.status === "fail").length;
     return fails > 0 ? `Doctor found ${fails} ${fails === 1 ? "problem" : "problems"}.` : "Template doctor checks passed.";
@@ -632,7 +627,6 @@ export function App() {
         if (gTimer) window.clearTimeout(gTimer);
         const map: Partial<Record<string, Route>> = {
           b: { page: "boxes" },
-          s: { page: "snapshots" },
           m: { page: "machines" },
           p: { page: "environments" },
           k: { page: "keys" },
@@ -720,12 +714,6 @@ export function App() {
     const updated = await api.sleepBox(box.id);
     setBoxes((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
     notify(`Put ${box.id} to sleep`);
-  };
-
-  const handleSnapshot = async (box: Box) => {
-    const snap = await api.snapshotBox(box.id);
-    notify(`Saved snapshot ${snap.id}`);
-    void loadFleet();
   };
 
   const handleNewThread = async (
@@ -859,12 +847,6 @@ export function App() {
           icon={<PixelBox className="h-6 w-6" />}
           label="Boxes"
           right={fleetLoaded ? `${runningCount}/${boxes.length}` : <SkeletonLine width="26px" className="h-[11px]" />}
-        />
-        <NavItem
-          active={route.page === "snapshots"}
-          onClick={() => navigate({ page: "snapshots" })}
-          icon={<Camera className="h-6 w-6" />}
-          label="Snapshots"
         />
         <NavItem
           active={route.page === "environments" || route.page === "environment"}
@@ -1080,7 +1062,6 @@ export function App() {
                 onOpenMove={() => setOverlay({ kind: "move", box: activeBox })}
                 onWake={() => handleWake(activeBox)}
                 onSleep={() => handleSleep(activeBox)}
-                onSnapshot={() => handleSnapshot(activeBox)}
                 onNewThread={(agent) => handleNewThread(activeBox, agent)}
                 onNotify={notify}
                 onRefresh={() => void loadFleet()}
@@ -1156,22 +1137,6 @@ export function App() {
               onBack={() => navigate({ page: "box", id: activeBox.id })}
               onWake={() => handleWake(activeBox)}
               onNotify={notify}
-            />
-          )}
-
-          {route.page === "snapshots" && (
-            <SnapshotsPage
-              isAdmin={session ? (session.token?.scopes.includes("admin") ?? false) : (shellHint?.isAdmin ?? false)}
-              onNotify={notify}
-              onFork={(snap) => {
-                const match = boxes.find((b) => b.id === snap.box);
-                if (match) {
-                  setOverlay({ kind: "fork", box: match });
-                } else {
-                  setOverlay({ kind: "restore", snapshot: snap });
-                }
-              }}
-              onRestore={(snap) => setOverlay({ kind: "restore", snapshot: snap })}
             />
           )}
 
@@ -1338,7 +1303,7 @@ export function App() {
           environments={environments}
           onClose={close}
           onStartCreate={async ({ secret, ...req }) => {
-            const build = req.mode === "build_snapshot" ? "template-snapshot" : "template-box";
+            const build = req.mode === "publish" ? "template-publish" : "template-box";
             let id = "";
             // A secret needs the environment to exist, and to be there for its first build.
             if (secret || req.mode === "register") {
@@ -1362,7 +1327,7 @@ export function App() {
             // The size and image are in its recipe by now, if it's registered.
             const { ref, refs } = req;
             runStreamingOp(
-              req.mode === "build_snapshot" ? "Add environment: build & snapshot" : "Add environment: boot template box",
+              req.mode === "publish" ? "Add environment: build & publish" : "Add environment: boot template box",
               req.slug ?? "",
               id ? environmentURL(id, `/${build}`) : "/v1/environments",
               id ? { ref, refs } : { ...createEnvironmentBody(req) },
@@ -1419,18 +1384,6 @@ export function App() {
             setBoxes((prev) => [forked, ...prev.filter((b) => b.id !== forked.id)]);
             navigate({ page: "box", id: forked.id });
             notify(withWarnings(`Forked ${overlay.box.id} → ${forked.id}`, forked), forked.warnings?.length ? 12000 : undefined);
-          }}
-        />
-      )}
-
-      {overlay?.kind === "restore" && (
-        <RestoreSnapshotModal
-          snapshot={overlay.snapshot}
-          onClose={close}
-          onRestored={(box) => {
-            setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
-            navigate({ page: "box", id: box.id });
-            notify(withWarnings(`Restored ${overlay.snapshot.id} → ${box.id}`, box), box.warnings?.length ? 12000 : undefined);
           }}
         />
       )}

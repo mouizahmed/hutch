@@ -770,7 +770,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				// What the worker uploaded, the bucket has: restores never go below it.
 				if known && br.Box.Uploaded > 0 {
 					if st, serr := s.storeOf(prev); serr == nil && prev.Kind == api.BoxWork {
-						go s.recordSnapshot(context.WithoutCancel(ctx), st, prev.Owner, br.Box.Uploaded)
+						go s.recordBackup(context.WithoutCancel(ctx), st, prev.Owner, br.Box.Uploaded)
 					}
 				}
 				// Its create ended while the machine couldn't be told.

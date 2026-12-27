@@ -442,7 +442,7 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 	}
 }
 
-func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
+func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	// Start a preview target HTTP server pretending to run inside box-1:5173.
 	guestApp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" {
@@ -476,7 +476,7 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 			_ = json.Unmarshal(raw, &p)
 			return api.Box{ID: p.ID, State: "asleep", Generation: 1}, nil
 		},
-		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		api.BoxSave: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams
 			_ = json.Unmarshal(raw, &p)
 			mu.Lock()
@@ -709,16 +709,8 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 		t.Fatalf("preview cookie must be rejected by /v1/boxes, got %d", rAttack.StatusCode)
 	}
 
-	// 5. Snapshot, list snapshots, and Fork running box (from: "now" checkpoints first).
-	rSnap, snapBody := cookieJSON(http.MethodPost, "/v1/boxes/fox-1/snapshot", "")
-	if rSnap.StatusCode != http.StatusCreated || !strings.Contains(snapBody, `"fox-1@2"`) {
-		t.Fatalf("POST snapshot = %d %s", rSnap.StatusCode, snapBody)
-	}
-	rSnapList, snapListBody := cookieJSON(http.MethodGet, "/v1/snapshots", "")
-	if rSnapList.StatusCode != http.StatusOK || !strings.Contains(snapListBody, `"fox-1@2"`) {
-		t.Fatalf("GET snapshots = %d %s", rSnapList.StatusCode, snapListBody)
-	}
-	rFork, forkBody := cookieJSON(http.MethodPost, "/v1/boxes/fox-1/fork", `{"name":"fox-2","from":"now"}`)
+	// 5. Fork a running box, which saves it first.
+	rFork, forkBody := cookieJSON(http.MethodPost, "/v1/boxes/fox-1/fork", `{"name":"fox-2"}`)
 	if rFork.StatusCode != http.StatusCreated || !strings.Contains(forkBody, `"fox-2"`) {
 		t.Fatalf("POST fork = %d %s", rFork.StatusCode, forkBody)
 	}

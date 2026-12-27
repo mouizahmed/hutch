@@ -24,7 +24,6 @@ import {
   type LeadHandover,
   type Environment,
   type GitWorktree,
-  type Snapshot,
   type Worker,
   errText,
   type Deleted,
@@ -123,7 +122,7 @@ export function CreateBoxModal({
   );
   const environmentName = useEnvironmentName();
   const [environment, setEnvironment] = useState(initialEnvironment ?? templated[0]?.id ?? "");
-  const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
+  const [copyOf, setCopyOf] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
   const [liveBox, setLiveBox] = useState(liveSources.at(0)?.id ?? "");
   // The worktrees of the box whose Git work is copied, and the branch of the one picked.
   const [worktrees, setWorktrees] = useState<{ box: string; list: GitWorktree[] }>({ box: "", list: [] });
@@ -164,7 +163,7 @@ export function CreateBoxModal({
   // The profile whose agents and models the menus list: the chosen one, else
   // the source box's, else the environment's, else the default.
   const environmentProfile = sourceType === "environment" ? environments.find((p) => p.id === environment)?.box_profile : "";
-  const sourceBox = sourceType === "box" ? fromBox : sourceType === "live" ? liveBox : "";
+  const sourceBox = sourceType === "box" ? copyOf : sourceType === "live" ? liveBox : "";
   const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
   const listProfile = profile || sourceProfile || environmentProfile || "";
   const agents = useProfileAgents(listProfile);
@@ -195,7 +194,7 @@ export function CreateBoxModal({
   useEffect(() => {
     if (!planned) return;
     let live = true;
-    api.planBox(sourceType === "environment" ? { environment: planned } : { from_box: planned }).then(
+    api.planBox(sourceType === "environment" ? { environment: planned } : { work_from: planned }).then(
       (p) => live && setPlanDefaults({ of: planned, egress: p.egress, agent: p.default_agent ?? "" }),
       () => {},
     );
@@ -208,7 +207,7 @@ export function CreateBoxModal({
   const defaultAgent = planKnown ? planDefaults.agent : "";
   const agent = chosenAgent || defaultAgent || (agents[0] ?? "");
   const inherited =
-    sourceType === "box" ? boxes.find((b) => b.id === fromBox)?.egress : planKnown ? (planDefaults.egress as keyof typeof EGRESS) : undefined;
+    sourceType === "box" ? boxes.find((b) => b.id === copyOf)?.egress : planKnown ? (planDefaults.egress as keyof typeof EGRESS) : undefined;
   const shownEgress = egress || inherited;
 
   const buildRequest = (): CreateBoxRequest => {
@@ -231,8 +230,8 @@ export function CreateBoxModal({
     return {
       id: name.trim() || undefined,
       environment: sourceType === "environment" && environment ? environment : undefined,
-      from: sourceType === "box" && fromBox ? fromBox : undefined,
-      from_box: sourceType === "live" && liveBoxAvailable ? liveBox : undefined,
+      from: sourceType === "box" && copyOf ? copyOf : undefined,
+      work_from: sourceType === "live" && liveBoxAvailable ? liveBox : undefined,
       from_worktree: sourceType === "live" && liveBoxAvailable && worktree ? worktree : undefined,
       image: sourceType === "image" ? image.trim() || "base" : undefined,
       branch: sourceType === "environment" ? branch.trim() || undefined : undefined,
@@ -292,7 +291,7 @@ export function CreateBoxModal({
               {[
                 ["Machine", plan.worker || "-"],
                 ["Why", plan.why],
-                ["Start", `warm, from the template snapshot${plan.class ? ` (${plan.class})` : ""}`],
+                ["Start", `warm, from the template version${plan.class ? ` (${plan.class})` : ""}`],
                 ["Template", plan.template],
                 ["Size", plan.size],
                 ["Terminal", plan.cmd ? `command: ${plan.cmd}` : plan.agent ? `${plan.agent}${plan.model ? ` · ${plan.model}` : ""}${plan.provider ? ` · ${plan.provider}` : ""}` : "none"],
@@ -357,12 +356,12 @@ export function CreateBoxModal({
                 <label className={label}>Box to fork (hutch new --from)</label>
                 <PixelSelect
                   ariaLabel="Box to fork"
-                  value={fromBox}
-                  onChange={setFromBox}
+                  value={copyOf}
+                  onChange={setCopyOf}
                   icon={<BoxIcon />}
                   options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.environment ? ` · ${environmentName(b.environment)}` : ""}` }))}
                 />
-                <p className="mt-1.5 text-ui-meta text-ink-3">Copies the latest snapshot; sleep an awake box to refresh it.</p>
+                <p className="mt-1.5 text-ui-meta text-ink-3">Copies the box as it is now.</p>
               </div>
             )}
             {sourceType === "live" && (
@@ -559,7 +558,7 @@ export function CreateBoxModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || (sourceType === "box" && !fromBox) || (sourceType === "live" && !liveBoxAvailable)}
+              disabled={submitting || (sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable)}
               className="ui-button-primary px-4 disabled:opacity-45"
             >
               {submitting ? "Creating..." : "Create box"}
@@ -606,7 +605,6 @@ export function ForkModal({
   onClose: () => void;
   onForked: (forked: Box) => void;
 }) {
-  const [from, setFrom] = useState<"now" | "snapshot">(box.state === "running" ? "now" : "snapshot");
   const [name, setName] = useState(`${box.id.slice(0, 58)}-fork`);
   // A fork of an environment box starts its own branch; other boxes have none.
   const [branch, setBranch] = useState(box.environment && box.branch ? `${box.branch}-fork` : "");
@@ -622,7 +620,6 @@ export function ForkModal({
       const res = await api.forkBox(box.id, {
         name: name.trim() || undefined,
         branch: (box.environment && branch.trim()) || undefined,
-        from,
         vcpus: Number.parseInt(vcpus, 10) || undefined,
         mem_mib: Number.parseInt(memMib, 10) || undefined,
         profile: profile || undefined,
@@ -644,27 +641,6 @@ export function ForkModal({
             {error}
           </div>
         )}
-
-        <div>
-          <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Source state</label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={box.state !== "running"}
-              onClick={() => setFrom("now")}
-              className={seg(from === "now")}
-            >
-              Now (checkpoint first)
-            </button>
-            <button
-              type="button"
-              onClick={() => setFrom("snapshot")}
-              className={seg(from === "snapshot")}
-            >
-              Last snapshot {box.generation ? `(gen ${box.generation})` : ""}
-            </button>
-          </div>
-        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -742,98 +718,6 @@ export function ForkModal({
             className="ui-button-primary px-4 disabled:opacity-45"
           >
             {submitting ? "Forking..." : "Fork box"}
-          </button>
-        </div>
-      </form>
-    </ModalFrame>
-  );
-}
-
-export function RestoreSnapshotModal({
-  snapshot,
-  onClose,
-  onRestored,
-}: {
-  snapshot: Snapshot;
-  onClose: () => void;
-  onRestored: (box: Box) => void;
-}) {
-  const [mode, setMode] = useState<"new_box" | "in_place">("new_box");
-  const [name, setName] = useState(`${(snapshot.box || "box").slice(0, 54)}-restored`);
-  const [profile, setProfile] = useState("");
-  const { busy: submitting, error, run } = useAction();
-
-  const handleRestore = async (e: React.SubmitEvent) => {
-    e.preventDefault();
-    await run("Restore failed", async () => {
-      const box = await api.restoreSnapshot(snapshot.id, {
-        mode,
-        name: mode === "new_box" ? name.trim() || undefined : undefined,
-        profile: mode === "new_box" ? profile || undefined : undefined,
-      });
-      onRestored(box);
-      onClose();
-    });
-  };
-
-  return (
-    <ModalFrame
-      title={`Restore ${snapshot.id}`}
-      footerHint={`POST /v1/snapshots/${snapshot.id}/restore`}
-      onClose={onClose}
-    >
-      <form onSubmit={(e) => void handleRestore(e)} className="space-y-4">
-        {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
-            {error}
-          </div>
-        )}
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setMode("new_box")}
-            className={seg(mode === "new_box")}
-          >
-            As a new box
-          </button>
-          <button
-            type="button"
-            disabled={snapshot.kind === "template"}
-            onClick={() => setMode("in_place")}
-            className={seg(mode === "in_place")}
-          >
-            In place (asleep box)
-          </button>
-        </div>
-
-        {mode === "new_box" && (
-          <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">New box name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="ui-input w-full"
-            />
-          </div>
-        )}
-
-        {mode === "new_box" && <ForkProfileField value={profile} onChange={setProfile} source="The snapshot's box's" />}
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="ui-button-secondary px-4"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="ui-button-primary px-4 disabled:opacity-45"
-          >
-            {submitting ? "Restoring..." : "Restore"}
           </button>
         </div>
       </form>
@@ -931,7 +815,7 @@ export function DeleteBoxModal({ box, onClose, onDeleted }: { box: Box; onClose:
   const hasWork = (box.changes ?? 0) > 0 || (box.unpushed ?? 0) > 0;
   return (
     <DeleteModal name={box.id} footerHint={`DELETE /v1/boxes/${box.id}`} onDelete={() => api.removeBox(box.id)} onDeleted={onDeleted} onClose={onClose}>
-      Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk snapshot on{" "}
+      Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk on{" "}
       <span className="font-mono">{box.machine || "host"}</span>.
       {hasWork && (
         <div className="mt-1">
@@ -1336,7 +1220,6 @@ export function AddMachineModal({
 export function ShortcutsModal({ onClose }: { onClose: () => void }) {
   const rows: Array<[string, string]> = [
     ["g b", "Go to Boxes"],
-    ["g s", "Go to Snapshots"],
     ["g m", "Go to Machines"],
     ["g p", "Go to Environments"],
     ["g k", "Go to API Keys & MCP"],

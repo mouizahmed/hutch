@@ -563,7 +563,7 @@ func TestAgentServersOfOtherProfile(t *testing.T) {
 	}
 }
 
-// A fork's files can be older than its source's grants, as with a snapshot
+// A fork's files can be older than its source's grants, as with a backup
 // taken before the source moved: they're told by what they hold.
 func TestDropOtherLogins(t *testing.T) {
 	m := newMoveBoxes(t)

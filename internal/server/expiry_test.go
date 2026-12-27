@@ -84,7 +84,7 @@ func TestBoxTTLRecordsExpiry(t *testing.T) {
 }
 
 // The sweep removes expired boxes, running or asleep, from their worker and
-// with their snapshots, and leaves the rest. The expiry survives a restart and
+// with their saves, and leaves the rest. The expiry survives a restart and
 // the database copy a handover sends.
 func TestExpiredBoxesAreRemoved(t *testing.T) {
 	s := newTestServer(t)
@@ -166,7 +166,7 @@ func TestExpiredBoxesAreRemoved(t *testing.T) {
 		}
 		objs, _ := mem.List(t.Context(), prefixes[id]+"/")
 		if (len(objs) > 0) != want {
-			t.Fatalf("box %s has %d snapshot objects, want kept = %v", id, len(objs), want)
+			t.Fatalf("box %s has %d save objects, want kept = %v", id, len(objs), want)
 		}
 	}
 }
@@ -179,14 +179,14 @@ func TestForkTTL(t *testing.T) {
 	s.vault.Store(&vault{bucket: bucket.NewMem()})
 	var (
 		mu                    sync.Mutex
-		snaps, forks, removed []string
+		saves, forks, removed []string
 	)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{
-		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		api.BoxSave: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams
 			_ = json.Unmarshal(raw, &p)
 			mu.Lock()
-			snaps = append(snaps, p.ID)
+			saves = append(saves, p.ID)
 			mu.Unlock()
 			return api.Box{ID: p.ID, State: api.BoxRunning, Generation: 2, Created: time.Now().UTC()}, nil
 		},
@@ -234,14 +234,14 @@ func TestForkTTL(t *testing.T) {
 	}
 
 	mu.Lock()
-	nSnaps, nForks := len(snaps), len(forks)
+	nSnaps, nForks := len(saves), len(forks)
 	mu.Unlock()
 	if _, status, err := s.forkBoxFromReq(t.Context(), admin, "src", forkHTTPRequest{Name: "bad", TTL: "soon"}); status != http.StatusBadRequest || err == nil {
 		t.Fatalf("fork with a bad ttl: status %d, %v; want 400", status, err)
 	}
 	mu.Lock()
-	if len(snaps) != nSnaps || len(forks) != nForks {
-		t.Fatalf("a fork with a bad ttl reached the worker: snapshots %v, forks %v", snaps, forks)
+	if len(saves) != nSnaps || len(forks) != nForks {
+		t.Fatalf("a fork with a bad ttl reached the worker: saves %v, forks %v", saves, forks)
 	}
 	mu.Unlock()
 

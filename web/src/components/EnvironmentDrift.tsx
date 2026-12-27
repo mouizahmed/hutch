@@ -12,7 +12,7 @@ function appliedSummary(version: number, boxes: number, failed: number): string 
   return `Applied config v${version} to ${boxes - failed} of ${boxes} boxes`;
 }
 
-/** What has moved on since the template was snapshotted and boxes were made. */
+/** What has moved on since the template was published and boxes were made. */
 export function DriftBanners({
   detail,
   onRebuild,

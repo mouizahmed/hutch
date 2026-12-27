@@ -445,7 +445,7 @@ func (s *Server) settleLost(ctx context.Context) {
 
 // keepEnded keeps the box of create in, whose machine is lost or doesn't have it, if
 // the lead only lost its record of the end: the box is on another machine by now, or
-// the bucket has a snapshot of it from after. It's then asleep there, as any box of a
+// the bucket has a backup of it from after. It's then asleep there, as any box of a
 // lost machine.
 func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
 	if in.UID == "" || in.kind != intentCreate {
@@ -458,7 +458,7 @@ func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
 	if err != nil || m == nil {
 		return false, err
 	} else if m.Box == nil {
-		return false, fmt.Errorf("its snapshot %d doesn't say what box it is of", gen)
+		return false, fmt.Errorf("its backup %d doesn't say what box it is of", gen)
 	} else if m.Box.Creating {
 		return false, nil
 	}
@@ -544,7 +544,7 @@ func (s *Server) settleMissing(ctx context.Context, in intent) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	stored, err := s.listSnapshots(ctx, store)
+	stored, err := s.listBackups(ctx, store)
 	if err != nil {
 		return false, err
 	}
@@ -816,7 +816,7 @@ func (s *Server) undoIn(tx *sql.Tx, in intent) ([]intent, error) {
 		return nil, err
 	}
 	if in.kind == intentMove {
-		// Its copy of the manifest would outrank the box's own newer snapshots.
+		// Its copy of the manifest would outrank the box's own newer backups.
 		return []intent{in.moved(in.worker, in.Owner), {kind: intentPurge, target: in.target,
 			intentData: intentData{Prefix: in.Prefix, Owner: in.Owner, Gen: in.Gen}}}, nil
 	}

@@ -207,7 +207,7 @@ func (m *monitor) recordDeath(id string) {
 		log.Printf("%s's VM died: %v", id, err)
 		return
 	}
-	log.Printf("%s's VM died (%s); it has snapshot %d (%s), its disk as it was left: %v%s", id, death.How, b.Generation, b.State, death.Kept, death.Last)
+	log.Printf("%s's VM died (%s); it has save %d (%s), its disk as it was left: %v%s", id, death.How, b.Generation, b.State, death.Kept, death.Last)
 	m.kick()
 }
 
@@ -430,8 +430,8 @@ func sameThreads(a, b []api.ThreadState) bool {
 }
 
 // dueCheckpoint reports whether a stored box has been active since its last
-// checkpoint, at least checkpoint.interval ago; for a box never snapshotted,
-// checkpoint.first_after, so it soon has a snapshot to recover from.
+// checkpoint, at least checkpoint.interval ago; for a box never saved,
+// checkpoint.first_after, so it soon has a save to recover from.
 func (m *monitor) dueCheckpoint(b *worker.Box) bool {
 	every := m.settings.Load().Checkpoint
 	if first := m.settings.Load().FirstCheckpoint; b.Generation == 0 && first > 0 {

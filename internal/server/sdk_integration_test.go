@@ -365,7 +365,7 @@ func TestSDKAgainstRealHTTPServer(t *testing.T) {
 		t.Fatalf("RunStream event order mismatch: got %v, want subsequence %v", gotTypes, wantOrder)
 	}
 
-	// 7. Events (SSE): verify initial snapshot, live event on box creation/removal, and clean cancel.
+	// 7. Events (SSE): verify initial backup, live event on box creation/removal, and clean cancel.
 	evCtx, cancelEvents := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelEvents()
 

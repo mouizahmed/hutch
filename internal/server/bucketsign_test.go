@@ -151,10 +151,10 @@ func TestBucketSign(t *testing.T) {
 	}
 	// Which a copy's upload tells from the bucket failing (worker.Upload).
 	if _, err := s.bucketSign(ctx, "w-a", api.BucketSignParams{Get: []string{s.environmentPrefix("q") + "/boxes/x/0000000001"}}); rpc.KindOf(err) != rpc.Forbidden {
-		t.Errorf("another environment's snapshot: %v, want forbidden", err)
+		t.Errorf("another environment's backup: %v, want forbidden", err)
 	}
 	if u, err := s.bucketSign(ctx, "w-b", api.BucketSignParams{Get: []string{durable.ChunkKey(id), web.Prefix + "/1.2-0000000001"}}); err != nil || len(u.Gets) != 2 || len(u.Puts) != 0 {
-		t.Fatalf("reads of the environment's chunks and snapshots: %+v %v", u, err)
+		t.Fatalf("reads of the environment's chunks and backups: %+v %v", u, err)
 	}
 }
 

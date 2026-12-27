@@ -240,10 +240,10 @@ func granted(creds []string, a string) bool {
 	return keys.Granted(creds, a)
 }
 
-// forkLogins is conservative about snapshot contents: older guests, unsupported
+// forkLogins is conservative about saved contents: older guests, unsupported
 // MCP credentials, and processes started before capture can still hold real
 // credentials. Proxy grants cannot remove those files or memory from a clone.
-// Until snapshots record which credentials are absent, a fork cannot reduce its
+// Until saves record which credentials are absent, a fork cannot reduce its
 // source's login grants. Unknown provenance requires all grants or a fresh build.
 func (s *Server) forkLogins(source string, creds []string) error {
 	had, err := s.store.boxCredentials(source)
@@ -251,7 +251,7 @@ func (s *Server) forkLogins(source string, creds []string) error {
 		return err
 	}
 	if err := inheritedLogins(had, creds); err != nil {
-		return fmt.Errorf("cannot fork %s: %w; rebuild and snapshot a template with the intended credentials, or fork with the source's grants", source, err)
+		return fmt.Errorf("cannot fork %s: %w; rebuild and publish a template with the intended credentials, or fork with the source's grants", source, err)
 	}
 	return nil
 }
@@ -269,7 +269,7 @@ func inheritedLogins(had, creds []string) error {
 	}
 	for _, a := range had {
 		if !granted(creds, a) {
-			return fmt.Errorf("its snapshot may contain real credentials for %s that this box is not granted", a)
+			return fmt.Errorf("its saved memory or disk may contain real credentials for %s that this box is not granted", a)
 		}
 	}
 	return nil
@@ -285,7 +285,7 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	}
 	set := agents.Builtin()
 	// At this point the requested grants have been resolved: nil means none,
-	// rather than the unknown history of an older or imported snapshot.
+	// rather than the unknown history of an older or imported box.
 	if creds == nil {
 		creds = []string{}
 	}

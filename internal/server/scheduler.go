@@ -22,7 +22,7 @@ import (
 // need is what a box needs from a worker.
 type need struct {
 	memMiB, vcpus int
-	// class is the snapshot class its memory was taken on; with strict (a fork) only
+	// class is the machine class its memory was taken on; with strict (a fork) only
 	// that class will do, otherwise another class means a cold boot.
 	class  string
 	strict bool
@@ -62,12 +62,12 @@ type candidate struct {
 	cpus       int
 	full       int      // machine.max_boxes, when its awake boxes reach it
 	diskOK     bool     // free disk above machine.disk_reserve
-	classes    []string // snapshot classes it restores warm
+	classes    []string // machine classes it restores warm
 	hasVersion bool
 }
 
 // diskAboveReserve: a machine whose disk is below machine.disk_reserve (a
-// fraction of its size) takes no more boxes, so snapshots never fill it. One that
+// fraction of its size) takes no more boxes, so saves never fill it. One that
 // reports no disk is let through.
 func diskAboveReserve(d api.Disk, reserve float64) bool {
 	return d.Total == 0 || float64(d.Free) >= reserve*float64(d.Total)
@@ -85,12 +85,12 @@ func (c candidate) why(n need) string {
 	case !c.diskOK:
 		return "disk below machine.disk_reserve"
 	case n.strict && n.class != "" && !slices.Contains(c.classes, n.class):
-		return "snapshot class " + strings.Join(c.classes, ", ")
+		return "machine class " + strings.Join(c.classes, ", ")
 	}
 	return ""
 }
 
-// choose picks a worker for a box: of those it fits, its snapshot class over
+// choose picks a worker for a box: of those it fits, its machine class over
 // another, one that has its template, then the fullest, so lightly used workers
 // empty out (or with spread, the emptiest). It returns -1 if none fits.
 func choose(cs []candidate, n need) int {
@@ -355,11 +355,11 @@ func (s *Server) checkFits(n need, requested string) error {
 }
 
 // placeVersionWorker returns a worker that can take a fork of template version v, and
-// the build to fork from. It prefers a worker of a snapshot class the version has
+// the build to fork from. It prefers a worker of a machine class the version has
 // a build for, copying that build there from the bucket if the worker doesn't have
 // it. When no worker runs any of those classes, it builds the version again for
 // the class of a worker with room: the same recipe commit,
-// since snapshots don't cross classes. With requested, only that worker will do.
+// since saved memory doesn't cross classes. With requested, only that worker will do.
 // release frees the fork's reservation.
 func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer, yield, creating bool) (*workerConn, func(), string, error) {
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: yield, creating: creating}
@@ -437,7 +437,7 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 	copying := intent{id: "copy " + buildBox + "@" + w.id, kind: intentCopy, target: buildBox, worker: w.id}
 	if err == nil {
 		var gen int
-		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
+		if store.Owner, gen, err = s.latestBackup(ctx, store); err == nil {
 			s.hostEnvironment(ctx, w, v.Environment)
 			// Recorded first: a delete meanwhile has to know of this machine.
 			if err := errors.Join(s.clearName(ctx, w, buildBox), s.store.putCopy(copying)); err != nil {
@@ -458,7 +458,7 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 	return nil
 }
 
-// buildForClass builds template version v again on worker w, for its snapshot
+// buildForClass builds template version v again on worker w, for its machine
 // class, from the recipe and settings v was built with. Boxes that need it at once
 // wait for the one build.
 func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerConn, out io.Writer) (err error) {
@@ -468,7 +468,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	}
 	raw, err := s.store.templateParams(v.Environment, v.Version)
 	if err != nil || raw == "" {
-		return fmt.Errorf("template v%d can't be built for snapshot class %s: it predates per-class builds; run hutch template snapshot", v.Version, w.info.Class)
+		return fmt.Errorf("template v%d can't be built for machine class %s: it predates per-class builds; run hutch template publish", v.Version, w.info.Class)
 	}
 	var p api.TemplateParams
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
@@ -481,7 +481,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	}
 	v.Box = fmt.Sprintf("%s-v%d-%.3x", environment.Slug, v.Version, sha256.Sum256([]byte(w.info.Class)))
 	buildID := v.Box + "-build"
-	fmt.Fprintf(out, "Template v%d has no snapshot for %s yet; building one there (a few minutes, once).\n", v.Version, w.info.Class)
+	fmt.Fprintf(out, "Template v%d has no build for %s yet; building one there (a few minutes, once).\n", v.Version, w.info.Class)
 	unlock, err := s.lockBuild(ctx, buildID, out)
 	if err != nil {
 		return err
@@ -529,8 +529,8 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	}
 	b := &newBox{}
 	var err error
-	if p.FromBox != "" {
-		if b.source, err = s.liveBoxSource(p.FromBox); err != nil {
+	if p.WorkFrom != "" {
+		if b.source, err = s.liveBoxSource(p.WorkFrom); err != nil {
 			return nil, err
 		}
 		p.Environment = b.source.Environment
@@ -650,7 +650,7 @@ func (s *Server) fitWarnings(n need) []string {
 	return out
 }
 
-// workerClasses are the snapshot classes a worker restores warm (just its one
+// workerClasses are the machine classes a worker restores warm (just its one
 // class, for a hutchd from before side-by-side Firecracker versions).
 func workerClasses(w api.Worker) []string {
 	if len(w.Classes) > 0 {

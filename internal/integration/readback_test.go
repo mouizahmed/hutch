@@ -205,7 +205,7 @@ func (c *crashes) readBack(name string, b *crashBox, box api.Box, machines []*fo
 	unplugged := power && on >= 0 && c.hosts()[on] == c.cutOn
 	died := unplugged || killed
 	// Every write was synced before it was answered, so the disk has it, however the
-	// VM ended. Its memory comes back only if it slept, its snapshot on disk.
+	// VM ended. Its memory comes back only if it slept, its save on disk.
 	slept := !killed && !b.up && b.touched.Before(c.settledAt)
 	coldToo := b.cold || died && !slept
 	wrong := func(cell, format string, args ...any) *violation {
@@ -427,7 +427,7 @@ func (c *crashes) look() ([]api.Box, []*found, error) {
 			return nil, nil, errorf("the lead has a box %s, and no machine does", b.ID)
 		}
 		if b.State != r.State || b.Generation != r.Generation || b.MemMiB != r.MemMiB {
-			return nil, nil, errorf("the lead has %s as %s at snapshot %d with %d MiB, and its machine as %s at %d with %d MiB",
+			return nil, nil, errorf("the lead has %s as %s at save %d with %d MiB, and its machine as %s at %d with %d MiB",
 				b.ID, b.State, b.Generation, b.MemMiB, r.State, r.Generation, r.MemMiB)
 		}
 		delete(on, b.ID)
@@ -477,7 +477,7 @@ func (c *crashes) known() {
 	if _, err := c.cli("template", "build", "--env", c.env.Slug); err != nil {
 		c.t.Fatal(err)
 	}
-	if err := killAt(c.t, boxesDir+c.env.Slug+"-v2/box.json.renamed", c.post("/v1/environments/"+c.env.ID+"/template-snapshot", map[string]any{})); err != nil {
+	if err := killAt(c.t, boxesDir+c.env.Slug+"-v2/box.json.renamed", c.post("/v1/environments/"+c.env.ID+"/template-publish", map[string]any{})); err != nil {
 		c.t.Fatal(err)
 	}
 	c.show(c.check("kill", ""), "kill/publish-left", "lock-left")
@@ -489,7 +489,10 @@ func (c *crashes) known() {
 		c.must("POST", "/v1/boxes", map[string]any{"id": name, "image": "base", "vcpus": 1, "mem_mib": 1024}, nil)
 		for verb, cell := range map[string]string{"pause": "save-paused", "checkpoint": "save-left"} {
 			c.slow("runsc", verb, 0, 5)
-			saving := goDo(c.post("/v1/boxes/"+name+"/snapshot", nil))
+			// Only a copy saves a box that stays running.
+			copying := c.copy(name, name+"-"+cell)
+			copying.begin()
+			saving := goDo(copying.run)
 			c.cut("kill", c.hosts()[0], "", after("runsc", 0, ""), 0)
 			<-saving
 			c.show(c.check("kill", ""), cell)

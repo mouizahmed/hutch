@@ -270,7 +270,7 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 		}
 	}
 	recipe(hutch)
-	v.snapshot("app", map[string]any{})
+	v.template("app", map[string]any{})
 	admin, err := s.createToken(api.TokenCreateParams{Name: "ways"})
 	if err != nil {
 		t.Fatal(err)
@@ -357,14 +357,14 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 		"mcp": {wayTemplate, func(id string) {
 			withheld["hutch_create_box"] = mcpCreate(mcpserver.CreateBoxRequest{ID: id, Environment: env.Slug, Thread: &mcpserver.CreateBoxThread{}})
 		}},
-		"work-v1":  {wayWork, func(id string) { post("/v1/boxes", map[string]any{"id": id, "from_box": source}) }},
-		"work-cli": {wayWork, func(id string) { fork(api.ForkParams{ID: id, FromBox: source}) }},
-		"work-mcp": {wayWork, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, FromBox: source}) }},
+		"work-v1":  {wayWork, func(id string) { post("/v1/boxes", map[string]any{"id": id, "work_from": source}) }},
+		"work-cli": {wayWork, func(id string) { fork(api.ForkParams{ID: id, WorkFrom: source}) }},
+		"work-mcp": {wayWork, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, WorkFrom: source}) }},
 
 		"fork-v1": {wayCopy, func(id string) { post("/v1/boxes/"+source+"/fork", map[string]any{"name": id}) }},
 		"fork-cli": {wayCopy, func(id string) {
 			rpcBox(func(ctx context.Context) (any, error) {
-				return s.boxForkNow(ctx, mustJSON(api.ForkParams{Source: source, ID: id}), nil)
+				return s.boxFork(ctx, mustJSON(api.ForkParams{Source: source, ID: id}), nil)
 			})
 		}},
 		"fork-mcp": {wayCopy, func(id string) {
@@ -372,11 +372,9 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 				t.Error(err)
 			}
 		}},
-		"from-v1":          {wayCopy, func(id string) { post("/v1/boxes", map[string]any{"id": id, "from": source}) }},
-		"from-cli":         {wayCopy, func(id string) { fork(api.ForkParams{ID: id, Source: source}) }},
-		"from-mcp":         {wayCopy, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, From: source}) }},
-		"snapshot-fork":    {wayCopy, func(id string) { post("/v1/snapshots/"+source+"@1/fork", map[string]any{"name": id}) }},
-		"snapshot-restore": {wayCopy, func(id string) { post("/v1/snapshots/"+source+"@1/restore", map[string]any{"name": id}) }},
+		"from-v1":  {wayCopy, func(id string) { post("/v1/boxes", map[string]any{"id": id, "from": source}) }},
+		"from-cli": {wayCopy, func(id string) { fork(api.ForkParams{ID: id, Source: source}) }},
+		"from-mcp": {wayCopy, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, From: source}) }},
 
 		"image-v1":  {wayImage, func(id string) { post("/v1/boxes", map[string]any{"id": id, "image": "node"}) }},
 		"image-cli": {wayImage, func(id string) { boot(api.BootParams{ID: id, Image: "node", Agents: true}) }},

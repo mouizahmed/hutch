@@ -61,7 +61,7 @@ func TestMCPEnvironmentTools(t *testing.T) {
 		t.Fatalf("duplicate = %q", failed)
 	}
 	// A build goes on as an operation; the environment is there at once.
-	built := ok("hutch_create_environment", map[string]any{"name": "built", "mode": "build_snapshot", "recipe": map[string]any{"on-create.sh": "true\n"}})
+	built := ok("hutch_create_environment", map[string]any{"name": "built", "mode": "publish", "recipe": map[string]any{"on-create.sh": "true\n"}})
 	id, _ := built["operation"].(string)
 	op, _, err := v.s.findOp(id)
 	if err != nil || !strings.Contains(text(built), `"slug":"built"`) {
@@ -117,14 +117,14 @@ func TestMCPEnvironmentTools(t *testing.T) {
 	}
 
 	// Boxes in blank and isolated environments.
-	v.snapshot("sand", map[string]any{})
+	v.template("sand", map[string]any{})
 	ok("hutch_create_box", map[string]any{"id": "blank", "environment": "sand"})
 	v.call(http.MethodPatch, "/v1/environments/sand", map[string]any{"isolated": true}, http.StatusOK)
 	applied := text(ok("hutch_apply_environment_config", map[string]any{"environment": "sand"}))
 	if !strings.Contains(applied, `"box":"blank"`) {
 		t.Fatalf("applied = %s", applied)
 	}
-	v.snapshot("sand", map[string]any{})
+	v.template("sand", map[string]any{})
 	if plan := ok("hutch_create_box", map[string]any{"environment": "sand", "dry_run": true}); plan["egress"] != string(keys.EgressDeny) {
 		t.Fatalf("plan = %v", plan)
 	}

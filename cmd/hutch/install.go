@@ -786,7 +786,7 @@ printf %%s %[1]s | sudo tee $f >/dev/null
 func offerBucket(cmd *cobra.Command, sess *yamux.Session) error {
 	add := true
 	err := huh.NewForm(huh.NewGroup(huh.NewSelect[bool]().
-		Title("Keep backups and box snapshots in a bucket?").
+		Title("Keep backups of this machine and its boxes in a bucket?").
 		Description("Without one, losing this machine loses its boxes, and you can't move them to a new machine.").
 		Options(huh.NewOption("Add a bucket (recommended)", true), huh.NewOption("No bucket for now (add one later with hutch machine bucket)", false)).
 		Value(&add))).Run()
@@ -993,7 +993,7 @@ func restoreCommand() *cobra.Command {
 		Use:   "restore <ssh-host>",
 		Short: "Set up a new machine from your bucket: its state, then its boxes as you use them",
 		Long: `Set up a new machine and restore your old machine's state onto it from the bucket,
-with your recovery passphrase. Boxes come back from their newest snapshots the
+with your recovery passphrase. Boxes come back from their newest backups the
 first time you use them. Then the new machine is your machine.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

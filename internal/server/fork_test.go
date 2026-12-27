@@ -109,14 +109,14 @@ func TestForkEnvironmentBox(t *testing.T) {
 		mu    sync.Mutex
 		forks []api.ForkParams
 		execs [][]string
-		snaps []string
+		saves []string
 	)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
-		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		api.BoxSave: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams
 			_ = json.Unmarshal(raw, &p)
 			mu.Lock()
-			snaps = append(snaps, p.ID)
+			saves = append(saves, p.ID)
 			mu.Unlock()
 			return api.Box{ID: p.ID, State: "running", Generation: 2, Created: time.Now().UTC()}, nil
 		},
@@ -222,13 +222,13 @@ func TestForkEnvironmentBox(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "live" {
-		t.Errorf("snapshots %v, last fork %+v: want live checkpointed, then forked", snaps, forks[len(forks)-1])
+	if !slices.Equal(saves, []string{"live"}) || forks[len(forks)-1].Source != "live" {
+		t.Errorf("saves %v, last fork %+v: want live checkpointed, then forked", saves, forks[len(forks)-1])
 	}
 }
 
 // hutch fork: a running box is checkpointed, then forked into a running copy
-// that keeps the source running; a sleeping box is forked from its snapshot
+// that keeps the source running; a sleeping box is forked from its save
 // without a new checkpoint; a token that can't reach the source is refused
 // before anything runs.
 func TestForkNow(t *testing.T) {
@@ -239,14 +239,14 @@ func TestForkNow(t *testing.T) {
 	var (
 		mu    sync.Mutex
 		forks []api.ForkParams
-		snaps []string
+		saves []string
 	)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
-		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		api.BoxSave: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams
 			_ = json.Unmarshal(raw, &p)
 			mu.Lock()
-			snaps = append(snaps, p.ID)
+			saves = append(saves, p.ID)
 			mu.Unlock()
 			return api.Box{ID: p.ID, State: "running", Generation: 2, Created: time.Now().UTC()}, nil
 		},
@@ -267,7 +267,7 @@ func TestForkNow(t *testing.T) {
 	}
 	fork := func(src, name string) (api.Box, error) {
 		raw, _ := json.Marshal(api.ForkParams{Source: src, ID: name})
-		res, err := s.boxForkNow(t.Context(), raw, nil)
+		res, err := s.nameCopy(s.boxFork)(t.Context(), raw, nil)
 		if err != nil {
 			return api.Box{}, err
 		}
@@ -282,8 +282,8 @@ func TestForkNow(t *testing.T) {
 		t.Fatalf("source after fork = %q, want running", src.State)
 	}
 	mu.Lock()
-	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "live" {
-		t.Errorf("snapshots %v, last fork %+v: want live checkpointed, then forked", snaps, forks[len(forks)-1])
+	if !slices.Equal(saves, []string{"live"}) || forks[len(forks)-1].Source != "live" {
+		t.Errorf("saves %v, last fork %+v: want live checkpointed, then forked", saves, forks[len(forks)-1])
 	}
 	mu.Unlock()
 
@@ -292,8 +292,8 @@ func TestForkNow(t *testing.T) {
 		t.Fatalf("fork of a sleeping box = %+v, %v; want a copy named napping-fork-*", b, err)
 	}
 	mu.Lock()
-	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "napping" {
-		t.Errorf("snapshots %v, last fork %+v: a sleeping box is forked from its snapshot, not checkpointed", snaps, forks[len(forks)-1])
+	if !slices.Equal(saves, []string{"live"}) || forks[len(forks)-1].Source != "napping" {
+		t.Errorf("saves %v, last fork %+v: a sleeping box is forked from its save, not checkpointed", saves, forks[len(forks)-1])
 	}
 	nForks := len(forks)
 	mu.Unlock()
@@ -304,8 +304,8 @@ func TestForkNow(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(forks) != nForks || len(snaps) != 1 {
-		t.Errorf("a refused fork reached the worker: %d forks, snapshots %v", len(forks)-nForks, snaps)
+	if len(forks) != nForks || len(saves) != 1 {
+		t.Errorf("a refused fork reached the worker: %d forks, saves %v", len(forks)-nForks, saves)
 	}
 }
 
@@ -402,7 +402,8 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 				go fork("work", done)
 				waitSelected()
 				publish(2)
-				publish(3) // v1 is now beyond the default retention of two.
+				publish(3)
+				publish(4) // v1 is now beyond the three kept by default.
 				protected := func() {
 					t.Helper()
 					_, err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1})
@@ -411,7 +412,7 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 					}
 					s.pruneVersions(ctx, environment)
 					versions, err := s.store.templates(environment)
-					if err != nil || len(versions) != 3 {
+					if err != nil || len(versions) != 4 {
 						t.Fatalf("versions after prune = %+v, %v", versions, err)
 					}
 					if _, err := s.store.box("app-v1"); err != nil {
@@ -432,7 +433,7 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 				if fail {
 					s.pruneVersions(ctx, environment)
 					versions, err := s.store.templates(environment)
-					if err != nil || len(versions) != 2 {
+					if err != nil || len(versions) != 3 {
 						t.Fatalf("versions after failed fork = %+v, %v", versions, err)
 					}
 				} else {

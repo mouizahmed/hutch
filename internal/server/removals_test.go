@@ -25,7 +25,7 @@ import (
 )
 
 // deleting is a lead with box x, outside environments, on machine w1, which
-// isn't connected, and its snapshot in the bucket.
+// isn't connected, and its backup in the bucket.
 type deleting struct {
 	t    *testing.T
 	s    *Server
@@ -198,7 +198,7 @@ func TestDeleteWithTheBucketDown(t *testing.T) {
 	d := newDeleting(t)
 	d.m.connect(t, d.s, []api.Box{d.x()}, nil)
 	d.down.fail.Store(true)
-	if said := d.rm("x"); !strings.Contains(said, "the bucket still has snapshots of x (the bucket is down)") {
+	if said := d.rm("x"); !strings.Contains(said, "the bucket still has backups of x (the bucket is down)") {
 		t.Fatalf("the answer says %q", said)
 	}
 	for range 3 {
@@ -243,15 +243,15 @@ func TestCollectionWithADeleteUnfinished(t *testing.T) {
 	}
 }
 
-// A cut-off move's copy of a snapshot doesn't count as the box's newest.
+// A cut-off move's copy of a backup doesn't count as the box's newest.
 func TestPruningSparesABoxWithACutOffMove(t *testing.T) {
 	s, mem, store, claimed := stoppedClaim(t)
 	moves := intentsLeft(t, s)
-	if _, err := pruneBoxSnapshots(t.Context(), mem, 1, false, moves); err != nil {
+	if _, err := pruneBoxBackups(t.Context(), mem, 1, false, moves); err != nil {
 		t.Fatal(err)
 	}
 	if !hasManifest(t, mem, store, "", 4) || hasManifest(t, mem, store, "", 3) || !hasManifest(t, mem, store, claimed.Owner, 3) {
-		t.Fatal("the box's own newest snapshot, 4, isn't the one kept")
+		t.Fatal("the box's own newest backup, 4, isn't the one kept")
 	}
 }
 
@@ -556,7 +556,7 @@ func (d *deleting) environment(boxes map[string]api.BoxKind) string {
 	return env
 }
 
-func (d *deleting) snapshot(at *api.Store) (name string) {
+func (d *deleting) backup(at *api.Store) (name string) {
 	d.t.Helper()
 	name = durable.ManifestName(at.Prefix, at.Owner, 1)
 	d.must((&durable.Store{Bucket: d.down}).PutManifest(d.t.Context(), d.s.master.EnvironmentKey(at.Environment), name, &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Image: "img", VCPUs: 2, MemMiB: 2048, Class: "intel", Egress: keys.EgressDeny}}))
@@ -663,7 +663,7 @@ func TestDeleteOnAMachineThatDoesNotAnswer(t *testing.T) {
 }
 
 // The lead's own machine writes to the bucket itself, until its copy is removed:
-// a snapshot that lands as it goes, or before a removal that failed is tried
+// a backup that lands as it goes, or before a removal that failed is tried
 // again, goes too.
 func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 	for name, fails := range map[string]bool{"as it's removed": false, "after a removal that failed": true} {
@@ -672,7 +672,7 @@ func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 			d.must((&durable.Store{Bucket: d.down}).Init(t.Context()))
 			env := d.environment(map[string]api.BoxKind{"y": api.BoxWork})
 			at := d.s.boxStore(env, "b-y", "")
-			var snapshot string
+			var backup string
 			var busy atomic.Bool
 			busy.Store(fails)
 			d.m.connect(t, d.s, []api.Box{d.x(), onMachine("y", env, "b-y", "")}, rpc.Mux{api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
@@ -680,7 +680,7 @@ func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 					return nil, errors.New("busy")
 				}
 				time.Sleep(100 * time.Millisecond) // long enough for a purge that doesn't wait
-				snapshot = d.snapshot(at)
+				backup = d.backup(at)
 				return nil, nil
 			}})
 			if said := d.rm("y"); fails != strings.Contains(said, "go once w1 has removed its copy") {
@@ -688,8 +688,8 @@ func TestPurgeComesAfterTheLastUpload(t *testing.T) {
 			}
 			busy.Store(false)
 			d.s.finishRemovals(t.Context())
-			if left := intentsLeft(t, d.s); len(left) != 0 || d.stored(snapshot) {
-				t.Fatalf("left %+v; the snapshot is stored: %v", left, d.stored(snapshot))
+			if left := intentsLeft(t, d.s); len(left) != 0 || d.stored(backup) {
+				t.Fatalf("left %+v; the backup is stored: %v", left, d.stored(backup))
 			}
 		})
 	}
@@ -705,7 +705,7 @@ func TestReturnedBoxOfADeletedEnvironment(t *testing.T) {
 	_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
 	d.must(err)
 	(&fakeMachine{id: "w9"}).connect(t, d.s, []api.Box{onMachine("y", env, "b-y", ""), onMachine("z", env, "b-z", "")}, rpc.Mux{api.BoxRename: renames})
-	var snapshots []string
+	var backups []string
 	for _, id := range []string{"y-returned", "z-returned"} { // the lead never had z
 		b, err := d.s.store.box(id)
 		d.must(err)
@@ -714,11 +714,11 @@ func TestReturnedBoxOfADeletedEnvironment(t *testing.T) {
 		if b.Environment != "" {
 			t.Errorf("%s is in %s", id, b.Environment)
 		}
-		snapshots = append(snapshots, d.snapshot(at))
+		backups = append(backups, d.backup(at))
 	}
 	d.down.fail.Store(false)
 	d.s.finishRemovals(t.Context())
-	for _, name := range snapshots {
+	for _, name := range backups {
 		if !d.stored(name) {
 			t.Errorf("%s, of a box the lead has, was deleted", name)
 		}
@@ -737,7 +737,7 @@ func TestEnvironmentDeleteWithABoxMadeMeanwhile(t *testing.T) {
 	})
 	waits(t, done)
 	d.must(d.s.store.putBox(api.Box{ID: "y", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}), d.s.store.putMeta("y", boxMeta{environment: env, uid: "b-y"}))
-	snapshot := d.snapshot(d.s.boxStore(env, "b-y", ""))
+	backup := d.backup(d.s.boxStore(env, "b-y", ""))
 	release()
 	if err := ends(t, done); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatalf("the delete: %v", err)
@@ -747,8 +747,8 @@ func TestEnvironmentDeleteWithABoxMadeMeanwhile(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if _, err := d.s.store.environment(env); err != nil || !d.stored(snapshot) {
-		t.Fatalf("the environment: %v; y's snapshot is stored: %v", err, d.stored(snapshot))
+	if _, err := d.s.store.environment(env); err != nil || !d.stored(backup) {
+		t.Fatalf("the environment: %v; y's backup is stored: %v", err, d.stored(backup))
 	}
 }
 
@@ -756,7 +756,7 @@ func TestEnvironmentDeleteWithABoxMadeMeanwhile(t *testing.T) {
 func TestCopyOfAVersionDeletedMeanwhile(t *testing.T) {
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
-	d.snapshot(d.s.versionStore(env, "b-v1"))
+	d.backup(d.s.versionStore(env, "b-v1"))
 	v, err := d.s.store.latestTemplate(env)
 	d.must(err)
 	asked, goOn := make(chan struct{}, 9), make(chan struct{})

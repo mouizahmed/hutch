@@ -458,7 +458,7 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 	if features, err := w.gvisorCPUFeatures(b.GVisor); err == nil {
 		b.GVisorFeatures = union(b.GVisorFeatures, features)
 	} else {
-		log.Printf("%s: snapshot without CPU features, so it restores cold on other machines: %v", b.ID, err)
+		log.Printf("%s: saved without CPU features, so it restores cold on other machines: %v", b.ID, err)
 		b.GVisorFeatures = nil
 	}
 	w.syncGuest(ctx, b)

@@ -400,11 +400,11 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if req.From != "" {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs an environment: a copy is made where its source is")
 	}
-	if req.FromBox != "" {
-		if status, err := s.authorizeFromBox(tok, req); err != nil {
+	if req.WorkFrom != "" {
+		if status, err := s.authorizeWorkFrom(tok, req); err != nil {
 			return boxPlanHTTPResponse{}, status, err
 		}
-		source, err := s.liveBoxSource(req.FromBox)
+		source, err := s.liveBoxSource(req.WorkFrom)
 		if err != nil {
 			return boxPlanHTTPResponse{}, 0, err
 		}
@@ -437,7 +437,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	p := api.PlanParams{ForkParams: api.ForkParams{ID: strings.TrimSpace(req.ID), Environment: req.Environment, FromBox: req.FromBox, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: req.Profile, Egress: egressMode, Domains: domains}}
+	p := api.PlanParams{ForkParams: api.ForkParams{ID: strings.TrimSpace(req.ID), Environment: req.Environment, WorkFrom: req.WorkFrom, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: req.Profile, Egress: egressMode, Domains: domains}}
 	if t := req.Thread; t != nil && t.Cmd == "" {
 		p.Terminal, p.Agent = true, t.Agent
 	}

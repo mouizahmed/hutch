@@ -51,8 +51,8 @@ var busyWork = map[string]struct {
 	"a build": {"", func(d *deleting, _ api.Environment) error {
 		return d.operation(api.OpTemplateBuild, d.s.templateBuild)
 	}, "image before,boot before,boot after,run before"},
-	"a snapshot": {"app-template", func(d *deleting, _ api.Environment) error {
-		return d.operation(api.OpTemplateSnapshot, d.s.templateSnapshot)
+	"a publish": {"app-template", func(d *deleting, _ api.Environment) error {
+		return d.operation(api.OpTemplatePublish, d.s.templatePublish)
 	}, "rm before,rm after,boot after,sleep before,sleep after,fork before,fork after,exec before,rename before,rename after"},
 	"a refresh": {"", func(d *deleting, e api.Environment) error {
 		s := d.s // a restart replaces it
@@ -159,7 +159,7 @@ func TestLeadKilledDuringAnEnvironmentDelete(t *testing.T) {
 			t.Run(fmt.Sprint(when, " removal ", n), func(t *testing.T) {
 				d, m, e := newPublishing(t, "app-template")
 				d.must(d.s.store.setBoxCredentials("app-v1", []string{}))
-				d.snapshot(d.s.versionStore(e.ID, "b-v1"))
+				d.backup(d.s.versionStore(e.ID, "b-v1"))
 				busy, killed, goOn := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var once, kill sync.Once
 				m.at = func(call, _, w string) {
@@ -424,18 +424,18 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 		d, _, e := restored(t)
 		y, err := d.s.store.box("y")
 		d.must(err)
-		snapshot := d.snapshot(d.s.boxStore(e.ID, y.UID, ""))
+		backup := d.backup(d.s.boxStore(e.ID, y.UID, ""))
 		d.must(d.s.lose(t.Context(), api.Worker{ID: "w1", Name: "w1"}, rpc.NewOutWriters(io.Discard, io.Discard)))
 		d.s.settleLost(t.Context())
 		_, err = d.rmEnvironment(t.Context(), e.ID)
-		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") || !d.stored(snapshot) {
-			t.Fatalf("the delete: %v; y's snapshot is stored: %v", err, d.stored(snapshot))
+		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") || !d.stored(backup) {
+			t.Fatalf("the delete: %v; y's backup is stored: %v", err, d.stored(backup))
 		}
 		d.rm("y")
 		_, err = d.rmEnvironment(t.Context(), e.ID)
 		d.must(err)
-		if d.stored(snapshot) {
-			t.Error("y's snapshot is left")
+		if d.stored(backup) {
+			t.Error("y's backup is left")
 		}
 	})
 }
@@ -461,7 +461,7 @@ func TestCutOffCreateOnALostMachine(t *testing.T) {
 		t.Run(name+", ended", func(t *testing.T) {
 			d, env, at := cut(t)
 			at.Owner = "1.4" // it had moved since
-			snapshot := d.snapshot(at)
+			backup := d.backup(at)
 			d.s.settleLost(t.Context())
 			y, err := d.s.store.box("y")
 			d.must(err)
@@ -477,10 +477,10 @@ func TestCutOffCreateOnALostMachine(t *testing.T) {
 			if egress != keys.EgressDeny || recorded && (inbound != api.InboundLocked || m.version != 1 || len(m.secrets) != 1 || len(logins) != 1) {
 				t.Errorf("network %s, %s; %+v; logins %v", egress, inbound, m, logins)
 			}
-			if !d.stored(snapshot) || len(intentsLeft(t, d.s)) != 0 {
-				t.Errorf("its snapshot is stored: %v; intents %+v", d.stored(snapshot), intentsLeft(t, d.s))
+			if !d.stored(backup) || len(intentsLeft(t, d.s)) != 0 {
+				t.Errorf("its backup is stored: %v; intents %+v", d.stored(backup), intentsLeft(t, d.s))
 			}
-			// Used, it's restored on a machine there is, from that snapshot.
+			// Used, it's restored on a machine there is, from that backup.
 			from := make(chan api.RestoreParams, 1)
 			(&fakeMachine{id: "w2"}).connect(t, d.s, nil, rpc.Mux{api.BoxRestore: rpc.Typed(func(_ context.Context, p api.RestoreParams, _ *rpc.Out) (any, error) {
 				from <- p
@@ -526,11 +526,11 @@ func TestCutOffCreateOnALostMachine(t *testing.T) {
 		})
 		t.Run(name+", the bucket away", func(t *testing.T) {
 			d, env, at := cut(t)
-			snapshot := d.snapshot(at)
+			backup := d.backup(at)
 			d.s.vault.Store(&vault{bucket: unreadable{d.down}})
 			d.s.settleLost(t.Context())
-			if left := intentsLeft(t, d.s); len(left) != 1 || left[0].kind != intentCreate || !d.stored(snapshot) {
-				t.Fatalf("decided: %+v; its snapshot is stored: %v", left, d.stored(snapshot))
+			if left := intentsLeft(t, d.s); len(left) != 1 || left[0].kind != intentCreate || !d.stored(backup) {
+				t.Fatalf("decided: %+v; its backup is stored: %v", left, d.stored(backup))
 			}
 			if _, err := d.rmEnvironment(t.Context(), env); rpc.KindOf(err) != rpc.Conflict || strings.Contains(err.Error(), "--lost") {
 				t.Fatalf("the delete: %v", err)

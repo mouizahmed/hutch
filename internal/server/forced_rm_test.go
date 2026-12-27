@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -27,14 +25,8 @@ func TestForcedDeleteCallsOffAHungMachine(t *testing.T) {
 			return f.call(f.s.boxWake, api.IDParams{ID: "x"})
 		}},
 		"save": {api.BoxRunning, func(ctx context.Context, f *movingFixture) error {
-			w := httptest.NewRecorder()
-			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/boxes/x/snapshots", nil)
-			r.SetPathValue("id", "x")
-			f.s.httpSnapshotBox(w, r, nil)
-			if w.Code >= 300 {
-				return errors.New(w.Body.String())
-			}
-			return nil
+			_, err := f.s.boxFork(ctx, mustJSON(api.ForkParams{Source: "x", ID: "copy-" + randomHex(2)}), nil)
+			return err
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -55,7 +47,7 @@ func TestForcedDeleteCallsOffAHungMachine(t *testing.T) {
 			}
 			done := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
 			serveWorker(t, f.s, "w-src", api.Worker{Name: "src", Class: "intel", CPUs: 8, MemMiB: 16384}, rpc.Mux{
-				api.BoxSleep: hang, api.BoxWake: hang, api.BoxSnapshot: hang, api.BoxRm: done, api.BoxNetwork: done,
+				api.BoxSleep: hang, api.BoxWake: hang, api.BoxSave: hang, api.BoxRm: done, api.BoxNetwork: done,
 			})
 			op := background(func() error { return test.run(t.Context(), f) })
 			<-asked

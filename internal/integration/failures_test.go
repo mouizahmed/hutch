@@ -74,7 +74,7 @@ else:
  c.close()
 r=subprocess.run(['/usr/local/bin/hutchd','box','checkpoint',name],capture_output=True,text=True,timeout=40)
 assert r.returncode!=0 and 'disk is nearly full' in r.stderr, ('checkpoint of a frozen box',r.returncode,r.stderr)
-print('Paused with an uncommitted partial snapshot; persisted generation',box['generation'])`, id)
+print('Paused with an uncommitted partial save; persisted generation',box['generation'])`, id)
 	remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
 	daemonReady(t)
 	if port(t, id) != "3" {
@@ -163,7 +163,7 @@ print(json.dumps({'counter':counter}))`, id, box.ReachIP)
 	if port(t, id) != strconv.Itoa(result.Counter+2) {
 		t.Fatal("checkpoint retry did not preserve process memory")
 	}
-	t.Log("full-disk checkpoint failure resumed the box, retained the prior snapshot, and recovered after space was freed")
+	t.Log("full-disk checkpoint failure resumed the box, retained the prior save, and recovered after space was freed")
 
 	// A wake killed while mounting the box's disk leaves it mounted, and the next
 	// wake replaces the file under it: the box must not run on the old one.
@@ -329,14 +329,14 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 	}{
 		// The first of these is the box's first save since it booted (HUTCH-351).
 		{name: "first save", file: "/mem", calls: "openat", action: "signal=KILL"},
-		{name: "snapshot written", file: "", calls: "mkdirat", action: "signal=KILL"},
+		{name: "save written", file: "", calls: "mkdirat", action: "signal=KILL"},
 		{name: "before the memory is merged", file: "/mem", calls: "openat", action: "signal=KILL"},
 		{name: "merging the memory", file: "/mem", calls: "pwrite64,fallocate", action: "signal=KILL"},
 		{name: "before the VM state is kept", file: "/vmstate", calls: "renameat,renameat2", action: "signal=KILL"},
 		{name: "before the disk is copied", file: "/rootfs.ext4", calls: "openat", action: "signal=KILL"},
 		{name: "full disk", file: "/mem", calls: "openat", action: "error=ENOSPC"},
 		{name: "sleeping", file: "/vmstate", calls: "renameat,renameat2", action: "signal=KILL", sleeping: true},
-		// The snapshot is complete and the VM stopped: the box sleeps with it (HUTCH-375).
+		// The save is complete and the VM stopped: the box sleeps with it (HUTCH-375).
 		{name: "slept, not recorded", file: "../console.in", calls: "unlinkat", action: "signal=KILL", sleeping: true},
 	}
 	for i, step := range steps {
@@ -481,7 +481,7 @@ i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; do
 
 	remote(t, "hutchd", "box", "checkpoint", a)
 	whole(a, "a checkpoint")
-	mustCall(t, api.BoxForkNow, api.ForkParams{Source: a, ID: fork}, nil)
+	mustCall(t, api.BoxFork, api.ForkParams{Source: a, ID: fork}, nil)
 	sums[fork] = sums[a]
 	whole(a, "a fork")
 	whole(fork, "a fork")
@@ -509,10 +509,10 @@ i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; do
 		whole(id, "sleeping and waking at once")
 	}
 
-	// No room for the save: nothing is written where the next snapshot goes.
-	snapshots := "/var/lib/hutch/boxes/" + a + "/snapshots"
-	remote(t, "mount", "-t", "tmpfs", "-o", "size=1m", "none", snapshots)
-	t.Cleanup(func() { remote(t, "sh", "-c", quoteRemote("! mountpoint -q "+snapshots+" || umount -l "+snapshots)) })
+	// No room for the save: nothing is written where the next save goes.
+	saves := "/var/lib/hutch/boxes/" + a + "/snapshots"
+	remote(t, "mount", "-t", "tmpfs", "-o", "size=1m", "none", saves)
+	t.Cleanup(func() { remote(t, "sh", "-c", quoteRemote("! mountpoint -q "+saves+" || umount -l "+saves)) })
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	if err := call(ctx, api.BoxSleep, api.IDParams{ID: a}, nil); err == nil {
@@ -520,7 +520,7 @@ i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; do
 	}
 	whole(a, "a failed sleep")
 	// gVisor keeps the failed image open until the box stops.
-	remote(t, "umount", "-l", snapshots)
+	remote(t, "umount", "-l", saves)
 }
 
 // A box that sleeps while its disk is busy has a working disk after a warm wake

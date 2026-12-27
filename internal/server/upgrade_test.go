@@ -126,7 +126,7 @@ func TestHTTPUpgradeCheckpointFirstAndUnreachableSkip(t *testing.T) {
 		ID: "w-lead", Name: "lead-host", Online: true, Version: "v0.2.0",
 		Boxes: []api.Box{{ID: "box-lead", State: api.BoxRunning}},
 	}, rpc.Mux{
-		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		api.BoxSave: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams
 			_ = json.Unmarshal(raw, &p)
 			if p.ID != "box-lead" {

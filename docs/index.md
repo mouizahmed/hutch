@@ -4,7 +4,7 @@ sidebarTitle: "Overview"
 description: "What Hutch is, what you need, and where to start."
 ---
 
-Hutch gives every coding agent its own computer, on a Linux machine you rent or own. Each agent works in a box: an isolated machine cloned from a snapshot of your environment's setup, with its own files, processes, and services. Terminals keep running when you disconnect, and idle boxes sleep until you come back.
+Hutch gives every coding agent its own computer, on a Linux machine you rent or own. Each agent works in a box: an isolated machine cloned from a template of your environment's setup, with its own files, processes, and services. Terminals keep running when you disconnect, and idle boxes sleep until you come back.
 
 These guides describe Hutch v0.2.5. Hutch is early software and has not had an independent security review; read the [security model](security.md) before giving boxes access to anything you care about.
 
@@ -26,7 +26,7 @@ See [install and requirements](install.md) for the details.
 
 ## How it fits together
 
-You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your environments and boxes. The CLI talks to it over SSH. An environment is zero or more Git repositories plus a recipe, secrets and settings; building the recipe and taking a snapshot makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
+You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your environments and boxes. The CLI talks to it over SSH. An environment is zero or more Git repositories plus a recipe, secrets and settings; building the recipe and publishing it makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
 
 ## Releases
 

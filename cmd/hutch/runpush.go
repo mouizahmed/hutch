@@ -27,8 +27,7 @@ type pushOpts struct {
 	from    string
 	image   string
 	on      string
-	cpus    int
-	memMiB  int
+	size    sizeFlags
 	keep    bool
 	profile string
 }
@@ -56,6 +55,10 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	workdir := "/workspace"
 	if w := strings.Trim(o.workdir, "/"); w != "" {
 		workdir = path.Join(workdir, w)
+	}
+	memMiB, err := o.size.memMiB()
+	if err != nil {
+		return err
 	}
 	name := o.name
 	if name == "" {
@@ -90,9 +93,9 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	start := time.Now()
 	var b api.Box
 	if o.from != "" {
-		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, VCPUs: o.cpus, MemMiB: o.memMiB, Profile: o.profile, Worker: o.on}, &b, stderr, stderr)
+		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, VCPUs: o.size.cpu, MemMiB: memMiB, Profile: o.profile, Worker: o.on}, &b, stderr, stderr)
 	} else {
-		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: cmp.Or(o.image, api.DefaultImage), VCPUs: o.cpus, MemMiB: o.memMiB,
+		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: cmp.Or(o.image, api.DefaultImage), VCPUs: o.size.cpu, MemMiB: memMiB,
 			Worker: o.on, Profile: o.profile, Agents: true}, &b, stderr, stderr)
 	}
 	if err != nil {

@@ -725,7 +725,7 @@ func TestBoxProfileOrder(t *testing.T) {
 		t.Helper()
 		source := req.From
 		if source == "" {
-			source = req.FromBox
+			source = req.WorkFrom
 		}
 		if got, err := s.grantsFor(t.Context(), []string{"*"}, req.Profile, source, req.Environment); err != nil || !slices.Equal(got, []string{want + ":*"}) {
 			t.Errorf("%s: the box gets %v, %v; want %s", step, got, err, want)

@@ -88,7 +88,7 @@ func TestReconcile(t *testing.T) {
 	if err := s.store.deleteBox("gone", "removed"); err != nil {
 		t.Fatal(err)
 	}
-	// "backed" has a snapshot in environment p, sealed with p's key; "unknown"
+	// "backed" has a backup in environment p, sealed with p's key; "unknown"
 	// only claims p.
 	mem := bucket.NewMem()
 	s.vault.Store(&vault{bucket: mem})

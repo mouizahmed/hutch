@@ -18,7 +18,7 @@ export interface NewEnvironment extends CreateEnvironment {
 }
 
 const MODES = [
-  { value: "build_snapshot", label: "Build & snapshot now", desc: "Makes v1, so new boxes work right away." },
+  { value: "publish", label: "Build & publish now", desc: "Makes v1, so new boxes work right away." },
   { value: "template_box", label: "Boot template box", desc: "Set it up in a box first, by hand or with an agent." },
   { value: "register", label: "Only add it", desc: "Nothing is built yet." },
 ] as const;
@@ -49,7 +49,7 @@ export function AddEnvironmentModal({
   const [chosen, setChosen] = useState<string | null>(null);
   const [refName, setRefName] = useState("");
   const [name, setName] = useState("");
-  const [mode, setMode] = useState<(typeof MODES)[number]["value"]>("build_snapshot");
+  const [mode, setMode] = useState<(typeof MODES)[number]["value"]>("publish");
   const [script, setScript] = useState("");
   const [secretPath, setSecretPath] = useState(".env");
   const [secretText, setSecretText] = useState("");

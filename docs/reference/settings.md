@@ -72,9 +72,9 @@ Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#s
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `template.build_timeout` | `1h` | environment | A template build that runs longer fails. *duration, 1m to 24h.* |
-| `template.quiet_timeout` | `2m` | environment | How long a snapshot waits for the environment's services to be up. *duration, 1s to 1h.* |
+| `template.quiet_timeout` | `2m` | environment | How long publishing a template waits for the environment's services to be up. *duration, 1s to 1h.* |
 | `image` | none | environment | A published image (like node:22) the template is built from, instead of the recipe's Dockerfile. *text.* |
-| `retention.template_versions` | `2` | machine | Template versions kept per environment, besides those boxes were forked from. *whole number, 1 to 100.* |
+| `retention.template_versions` | `3` | machine | Template versions kept per environment, besides those boxes were forked from. *whole number, 1 to 100.* |
 
 ## The machine
 
@@ -129,13 +129,13 @@ Control plane HTTP/JSON API and MCP server.
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `checkpoint.first_after` | `2m` | machine | A new box takes its first checkpoint after this long active, so it soon has a snapshot to recover from. *duration, 30s to 24h.* |
-| `checkpoint.interval` | `15m` | machine | Awake, active boxes are snapshotted to the bucket this often: the most work losing the machine loses. *duration, 1m to 24h.* |
+| `checkpoint.first_after` | `2m` | machine | A new box takes its first checkpoint after this long active, so it soon has a save to recover from. *duration, 30s to 24h.* |
+| `checkpoint.interval` | `15m` | machine | Awake, active boxes are backed up to the bucket this often: the most work losing the machine loses. *duration, 1m to 24h.* |
 | `archive_after` | `30d` | user | A box asleep this long drops its memory and keeps its disk; waking it is a cold boot. *duration, 1d to 3650d.* |
-| `retention.box_checkpoints` | `3` | machine | Snapshots kept in the bucket per box. *whole number, 1 to 100.* |
+| `retention.box_checkpoints` | `3` | machine | Backups kept in the bucket per box. *whole number, 1 to 100.* |
 | `backup.interval` | `1m` | machine | How often the machine backs up its database to the bucket, when it changed. *duration, 10s to 1h.* |
 | `backup.warn_after` | `5m` | machine | Hutch doctor warns when changes have waited this long for a backup. *duration, 1m to 24h.* |
-| `retention.box_heads` | `30d` | machine | On a bucket with Object Lock, how long each box snapshot's head stays locked, so nobody can roll the box back by deleting its newest snapshots. *duration, 1d to 3650d.* |
+| `retention.box_heads` | `30d` | machine | On a bucket with Object Lock, how long each box backup's head stays locked, so nobody can roll the box back by deleting its newest backups. *duration, 1d to 3650d.* |
 | `retention.backups` | `30d` | machine | Backups of the machine's database are kept this long: all from the last hour, then one per hour for a day, then one per day. *duration, 1d to 3650d.* |
 | `gc.interval` | `24h` | machine | How often the machine deletes bucket chunks nothing uses. *duration, 1h to 30d.* |
 | `gc.grace` | `24h` | machine | Chunks younger than this are never deleted, so a sweep can't race an upload. *duration, 1h to 30d.* |

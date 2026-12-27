@@ -93,12 +93,12 @@ var (
 		disk: diskVersion, code: codeLatest, secrets: secretsCurrent,
 		onCreate: true, network: netEnvironment, logins: loginsProfile}
 
-	// Fork, --from and snapshot restore.
+	// Fork and --from.
 	fromBoxCopy = boxRow{name: "copy", own: true,
 		disk: diskSource, code: codeSources, secrets: secretsInDisk,
 		network: netCopy, logins: loginsSource}
 
-	// --from-box.
+	// --work-from.
 	fromWork = boxRow{name: "work", own: true,
 		disk: diskVersion, code: codeWork, secrets: secretsCurrent,
 		onCreate: true, network: netStricter, logins: loginsSource}
@@ -241,7 +241,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		}
 		return b, w, err
 	}
-	// A version's snapshot with an older guest than this machine's, or other
+	// A version's saved memory with an older guest than this machine's, or other
 	// agents than there are now, is replaced in the background.
 	if n.row.disk == diskVersion && n.row.name != templateRefresh.name && (b.StaleGuest || s.agentsOutdated(n.version)) {
 		b.StaleGuest = false
@@ -560,12 +560,10 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 				return nil, nil, err
 			}
 		}
-		// A copy is of the box as it is now, unless its last snapshot is asked
-		// for.
-		if n.source.State == api.BoxRunning && !n.LastSnapshot {
+		if n.source.State == api.BoxRunning {
 			step(stdout, "save %s, to copy it as it is now", n.source.ID)
 			if err := bounded(ctx, saveLimit(n.source.MemMiB), stdout, stderr, func(ctx context.Context, _, _ io.Writer) error {
-				_, err := s.callForBox(ctx, w, api.BoxSnapshot, api.IDParams{ID: n.source.ID})
+				_, err := s.callForBox(ctx, w, api.BoxSave, api.IDParams{ID: n.source.ID})
 				return err
 			}); err != nil {
 				return nil, nil, fmt.Errorf("save %s: %w", n.source.ID, err)
@@ -610,9 +608,9 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 // the server makes a box.
 func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Box, error) {
 	p := n.ForkParams
-	p.FromBox, p.FromWorktree = "", ""
+	p.WorkFrom, p.FromWorktree = "", ""
 	p.Creating = true
-	p.VCPUs, p.MemMiB, p.LastSnapshot = 0, 0, false
+	p.VCPUs, p.MemMiB = 0, 0
 	// A copy's branch is made in the box, not by its worker.
 	if n.row.code == codeSources {
 		p.Branch = ""
@@ -889,7 +887,7 @@ func (s *Server) branchCopy(ctx context.Context, w *workerConn, n *newBox, box s
 }
 
 // resizeBox gives a new box the size asked for, where it differs from the one
-// it has. A forked memory snapshot only restores at its own size, so another
+// it has. A forked save's memory only restores at its own size, so another
 // one costs a cold boot.
 func (s *Server) resizeBox(ctx context.Context, b *api.Box, vcpus, memMiB int, stdout, stderr io.Writer) error {
 	resize := api.ResizeParams{ID: b.ID}

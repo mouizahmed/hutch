@@ -9,7 +9,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/durable"
 )
 
-// MOU-95: on a bucket with Object Lock, a box's newest snapshot is named by a
+// MOU-95: on a bucket with Object Lock, a box's newest backup is named by a
 // locked head, so deleting its manifests rolls nothing back even when the lead's
 // own record is older, as after restoring the lead from an old backup.
 func TestLockedHeads(t *testing.T) {
@@ -33,7 +33,7 @@ func TestLockedHeads(t *testing.T) {
 		if err := (&durable.Store{Bucket: lm}).PutManifest(ctx, s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.recordSnapshot(ctx, store, "", gen); err != nil {
+		if err := s.recordBackup(ctx, store, "", gen); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,8 +52,8 @@ func TestLockedHeads(t *testing.T) {
 	// A head they forge, without the environment's key, counts for nothing.
 	lm.PutLocked(ctx, durable.ManifestName(headDir(store.Prefix), "", 9), []byte("forged"), now.Add(time.Hour))
 
-	if _, gen, err := s.latestSnapshot(ctx, store); !errors.Is(err, errRolledBack) {
-		t.Fatalf("restore after the newest snapshots were deleted: gen %d, %v", gen, err)
+	if _, gen, err := s.latestBackup(ctx, store); !errors.Is(err, errRolledBack) {
+		t.Fatalf("restore after the newest backups were deleted: gen %d, %v", gen, err)
 	}
 	if o, g, ok, _ := s.lockedHead(ctx, store); !ok || o != "" || g != 4 {
 		t.Fatalf("locked head %q %d %v, want generation 4", o, g, ok)

@@ -26,7 +26,7 @@ func (v *repoVM) deniedEnvironment(name string) {
 	v.t.Helper()
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": name,
 		"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}}, "recipe": map[string]string{"hutch.toml": "network.egress = \"deny\"\n"}}, http.StatusCreated)
-	v.snapshot(name, map[string]any{})
+	v.template(name, map[string]any{})
 }
 
 // refused fails unless making a box of environment is answered as the user's to
@@ -239,7 +239,7 @@ func TestMirrorLeavesWithItsRepository(t *testing.T) {
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "lim",
 		"repos":  []map[string]any{{"repo": "github.com/acme/app", "path": "."}, {"repo": "github.com/acme/lib", "path": "lib"}},
 		"recipe": map[string]string{"hutch.toml": "network.egress = \"deny\"\n"}}, http.StatusCreated)
-	v.snapshot("lim", map[string]any{})
+	v.template("lim", map[string]any{})
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": "lim"}, http.StatusCreated)
 	id := v.detail("lim").Environment.ID
 	app, lib := v.s.mirrorPath(id, "github.com/acme/app"), v.s.mirrorPath(id, "github.com/acme/lib")

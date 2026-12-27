@@ -10,7 +10,7 @@ import (
 )
 
 // S12: deleting a box's newest manifests doesn't silently roll it back. The
-// lead remembers the newest snapshot it knew the bucket had, and refuses to
+// lead remembers the newest backup it knew the bucket had, and refuses to
 // restore an older one; a removed box's record goes with it.
 func TestRestoreNeverRollsBack(t *testing.T) {
 	ctx := t.Context()
@@ -28,7 +28,7 @@ func TestRestoreNeverRollsBack(t *testing.T) {
 	if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", 3), m); err != nil {
 		t.Fatal(err)
 	}
-	if _, gen, err := s.latestSnapshot(ctx, store); err != nil || gen != 3 {
+	if _, gen, err := s.latestBackup(ctx, store); err != nil || gen != 3 {
 		t.Fatalf("latest: %d %v", gen, err)
 	}
 
@@ -36,7 +36,7 @@ func TestRestoreNeverRollsBack(t *testing.T) {
 	if err := mem.Delete(ctx, durable.ManifestName(store.Prefix, "", 3)); err != nil {
 		t.Fatal(err)
 	}
-	if _, gen, err := s.latestSnapshot(ctx, store); !errors.Is(err, errRolledBack) {
+	if _, gen, err := s.latestBackup(ctx, store); !errors.Is(err, errRolledBack) {
 		t.Fatalf("after the newest manifest was deleted: gen %d, %v", gen, err)
 	}
 

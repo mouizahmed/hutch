@@ -201,7 +201,7 @@ func (w *Worker) recoverBox(ctx context.Context, id string) error {
 		}
 		cancel()
 		if w.adopt(b) {
-			log.Printf("%s: keeping snapshot %d, written before hutchd stopped", id, b.Generation)
+			log.Printf("%s: keeping save %d, written before hutchd stopped", id, b.Generation)
 			if err := w.save(b); err != nil {
 				return err
 			}

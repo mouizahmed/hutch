@@ -64,7 +64,6 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BoxExec:            viaRoute("POST /v1/boxes/{id}/exec"),
 	api.BoxExecDetach:      viaRoute("POST /v1/boxes/{id}/exec"), // with "detach": true
 	api.BoxFork:            viaRoute("POST /v1/boxes/{id}/fork"),
-	api.BoxForkNow:         viaRoute("POST /v1/boxes/{id}/fork"),
 	api.BoxList:            viaRoute("GET /v1/boxes"),
 	api.BoxPlan:            viaRoute("POST /v1/boxes"), // with "dry_run": true
 	api.BoxMove:            viaRoute("POST /v1/boxes/{id}/move"),

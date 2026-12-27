@@ -99,8 +99,8 @@ type CreateBoxRequest struct {
 	MemMiB      int    `json:"mem_mib,omitempty"`
 	DiskBytes   int64  `json:"disk_bytes,omitempty"`
 	From        string `json:"from,omitempty"`
-	FromBox     string `json:"from_box,omitempty"`
-	// FromWorktree is the branch of FromBox's worktree to copy instead of /workspace.
+	WorkFrom    string `json:"work_from,omitempty"`
+	// FromWorktree is the branch of WorkFrom's worktree to copy instead of /workspace.
 	FromWorktree string   `json:"from_worktree,omitempty"`
 	Egress       string   `json:"egress,omitempty"`
 	Domains      []string `json:"domains,omitempty"`

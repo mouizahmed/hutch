@@ -36,7 +36,7 @@ For each run, the service:
 1. Creates a box with `POST /v1/boxes` and `{"egress": "deny", "credentials": [], "ttl": "10m"}`.
    - `credentials: []` grants the box no logins, so nothing in it can authenticate as you to GitHub, Anthropic or OpenAI.
    - `egress: deny` drops the box's direct outbound traffic, and the HTTPS proxy lets it reach no domains (with no logins, none of the logins' hosts either). Private networks, the machine and other boxes are blocked whatever the egress setting.
-   - `ttl` is the backstop: if the service dies mid-run, the lead still removes the box, running or asleep, with its snapshots, after ten minutes.
+   - `ttl` is the backstop: if the service dies mid-run, the lead still removes the box, running or asleep, with its backups, after ten minutes.
    - The box is a fork of the machine's default template at its size. Asking for another size makes the box cold boot to resize.
 2. Runs the code with `POST /v1/boxes/{id}/exec`: the program goes in on `stdin`, never into a shell string, with `argv` like `["node", "-"]`, a `timeout` of 30 seconds, and the box's unprivileged `dev` user.
 3. Removes the box with `DELETE /v1/boxes/{id}?force=true` whether the run worked or not.

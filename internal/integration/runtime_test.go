@@ -263,9 +263,9 @@ test "$status" = 502 || { echo "expected proxy refusal, got $status" >&2; exit 1
 		t.Fatalf("another user can read:\n%s", got)
 	}
 
-	t.Run("refused snapshot notifies", func(t *testing.T) {
+	t.Run("refused memory notifies", func(t *testing.T) {
 		if os.Getenv("HUTCH_TEST_BACKEND") != "firecracker" {
-			t.Skip("Firecracker snapshot refusal")
+			t.Skip("Firecracker memory refusal")
 		}
 		out := "/tmp/" + child + "-cold-wake"
 		var before api.Configs
@@ -290,7 +290,7 @@ test "$status" = 502 || { echo "expected proxy refusal, got $status" >&2; exit 1
 		vmstate := fmt.Sprintf("/var/lib/hutch/boxes/%s/snapshots/%d/vmstate", child, clone.Generation)
 		remote(t, "sh", "-c", "'printf refused > "+vmstate+"'")
 		if got := inBox(t, child, "cat /workspace/marker"); got != "child" {
-			t.Fatalf("refused snapshot lost its disk: %q", got)
+			t.Fatalf("refused memory lost its disk: %q", got)
 		}
 		deadline := time.Now().Add(45 * time.Second)
 		for {

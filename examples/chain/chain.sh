@@ -42,7 +42,7 @@ prompt() {
 # start creates box $1 running the agent with prompt $2, from box $3 if given.
 start() {
 	local flags=(--name "$1")
-	[ -n "${3:-}" ] && flags+=(--from-box "$3")
+	[ -n "${3:-}" ] && flags+=(--work-from "$3")
 	[ -n "${CHAIN_AGENT:-}" ] && flags+=(--agent "$CHAIN_AGENT")
 	[ -n "${CHAIN_TTL:-}" ] && flags+=(--ttl "$CHAIN_TTL")
 	echo "==> $1"

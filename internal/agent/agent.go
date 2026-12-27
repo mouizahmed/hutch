@@ -97,7 +97,7 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 
 // Drain waits for the login refreshes under way to be stored, for a stop: their
 // providers have ended the old tokens. As the machine stops, it also waits for
-// snapshots to reach the disk.
+// saves to reach the disk.
 func (a *Agent) Drain() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -346,9 +346,9 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			_, err := w.SetCreating(p.ID, false)
 			return nil, err
 		}),
-		api.BoxSleep:    byID(w.Sleep),
-		api.BoxWake:     byID(w.Wake),
-		api.BoxSnapshot: byID(w.Checkpoint),
+		api.BoxSleep: byID(w.Sleep),
+		api.BoxWake:  byID(w.Wake),
+		api.BoxSave:  byID(w.Checkpoint),
 		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
 			b, err := w.SetNetwork(p.ID, p.Egress, p.Domains, p.Allow)
 			if err != nil {

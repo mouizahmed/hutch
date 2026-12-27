@@ -15,7 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// movingFixture is box x, asleep on w-src with snapshot 3 in the bucket, and a
+// movingFixture is box x, asleep on w-src with backup 3 in the bucket, and a
 // destination w-dst whose restores wait to be released. calls lists what the
 // two machines were asked, as "src:box.rm".
 type movingFixture struct {
@@ -99,7 +99,7 @@ func (f *movingFixture) move() {
 	}()
 }
 
-// awaitingUpload starts a move of x whose newest snapshot isn't in the bucket.
+// awaitingUpload starts a move of x whose newest backup isn't in the bucket.
 func (f *movingFixture) awaitingUpload() {
 	f.t.Helper()
 	b, _ := f.s.store.box("x")
@@ -313,7 +313,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 			}
 			f.s.finishRemovals(t.Context())
 			if hasManifest(t, f.mem, f.store, claimed.Owner, 3) {
-				t.Fatal("the dropped copy's snapshot stayed")
+				t.Fatal("the dropped copy's backup stayed")
 			}
 		})
 	}
@@ -506,9 +506,9 @@ func TestSourceReconnectsDuringAMove(t *testing.T) {
 	}
 }
 
-// A snapshot in the bucket with a box's number isn't the box's until its machine
+// A backup in the bucket with a box's number isn't the box's until its machine
 // says it uploaded it: a machine put back to an earlier state counts from there.
-func TestMoveWaitsForTheBoxsOwnSnapshot(t *testing.T) {
+func TestMoveWaitsForTheBoxsOwnBackup(t *testing.T) {
 	f := newMovingFixture(t)
 	for uploaded, want := range map[int]bool{2: false, 3: true} {
 		b, err := f.s.store.box("x")
@@ -520,7 +520,7 @@ func TestMoveWaitsForTheBoxsOwnSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := f.s.stored(t.Context(), "x", f.store, 3); got != want {
-			t.Errorf("uploaded %d: snapshot 3 stored = %v, want %v", uploaded, got, want)
+			t.Errorf("uploaded %d: backup 3 stored = %v, want %v", uploaded, got, want)
 		}
 	}
 }

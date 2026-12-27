@@ -251,7 +251,7 @@ func (s *Server) uploading(purge intent) (string, error) {
 
 func (s *Server) notYet(in intent, err error) error {
 	if in.kind == intentPurge {
-		return fmt.Errorf("the bucket still has snapshots of %s (%w): deleting them is tried again every minute", in.target, err)
+		return fmt.Errorf("the bucket still has backups of %s (%w): deleting them is tried again every minute", in.target, err)
 	}
 	return fmt.Errorf("%s hasn't removed its copy of %s (%w): it's tried again every minute", s.workerName(in.worker), in.target, err)
 }
@@ -292,7 +292,7 @@ func (s *Server) finishOne(ctx context.Context, in intent, conn *workerConn) err
 		if first, err := s.uploading(in); err != nil {
 			return err
 		} else if first != "" {
-			return fmt.Errorf("the bucket's snapshots of %s go once %s has removed its copy", in.target, s.workerName(first))
+			return fmt.Errorf("the bucket's backups of %s go once %s has removed its copy", in.target, s.workerName(first))
 		}
 		if err := s.purge(ctx, in); err != nil {
 			return s.notYet(in, err)

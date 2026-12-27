@@ -51,7 +51,7 @@ const (
 )
 
 // move puts a box on another worker through the bucket: warm (processes and all)
-// on a worker of its snapshot class, else cold (its disk, booted; agents' threads
+// on a worker of its machine class, else cold (its disk, booted; agents' threads
 // come back exited). A box that was awake is awake again afterwards.
 func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr io.Writer) (api.MoveResult, error) {
 	var r api.MoveResult
@@ -109,12 +109,12 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	}
 	if awake {
 		defer s.setKind(ctx, id, holdRestart)()
-		fmt.Fprintf(stdout, "Snapshotting %s...\n", id)
+		fmt.Fprintf(stdout, "Saving %s...\n", id)
 		if b, err = s.callForBox(context.WithoutCancel(ctx), src, api.BoxSleep, api.IDParams{ID: id}); err != nil {
 			return r, err
 		}
 	}
-	fmt.Fprintf(stdout, "Waiting for snapshot %d to reach the bucket...\n", b.Generation)
+	fmt.Fprintf(stdout, "Waiting for save %d to reach the bucket...\n", b.Generation)
 	if err := s.waitStored(mctx, id, store, b.Generation, 30*time.Minute); err != nil {
 		return r, cancelled(err)
 	}
@@ -162,7 +162,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		}
 		return r, nil
 	}
-	// The restored copy has the policy its snapshot was saved with.
+	// The restored copy has the policy it was saved with.
 	if err := s.syncNetwork(ctx, w, id); err != nil {
 		return r, fmt.Errorf("moved, but %w", err)
 	}
@@ -171,7 +171,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 
 // stored reports whether the bucket has box id's generation gen. Its machine has
 // to say it uploaded it: a machine put back to an earlier state, or that lost its
-// last saves in a power cut, uses the numbers of snapshots the bucket has again.
+// last saves in a power cut, uses the numbers of backups the bucket has again.
 func (s *Server) stored(ctx context.Context, id string, store *api.Store, gen int) bool {
 	b, err := s.store.box(id)
 	if err != nil || b.Uploaded < gen {
@@ -194,11 +194,11 @@ func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, ge
 			return err
 		}
 		if lost, err := s.workerLost(b.Worker); err == nil && lost || b.Generation < gen {
-			return fmt.Errorf("snapshot %d of %s was lost before it reached the bucket: try again", gen, id)
+			return fmt.Errorf("save %d of %s was lost before it reached the bucket: try again", gen, id)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("snapshot %d didn't reach the bucket within %s", gen, timeout)
+			return fmt.Errorf("save %d didn't reach the bucket within %s", gen, timeout)
 		case <-time.After(3 * time.Second):
 		}
 	}
@@ -389,7 +389,7 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 	return nil
 }
 
-// boxResize changes a box's size with a cold boot: it sleeps (a snapshot), drops
+// boxResize changes a box's size with a cold boot: it sleeps (a save), drops
 // its memory, takes the new size, and wakes, on another worker if it no longer
 // fits its own. Its agents' threads come back exited.
 func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
@@ -435,7 +435,7 @@ func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr 
 	awake := b.State == api.BoxRunning
 	if awake {
 		defer s.setKind(ctx, p.ID, holdRestart)()
-		fmt.Fprintf(stdout, "Snapshotting %s...\n", p.ID)
+		fmt.Fprintf(stdout, "Saving %s...\n", p.ID)
 		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: p.ID}); err != nil {
 			return nil, err
 		}
@@ -543,7 +543,7 @@ func (s *Server) relieve(w *workerConn) {
 }
 
 // lose gives up a lost worker's boxes. Each in the bucket comes back elsewhere
-// from its newest snapshot, at a raised ownership number: the awake ones at
+// from its newest backup, at a raised ownership number: the awake ones at
 // once, the rest when used. One never uploaded is forgotten here; its only copy
 // is on that machine, and returns as <box>-returned if the machine is added again.
 func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
@@ -573,8 +573,8 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 		store, err := s.storeOf(b)
 		var at time.Time
 		if err == nil {
-			at, err = s.snapshotTime(ctx, store)
-			if err != nil && !errors.Is(err, errNoSnapshot) {
+			at, err = s.backupTime(ctx, store)
+			if err != nil && !errors.Is(err, errNoBackup) {
 				return fmt.Errorf("%s: reading the bucket: %w (nothing was changed; try again)", b.ID, err)
 			}
 		}
@@ -588,14 +588,14 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 		age := time.Since(at).Round(time.Second)
 		if b.State == api.BoxRunning {
 			wake = append(wake, b.ID)
-			fmt.Fprintf(stdout, "%s: back elsewhere now, from its snapshot of %s ago (work since then is lost)\n", b.ID, age)
+			fmt.Fprintf(stdout, "%s: back elsewhere now, from its backup of %s ago (work since then is lost)\n", b.ID, age)
 		} else {
-			fmt.Fprintf(stdout, "%s: back elsewhere when you use it, from its snapshot of %s ago\n", b.ID, age)
+			fmt.Fprintf(stdout, "%s: back elsewhere when you use it, from its backup of %s ago\n", b.ID, age)
 		}
 		if err := s.store.setBoxAsleep(b.ID); err != nil {
 			return err
 		}
-		s.store.event(b.ID, "lost", fmt.Sprintf("%s was lost; restored from the bucket when used, from its snapshot of %s ago", w.Name, age))
+		s.store.event(b.ID, "lost", fmt.Sprintf("%s was lost; restored from the bucket when used, from its backup of %s ago", w.Name, age))
 	}
 	if err := s.store.setWorkerGone(w.ID); err != nil {
 		return err
@@ -610,9 +610,9 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 	return nil
 }
 
-// snapshotTime is when the newest snapshot of a box in the bucket was written.
-func (s *Server) snapshotTime(ctx context.Context, store *api.Store) (time.Time, error) {
-	owner, gen, err := s.latestSnapshot(ctx, store)
+// backupTime is when the newest backup of a box in the bucket was written.
+func (s *Server) backupTime(ctx context.Context, store *api.Store) (time.Time, error) {
+	owner, gen, err := s.latestBackup(ctx, store)
 	if err != nil {
 		return time.Time{}, err
 	}

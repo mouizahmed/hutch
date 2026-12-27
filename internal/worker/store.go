@@ -326,7 +326,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 		return nil, err
 	}
 	if m.Box == nil || m.Files["rootfs.ext4"] == nil {
-		return nil, fmt.Errorf("%s is not a box snapshot", name)
+		return nil, fmt.Errorf("%s is not a box backup", name)
 	}
 	placed := *store
 	store, placed.Shared = &placed, m.Shared

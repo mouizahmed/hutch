@@ -20,7 +20,7 @@ import (
 // networks and templateNumber for it, then s.mu, s.movesMu and s.holdsMu, which
 // are held for no I/O. An environment's delete waits for the work in it before it
 // takes any. defaultMu starts a default template's build; nobody who
-// holds a box takes it. One exception: a --from-box copy takes templateRemoval
+// holds a box takes it. One exception: a --work-from copy takes templateRemoval
 // while it holds its source, a work box, which nothing holding templateRemoval
 // ever waits for. Nobody waits for a box while holding another, but for a delete
 // of several, in the order of their names: a create takes its new box only if

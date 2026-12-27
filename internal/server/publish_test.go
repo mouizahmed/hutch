@@ -490,7 +490,7 @@ func TestPublishesAtOnce(t *testing.T) {
 	d, m, e := newPublishing(t, "")
 	raw := mustJSON(api.TemplateParams{Environment: e.ID, VCPUs: 1, MemMiB: 1024, QuietTimeout: time.Second, BuildTimeout: time.Minute})
 	both(func() error {
-		_, err := d.s.templateSnapshot(t.Context(), raw, rpc.NewOutWriters(io.Discard, io.Discard))
+		_, err := d.s.templatePublish(t.Context(), raw, rpc.NewOutWriters(io.Discard, io.Discard))
 		return err
 	})
 	if versions, err := d.s.store.templates(e.ID); err != nil || len(versions) < 2 || versions[0].Version != 3 || versions[1].Version != 2 || m.boots != 2 {
@@ -514,7 +514,7 @@ func TestPublishesAtOnce(t *testing.T) {
 	_, err = d.s.store.exec(`DELETE FROM template_builds`)
 	d.must(err)
 	build := background(func() error { return d.s.buildForClass(t.Context(), v, w, io.Discard) })
-	_, err = d.s.templateSnapshot(t.Context(), raw, rpc.NewOutWriters(io.Discard, io.Discard))
+	_, err = d.s.templatePublish(t.Context(), raw, rpc.NewOutWriters(io.Discard, io.Discard))
 	if err := errors.Join(err, ends(t, build)); err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestVersionNumberUsedAgain(t *testing.T) {
 	d.must(err)
 	d.must(publishes["a new version"].run(d, w, e))
 	first, _ := m.named("app-v2")
-	old := d.snapshot(d.s.versionStore(e.ID, first.UID))
+	old := d.backup(d.s.versionStore(e.ID, first.UID))
 
 	d.s.store.close()
 	db := d.s.store.path
@@ -557,11 +557,11 @@ func TestVersionNumberUsedAgain(t *testing.T) {
 	if second.UID == first.UID || strings.HasPrefix(old, at.Prefix+"/") {
 		t.Fatalf("the second v2 is stored at %s, with the first's %s", at.Prefix, old)
 	}
-	d.snapshot(at)
+	d.backup(at)
 
 	// A machine with a copy of the first, which was away, doesn't pass for one with the second's.
 	var restored []api.RestoreParams
-	old = d.snapshot(d.s.versionStore(e.ID, first.UID))
+	old = d.backup(d.s.versionStore(e.ID, first.UID))
 	m2 := &fakeMachine{id: "w2"}
 	m2.connect(t, d.s, []api.Box{first}, rpc.Mux{api.BoxRename: renames, api.BoxRestore: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 		var p api.RestoreParams
@@ -829,7 +829,7 @@ func TestUnknownVersionIsPurgedWithItsBox(t *testing.T) {
 	d.must(publishes["a new version"].run(d, w, e))
 	first, _ := m.named("app-v2")
 	d.s.environmentRecord(t.Context(), e.ID)
-	name := d.snapshot(d.s.versionStore(e.ID, first.UID))
+	name := d.backup(d.s.versionStore(e.ID, first.UID))
 
 	d.s.store.close()
 	d.must(putBack(backup, d.s.store.path))
@@ -964,11 +964,11 @@ func TestVersionsUnderStress(t *testing.T) {
 				})
 			}
 			snap := func(*rand.Rand) error {
-				_, err := d.s.templateSnapshot(ctx, raw, rpc.NewOutWriters(io.Discard, io.Discard))
+				_, err := d.s.templatePublish(ctx, raw, rpc.NewOutWriters(io.Discard, io.Discard))
 				return err
 			}
-			run(1, "snapshot", snap)
-			run(2, "snapshot", snap)
+			run(1, "publish", snap)
+			run(2, "publish", snap)
 			run(3, "refresh", func(*rand.Rand) error {
 				v, err := d.s.store.latestTemplate(e.ID)
 				if err == nil {

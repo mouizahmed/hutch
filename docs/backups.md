@@ -19,9 +19,9 @@ Setup offers one; to add it later:
 hutch machine bucket
 ```
 
-You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or RustFS. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's snapshots, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 and RustFS support both; Garage (2.1) supports neither. Hutch checks before it relies on either.
+You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or RustFS. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's backups, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 and RustFS support both; Garage (2.1) supports neither. Hutch checks before it relies on either.
 
-Several machines need a bucket: workers write their boxes' snapshots to it.
+Several machines need a bucket: workers write their boxes' backups to it.
 
 ### The recovery passphrase
 
@@ -40,11 +40,11 @@ Hutch also saves the bucket's details on this computer, sealed with the passphra
 | The lead's state: environments, boxes, logins, settings | Every `backup.interval` (1 minute), when it changed | `retention.backups` (30 days), thinning to one per hour, then one per day |
 | Template versions | When they're made | As long as the version |
 
-A box's snapshots are sealed with its environment's key; a box outside an environment has a key of its own. Snapshots are split into chunks, so unchanged data is uploaded once. Boxes outside an environment start from their machine's default template, the base image with the agents installed: the bucket holds that once per build, under a key of its own, and each box stores only what it changed since, under the box's key. The template's data stays for as long as any box or its backups use it, also after the template is rebuilt. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
+A box's backups are sealed with its environment's key; a box outside an environment has a key of its own. Backups are split into chunks, so unchanged data is uploaded once. Boxes outside an environment start from their machine's default template, the base image with the agents installed: the bucket holds that once per build, under a key of its own, and each box stores only what it changed since, under the box's key. The template's data stays for as long as any box or its backups use it, also after the template is rebuilt. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
 
 ### Garbage collection
 
-Every `gc.interval` (24 hours), the machine deletes old snapshots and the chunks nothing uses any more. Chunks younger than `gc.grace` (24 hours) are never deleted, so a sweep can't race an upload. A cleanup that's due also runs a few minutes after `hutchd` starts, so a machine that restarts often still gets one, and `hutch doctor` warns after three intervals without a finished one. To run it now:
+Every `gc.interval` (24 hours), the machine deletes old backups and the chunks nothing uses any more. Chunks younger than `gc.grace` (24 hours) are never deleted, so a sweep can't race an upload. A cleanup that's due also runs a few minutes after `hutchd` starts, so a machine that restarts often still gets one, and `hutch doctor` warns after three intervals without a finished one. To run it now:
 
 ```sh
 hutch machine gc
@@ -52,9 +52,9 @@ hutch machine gc
 
 It says how far it's got and shows in `hutch operations`. Ctrl-C stops following it, not the cleanup; `hutch operations cancel <id>` stops it, and says how much it had deleted.
 
-Only the lead holds the bucket's key. Other machines read and write through URLs the lead signs for them, one object at a time, and only for the boxes they run: they can add chunks and their boxes' snapshots, and send a box's newest snapshot again after an interrupted upload, but never change an older one or a template version, or delete anything. Machines that ran an older Hutch kept the key on disk; upgrading removes it, but a copy taken before then still works until you replace the key. Create a new key at your provider, give it to the machine with `hutch machine bucket --key`, then revoke the old one. Do the same whenever a key may have leaked. The lead itself can still delete everything, so turn on your provider's object versioning or retention if you need to recover from a compromised lead.
+Only the lead holds the bucket's key. Other machines read and write through URLs the lead signs for them, one object at a time, and only for the boxes they run: they can add chunks and their boxes' backups, and send a box's newest backup again after an interrupted upload, but never change an older one or a template version, or delete anything. Machines that ran an older Hutch kept the key on disk; upgrading removes it, but a copy taken before then still works until you replace the key. Create a new key at your provider, give it to the machine with `hutch machine bucket --key`, then revoke the old one. Do the same whenever a key may have leaked. The lead itself can still delete everything, so turn on your provider's object versioning or retention if you need to recover from a compromised lead.
 
-A restore never goes back to an older snapshot of a box when newer ones are missing from the bucket: the lead records each box's newest snapshot, and refuses. On a bucket created with Object Lock, the lead also writes a small locked head for each snapshot, kept for `retention.box_heads` (30 days), which nobody can delete, so the check holds even after the lead itself is restored from an older backup. Garbage collection removes heads no restore needs once their lock ends.
+A restore never goes back to an older backup of a box when newer ones are missing from the bucket: the lead records each box's newest backup, and refuses. On a bucket created with Object Lock, the lead also writes a small locked head for each backup, kept for `retention.box_heads` (30 days), which nobody can delete, so the check holds even after the lead itself is restored from an older backup. Garbage collection removes heads no restore needs once their lock ends.
 
 ## A lost machine
 
@@ -64,9 +64,9 @@ For a single machine that's gone, set up a new one from the bucket:
 hutch machine restore <new-ssh-host>
 ```
 
-The new machine must be fresh. Restore asks for the passphrase, installs Hutch, restores the lead's newest backup, and makes the new machine yours. Boxes come back from their newest snapshots the first time you use each one, so the restore itself is quick. Work since a box's last checkpoint is lost, and so are changes since the last state backup, at most `backup.interval`.
+The new machine must be fresh. Restore asks for the passphrase, installs Hutch, restores the lead's newest backup, and makes the new machine yours. Boxes come back from their newest backups the first time you use each one, so the restore itself is quick. Work since a box's last checkpoint is lost, and so are changes since the last state backup, at most `backup.interval`.
 
-If you put a machine's disk back to an earlier state, its boxes can reuse snapshot numbers the bucket already has, and `hutch doctor` warns about the boxes whose new work isn't being backed up. Run `hutch fork <box>` for each: the copy has its own snapshot numbers, so once it's backed up you can remove the original.
+If you put a machine's disk back to an earlier state, its boxes can reuse backup numbers the bucket already has, and `hutch doctor` warns about the boxes whose new work isn't being backed up. Run `hutch fork <box>` for each: the copy has its own backup numbers, so once it's backed up you can remove the original.
 
 ## A lost worker
 
@@ -76,7 +76,7 @@ When a worker stays unreachable for `machines.lost_notify_after` (5 minutes), yo
 hutch machine rm --lost <machine>
 ```
 
-This first fences the machine over SSH, restarting its `hutchd` with every box asleep, so it can't keep running its copies. Then its boxes come back on the other machines from their newest snapshots.
+This first fences the machine over SSH, restarting its `hutchd` with every box asleep, so it can't keep running its copies. Then its boxes come back on the other machines from their newest backups.
 
 If the machine can't be reached over SSH, add `--down`, but only if you know it's off or cut off from the bucket and the other machines: otherwise two copies of each of its boxes would keep working. Every machine writes a heartbeat to the bucket, and `--down` is refused while the machine's heartbeat is recent.
 
@@ -92,7 +92,7 @@ If the lead is gone, promote a worker from the backup:
 hutch machine lead <worker-ssh-host> --from-backup
 ```
 
-This asks for the passphrase, fences the old lead over SSH (or, with `--down`, takes your word that it's off), restores the lead's newest backup on the worker, and makes it the lead. Changes since the last state backup, at most `backup.interval`, are lost; boxes made or moved in that window are recovered from the workers' reports, or from the bucket if the machine they moved to is lost. A template version published in it comes back as a sleeping box, for you to remove: take a new snapshot to have it as a version again. The old lead's boxes come back elsewhere when used.
+This asks for the passphrase, fences the old lead over SSH (or, with `--down`, takes your word that it's off), restores the lead's newest backup on the worker, and makes it the lead. Changes since the last state backup, at most `backup.interval`, are lost; boxes made or moved in that window are recovered from the workers' reports, or from the bucket if the machine they moved to is lost. A template version published in it comes back as a sleeping box, for you to remove: publish again to have it as a version again. The old lead's boxes come back elsewhere when used.
 
 Leads are numbered by term in a signed record in the bucket. An old lead that comes back and finds a newer term stops leading, and keeps its old state aside. Once you've checked the new lead, delete that state with `hutch machine forget-stale <ssh-host>`, and add the machine back as a worker with `hutch machine add`.
 

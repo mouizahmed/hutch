@@ -213,7 +213,7 @@ func TestLateReports(t *testing.T) {
 		l := newOrderLead(t)
 		l.answer("a", said("build", asleep, 2, 10))
 		l.answer("a", said("v1", asleep, 2, 20))
-		if err := l.s.store.deleteBox("build", "snapshotted as v1"); err != nil {
+		if err := l.s.store.deleteBox("build", "published as v1"); err != nil {
 			t.Fatal(err)
 		}
 		l.report("a", said("build", asleep, 2, 10))

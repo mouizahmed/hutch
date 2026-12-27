@@ -194,7 +194,6 @@ func TestEnvironmentSettings(t *testing.T) {
 	// A copy keeps its source's size, disk and allowed targets; the source is
 	// the CLI's box, which has them.
 	if source := made["template/cli"]; source != "" {
-		s.must("POST", "/v1/boxes/"+source+"/snapshot", nil, nil)
 		copies := map[string]func(box string) error{
 			"fork/v1": func(box string) error {
 				return s.v1("POST", "/v1/boxes/"+source+"/fork", map[string]any{"name": box}, nil)
@@ -220,10 +219,10 @@ func TestEnvironmentSettings(t *testing.T) {
 		}
 		works := map[string]func(box string) error{
 			"work/v1": func(box string) error {
-				return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "from_box": source}, nil)
+				return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "work_from": source}, nil)
 			},
 			"work/cli": func(box string) error {
-				_, err := s.cli("new", "--from-box", source, "--name", box, "--cmd", "sleep 600")
+				_, err := s.cli("new", "--work-from", source, "--name", box, "--cmd", "sleep 600")
 				return err
 			},
 		}
@@ -299,7 +298,7 @@ func (s *suite) boxWays(e *testEnv) map[string]func(box string) error {
 		"template/cli":      cli("new", "--env", e.Slug),
 		"template/mcp":      create(map[string]any{"environment": e.Slug}, "mcp"),
 		"image/v1":          create(map[string]any{"image": "base", "vcpus": 1, "mem_mib": 1024}, "v1"),
-		"image/cli":         cli("new", "--image", "base", "--cpus", "1", "--mem", "1024"),
+		"image/cli":         cli("new", "--image", "base", "--cpu", "1", "--memory", "1G"),
 		"image/mcp":         create(map[string]any{"image": "base", "vcpus": 1, "mem_mib": 1024}, "mcp"),
 		"image-default/v1":  create(nil, "v1"),
 		"image-default/cli": cli("new"),
@@ -315,7 +314,7 @@ func TestUserSettings(t *testing.T) {
 	setConfig(t, "user", noAgents+"\ncredentials = []")
 	e := s.environment("user", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
 	e.mustPublish("")
-	// The source from_box takes work from is made before the setting is.
+	// The source work_from takes work from is made before the setting is.
 	source := "user-src-" + s.nonce
 	cleanupBox(t, source)
 	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
@@ -323,7 +322,7 @@ func TestUserSettings(t *testing.T) {
 	t.Cleanup(func() { removeBox(t, defaultTemplate(t)) })
 	ways := s.boxWays(e)
 	ways["work/v1"] = func(box string) error {
-		return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "from_box": source}, nil)
+		return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "work_from": source}, nil)
 	}
 	for _, way := range slices.Sorted(maps.Keys(ways)) {
 		make := ways[way]
@@ -528,7 +527,6 @@ func TestRefusals(t *testing.T) {
 	cleanupBox(t, source)
 	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
 	s.must("PATCH", "/v1/boxes/"+source+"/network", map[string]any{"egress": "deny"}, nil)
-	s.must("POST", "/v1/boxes/"+source+"/snapshot", nil, nil)
 
 	// A request that must be refused makes no box.
 	refused := func(cell, path string, body map[string]any, box string) {
@@ -548,8 +546,6 @@ func TestRefusals(t *testing.T) {
 	}
 	name := func(what string) string { return what + "-" + s.nonce }
 	refused("fork-size", "/v1/boxes/"+source+"/fork", map[string]any{"name": name("big"), "vcpus": 64, "mem_mib": 900000}, name("big"))
-	refused("snapshot-number-fork", "/v1/snapshots/"+source+"@999/fork", map[string]any{"name": name("nf")}, name("nf"))
-	refused("snapshot-number-restore", "/v1/snapshots/"+source+"@999/restore", map[string]any{"mode": "new_box", "name": name("nr")}, name("nr"))
 	refused("version-copy", "/v1/boxes", map[string]any{"id": name("vc"), "from": e.Slug + "-v1"}, name("vc"))
 
 	// Naming domains alone doesn't open a blocked source's copy.

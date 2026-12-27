@@ -36,7 +36,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	controlled("at the start")
-	// The default image's boxes all wake from one snapshot of its template.
+	// The default image's boxes all wake from one save of its template.
 	reference := "default-" + w.nonce
 	cleanupBox(t, reference)
 	w.must("POST", "/v1/boxes", map[string]any{"id": reference}, nil)

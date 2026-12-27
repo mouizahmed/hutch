@@ -21,7 +21,7 @@ import (
 
 // An admin /v1 caller picks a box's logins: unset is all for a new box and the
 // source's for a fork, [] is none, and a fork is never granted more than its
-// source had or less than its snapshot may hold.
+// source had or less than its backup may hold.
 func TestRequestLogins(t *testing.T) {
 	s := newTestServer(t)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{}, nil)
@@ -95,7 +95,7 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 			mu.Unlock()
 			return api.Box{ID: p.ID, State: api.BoxRunning, Image: "base", Created: time.Now().UTC()}, nil
 		},
-		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		api.BoxSave: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams
 			_ = json.Unmarshal(raw, &p)
 			return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now().UTC()}, nil

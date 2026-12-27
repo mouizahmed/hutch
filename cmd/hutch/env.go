@@ -198,7 +198,7 @@ func environmentCreateCommand() *cobra.Command {
 			}
 			printGitHubNote(e)
 			fmt.Printf("Created environment %s (repositories: %s)\n", e.Slug, reposSummary(e.Repos))
-			fmt.Printf("  hutch template snapshot --env %s\n", e.Slug)
+			fmt.Printf("  hutch template publish --env %s\n", e.Slug)
 			return nil
 		}),
 	}
@@ -727,7 +727,7 @@ func environmentApplyCommand() *cobra.Command {
 					fmt.Println("No boxes have older config.")
 				}
 				if len(res.NeedsRebuild) > 0 {
-					fmt.Printf("warning: %s changed, which only a rebuilt template has: hutch template snapshot --env %s\n", strings.Join(res.NeedsRebuild, " and "), e.Slug)
+					fmt.Printf("warning: %s changed, which only a rebuilt template has: hutch template publish --env %s\n", strings.Join(res.NeedsRebuild, " and "), e.Slug)
 				}
 			}
 			for _, b := range res.Applied {

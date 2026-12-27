@@ -3,7 +3,7 @@ title: "Environments and templates"
 description: "Describe a box once, build it into a template, and start every box from it."
 ---
 
-An environment is a reusable description of a box: the [repositories](#repositories) it checks out, its [recipe](#the-recipe), its [secret files](#files-outside-git), and its settings. Every box of an environment starts from its template: a snapshot of a VM where your environment is built, dependencies are installed, and services are running. This page covers setting up an environment, its recipe, and building, updating, and checking templates. For each recipe file's exact behavior, see the [recipe reference](reference/recipe.md).
+An environment is a reusable description of a box: the [repositories](#repositories) it checks out, its [recipe](#the-recipe), its [secret files](#files-outside-git), and its settings. Every box of an environment starts from its template: a saved VM where your environment is built, dependencies are installed, and services are running. This page covers setting up an environment, its recipe, and building, updating, and checking templates. For each recipe file's exact behavior, see the [recipe reference](reference/recipe.md).
 
 ## Set up an environment
 
@@ -19,7 +19,7 @@ When the agent is done, review what it wrote as you would any code, since the re
 
 ```sh
 hutch env recipe import <slug> --template-box
-hutch template snapshot
+hutch template publish
 ```
 
 The console does the same: **Add environment** with **Boot template box**, then **Save from template box** on the environment's page.
@@ -120,16 +120,16 @@ There is one recipe for all of an environment's repositories, so its scripts set
 
 A template is built from one recipe, and every new box runs that template's `on-create.sh`, whatever its branch. Commands like `npm install` still follow the branch, since they read its own files. For setup that has to change with the code, keep a script in the repository and call it from `on-create.sh`, like `./scripts/setup.sh`. For a branch that needs another Dockerfile for a while, make a second environment.
 
-## Build and snapshot
+## Build and publish
 
 ```sh
 hutch template build       # run the recipe in a fresh VM and verify it
-hutch template snapshot    # freeze the build as the next template version
+hutch template publish     # freeze the build as the next template version
 ```
 
 Before a version is put in use, Hutch starts a box from it and removes the box again. If that box doesn't start, nothing is published: new boxes keep coming from the version before, and the build stays in the template box.
 
-Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build. `hutch template snapshot` publishes a finished build in the template box as it is, so it refuses them then.
+Without `--env <slug>`, they build the environment of the repository you're in. A build clones each repository from its remote, at the branch the environment names or its default one; `--ref <branch>` builds another. Commits you haven't pushed aren't in it, and a build says so when your checkout has any. `--cpu`, `--memory`, and `--disk` override `hutch.toml` for one build. `hutch template publish` publishes a finished build in the template box as it is, so it refuses them then.
 
 A build runs, in order: the image, the checkout, the agents' CLIs, [submodules](#new-boxes-start-on-the-latest-code), the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`. If there was no template box before and the build stops before the checkout (a ref that isn't on the remote, a repository it can't clone), it leaves none.
 
@@ -161,13 +161,13 @@ When the agent's branch has an open pull request, the round goes on after `verif
 
 There's nothing to wait for, and the round ends as before, without an open pull request, or when the environment has no [GitHub account](agents.md#github-accounts). `verify.ci = false` turns this part off and keeps `verify.sh`. A message you send, or attaching to the terminal, ends the wait.
 
-`snapshot` builds first when needed, waits for the services to be up, and saves the next version. Building and snapshotting the same commit again reuses the build. New boxes start from the newest version; boxes that exist already keep their own environment.
+`publish` builds first when needed, waits for the services to be up, and saves the next version. Building and publishing the same commit again reuses the build. New boxes start from the newest version; boxes that exist already keep their own environment.
 
 ```sh
 hutch template versions
 ```
 
-Hutch keeps the newest `retention.template_versions` versions (2 by default), and any version a box was forked from.
+Hutch keeps the newest `retention.template_versions` versions (3 by default), and any version a box was forked from.
 
 ## Seeing what agents build
 
@@ -205,7 +205,7 @@ tctl -s demo close
 
 ## Change the environment
 
-Edit the recipe and run `hutch template snapshot` again. To have an agent make the change, start one on the template box:
+Edit the recipe and run `hutch template publish` again. To have an agent make the change, start one on the template box:
 
 ```sh
 hutch terminal template "Add Redis 7 and start it as a service"
@@ -224,7 +224,7 @@ hutch env secrets set <slug> .env.local .env.local     # path in the box, local 
 hutch env secrets ls <slug>
 ```
 
-They're stored encrypted on the machine, and written into each template build and each new box. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box of the environment, and in its snapshots: treat them as visible to every agent in the environment.
+They're stored encrypted on the machine, and written into each template build and each new box. Git is told to ignore them there, so an agent's `git add -A` can't commit them. They're in every box of the environment, and in its backups: treat them as visible to every agent in the environment.
 
 A new box gets the secret files the environment has when it's made, whatever its template was built with:
 
@@ -255,7 +255,7 @@ With `--twice` it builds a second time and compares the two: package and tool ve
 
 ## Past builds
 
-The **History** card on the environment's page lists its last 20 setups, builds, snapshots and doctor runs; click one for its log. In the CLI:
+The **History** card on the environment's page lists its last 20 setups, builds, publishes and doctor runs; click one for its log. In the CLI:
 
 ```sh
 hutch operations --env <slug>
@@ -266,11 +266,11 @@ Logs keep the last 256 KB of each run and are stored encrypted on the machine, s
 
 ## In the web console
 
-The Environments page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor. Booting a template box that didn't exist starts your default agent in it to write a recipe, when the environment has none and isn't isolated.
+The Environments page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, publish, and run the doctor. Booting a template box that didn't exist starts your default agent in it to write a recipe, when the environment has none and isn't isolated.
 
 ## Isolated environments
 
-Mark an environment `isolated` (in the console's **Add environment** dialog, or `"isolated": true` in the API) for code you don't trust. Its boxes and template builds get no logins, no GitHub account or credential profile, and none of the config or MCP servers from `hutch user sync`, and reach no host unless its `hutch.toml` asks for egress or you pass it when making the box. Its builds have the network [as any limited environment's do](#the-network-during-a-build), and its Dockerfile's `RUN` steps never see your secret files or logins. Secret files you add are readable by the code in its boxes, so Hutch warns you when you add one. Its template keeps the agents' CLIs it was built with until you rebuild it. Boxes made before it was isolated may hold your files, so forking them is refused, as is making a box from a template built before: build a new one with `hutch template snapshot`. See [running untrusted code](security.md#running-untrusted-code).
+Mark an environment `isolated` (in the console's **Add environment** dialog, or `"isolated": true` in the API) for code you don't trust. Its boxes and template builds get no logins, no GitHub account or credential profile, and none of the config or MCP servers from `hutch user sync`, and reach no host unless its `hutch.toml` asks for egress or you pass it when making the box. Its builds have the network [as any limited environment's do](#the-network-during-a-build), and its Dockerfile's `RUN` steps never see your secret files or logins. Secret files you add are readable by the code in its boxes, so Hutch warns you when you add one. Its template keeps the agents' CLIs it was built with until you rebuild it. Boxes made before it was isolated may hold your files, so forking them is refused, as is making a box from a template built before: build a new one with `hutch template publish`. See [running untrusted code](security.md#running-untrusted-code).
 
 ## After a change to an environment
 
@@ -282,6 +282,6 @@ Each change to what boxes are set up with raises the environment's `config_versi
 hutch env rm <environment>
 ```
 
-This removes the environment's template versions and uploaded files from the machine. It stops what still runs in it and waits up to a minute for that to end: a build, a snapshot, a refresh, the doctor, a box that isn't set up yet. Nothing new starts in it meanwhile. It doesn't touch your repositories.
+This removes the environment's template versions and uploaded files from the machine. It stops what still runs in it and waits up to a minute for that to end: a build, a publish, a refresh, the doctor, a box that isn't set up yet. Nothing new starts in it meanwhile. It doesn't touch your repositories.
 
-It's refused while it has boxes, also ones whose `on-create.sh` still runs: remove them first. A box whose create was cut off on a machine that's away counts too, since it may hold work: start that machine, or remove it with `hutch machine rm <name> --lost` if it's gone for good. The box is then kept if the bucket has a snapshot of it from after its create.
+It's refused while it has boxes, also ones whose `on-create.sh` still runs: remove them first. A box whose create was cut off on a machine that's away counts too, since it may hold work: start that machine, or remove it with `hutch machine rm <name> --lost` if it's gone for good. The box is then kept if the bucket has a backup of it from after its create.

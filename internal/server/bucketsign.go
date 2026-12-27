@@ -136,7 +136,7 @@ func (s *Server) ownedStore(workerID, box string, store *api.Store) (*api.Store,
 }
 
 // readable reports whether a worker hosting environments may read key: any chunk
-// (useless without its environment's key), and the snapshots of those environments.
+// (useless without its environment's key), and the backups of those environments.
 func (s *Server) readable(key string, environments map[string]bool) bool {
 	if id, ok := strings.CutPrefix(key, "chunks/"); ok {
 		return durable.ValidChunkID(id)
@@ -273,7 +273,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	}
 	s.recordUpload(time.Now().UTC())
 	s.chunks.written(st.Prefix, ids)
-	return s.recordSnapshot(ctx, st, owner, gen)
+	return s.recordBackup(ctx, st, owner, gen)
 }
 
 // writeGate counts the lead's writes of boxes' manifests in flight, by the box's

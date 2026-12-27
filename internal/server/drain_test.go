@@ -180,6 +180,6 @@ func TestRmWaitsForAVersionPublishedMeanwhile(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	waits(t, done)
 	v.Uploaded = 1
-	d.snapshot(d.s.versionStore(env, "b-v2"))
+	d.backup(d.s.versionStore(env, "b-v2"))
 	d.must(d.s.store.putBox(v), ends(t, done))
 }

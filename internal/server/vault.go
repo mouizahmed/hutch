@@ -27,10 +27,10 @@ import (
 
 var errNoBucket = errors.New("the machine has no bucket: hutch machine bucket")
 
-var errNoSnapshot = errors.New("the bucket has no snapshot of it")
+var errNoBackup = errors.New("the bucket has no backup of it")
 
-// errRolledBack is a box whose newest snapshots are missing from the bucket.
-var errRolledBack = errors.New("newer snapshots of it were deleted from the bucket")
+// errRolledBack is a box whose newest backups are missing from the bucket.
+var errRolledBack = errors.New("newer backups of it were deleted from the bucket")
 
 // loadMaster reads the master key, creating it on first start. It never leaves the
 // server except wrapped by the recovery passphrase.
@@ -101,9 +101,9 @@ func (s *Server) environmentPrefix(environment string) string {
 // ID never has it, so a namespace can't collide with an environment.
 const boxNSPrefix = "box:"
 
-// storageNS is the namespace a box's snapshots are sealed and stored under: its
+// storageNS is the namespace a box's backups are sealed and stored under: its
 // environment, or for a box outside an environment a namespace of its own, so a worker
-// hosting it can't read other boxes' snapshots. It's empty for a box that has
+// hosting it can't read other boxes' backups. It's empty for a box that has
 // neither, which isn't stored yet.
 func storageNS(environment, uid string) string {
 	switch {
@@ -164,7 +164,7 @@ func userEnvironment(ns string) string {
 	return ns
 }
 
-// boxStore is where a work box's snapshots go, by its environment (or, outside one,
+// boxStore is where a work box's backups go, by its environment (or, outside one,
 // its own namespace), its bucket ID and its ownership number. It is nil for a box
 // with neither an environment nor a bucket ID.
 func (s *Server) boxStore(environment, uid, owner string) *api.Store {
@@ -705,7 +705,7 @@ func (s *Server) serverGC(ctx context.Context, _ json.RawMessage, out *rpc.Out) 
 	return s.collectGarbage(ctx, false, w)
 }
 
-// gc applies box snapshot retention, then deletes the chunks nothing uses.
+// gc applies box backup retention, then deletes the chunks nothing uses.
 func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 	return s.collectGarbage(ctx, false, io.Discard)
 }
@@ -740,7 +740,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool, out io.Writer)
 	if err != nil {
 		return r, err
 	}
-	pruned, err := pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints")), dryRun, going)
+	pruned, err := pruneBoxBackups(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints")), dryRun, going)
 	skipped := make(map[string]bool, len(pruned))
 	for _, obj := range pruned {
 		r.Pruned++
@@ -924,20 +924,20 @@ func (s *Server) pruneTemplates(ctx context.Context, st *durable.Store, dryRun b
 	return pruned, nil
 }
 
-// pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
+// pruneBoxBackups keeps the newest keep backups of every box. A box's newest is
 // the one it restores from, and earlier ones are fallbacks.
 // A move's copy isn't one until its restore is recorded.
-func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bool, going []intent) ([]bucket.Object, error) {
+func pruneBoxBackups(ctx context.Context, b bucket.Bucket, keep int, dryRun bool, going []intent) ([]bucket.Object, error) {
 	objs, err := b.List(ctx, durable.EnvironmentsPrefix)
 	if err != nil {
 		return nil, err
 	}
-	type snapshot struct {
+	type backup struct {
 		object bucket.Object
 		owner  string
 		gen    int
 	}
-	byBox := map[string][]snapshot{}
+	byBox := map[string][]backup{}
 	for _, o := range objs {
 		if parts := strings.Split(o.Key, "/"); len(parts) == 5 && parts[2] == "boxes" {
 			owner, gen, ok := durable.ParseManifestName(parts[4])
@@ -945,7 +945,7 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bo
 				continue
 			}
 			dir := strings.Join(parts[:4], "/")
-			byBox[dir] = append(byBox[dir], snapshot{o, owner, gen})
+			byBox[dir] = append(byBox[dir], backup{o, owner, gen})
 		}
 	}
 	var pruned []bucket.Object
@@ -965,12 +965,12 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bo
 	return pruned, nil
 }
 
-type snapshotEntry struct {
+type backupEntry struct {
 	owner string
 	gen   int
 }
 
-func (s *Server) listSnapshots(ctx context.Context, store *api.Store) ([]snapshotEntry, error) {
+func (s *Server) listBackups(ctx context.Context, store *api.Store) ([]backupEntry, error) {
 	v := s.vault.Load()
 	if v == nil {
 		return nil, errNoBucket
@@ -980,25 +980,25 @@ func (s *Server) listSnapshots(ctx context.Context, store *api.Store) ([]snapsho
 	if err != nil {
 		return nil, err
 	}
-	var snaps []snapshotEntry
+	var snaps []backupEntry
 	for _, o := range objs {
 		if ow, n, ok := durable.ParseManifestName(strings.TrimPrefix(o.Key, prefix)); ok {
-			snaps = append(snaps, snapshotEntry{owner: ow, gen: n})
+			snaps = append(snaps, backupEntry{owner: ow, gen: n})
 		}
 	}
 	return snaps, nil
 }
 
-// latestSnapshot returns the newest snapshot of a store in the bucket: the newest
+// latestBackup returns the newest backup of a store in the bucket: the newest
 // generation of the highest ownership number. It refuses one older than the
 // lead knows the bucket had: a newer manifest was deleted, and restoring would
 // silently roll the box back (an older egress allow-list, an older guest token).
-func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner string, gen int, err error) {
-	snaps, err := s.listSnapshots(ctx, store)
+func (s *Server) latestBackup(ctx context.Context, store *api.Store) (owner string, gen int, err error) {
+	snaps, err := s.listBackups(ctx, store)
 	if err != nil {
 		return "", 0, err
 	}
-	// A move's copy isn't a snapshot of the box until its restore is recorded.
+	// A move's copy isn't a backup of the box until its restore is recorded.
 	moves, err := s.store.intents(intentMove, intentPurge)
 	if err != nil {
 		return "", 0, err
@@ -1016,19 +1016,19 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 		return "", 0, err
 	}
 	if ok && durable.Newer(aOwner, aGen, owner, gen) {
-		return "", 0, fmt.Errorf("%w: the bucket's newest snapshot is generation %d, but it had generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, aGen, aOwner)
+		return "", 0, fmt.Errorf("%w: the bucket's newest backup is generation %d, but it had generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, aGen, aOwner)
 	}
 	hOwner, hGen, ok, err := s.lockedHead(ctx, store)
 	if err != nil {
 		return "", 0, err
 	}
 	if ok && durable.Newer(hOwner, hGen, owner, gen) {
-		return "", 0, fmt.Errorf("%w: the bucket's newest snapshot is generation %d, but its locked head names generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, hGen, hOwner)
+		return "", 0, fmt.Errorf("%w: the bucket's newest backup is generation %d, but its locked head names generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, hGen, hOwner)
 	}
 	if gen == 0 {
-		return "", 0, errNoSnapshot
+		return "", 0, errNoBackup
 	}
-	if err := s.recordSnapshot(ctx, store, owner, gen); err != nil {
+	if err := s.recordBackup(ctx, store, owner, gen); err != nil {
 		return "", 0, err
 	}
 	return owner, gen, nil
@@ -1037,7 +1037,7 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 // storedGeneration returns the newest generation in the bucket written by the
 // store's own owner.
 func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, error) {
-	snaps, err := s.listSnapshots(ctx, store)
+	snaps, err := s.listBackups(ctx, store)
 	if err != nil {
 		return 0, err
 	}
@@ -1051,7 +1051,7 @@ func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, e
 }
 
 // claim gives a box a new ownership number before it is placed on worker dest,
-// with its snapshot from (owner, gen) stored again under that number, so the new
+// with its backup from (owner, gen) stored again under that number, so the new
 // copy has it and the old copy's later writes never mix with its own. It returns
 // the store the new copy writes to. The move's intent is written before the copy
 // is made, and is this process's until restoreClaimed or abandonMove.

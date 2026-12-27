@@ -60,7 +60,7 @@ func newLimitServer(t *testing.T) *limitServer {
 			return b, nil
 		},
 		api.BoxFork:         box,
-		api.BoxSnapshot:     box,
+		api.BoxSave:         box,
 		api.BoxRm:           box,
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
 		api.BoxFiles:        func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
@@ -203,7 +203,7 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 			dry[k] = v
 		}
 		out := []request{{path: "/v1/boxes", body: body, tool: "hutch_create_box"}}
-		if body["environment"] != nil || body["from_box"] != nil {
+		if body["environment"] != nil || body["work_from"] != nil {
 			out = append(out, request{path: "/v1/boxes", body: dry, tool: "hutch_create_box"})
 		}
 		return out
@@ -219,7 +219,6 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 		}
 		return []request{
 			{path: "/v1/boxes/" + box + "/fork", body: body, tool: "hutch_fork_box", args: args},
-			{path: "/v1/snapshots/" + box + "@1/fork", body: body},
 		}
 	}
 	scratch := slices.Concat(create(m{"image": "ubuntu", "credentials": all}), create(m{"credentials": []string{"claude"}}),
@@ -227,7 +226,7 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 	inEnvironment := slices.Concat(create(m{"environment": limitEnvironment, "credentials": all}), []request{
 		{path: "/v1/environments/app/template-box", body: m{}},
 		{path: "/v1/environments/app/template-build", body: m{}},
-		{path: "/v1/environments/app/template-snapshot", body: m{}},
+		{path: "/v1/environments/app/template-publish", body: m{}},
 	})
 
 	for _, tc := range []struct {
@@ -239,7 +238,7 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 			create(m{"image": "ubuntu", "credentials": all, "profile": "work"}),
 			create(m{"environment": limitEnvironment, "credentials": all, "profile": "work"}),
 			create(m{"from": "on-default", "credentials": all, "profile": "work"}),
-			create(m{"from_box": "live-default", "credentials": all, "profile": "work"}),
+			create(m{"work_from": "live-default", "credentials": all, "profile": "work"}),
 			[]request{run(m{"image": "ubuntu", "credentials": all, "profile": "work"})},
 			fork("on-default", m{"credentials": all, "profile": "work"}),
 			// The box is granted the provider its thread names.
@@ -248,7 +247,7 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 		)},
 		{"fork source", nil, slices.Concat(
 			create(m{"from": "on-work", "credentials": all}),
-			create(m{"from_box": "live-work", "credentials": all}),
+			create(m{"work_from": "live-work", "credentials": all}),
 			[]request{run(m{"from": "on-work", "credentials": all})},
 			fork("on-work", m{"credentials": all}),
 			fork("live-work", m{"credentials": all}),

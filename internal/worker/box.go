@@ -274,7 +274,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		}
 		if cold {
 			if stale {
-				log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
+				log.Printf("fork %s: %s's saved memory holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
 			}
 			b.StaleGuest = stale
 			err = w.coldStart(ctx, b)
@@ -304,7 +304,7 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep or checkpointed to fork it", srcID)
 	}
 	if !w.warm(src.Class) {
-		return nil, fmt.Errorf("box %q has snapshot class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
+		return nil, fmt.Errorf("box %q has machine class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
 	}
 	gen := w.genDir(srcID, src.Generation)
 	dir := w.boxDir(id)
@@ -381,7 +381,7 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q is %s", id, b.State)
 	}
 	if !w.warm(b.Class) {
-		return nil, fmt.Errorf("box %q has snapshot class %s, this worker runs %s; it needs a cold boot", id, b.Class, strings.Join(w.Classes(), ", "))
+		return nil, fmt.Errorf("box %q has machine class %s, this worker runs %s; it needs a cold boot", id, b.Class, strings.Join(w.Classes(), ", "))
 	}
 	gen := w.genDir(id, b.Generation)
 	// The disk taken with the snapshot, not the box's live one: a wake that failed

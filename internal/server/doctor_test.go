@@ -51,7 +51,7 @@ func TestDoctorWarnsWhenBoxIsBehindBucket(t *testing.T) {
 		}
 		st := s.boxStore("", uid, tc.bucketOwner)
 		if b.Worker == "lead" {
-			if err := s.recordSnapshot(ctx, st, tc.owner, tc.uploaded); err != nil {
+			if err := s.recordBackup(ctx, st, tc.owner, tc.uploaded); err != nil {
 				t.Fatal(err)
 			}
 			m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
@@ -59,7 +59,7 @@ func TestDoctorWarnsWhenBoxIsBehindBucket(t *testing.T) {
 				durable.ManifestName(st.Prefix, tc.bucketOwner, tc.bucketGeneration), m); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := s.recordSnapshot(ctx, st, tc.bucketOwner, tc.bucketGeneration); err != nil {
+		} else if err := s.recordBackup(ctx, st, tc.bucketOwner, tc.bucketGeneration); err != nil {
 			t.Fatal(err)
 		}
 	}

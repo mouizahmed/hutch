@@ -24,7 +24,7 @@ func failingEnv(t *testing.T) (*copyEnv, string) {
 			return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now().UTC()}, nil
 		}),
 		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
-		api.BoxSnapshot: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+		api.BoxSave: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return e.s.store.box(p.ID)
 		}),
 		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {

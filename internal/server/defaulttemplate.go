@@ -26,7 +26,7 @@ import (
 // defaultTemplateSize is 2 vCPU and 4 GB, the size environment templates have
 // by default, or on a machine too small for that, the biggest smaller size
 // that fits. (size.cpu and size.memory are environment settings; a box without a
-// environment has none.) Its memory snapshot takes that much disk.
+// environment has none.) Its saved memory takes that much disk.
 func (s *Server) defaultTemplateSize() need {
 	sizes := []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}}
 	for _, n := range sizes {

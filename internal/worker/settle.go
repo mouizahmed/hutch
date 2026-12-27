@@ -57,14 +57,14 @@ func (w *Worker) settle(b *Box) {
 	// Held open: the box may be renamed, or removed and its name used again.
 	box, err := os.Open(w.boxDir(b.ID))
 	if err != nil {
-		log.Printf("%s: snapshot %d isn't on disk yet: %v", b.ID, b.Generation, err)
+		log.Printf("%s: save %d isn't on disk yet: %v", b.ID, b.Generation, err)
 		return
 	}
 	id, gen := b.ID, b.Generation
 	time.AfterFunc(settleAfter, func() {
 		defer box.Close()
 		if err := settleIn(fmt.Sprintf("/proc/self/fd/%d/snapshots", box.Fd()), gen); err != nil {
-			log.Printf("%s: snapshot %d isn't on disk yet: %v", id, gen, err)
+			log.Printf("%s: save %d isn't on disk yet: %v", id, gen, err)
 		}
 	})
 }
@@ -73,12 +73,12 @@ func (w *Worker) settle(b *Box) {
 func (w *Worker) Settle() {
 	boxes, err := w.List()
 	if err != nil {
-		log.Printf("put snapshots on disk: %v", err)
+		log.Printf("put saves on disk: %v", err)
 	}
 	for _, b := range boxes {
 		if w.unsynced(b.ID, b.Generation) {
 			if err := settleIn(w.snapshots(b.ID), b.Generation); err != nil {
-				log.Printf("%s: snapshot %d isn't on disk yet: %v", b.ID, b.Generation, err)
+				log.Printf("%s: save %d isn't on disk yet: %v", b.ID, b.Generation, err)
 			}
 		}
 	}
@@ -189,7 +189,7 @@ func (w *Worker) fallBack(b *Box) error {
 		return err
 	}
 	how := fmt.Sprintf("the machine lost power before its save of %s was on disk", saved.UTC().Format(time.RFC3339))
-	log.Printf("%s: %s; %s at snapshot %d", b.ID, how, b.State, gen)
+	log.Printf("%s: %s; %s at save %d", b.ID, how, b.State, gen)
 	w.reportMu.Lock()
 	defer w.reportMu.Unlock()
 	w.crashes = append(w.crashes, api.Crash{Box: b.ID, State: b.State, Since: b.Checkpointed, How: how, Slept: true})

@@ -122,10 +122,10 @@ must('systemctl','start','hutchd')`
 // found is what one machine has of its boxes.
 type found struct {
 	Boxes map[string]struct {
-		Record    *worker.Box
-		Bad       string   // why the record can't be read
-		Snapshots []string // their folders
-		Unsynced  []string // those not on disk yet
+		Record   *worker.Box
+		Bad      string   // why the record can't be read
+		Saves    []string // their folders
+		Unsynced []string // those not on disk yet
 	}
 	Locks   []string
 	Running map[string][]int // by box's folder or jail: its VM or sandbox
@@ -151,8 +151,8 @@ def dirs(d): return [n for n in ls(d) if os.path.isdir(d+'/'+n)]
 boxes={}
 for n in dirs(root+'boxes'):
     s=root+'boxes/'+n+'/snapshots'
-    b={'snapshots':ls(s)}
-    b['unsynced']=[g for g in b['snapshots'] if os.path.exists(s+'/'+g+'/unsynced')]
+    b={'saves':ls(s)}
+    b['unsynced']=[g for g in b['saves'] if os.path.exists(s+'/'+g+'/unsynced')]
     try: b['record']=json.load(open(root+'boxes/'+n+'/box.json'))
     except Exception as e: b['bad']=repr(e)
     boxes[n]=b
@@ -205,7 +205,7 @@ func (f *found) leftovers() (out []leftover) {
 	jailed := map[string]bool{}
 	for name, b := range f.Boxes {
 		jailed[worker.JailID(name)] = b.Record != nil && b.Record.State == worker.Running
-		for _, s := range b.Snapshots {
+		for _, s := range b.Saves {
 			if path := boxesDir + name + "/snapshots/" + s; strings.HasPrefix(s, ".") {
 				out = append(out, leftover{"save-left", path + " was left", "rm -r " + path})
 			}
@@ -263,14 +263,14 @@ func (f *found) strays() error {
 		if b.Record.Generation > 0 {
 			newest = fmt.Sprint(b.Record.Generation)
 		}
-		for _, snapshot := range b.Snapshots {
+		for _, save := range b.Saves {
 			// The one before stays until the newest is on disk.
-			if older := atoi(snapshot) < b.Record.Generation && slices.Contains(b.Unsynced, newest); snapshot != newest && !older && !strings.HasPrefix(snapshot, ".") {
-				return errorf("%s is at snapshot %d, and its folder has %q, of which %q aren't on disk", name, b.Record.Generation, b.Snapshots, b.Unsynced)
+			if older := atoi(save) < b.Record.Generation && slices.Contains(b.Unsynced, newest); save != newest && !older && !strings.HasPrefix(save, ".") {
+				return errorf("%s is at save %d, and its folder has %q, of which %q aren't on disk", name, b.Record.Generation, b.Saves, b.Unsynced)
 			}
 		}
-		if newest != "" && !slices.Contains(b.Snapshots, newest) {
-			return errorf("%s is at snapshot %s, and its folder has %q", name, newest, b.Snapshots)
+		if newest != "" && !slices.Contains(b.Saves, newest) {
+			return errorf("%s is at save %s, and its folder has %q", name, newest, b.Saves)
 		}
 		pids := f.Running[name]
 		if len(pids) == 0 {

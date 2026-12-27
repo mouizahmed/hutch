@@ -547,7 +547,7 @@ func (e *testEnv) publish(ref string) (string, error) {
 	if err != nil {
 		return out, err
 	}
-	args[1] = "snapshot"
+	args[1] = "publish"
 	more, err := e.s.cli(args...)
 	return out + more, err
 }

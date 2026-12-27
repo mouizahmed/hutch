@@ -67,11 +67,10 @@ func TestIdleAndLifetime(t *testing.T) {
 	if source = boxes["template/cli"]; source == "" {
 		t.Fatal("no source to copy")
 	}
-	s.must("POST", "/v1/boxes/"+source+"/snapshot", nil, nil)
 	add("template/v1", v1("/v1/boxes", "id", map[string]any{"environment": e.ID}))
 	add("template/mcp", mcp("hutch_create_box", "id", map[string]any{"environment": e.Slug}))
-	add("work/v1", v1("/v1/boxes", "id", map[string]any{"from_box": source}))
-	add("work/cli", cli("new", "--from-box", source, "--cmd", "sleep 600"))
+	add("work/v1", v1("/v1/boxes", "id", map[string]any{"work_from": source}))
+	add("work/cli", cli("new", "--work-from", source, "--cmd", "sleep 600"))
 
 	// The environment's idle time changes; copies keep their source's.
 	e.recipe("hutch.toml", hutchTOML("1h"))
@@ -89,14 +88,13 @@ func TestIdleAndLifetime(t *testing.T) {
 	if ttlSource == "" {
 		t.Fatal("no source with a lifetime")
 	}
-	s.must("POST", "/v1/boxes/"+ttlSource+"/snapshot", nil, nil)
 	for way, make := range map[string]func(string) error{
 		"fork/v1":  v1("/v1/boxes/"+ttlSource+"/fork", "name", map[string]any{}),
 		"fork/cli": cli("fork", ttlSource),
 		"fork/mcp": mcp("hutch_fork_box", "name", map[string]any{"box": ttlSource}),
 		"from/v1":  v1("/v1/boxes", "id", map[string]any{"from": ttlSource}),
 		"from/cli": cli("new", "--from", ttlSource, "--cmd", "sleep 600"),
-		"work/v1":  v1("/v1/boxes", "id", map[string]any{"from_box": ttlSource}),
+		"work/v1":  v1("/v1/boxes", "id", map[string]any{"work_from": ttlSource}),
 	} {
 		if box := create(way, "-ttl-copy", make); box != "" {
 			lasting[way] = box

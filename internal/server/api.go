@@ -25,8 +25,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.MachineLead:        s.machineLead,
 		api.BoxList:            s.boxList,
 		api.BoxBoot:            s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
-		api.BoxFork:            s.asOp(api.OpFork, boxIDParam, s.boxFork),
-		api.BoxForkNow:         s.asOp(api.OpFork, boxIDParam, s.boxForkNow),
+		api.BoxFork:            s.nameCopy(s.asOp(api.OpFork, boxIDParam, s.boxFork)),
 		api.EnvironmentList:    s.environmentList,
 		api.BoxSleep:           s.boxSleep,
 		api.BoxWake:            s.boxWake,
@@ -438,12 +437,12 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := s.checkBoxName(p.ID); err != nil {
 		return nil, err
 	}
-	if p.FromWorktree != "" && p.FromBox == "" {
+	if p.FromWorktree != "" && p.WorkFrom == "" {
 		return nil, errFromWorktree
 	}
 	n := &newBox{}
 	stdout, stderr := out.Writers()
-	if from := cmp.Or(p.FromBox, p.Source); from != "" {
+	if from := cmp.Or(p.WorkFrom, p.Source); from != "" {
 		// Refused, not waited for: an on-create.sh may run for an hour.
 		if err := s.refuseCreating(ctx, from); err != nil {
 			return nil, err
@@ -458,11 +457,11 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		n.taken = release
 		defer release()
 	}
-	if p.FromBox != "" {
+	if p.WorkFrom != "" {
 		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
-			return nil, rpc.Errorf(rpc.Invalid, "from_box selects the environment and branch")
+			return nil, rpc.Errorf(rpc.Invalid, "work_from selects the environment and branch")
 		}
-		live, err := s.liveBoxSource(p.FromBox)
+		live, err := s.liveBoxSource(p.WorkFrom)
 		if err != nil {
 			return nil, err
 		}
@@ -497,7 +496,7 @@ func (s *Server) newFromTemplate(n *newBox) (unpin func(), err error) {
 		return nil, err
 	}
 	n.row, n.version, n.unpin = fromTemplate, v, unpin
-	if n.FromBox != "" {
+	if n.WorkFrom != "" {
 		n.row = fromWork
 	}
 	if n.env, err = s.store.environment(n.Environment); err == nil {
@@ -553,19 +552,27 @@ func (s *Server) newCopy(n *newBox) error {
 	return nil
 }
 
-// boxForkNow is hutch fork: box.fork of p.Source, under a name after it when
-// none is given.
-func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.ForkParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
+// nameCopy names a copy after its source when it is given no name, before the
+// operation is recorded on it.
+func (s *Server) nameCopy(next rpc.Handler) rpc.Handler {
+	return func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+		var p api.ForkParams
+		if err := rpc.Decode(params, &p); err != nil {
+			return nil, err
+		}
+		if p.ID = strings.TrimSpace(p.ID); p.ID == "" && p.Source != "" {
+			p.ID = copyName(p.Source)
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		return next(ctx, raw, out)
 	}
-	p.ID = cmp.Or(strings.TrimSpace(p.ID), names.Fit(p.Source, "-fork-"+randomHex(2), names.Max))
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return nil, err
-	}
-	return s.boxFork(ctx, raw, out)
+}
+
+func copyName(source string) string {
+	return names.Fit(source, "-fork-"+randomHex(2), names.Max)
 }
 
 func (s *Server) workerFor(id string) (*workerConn, error) {
@@ -823,7 +830,7 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 	}
 	if b.State.Sleeping() {
 		// The worker's own record may be older than the lead's: it was offline
-		// for a change, or restored the box from a snapshot.
+		// for a change, or restored the box from a backup.
 		if err := s.syncNetwork(ctx, w, id); err != nil {
 			return nil, fmt.Errorf("wake %s: %w", id, err)
 		}

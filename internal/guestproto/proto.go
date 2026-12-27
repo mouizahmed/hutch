@@ -17,7 +17,7 @@ import (
 // takes connections to the box's ports over TCP, which a save leaves open.
 //
 // Bump it too when a guest change must reach boxes forked from existing environment
-// templates: a fork of a template version whose snapshot holds an older protocol
+// templates: a fork of a template version whose saved memory holds an older protocol
 // cold boots with the machine's guest instead of restoring the old one.
 const (
 	Version = 7

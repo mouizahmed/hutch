@@ -352,7 +352,7 @@ func TestAdoptedBoxNetworkPolicy(t *testing.T) {
 	}
 }
 
-// A box restored on another machine carries the policy saved in its snapshot:
+// A box restored on another machine carries the policy saved in its backup:
 // that machine is sent the lead's.
 func TestRestoredBoxNetworkPolicy(t *testing.T) {
 	s, err := New(Config{Dir: t.TempDir()})

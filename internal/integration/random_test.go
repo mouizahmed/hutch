@@ -38,7 +38,7 @@ type crashBox struct {
 	touched time.Time
 	up      bool
 	held    bool // its memory holds blocks: it was read or written since a cold boot
-	cold    bool // its last snapshot has no such memory
+	cold    bool // its last save has no such memory
 	leaving bool // a delete was begun
 	// A copy holds what its source did from state fromLow on.
 	from    *crashBox
@@ -77,7 +77,7 @@ type crashes struct {
 	cutAt     time.Time
 	cutOn     string                   // the machine
 	synced    time.Time                // what was answered before is on the disk
-	settledAt time.Time                // and so are the snapshots from before this
+	settledAt time.Time                // and so are the saves from before this
 	usual     map[string]time.Duration // how long each operation takes
 	outlived  []violation
 	leaving   []*testEnv             // environments whose delete was begun while they were busy
@@ -386,7 +386,7 @@ func (c *crashes) slow(child, verb string, skip int, seconds float64) {
 	}
 }
 
-// settle waits until every box's snapshot is on disk, by the machines' word.
+// settle waits until every box's save is on disk, by the machines' word.
 func (c *crashes) settle() error {
 	deadline := time.Now().Add(settleLimit)
 	for {
@@ -408,7 +408,7 @@ func (c *crashes) settle() error {
 			return nil
 		}
 		if at.After(deadline) {
-			return errorf("%s after the last cut, snapshots aren't on disk: %q", settleLimit, left)
+			return errorf("%s after the last cut, saves aren't on disk: %q", settleLimit, left)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -499,7 +499,7 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, cut string) (step, 
 	any = slices.DeleteFunc(any, func(n string) bool { return busy[n] })
 	weights := map[string]int{"make": 3, "secret": 1, "setting": 1, "publish": 1, "brief": 2, "environment": 2}
 	if len(any) > 0 {
-		weights = map[string]int{"make": 1, "copy": 4, "sleep": 5, "wake": 12, "save": 5, "write": 8, "resize": 2, "archive": 2, "delete": 4,
+		weights = map[string]int{"make": 1, "copy": 9, "sleep": 5, "wake": 12, "write": 8, "resize": 2, "archive": 2, "delete": 4,
 			"network": 1, "hutchd box": 4, "publish": 1, "brief": 2, "secret": 1, "setting": 1, "environment": 5}
 		if cut == "power" {
 			weights["delete"], weights["network"] = 10, 3
@@ -511,7 +511,7 @@ func (c *crashes) plan(rng *rand.Rand, busy map[string]bool, cut string) (step, 
 	if cut == "go back" { // what the machines and the bucket know as well as the lead
 		weights = map[string]int{"make": 3}
 		if len(any) > 0 {
-			weights = map[string]int{"make": 2, "copy": 3, "sleep": 2, "wake": 2, "save": 2, "write": 5, "move": 14, "delete": 2}
+			weights = map[string]int{"make": 2, "copy": 5, "sleep": 2, "wake": 2, "write": 5, "move": 14, "delete": 2}
 		}
 	}
 	if cut == "remove a machine" { // a save by hand, as the lead moves the box, is newer work
@@ -630,33 +630,30 @@ func (c *crashes) copy(from, to string) step {
 			c.boxes[to] = b
 			delete(c.gone, to)
 		},
-		done: func() { b.made, b.touched, b.up, src.touched = time.Now(), time.Now(), true, time.Now() }}
+		done: func() {
+			// Copying a running box saves it.
+			src.saved()
+			b.made, b.touched, b.up, src.touched = time.Now(), time.Now(), true, time.Now()
+		}}
+}
+
+// saved notes that the box as it was left is now what a wake brings back.
+func (b *crashBox) saved() {
+	if b.held {
+		b.cold = false
+	}
 }
 
 func (c *crashes) change(rng *rand.Rand, op, name string) step {
 	b := c.boxes[name]
 	path := "/v1/boxes/" + name
 	st := step{op: op, box: name, begin: func() { b.touched = time.Now() }}
-	saved := func() {
-		if b.held {
-			b.cold = false
-		}
-	}
+	saved := b.saved
 	switch op {
 	case "wake":
 		st.run, st.done = c.post(path+"/wake", nil), func() { b.up = true }
-	case "sleep", "save":
-		if op == "sleep" {
-			st.run, st.done = c.post(path+"/sleep", nil), func() { saved(); b.up = false }
-			break
-		}
-		st.run, st.done = func() error {
-			status, reply, err := c.request("POST", path+"/snapshot", nil)
-			if err == nil && status >= 300 && !strings.Contains(string(reply), "box_asleep") {
-				err = errorf("%d %s", status, reply)
-			}
-			return err
-		}, saved
+	case "sleep":
+		st.run, st.done = c.post(path+"/sleep", nil), func() { saved(); b.up = false }
 	case "write":
 		c.stamp++
 		stamp, blocks := c.stamp, rng.Perm(heldBlocks)[:1+rng.IntN(heldBlocks/2)]
@@ -761,7 +758,7 @@ func (c *crashes) publish() step {
 		if _, err := c.cli("template", "build", "--env", c.env.Slug); err != nil {
 			return err
 		}
-		if err := c.v1("POST", "/v1/environments/"+c.env.ID+"/template-snapshot", map[string]any{}, nil); err != nil {
+		if err := c.v1("POST", "/v1/environments/"+c.env.ID+"/template-publish", map[string]any{}, nil); err != nil {
 			return err
 		}
 		var err error
@@ -776,7 +773,7 @@ func (c *crashes) environment(rng *rand.Rand) step {
 	c.stamp++
 	e := &testEnv{s: c.suite, Slug: fmt.Sprintf("busy%d-%s", c.stamp, c.nonce)}
 	busy := time.Duration(rng.IntN(9000)) * time.Millisecond
-	kind := []string{"build", "snapshot", "doctor"}[rng.IntN(3)]
+	kind := []string{"build", "publish", "doctor"}[rng.IntN(3)]
 	return step{op: "delete an environment", box: fmt.Sprintf("%s, %s into a %s", e.Slug, busy, kind), begin: func() {}, run: func() error {
 		var created struct {
 			Environment api.Environment `json:"environment"`
