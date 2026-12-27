@@ -82,6 +82,7 @@ func sshConn(target string, fresh bool) (io.ReadWriteCloser, error) {
 		return nil, err
 	}
 	cmd.Stderr = &sshStderr
+	ownGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		stdin.Close()
 		stdout.Close()
