@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/yamux"
+	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/apiclient"
@@ -64,6 +66,71 @@ func v1Error(err error) error {
 
 func v1Do(ctx context.Context, sess *yamux.Session, method, path string, in, out any) error {
 	return v1Error(v1Client(sess).Do(ctx, method, path, in, out))
+}
+
+// v1Delete prints the server's preview and asks for confirmation when required.
+func v1Delete(ctx context.Context, sess *yamux.Session, path string, force, ask bool, skipFlag string) (api.RmResult, error) {
+	client := v1Client(sess)
+	var plan api.DeletePlan
+	var result api.RmResult
+	if err := client.Do(ctx, http.MethodDelete, path+"?dry_run=true", nil, &plan); err != nil {
+		return result, v1Error(err)
+	}
+	printDeletePlan(plan)
+	if plan.Blocked != "" {
+		return result, errors.New(plan.Blocked)
+	}
+	approve := func() error {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			if skipFlag != "" {
+				return fmt.Errorf("not removed (pass %s to skip the question)", skipFlag)
+			}
+			return errors.New("not removed (confirmation requires a terminal)")
+		}
+		if !confirm("Delete permanently?") {
+			return errors.New("not removed")
+		}
+		return nil
+	}
+	if !force && (ask || len(plan.Lost) > 0) {
+		if err := approve(); err != nil {
+			return result, err
+		}
+	}
+	doDelete := func(force bool) error {
+		target := path
+		if force {
+			target += "?force=true"
+		}
+		return client.Do(ctx, http.MethodDelete, target, nil, &result)
+	}
+	err := doDelete(force)
+	var refused *apiclient.APIError
+	var now api.DeletePlan
+	if !force && errors.As(err, &refused) && refused.StatusCode == http.StatusConflict &&
+		json.Unmarshal([]byte(refused.Message), &now) == nil && now.Goes != nil {
+		if now.Blocked != "" {
+			return result, errors.New(now.Blocked)
+		}
+		if len(now.Lost) > 0 {
+			if !slices.Equal(now.Lost, plan.Lost) {
+				printDeletePlan(now)
+				if err := approve(); err != nil {
+					return result, err
+				}
+			}
+			err = doDelete(true)
+		}
+	}
+	return result, v1Error(err)
+}
+
+func printDeletePlan(plan api.DeletePlan) {
+	for _, lines := range [][]string{plan.Goes, plan.Lost} {
+		for _, line := range lines {
+			fmt.Fprintln(os.Stderr, line)
+		}
+	}
 }
 
 // v1Operation is callOperation for a /v1 route: it prints the operation's output

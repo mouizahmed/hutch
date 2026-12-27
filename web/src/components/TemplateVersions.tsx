@@ -1,9 +1,10 @@
+import { environmentURL } from "../lib/environments";
 import { useState } from "react";
 import { api, errText, type EnvironmentTemplate } from "../lib/api";
 import { commitSummary, imageName } from "../lib/environments";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
-import { DeletedModal, ModalFrame } from "./Modals";
+import { DeleteModal, ModalFrame } from "./Modals";
 
 /** The environment's template versions, the newest first. */
 export function TemplateVersions({
@@ -164,73 +165,12 @@ function RemoveTemplateVersionModal({
   onClose: () => void;
   onRemoved: () => void;
 }) {
-  const [force, setForce] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState("");
-  const done = () => {
-    onRemoved();
-    onClose();
-  };
-
-  const remove = async (event: React.SubmitEvent) => {
-    event.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
-      const { pending } = await api.removeTemplateVersion(environment, version, force);
-      if (pending) {
-        setPending(pending);
-      } else {
-        done();
-      }
-    } catch (err) {
-      setError(errText(err, "Failed to remove template version"));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const close = () => {
-    if (!submitting) onClose();
-  };
-
-  if (pending) return <DeletedModal title={`Template v${version} is removed`} pending={pending} onClose={done} />;
   return (
-    <ModalFrame title={`Remove template v${version}?`} onClose={close}>
-      <form className="space-y-4 text-ui-body text-ink-2" onSubmit={(event) => void remove(event)}>
-        <p>This permanently removes the version and all its builds.</p>
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={force}
-            disabled={submitting}
-            onChange={(event) => setForce(event.target.checked)}
-          />
-          <span>
-            Remove even if boxes were forked from this version. Moving or handing off those boxes later may fail.
-          </span>
-        </label>
-        {error && <p role="alert" className="text-err">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onClose}
-            className="ui-button-secondary px-4"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90 disabled:opacity-40"
-          >
-            {submitting ? "Removing..." : "Remove version"}
-          </button>
-        </div>
-      </form>
-    </ModalFrame>
+    <DeleteModal
+      name={`v${version}`}
+      path={environmentURL(environment, `/templates/${version}`)}
+      onDeleted={onRemoved}
+      onClose={onClose}
+    />
   );
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mouizahmed/hutch/internal/api"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -180,6 +181,10 @@ func (f *fakeBackend) SleepBox(_ context.Context, id string) (BoxInfo, error) {
 	b.State = "sleeping"
 	f.boxes[id] = b
 	return b, nil
+}
+
+func (f *fakeBackend) PreviewDelete(context.Context, string, string, int) (api.DeletePlan, error) {
+	return api.DeletePlan{}, errors.New("unexpected delete preview")
 }
 
 func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) (string, error) {

@@ -293,7 +293,8 @@ func TestEnvironmentCommands(t *testing.T) {
 	if !strings.Contains(strings.Join(strings.Fields(plan), " "), "Egress deny") {
 		t.Fatalf("plan:\n%s", plan)
 	}
-	run([]string{"sand is not isolated"}, "env", "isolated", "sand", "off")
+	fail("isolation unchanged", "env", "isolated", "sand", "off")
+	run([]string{"sand is not isolated"}, "env", "isolated", "sand", "off", "--yes")
 	fail("say on or off", "env", "isolated", "sand", "maybe")
 
 	// Scoped items name the environment by its slug.

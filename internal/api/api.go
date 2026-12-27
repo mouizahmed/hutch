@@ -2044,6 +2044,25 @@ func (p RemoveParams) Means(b Box) bool {
 	return !durable.OwnerLess(p.Owner, b.Owner)
 }
 
+type EnvironmentRmParams struct {
+	Environment string `json:"environment"`
+	Force       bool   `json:"force,omitempty"`
+}
+
+// DeletePlan describes the effects and current blockers of a deletion.
+type DeletePlan struct {
+	Goes    []string `json:"goes"`
+	Lost    []string `json:"lost"`
+	Blocked string   `json:"blocked"`
+}
+
+func (p *DeletePlan) Error() string {
+	if p.Blocked != "" {
+		return p.Blocked
+	}
+	return strings.Join(p.Lost, " ")
+}
+
 // RmResult says, in a sentence, what of a deleted box or template version is
 // still to be freed, and when. It's empty when all of it is.
 type RmResult struct {

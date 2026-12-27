@@ -1409,14 +1409,10 @@ func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.
 }
 
 func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmParams) (still string, err error) {
-	if p.Version <= 0 {
-		return "", rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
-	}
 	ref, err := s.resolveEnvironmentRef(p.Environment)
 	if err != nil {
 		return "", err
 	}
-	name := s.environmentSlug(ref)
 	p.Environment = ref
 	if !s.gate.enter() {
 		return "", rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")
@@ -1424,36 +1420,16 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	defer s.gate.leave()
 	defer s.templateRemoval.lock(p.Environment)()
 
-	versions, err := s.store.templates(p.Environment)
+	v, err := s.templateForRemoval(p.Environment, p.Version)
 	if err != nil {
 		return "", err
 	}
-	i := slices.IndexFunc(versions, func(t api.Template) bool { return t.Version == p.Version })
-	if i < 0 {
-		return "", rpc.Errorf(rpc.NotFound, "%s has no template v%d", name, p.Version)
+	plan, err := s.templateVersionDeletePlan(v)
+	if err != nil {
+		return "", err
 	}
-	v := versions[i]
-	if v.InUse {
-		return "", rpc.Errorf(rpc.Conflict, "v%d is the template version in use, which new boxes start from; put another in use first: hutch template use <version>", v.Version)
-	}
-	if !p.Force {
-		forks := s.forksInFlight()
-		if n := forks[v.Box]; n > 0 {
-			return "", rpc.Errorf(rpc.Conflict, "v%d has %d forks in progress; moving or handing them off later builds on v%d: --force removes it anyway", v.Version, n, v.Version)
-		}
-		inUse, err := s.store.versionsInUse(p.Environment)
-		if err != nil {
-			return "", err
-		}
-		boxes := inUse[v.Version]
-		if len(boxes) > 0 {
-			noun := "boxes"
-			if len(boxes) == 1 {
-				noun = "box"
-			}
-			return "", rpc.Errorf(rpc.Conflict, "v%d is the base of %d %s (%s); moving or handing them off later builds on v%d: --force removes it anyway",
-				v.Version, len(boxes), noun, strings.Join(boxes, ", "), v.Version)
-		}
+	if err := checkDelete(plan, p.Force); err != nil {
+		return "", err
 	}
 	still, err = s.removeVersion(ctx, v)
 	if err != nil {
@@ -1461,6 +1437,22 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	}
 	log.Printf("removed template %s v%d", p.Environment, v.Version)
 	return still, nil
+}
+
+func (s *Server) templateForRemoval(environment string, version int) (api.Template, error) {
+	if version <= 0 {
+		return api.Template{}, rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
+	}
+	versions, err := s.store.templates(environment)
+	if err != nil {
+		return api.Template{}, err
+	}
+	for _, v := range versions {
+		if v.Version == version {
+			return v, nil
+		}
+	}
+	return api.Template{}, rpc.Errorf(rpc.NotFound, "%s has no template v%d", s.environmentSlug(environment), version)
 }
 
 func (s *Server) templateUse(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -1536,7 +1528,7 @@ var stopLimit = time.Minute
 // environmentRm stops what runs in an environment, removes its template box and
 // versions, and forgets it. Boxes must be removed first: they hold work.
 func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.EnvironmentParams
+	var p api.EnvironmentRmParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
@@ -1544,8 +1536,16 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 	if err != nil {
 		return nil, err
 	}
+	return s.removeEnvironment(ctx, environment, p.Force)
+}
+
+func (s *Server) removeEnvironment(ctx context.Context, environment api.Environment, force bool) (any, error) {
 	// Before anything is stopped for a delete that's refused.
-	if _, err := s.boxesToGo(environment); err != nil {
+	plan, _, err := s.environmentDeletePlan(ctx, environment, force)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDelete(plan, force); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, stopLimit, rpc.Errorf(rpc.Conflict, "it had %s to, so %s isn't deleted: delete it once that has ended", stopLimit, environment.Slug))
@@ -1562,8 +1562,11 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 	}
 	defer unlock()
 	for {
-		boxes, err := s.boxesToGo(environment)
+		plan, boxes, err := s.environmentDeletePlan(ctx, environment, force)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkDelete(plan, force); err != nil {
 			return nil, err
 		}
 		still, err := s.removeBoxes(ctx, boxes, func(tx *sql.Tx) ([]intent, error) {

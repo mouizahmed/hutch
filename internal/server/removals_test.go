@@ -732,7 +732,7 @@ func TestEnvironmentDeleteWithABoxMadeMeanwhile(t *testing.T) {
 	_, release, err := d.s.hold(t.Context(), "app-template", holdOpen, "being built", nil)
 	d.must(err)
 	done := background(func() error {
-		_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
+		_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentRmParams{Environment: env, Force: true}), nil)
 		return err
 	})
 	waits(t, done)

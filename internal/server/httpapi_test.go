@@ -437,6 +437,16 @@ func TestHTTPBoxesExecFilesDiffAndRun(t *testing.T) {
 			b.State = "running"
 			return b, nil
 		},
+		api.BoxStatus: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			if err := rpc.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			g := s.gitStates[p.ID]
+			s.mu.Unlock()
+			return guestproto.Status{Git: &g}, nil
+		},
 		api.BoxRm: func(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 			return nil, nil
 		},

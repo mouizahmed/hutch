@@ -21,7 +21,7 @@ import (
 )
 
 func (d *deleting) rmEnvironment(ctx context.Context, id string) (string, error) {
-	r, err := d.s.environmentRm(ctx, mustJSON(api.EnvironmentParams{Environment: id}), nil)
+	r, err := d.s.environmentRm(ctx, mustJSON(api.EnvironmentRmParams{Environment: id, Force: true}), nil)
 	if err != nil {
 		return "", err
 	}

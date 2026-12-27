@@ -716,7 +716,7 @@ func TestEnvironmentDeletedDuringAPublish(t *testing.T) {
 			t.Run(kind+", "+step, func(t *testing.T) {
 				d, m, e := newPublishing(t, p.build)
 				remove := func() error {
-					_, err := d.s.environmentRm(context.Background(), mustJSON(api.EnvironmentParams{Environment: e.ID}), nil)
+					_, err := d.s.environmentRm(context.Background(), mustJSON(api.EnvironmentRmParams{Environment: e.ID, Force: true}), nil)
 					return err
 				}
 				var once sync.Once
@@ -772,7 +772,7 @@ func TestEnvironmentDeletedAfterACutOffPublish(t *testing.T) {
 				if err := ends(t, done); err == nil {
 					t.Fatal("a killed lead published")
 				}
-				_, err = d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: e.ID}), nil)
+				_, err = d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentRmParams{Environment: e.ID, Force: true}), nil)
 				d.must(err)
 				_, err = d.s.store.addEnvironment(api.Environment{Slug: "app"}, true)
 				d.must(err)

@@ -48,6 +48,7 @@ func TestForcedDeleteCallsOffAHungMachine(t *testing.T) {
 			done := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
 			serveWorker(t, f.s, "w-src", api.Worker{Name: "src", Class: "intel", CPUs: 8, MemMiB: 16384}, rpc.Mux{
 				api.BoxSleep: hang, api.BoxWake: hang, api.BoxSave: hang, api.BoxRm: done, api.BoxNetwork: done,
+				api.BoxStatus: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return struct{}{}, nil },
 			})
 			op := background(func() error { return test.run(t.Context(), f) })
 			<-asked

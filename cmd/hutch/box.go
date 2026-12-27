@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -581,28 +582,12 @@ cat -- "$p"`
 	rm := &cobra.Command{
 		Use:     "rm <box>",
 		Short:   "Delete a box and its backups",
-		Long:    "Delete a box and its backups. A box with uncommitted files or unpushed commits\nis refused unless you confirm or pass --force; branches it pushed stay on origin. With --force, a\nsleep, wake or save of the box under way is cut short, not waited for.",
+		Long:    "Delete a box and its backups. Confirm loss of work that exists only in the box,\nor pass --force. With --force, a sleep, wake or save under way is cut short.",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			b, err := findBox(ctx, sess, args[0])
-			// The machine says what else has the name, like a snapshot.
-			if err != nil && rpc.KindOf(err) != rpc.NotFound {
-				return err
-			}
-			if !force && (b.Unpushed > 0 || b.Changes > 0) {
-				work := plural(fmt.Sprint(b.Unpushed), "unpushed commit") + " and " + plural(fmt.Sprint(b.Changes), "uncommitted file")
-				if !term.IsTerminal(int(os.Stdin.Fd())) {
-					return fmt.Errorf("%s has %s that are only in the box; pass --force to remove it anyway", args[0], work)
-				}
-				fmt.Fprintf(os.Stderr, "%s has %s that are only in the box.\n", args[0], work)
-				if !confirm("Remove it and lose them?") {
-					return fmt.Errorf("%s not removed", args[0])
-				}
-				force = true
-			}
-			var r api.RmResult
-			if err := rpc.CallOutput(ctx, sess, api.BoxRm, api.RmParams{ID: args[0], Force: force}, &r, os.Stderr, os.Stderr); err != nil {
+			r, err := v1Delete(ctx, sess, "/v1/boxes/"+url.PathEscape(args[0]), force, false, "--force")
+			if err != nil {
 				return err
 			}
 			fmt.Println(args[0], "removed")
@@ -610,7 +595,7 @@ cat -- "$p"`
 			return nil
 		}),
 	}
-	rm.Flags().BoolVarP(&force, "force", "f", false, "remove it even with uncommitted files or unpushed commits")
+	rm.Flags().BoolVarP(&force, "force", "f", false, "remove it even with work that exists only in the box")
 
 	return []*cobra.Command{
 		newCmd, forkCmd, ls, execCmd, commandCmd, cp, console,

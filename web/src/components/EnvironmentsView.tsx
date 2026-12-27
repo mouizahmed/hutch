@@ -3,7 +3,7 @@ import { api, errText, type Box, type Environment, type EnvironmentDetail, type 
 import { buildRefs, environmentURL, olderConfig, repoSummary, shortRepo } from "../lib/environments";
 import { templateOperation } from "../lib/fleet";
 import { useGitHubLogins, useProfiles } from "../lib/hooks";
-import { environmentHolds, NONE } from "../lib/snapshots";
+import { NONE } from "../lib/snapshots";
 import { unsavedWork } from "../lib/states";
 import { ActionButton, IconButton, RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
@@ -536,7 +536,6 @@ export function EnvironmentDetailPage({
       {deleting && (
         <DeleteEnvironmentModal
           environment={environment}
-          boxes={boxes.filter((b) => b.creating !== "setup").length}
           onClose={() => setDeleting(false)}
           onDeleted={() => {
             onNotify(`Deleted ${environment.slug}`);
@@ -583,30 +582,6 @@ function DoctorModal({ onClose, onRun }: { onClose: () => void; onRun: (twice: b
   );
 }
 
-function DeleteEnvironmentModal({ environment, boxes, onClose, onDeleted }: { environment: Environment; boxes: number; onClose: () => void; onDeleted: () => void }) {
-  const { id, slug } = environment;
-  const [snapshots] = useSnapshots(id);
-  const holds = environmentHolds(boxes, snapshots.data ?? []);
-  if (holds.length > 0) {
-    return (
-      <ModalFrame title={`Delete ${slug} permanently`} onClose={onClose}>
-        {holds.map((reason) => (
-          <p key={reason} className="text-ui-body break-words text-ink-2">
-            {reason}
-          </p>
-        ))}
-        <div className="mt-5 flex justify-end">
-          <button type="button" onClick={onClose} className="ui-button-secondary px-4">
-            Close
-          </button>
-        </div>
-      </ModalFrame>
-    );
-  }
-  return (
-    <DeleteModal name={slug} footerHint={`DELETE ${environmentURL(id)}`} onDelete={() => api.deleteEnvironment(id)} onDeleted={onDeleted} onClose={onClose}>
-      Deletes its template box, template versions, secrets, and history, and every revision of its recipe, which isn&apos;t kept anywhere else. Its repositories
-      aren&apos;t touched. Builds, and boxes still being set up, are stopped.
-    </DeleteModal>
-  );
+function DeleteEnvironmentModal({ environment, onClose, onDeleted }: { environment: Environment; onClose: () => void; onDeleted: () => void }) {
+  return <DeleteModal name={environment.slug} path={environmentURL(environment.id)} onDeleted={onDeleted} onClose={onClose} />;
 }

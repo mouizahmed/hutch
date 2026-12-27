@@ -241,6 +241,15 @@ func (s *Server) httpGetSnapshot(w http.ResponseWriter, r *http.Request, _ *api.
 
 func (s *Server) httpDeleteSnapshot(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("name")
+	dryRun, _, ok := deleteQuery(w, r)
+	if !ok {
+		return
+	}
+	if dryRun {
+		plan, err := s.snapshotDeletePlan(name)
+		writeResult(w, http.StatusOK, plan, err)
+		return
+	}
 	pending, err := s.removeSnapshot(r.Context(), name)
 	writeResult(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: name, Pending: pending}, err)
 }

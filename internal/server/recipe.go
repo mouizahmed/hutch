@@ -475,6 +475,10 @@ func (s *Server) recipeInBox(ctx context.Context, box string) (map[string][]byte
 	if err != nil {
 		return nil, err
 	}
+	return s.readBoxRecipe(ctx, w, box)
+}
+
+func (s *Server) readBoxRecipe(ctx context.Context, w *workerConn, box string) (map[string][]byte, error) {
 	// The box's code can write anything there, so no more is read than a recipe holds.
 	out, err := s.diagnosticOutput(ctx, w, box, []string{"tar", "-C", recipeDir, "-cf", "-", "."}, 2*maxRecipeBytes)
 	if err != nil {

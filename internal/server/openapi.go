@@ -59,11 +59,13 @@ func qBool(name, doc string) apiParam { return apiParam{name: name, typ: "boolea
 func qInt(name, doc string) apiParam  { return apiParam{name: name, typ: "integer", doc: doc} }
 
 var (
-	wakeParam   = q("wake", "1 wakes an asleep box; 0 answers 409 box_asleep instead. Token callers wake by default, browser sessions don't")
-	streamParam = qBool("stream", "Stream progress as server-sent events, as Accept: text/event-stream does")
-	wtParam     = q("wt", "A git worktree's path to act in instead of /workspace")
-	repoParam   = q("repo", "The path of the repository to act in, for a box with several; without it, the one at /workspace, else the first. wt takes precedence")
-	pathParam   = q("path", "A path under /workspace")
+	deleteDryRunParam = qBool("dry_run", "Return goes, lost, and blocked without deleting anything")
+	deleteForceParam  = qBool("force", "Delete even if the preview lists losses")
+	wakeParam         = q("wake", "1 wakes an asleep box; 0 answers 409 box_asleep instead. Token callers wake by default, browser sessions don't")
+	streamParam       = qBool("stream", "Stream progress as server-sent events, as Accept: text/event-stream does")
+	wtParam           = q("wt", "A git worktree's path to act in instead of /workspace")
+	repoParam         = q("repo", "The path of the repository to act in, for a box with several; without it, the one at /workspace, else the first. wt takes precedence")
+	pathParam         = q("path", "A path under /workspace")
 )
 
 // opEvents are the event types of a long operation's stream; each event's
@@ -210,7 +212,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/environments/{id}": {
 		"get":    {summary: "One environment, by ID or slug, with its templates and boxes", resp: ty[httpEnvironmentDetailResp]()},
 		"patch":  {summary: "Change an environment's name, slug, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
-		"delete": {summary: "Delete an environment, stopping what runs in it (admin)", resp: ty[environmentDeletedHTTPResponse]()},
+		"delete": {summary: "Delete an environment, stopping what runs in it (admin)", query: []apiParam{deleteDryRunParam, deleteForceParam}, oneOf: []reflect.Type{ty[environmentDeletedHTTPResponse](), ty[api.DeletePlan]()}, alt: map[int]reflect.Type{http.StatusConflict: ty[api.DeletePlan]()}},
 	},
 	"/v1/environments/{id}/repos": {
 		"put":    {summary: "Replace an environment's repositories (admin)", body: ty[environmentReposPutHTTPRequest](), resp: ty[api.Environment]()},
@@ -257,14 +259,14 @@ var apiOps = map[string]map[string]apiOp{
 			summary:     "Remove an environment template version",
 			description: "Accepts a positive version number such as 2 or v2. Requires boxes:write and a token without a box allowlist. The version in use cannot be removed.",
 			query: []apiParam{
-				qBool("force", "Remove the version even if boxes were forked from it. Moving or handing off those boxes later may fail."),
+				deleteDryRunParam, deleteForceParam,
 			},
-			resp: ty[deletedHTTPResponse](),
+			oneOf: []reflect.Type{ty[deletedHTTPResponse](), ty[api.DeletePlan]()},
+			alt:   map[int]reflect.Type{http.StatusConflict: ty[api.DeletePlan]()},
 			other: map[int]string{
-				http.StatusBadRequest: "Invalid version or force",
+				http.StatusBadRequest: "Invalid version, dry_run, or force",
 				http.StatusForbidden:  "The token lacks boxes:write or has a box allowlist",
 				http.StatusNotFound:   "No such template version",
-				http.StatusConflict:   "The version is in use, or boxes were forked from it and force is false",
 			},
 		},
 	},
@@ -363,9 +365,9 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "Get a box by ID", resp: ty[api.Box]()},
 		"delete": {
 			summary: "Delete a box",
-			query:   []apiParam{qBool("force", "Delete it even if it has uncommitted files or unpushed commits")},
-			resp:    ty[deletedHTTPResponse](),
-			other:   map[int]string{http.StatusConflict: "The box has uncommitted files or unpushed commits and force is not set"},
+			query:   []apiParam{deleteDryRunParam, deleteForceParam},
+			oneOf:   []reflect.Type{ty[deletedHTTPResponse](), ty[api.DeletePlan]()},
+			alt:     map[int]reflect.Type{http.StatusConflict: ty[api.DeletePlan]()},
 		},
 	},
 	"/v1/boxes/{id}/wake": {
@@ -387,7 +389,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/snapshots/{name}": {
 		"get":    {summary: "Get a snapshot", resp: ty[api.Snapshot]()},
-		"delete": {summary: "Delete a snapshot, on its machine and in the bucket; boxes started from it stay", resp: ty[deletedHTTPResponse]()},
+		"delete": {summary: "Delete a snapshot, on its machine and in the bucket; boxes started from it stay", query: []apiParam{deleteDryRunParam}, oneOf: []reflect.Type{ty[deletedHTTPResponse](), ty[api.DeletePlan]()}},
 	},
 	"/v1/boxes/{id}/network": {
 		"get":   {summary: "Read a box's egress policy, allowed domains and inbound preview setting", resp: ty[networkHTTPResponse]()},
