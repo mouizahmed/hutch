@@ -182,7 +182,7 @@ var operations = func() []opRow {
 		{op: "list template versions", cli: call{api.TemplateList, args{"environment": "{env}"}}, why: "/v1 and MCP give them with the environment, compared above; the CLI resolves the environment first", given: "versions", reads: []string{"version"}},
 		{op: "use a template version", v1: post(env+"/templates/{version}/use", args{}), cli: call{api.TemplateUse, args{"environment": "{env}", "version": "{version}"}}, mcp: onEnv("hutch_use_template_version", args{"version": "{version}"}),
 			given: "versions", vars: map[string]string{"version": "#1"}, wrong: []map[string]string{{"version": "#99"}}},
-		{op: "remove a template version", v1: call{to: "DELETE " + env + "/templates/{version}"}, cli: call{api.TemplateRm, args{"environment": "{env}", "version": "{version}"}}, mcp: onEnv("hutch_remove_template_version", args{"version": "{version}"}),
+		{op: "remove a template version", v1: call{to: "DELETE " + env + "/templates/{version}"}, cli: overTunnel, mcp: onEnv("hutch_remove_template_version", args{"version": "{version}"}),
 			given: "versions", vars: map[string]string{"version": "#1"}, wrong: []map[string]string{{"version": "#99"}, {"version": "#2"}}},
 
 		{op: "list operations", v1: get("/v1/operations"), cli: call{to: api.OperationList}, mcp: call{to: "hutch_list_operations"}},
