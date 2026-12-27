@@ -1684,6 +1684,10 @@ func TestRemovedMachineEventsAndConfig(t *testing.T) {
 			if doc, err := s.store.config(machineDoc("removed")); err != nil || doc.Version != 0 {
 				t.Errorf("removed machine's override is still stored (version %d, err %v)", doc.Version, err)
 			}
+			// A linked worker's attach may have started just before it was removed.
+			left, right := net.Pipe()
+			right.Close()
+			s.attach(t.Context(), "removed", "removed", left, true)
 			if err := s.store.enrollWorker("replacement", "removed", ""); err != nil {
 				t.Fatal(err)
 			}

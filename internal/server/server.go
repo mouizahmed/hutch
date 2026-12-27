@@ -487,12 +487,12 @@ func (s *Server) AttachWorker(ctx context.Context, id, name string, conn net.Con
 // attach serves a worker over conn until it closes: the one on this machine, or
 // a linked one.
 func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, linked bool) {
-	if err := s.store.ensureWorker(id, name); err != nil {
-		log.Printf("worker %s: %v", id, err)
-		conn.Close()
-		return
-	}
 	if !linked {
+		if err := s.store.ensureWorker(id, name); err != nil {
+			log.Printf("worker %s: %v", id, err)
+			conn.Close()
+			return
+		}
 		s.mu.Lock()
 		ssh := s.localSSH
 		s.mu.Unlock()
