@@ -110,7 +110,7 @@ export function AddEnvironmentModal({
 
   return (
     <ModalFrame title="Add environment" onClose={() => !busy && onClose()}>
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="grid grid-cols-2 divide-x divide-line overflow-hidden rounded-[2px] border border-line-2 bg-bg">
           {[true, false].map((on) => (
             <button
@@ -200,7 +200,7 @@ export function AddEnvironmentModal({
           <Section id="secrets" title={`Secrets${secretText ? `: ${secretPath}` : ""}`}>
             <input type="text" aria-label="Path in /workspace" value={secretPath} onChange={(e) => setSecretPath(e.target.value)} className="ui-input w-full" />
             <textarea
-              rows={3}
+              rows={2}
               spellCheck={false}
               aria-label="Secret file content"
               value={secretText}
@@ -217,7 +217,7 @@ export function AddEnvironmentModal({
                 <RefPicker key={`${first} ${account}`} ariaLabel="Branch" repo={first} account={account} value={refName} onChange={setRefName} />
               </div>
             )}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {(
                 [
                   ["vcpus", "vCPUs", 1],
@@ -237,11 +237,11 @@ export function AddEnvironmentModal({
                   />
                 </label>
               ))}
+              <label className="block">
+                <span className={fieldLabel}>Image</span>
+                <input type="text" value={image} onChange={(e) => setImage(e.target.value)} placeholder="default" className="ui-input w-full" />
+              </label>
             </div>
-            <label className="block">
-              <span className={fieldLabel}>Image</span>
-              <input type="text" value={image} onChange={(e) => setImage(e.target.value)} placeholder="default" className="ui-input w-full" />
-            </label>
           </Section>
           <Section id="access" title={isolated ? "Access: isolated" : profile ? `Access: ${profile}` : "Access"}>
             {!isolated && profiles.length > 1 && (
@@ -265,12 +265,11 @@ export function AddEnvironmentModal({
           </Section>
         </Sections>
 
-        <div>
-          <span className={fieldLabel}>After adding it</span>
-          <PixelSelect ariaLabel="After adding it" mono={false} value={mode} onChange={setMode} options={[...MODES]} />
-        </div>
         {err && <p role="alert" className="text-ui-meta text-err">{err}</p>}
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex flex-wrap justify-end gap-2">
+          <div className="min-w-0 flex-1 basis-48">
+            <PixelSelect ariaLabel="After adding it" mono={false} value={mode} onChange={setMode} options={[...MODES]} />
+          </div>
           <button type="button" disabled={busy} onClick={onClose} className="ui-button-secondary px-4 disabled:opacity-40">
             Cancel
           </button>

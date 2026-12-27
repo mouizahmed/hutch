@@ -311,7 +311,7 @@ export function CreateBoxModal({
 
   return (
     <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
@@ -349,9 +349,7 @@ export function CreateBoxModal({
           </div>
         ) : (
           <>
-            <div>
-              <label className={label}>Source</label>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-[4fr_3fr_3fr_3fr_3fr]">
+              <div role="group" aria-label="Source" className="grid grid-cols-3 gap-2 sm:grid-cols-[4fr_3fr_3fr_3fr_3fr]">
                 <button type="button" disabled={templated.length === 0} title={templated.length === 0 ? "No environment has a template yet" : undefined} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
                   Environment
                 </button>
@@ -368,7 +366,6 @@ export function CreateBoxModal({
                   Image
                 </button>
               </div>
-            </div>
 
             {sourceType === "environment" && (
               <div className="grid grid-cols-2 gap-3">
@@ -462,9 +459,7 @@ export function CreateBoxModal({
               </div>
             )}
 
-            <div>
-              <label className={label}>Start in it</label>
-              <div className="grid grid-cols-3 gap-2">
+              <div role="group" aria-label="Start in it" className="grid grid-cols-3 gap-2">
                 <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
                   Agent
                 </button>
@@ -475,10 +470,9 @@ export function CreateBoxModal({
                   Nothing
                 </button>
               </div>
-            </div>
             {start === "agent" && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-[4fr_5fr_6fr] gap-3">
+              <div className="space-y-2">
+                <div className="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)] gap-3 sm:grid-cols-[4fr_5fr_6fr]">
                   <div>
                     <label className={label}>Agent</label>
                     <PixelSelect
@@ -530,35 +524,38 @@ export function CreateBoxModal({
 
             <Sections>
               <Section id="name" title={[placed && workers.length > 1 ? "Name, lifetime and machine" : "Name and lifetime", count > 1 && `${count} boxes`, name.trim(), ttl.trim() && `removed after ${ttl.trim()}`, worker && `on ${worker}`].filter(Boolean).join(" · ")}>
-                <div className="grid grid-cols-[1fr_2fr_2fr] gap-3">
+                <div className={`grid ${placed && workers.length > 1 ? "grid-cols-2 gap-2 sm:grid-cols-[3.5rem_repeat(3,minmax(0,1fr))]" : "grid-cols-[1fr_2fr_2fr] gap-3"}`}>
                   <label>
                     <span className={label}>Count</span>
                     <input type="number" min={1} max={20} value={countRaw} onChange={(e) => setCount(e.target.value)} placeholder="1" className={field} />
                   </label>
                   <label>
                     <span className={label}>Name</span>
-                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={count > 1 ? "prefix: name-1, -2" : "auto-generated"} className={field} />
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={count > 1 ? "prefix: name-1, -2" : placed && workers.length > 1 ? "automatic" : "auto-generated"} className={field} />
                   </label>
                   <label>
-                    <span className={label}>Remove after</span>
-                    <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className={field} />
+                    <span className={`${label} truncate`}>Remove after</span>
+                    <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder={placed && workers.length > 1 ? "like 2d" : "never; like 1h or 2d"} className={field} />
                   </label>
+                  {placed && workers.length > 1 && (
+                    <div className="min-w-0">
+                      <span className={label}>Machine</span>
+                      <PixelSelect
+                        ariaLabel="Machine"
+                        value={workerPicked}
+                        onChange={setWorker}
+                        options={[
+                          { value: "", label: "Hutch chooses" },
+                          ...workers.map((w) => ({
+                            value: w.name || w.id,
+                            label: `${w.name || w.id}${!w.online ? " · offline" : w.draining ? " · draining" : ""}`,
+                            disabled: !w.online || w.draining,
+                          })),
+                        ]}
+                      />
+                    </div>
+                  )}
                 </div>
-                {placed && workers.length > 1 && (
-                  <PixelSelect
-                    ariaLabel="Machine"
-                    value={workerPicked}
-                    onChange={setWorker}
-                    options={[
-                      { value: "", label: "Hutch chooses the machine" },
-                      ...workers.map((w) => ({
-                        value: w.name || w.id,
-                        label: `${w.name || w.id}${w.class ? ` · ${w.class}` : ""}${!w.online ? " · offline" : w.draining ? " · draining" : ""}`,
-                        disabled: !w.online || w.draining,
-                      })),
-                    ]}
-                  />
-                )}
               </Section>
               {profiles.length > 1 && (
                 <Section id="profile" title={`Credential profile${profile && ` · ${profile}`}`}>
@@ -590,23 +587,21 @@ export function CreateBoxModal({
                   <p className="text-ui-meta text-ink-3">Its logins, keys, providers, default agent and models.</p>
                 </Section>
               )}
-              {sourceType === "image" && logins.offered.length > 0 && (
-                <Section id="logins" title={`Logins${credentials ? ` · ${credentials.join(", ") || "none"}` : ""}`}>
-                  <div className="grid max-h-32 grid-cols-2 gap-x-3 gap-y-1.5 overflow-y-auto sm:grid-cols-3">
+              <Section id="network" title={`${sourceType === "image" && logins.offered.length > 0 ? "Logins and network" : "Outbound network"} · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}${credentials ? ` · ${credentials.length} of ${logins.offered.length} logins` : ""}`}>
+                {sourceType === "image" && logins.offered.length > 0 && (
+                  <div role="group" aria-label="Logins" className="flex max-h-16 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">
                     {logins.offered.map((l) => (
-                      <label key={l} className="flex min-w-0 items-center gap-2 text-ui-body text-ink">
+                      <label key={l} className="flex items-center gap-1.5 text-ui-meta text-ink">
                         <input
                           type="checkbox"
                           checked={tickedLogins.includes(l)}
                           onChange={(e) => setTicked(e.target.checked ? [...tickedLogins, l] : tickedLogins.filter((x) => x !== l))}
                         />
-                        <span className="truncate">{l}</span>
+                        {l.replace(/^provider\/(.*)$/, "$1 key").replace(/^mcp\/(.*)$/, "$1 MCP")}
                       </label>
                     ))}
                   </div>
-                </Section>
-              )}
-              <Section id="network" title={`Outbound network · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}`}>
+                )}
                 <div className="grid grid-cols-3 gap-2">
                   {(["open", "deny", "allowlist"] as const).map((m) => (
                     <button key={m} type="button" onClick={() => setEgress(egress === m ? "" : m)} className={seg(shownEgress === m)}>

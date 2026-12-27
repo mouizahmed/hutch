@@ -62,7 +62,11 @@ func (s *Server) refreshEvents() error {
 	if err != nil {
 		return err
 	}
-	s.events.update(boxes.([]api.Box), workers.([]api.Worker))
+	list := boxes.([]api.Box)
+	for i := range list {
+		list[i] = s.enrichBox(list[i]) // as GET /v1/boxes has it
+	}
+	s.events.update(list, workers.([]api.Worker))
 	return nil
 }
 
@@ -310,7 +314,10 @@ func boxEqual(a, b api.Box) bool {
 		a.Removed == b.Removed &&
 		a.Path == b.Path &&
 		a.UID == b.UID &&
-		a.Owner == b.Owner
+		a.Owner == b.Owner &&
+		a.Egress == b.Egress &&
+		a.Inbound == b.Inbound &&
+		slices.Equal(a.Domains, b.Domains)
 }
 
 func usageEqual(a, b api.BoxUsage) bool {
