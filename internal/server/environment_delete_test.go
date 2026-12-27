@@ -140,6 +140,10 @@ func TestLeadKilledAsItStopsWork(t *testing.T) {
 		ends(t, ran)
 		m.join(t, d.s)
 		if _, err := d.s.store.environment(e.ID); err == nil {
+			eventually(t, "a cut-off create isn't settled", func() bool {
+				begun, err := beingMade(d.s.store.writeDB, e.ID)
+				return err == nil && !slices.ContainsFunc(begun, func(in intent) bool { return in.UID != "" })
+			})
 			_, err := d.rmEnvironment(t.Context(), e.ID)
 			d.must(err)
 		}
