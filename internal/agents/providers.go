@@ -12,6 +12,7 @@ type BuiltinProvider struct {
 	KeyURL    string
 	KeyEnv    string
 	Endpoints map[string]string // base URL by wire protocol
+	ExactHost bool              // the key never goes to a subdomain of Hosts
 }
 
 var builtinProviders = map[string]BuiltinProvider{
@@ -43,6 +44,15 @@ var builtinProviders = map[string]BuiltinProvider{
 		KeyURL: "https://platform.deepseek.com/api_keys", KeyEnv: "DEEPSEEK_API_KEY",
 		// No Responses API, which Codex needs, so no OpenAI endpoint.
 		Endpoints: map[string]string{"anthropic": "https://api.deepseek.com/anthropic"},
+	},
+	"opencode-go": {
+		// Only Go's path: the same key on /inference/ spends the pay-as-you-go balance.
+		Label: "OpenCode Go", Hosts: []string{"opencode.ai/inference/go/"}, ExactHost: true,
+		KeyURL: "https://opencode.ai/console", KeyEnv: "OPENCODE_API_KEY",
+		Endpoints: map[string]string{
+			"anthropic": "https://opencode.ai/inference/go/anthropic",
+			"openai":    "https://opencode.ai/inference/go/openai/v1",
+		},
 	},
 	"vercel": {
 		Label: "Vercel AI Gateway", Hosts: []string{"ai-gateway.vercel.sh"},

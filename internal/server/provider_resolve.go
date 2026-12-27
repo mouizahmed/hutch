@@ -21,7 +21,7 @@ import (
 
 // providerKeyHeaders are the request headers a provider's key goes in besides
 // keys.AuthHeaders.
-var providerKeyHeaders = map[string]string{"google": "X-Goog-Api-Key"}
+var providerKeyHeaders = map[string]string{"google": "X-Goog-Api-Key", "opencode-go": "X-Goog-Api-Key"}
 
 func providerGrant(profile, provider string) string { return profLogin(profile, "providers/"+provider) }
 
@@ -101,11 +101,12 @@ func (s *Server) providerLogins() ([]keys.Login, error) {
 				headers = []string{h}
 			}
 			out = append(out, keys.Login{
-				Name:    profLogin(profile, "providers/"+id),
-				Adapter: providerGrant(profile, id),
-				Hosts:   key.Hosts,
-				Headers: headers,
-				Secrets: []keys.Secret{{Key: keys.Norm(builtinProviderSpecs[id].KeyEnv), Real: key.Value, Placeholders: key.Placeholders}},
+				Name:      profLogin(profile, "providers/"+id),
+				Adapter:   providerGrant(profile, id),
+				Hosts:     key.Hosts,
+				ExactHost: builtinProviderSpecs[id].ExactHost,
+				Headers:   headers,
+				Secrets:   []keys.Secret{{Key: keys.Norm(builtinProviderSpecs[id].KeyEnv), Real: key.Value, Placeholders: key.Placeholders}},
 			})
 		}
 	}

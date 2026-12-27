@@ -141,3 +141,19 @@ func TestOpenCodeScriptRoundTrip(t *testing.T) {
 		t.Fatalf("re-import: %v", err)
 	}
 }
+
+// OpenCode lists Go's models only when it sees a key, which also lists
+// pay-as-you-go models that no login here can run.
+func TestOpenCodeListsGoModels(t *testing.T) {
+	bin := t.TempDir()
+	fake := "#!/bin/sh\necho anthropic/a\nif [ -n \"$OPENCODE_API_KEY\" ] && [ \"$2\" = --standalone ]; then echo opencode/paid; echo opencode-go/kimi-k3; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-o", "pipefail", "-c", Builtin()["opencode"].ListModels)
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil || string(out) != "anthropic/a\nopencode-go/kimi-k3\n" {
+		t.Fatalf("list = %q, %v", out, err)
+	}
+}

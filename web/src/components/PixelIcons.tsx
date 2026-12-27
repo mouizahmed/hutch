@@ -165,6 +165,7 @@ export function AgentIcon({ agent, className = "h-5 w-5" }: { agent?: string | u
     case "vercel":
       return <PixelVercel className={className} />;
     case "opencode":
+    case "opencode-go":
       return <PixelOpenCode className={className} />;
     case "pi":
       return <PixelPi className={className} />;

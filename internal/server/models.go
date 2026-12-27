@@ -700,7 +700,8 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 		}
 		var page struct {
 			Data []struct {
-				ID string `json:"id"`
+				ID   string `json:"id"`
+				Type string `json:"type"`
 			} `json:"data"`
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
@@ -718,6 +719,10 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 			return nil, fmt.Errorf("%s sent a list Hutch can't read", req.URL.Host)
 		}
 		for _, m := range page.Data {
+			// OpenCode Go lists these beside its chat models; no agent runs them.
+			if m.Type == "decision" || m.Type == "embedding" {
+				continue
+			}
 			ids = append(ids, m.ID)
 		}
 		for _, m := range page.Models {
