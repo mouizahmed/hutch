@@ -573,7 +573,7 @@ export function CreateBoxModal({
               </Section>
               <Section id="network" title={`${[profiles.length > 1 && `Profile${profile && ` ${profile}`}`, sourceType === "image" && logins.offered.length > 0 && "logins", "outbound network"].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase())} · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}${credentials ? ` · ${credentials.length} of ${logins.offered.length} logins` : ""}`}>
                 {sourceType === "image" && logins.offered.length > 0 && (
-                  <div role="group" aria-label="Logins" className="flex max-h-16 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">
+                  <div role="group" aria-label="Logins" className="flex max-h-24 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">
                     {logins.offered.map((l) => (
                       <label key={l} className="flex items-center gap-1.5 text-ui-meta text-ink">
                         <input
