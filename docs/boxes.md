@@ -151,7 +151,7 @@ A box that goes while something waits for it answers as any missing box. A calle
 hutch fork <box> [--name <name>] [--branch <branch>] [--cpu <n>] [--memory <size>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved: one that would wake cold, as after a resize, has its copy boot from its disk. The copy is made on the machine the box is on, and gets the same logins, network policy and size. A size the machine can't hold fails and makes nothing.
 
 That holds however a box is copied: fork or `--from`. A box made with `--work-from` follows the same network rules for the box whose work it takes, and gets no logins that box lacks. It gets the branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy), and keeps only the `network.allow` targets the environment and your grants still give. A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
 

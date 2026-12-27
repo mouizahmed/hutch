@@ -750,6 +750,15 @@ const (
 // Sleeping reports whether a box is asleep or archived: it wakes on use.
 func (s BoxState) Sleeping() bool { return s == BoxAsleep || s == BoxArchived }
 
+// String is the state in words: whether a sleeping box still has its memory only
+// decides how it wakes.
+func (s BoxState) String() string {
+	if s == BoxArchived {
+		s = BoxAsleep
+	}
+	return string(s)
+}
+
 // BoxKind tells the boxes you work in from the ones Hutch keeps for templates.
 type BoxKind string
 

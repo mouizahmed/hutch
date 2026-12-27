@@ -258,7 +258,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	cold, stale := false, false
 	b, err := w.copyFromSnapshot(srcID, id, store, func(src *Box) bool {
 		stale = freshGuest && src.GuestProto < guestproto.Version
-		// One woken from an archive and not saved since has only its disk saved.
+		// One resized or asleep for long, and not saved since, has only its disk saved.
 		cold = stale || !hasMemory(w.genDir(srcID, src.Generation))
 		return !cold
 	})
@@ -300,13 +300,14 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 	}
 	// A running box forks from its newest checkpoint, which the held lock keeps
 	// from being replaced; the source runs on.
-	if src.State != Asleep && (src.State != Running || src.Generation == 0) {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep or checkpointed to fork it", srcID)
-	}
-	if !w.warm(src.Class) {
-		return nil, fmt.Errorf("box %q has machine class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
+	if !src.State.Sleeping() && (src.State != Running || src.Generation == 0) {
+		return nil, rpc.Errorf(rpc.Conflict, "box %q must be asleep, or saved since it started, to copy it", srcID)
 	}
 	gen := w.genDir(srcID, src.Generation)
+	// A disk alone boots on any class.
+	if hasMemory(gen) && !w.warm(src.Class) {
+		return nil, fmt.Errorf("box %q has machine class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
+	}
 	dir := w.boxDir(id)
 	if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(dir, "rootfs.ext4")); err != nil {
 		return nil, err
