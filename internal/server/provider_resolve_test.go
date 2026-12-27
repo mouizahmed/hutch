@@ -94,7 +94,7 @@ func TestResolveProvider(t *testing.T) {
 		}
 	}
 	_, err = s.threadProvider(ctx, "b1", "claude", "google", "", set)
-	if err == nil || !strings.Contains(err.Error(), "usable: anthropic, deepseek, openrouter, vercel") {
+	if err == nil || !strings.Contains(err.Error(), "usable: anthropic, deepseek, opencode-go, openrouter, vercel") {
 		t.Fatalf("claude + google = %v", err)
 	}
 	// A provider without a key.

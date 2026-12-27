@@ -24,9 +24,24 @@ The machine performs sign-in and seals credentials. Granted boxes receive placeh
 | `google` | Antigravity, OpenCode, pi | Codex |
 | `deepseek` | OpenCode, pi | Claude |
 | `openrouter` | OpenCode, pi | Claude, Codex |
+| `opencode-go` (OpenCode Go) | OpenCode | Claude, Codex, pi |
 | `vercel` (AI Gateway) | OpenCode | Claude, Codex, pi |
 
 Native agents use their provider integration; endpoint agents use a compatible protocol and the provider's API key. Subscription sign-ins are restricted to the agents above, even when another agent can use the provider's endpoint.
+
+### OpenCode Go
+
+[OpenCode Go](https://opencode.ai/docs/go/) is a monthly subscription to a set of coding models with one shared allowance. Make an API key in the OpenCode Console, then:
+
+```sh
+hutch auth set opencode-go
+hutch new --agent opencode --provider opencode-go --model kimi-k3 "Fix the flaky login test"
+hutch new --agent claude --provider opencode-go --model kimi-k3 "Fix the flaky login test"
+```
+
+OpenCode, Claude Code, Codex and pi can use it; Antigravity accepts only Google. OpenCode uses its own `opencode-go` provider, the others Go's Anthropic or OpenAI endpoint. Name a model with `--model`: without one, Claude Code and Codex ask Go for their own default models, which it may not have. Claude Code also runs background tasks on a Claude Haiku model, which counts against the same allowance. There is no account sign-in.
+
+OpenCode also sells pay as you go, billed per request from a balance, with the same kind of key. Hutch supports only Go: the keys proxy puts the key only into requests to `opencode.ai/inference/go/`, so a box can't spend the balance with it. A box holding this key has it as `OPENCODE_API_KEY`, so OpenCode's `opencode/` models, free ones included, don't work there. When the Go allowance is used up, the agent shows OpenCode's error. If **Use balance** is on in the OpenCode Console, OpenCode itself charges further Go requests to your balance.
 
 ### GitHub accounts
 
