@@ -1712,7 +1712,8 @@ func (s *Server) toolRestoreRecipe(ctx context.Context, raw json.RawMessage) (*t
 	}
 	return s.call(func() (any, error) {
 		if args.Revision == 0 {
-			return s.backend.RecipeHistory(ctx, args.Environment)
+			revisions, err := s.backend.RecipeHistory(ctx, args.Environment)
+			return map[string]any{"revisions": revisions}, err
 		}
 		return s.backend.RestoreRecipe(ctx, args.Environment, args.Revision)
 	})

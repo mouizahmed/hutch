@@ -323,6 +323,8 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err := deletedWhileCreating(cctx, b.ID); err != nil {
 		return api.Box{}, w, err
 	}
+	// Read from the record while it was still being set up.
+	b.Creating = ""
 	b.Withheld = withheld(n.settings, n.env)
 	if recorded, err := s.store.box(b.ID); err == nil {
 		b.Warnings = recorded.Warnings

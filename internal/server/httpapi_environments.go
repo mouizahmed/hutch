@@ -109,7 +109,7 @@ type environmentCreateHTTPRequest struct {
 // environmentUpdateHTTPRequest changes the fields it has.
 type environmentUpdateHTTPRequest struct {
 	Name     *string `json:"name,omitempty"`
-	Slug     *string `json:"slug,omitempty" doc:"Refused while the environment has boxes, which are named after it"`
+	Slug     *string `json:"slug,omitempty" doc:"Refused while the environment has boxes or snapshots, which are named after it"`
 	Isolated *bool   `json:"isolated,omitempty"`
 	Profile  *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is the default profile"`
 	GitHub   *string `json:"github,omitempty" doc:"Username of the GitHub account its boxes use, one that can see its repository; empty is none. Running boxes switch at once, sleeping ones when they wake"`

@@ -213,7 +213,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/environments/{id}": {
 		"get":    {summary: "One environment, by ID or slug, with its templates and boxes", resp: ty[httpEnvironmentDetailResp]()},
 		"patch":  {summary: "Change an environment's name, slug, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
-		"delete": {summary: "Delete an environment, stopping what runs in it (admin)", query: []apiParam{deleteDryRunParam, deleteForceParam}, oneOf: []reflect.Type{ty[environmentDeletedHTTPResponse](), ty[api.DeletePlan]()}, alt: map[int]reflect.Type{http.StatusConflict: ty[deleteRefusedHTTPResponse]()}},
+		"delete": {summary: "Delete an environment, stopping what runs in it (admin)", description: "Refused while it has boxes or snapshots.", query: []apiParam{deleteDryRunParam, deleteForceParam}, oneOf: []reflect.Type{ty[environmentDeletedHTTPResponse](), ty[api.DeletePlan]()}, alt: map[int]reflect.Type{http.StatusConflict: ty[deleteRefusedHTTPResponse]()}},
 	},
 	"/v1/environments/{id}/repos": {
 		"put":    {summary: "Replace an environment's repositories (admin)", body: ty[environmentReposPutHTTPRequest](), resp: ty[api.Environment]()},

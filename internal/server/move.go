@@ -81,6 +81,16 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err != nil {
 		return r, err
 	}
+	// A queued move waits for room, which no machine but this one will ever have.
+	if o.mode == moveQueued && o.to == "" {
+		ws, err := s.store.workers()
+		if err != nil {
+			return r, err
+		}
+		if !slices.ContainsFunc(ws, func(w api.Worker) bool { return !w.Gone && w.ID != src.id }) {
+			return r, rpc.Errorf(rpc.Invalid, "there is no other machine to move %s to: add one with hutch machine add <ssh-host>", id)
+		}
+	}
 	if o.to == src.id || o.to == src.info.Name {
 		return r, fmt.Errorf("%s is already on %s", id, src.info.Name)
 	}

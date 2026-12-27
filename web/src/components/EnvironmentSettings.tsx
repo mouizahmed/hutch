@@ -130,7 +130,7 @@ export function SettingsCard({
       </div>
       <div className="divide-y-2 divide-bg">
         <TextRow title="Name" help="What the console calls it." value={environment.name ?? slug} onSave={(name) => rename({ name })} />
-        <TextRow title="Slug" help="Its short name in commands and box names. It can't change while the environment has boxes." value={slug} onSave={(next) => rename({ slug: next })} />
+        <TextRow title="Slug" help="Its short name in commands and box names. It can't change while the environment has boxes or snapshots." value={slug} onSave={(next) => rename({ slug: next })} />
         {!environment.isolated && (
           <Row
             title="GitHub account"
