@@ -1114,7 +1114,7 @@ func (s *Server) httpEnvironmentTemplatePublish(w http.ResponseWriter, r *http.R
 		return
 	}
 	if b, err := s.store.box(templateBoxID(environment)); err == nil && b.State == api.BoxFailed {
-		writeJSONError(w, http.StatusConflict, fmt.Sprintf("template box %q is failed: build it again with hutch template build --env %s", b.ID, environment.Slug))
+		writeJSONError(w, http.StatusConflict, fmt.Sprintf("template box %q is failed: build %s's template again", b.ID, environment.Slug))
 		return
 	}
 	// A verified build in the template box is published as it is, whatever

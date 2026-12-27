@@ -280,8 +280,8 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 	}
 	bp, ok := builtinProviderSpecs[name]
 	if !ok {
-		return providerChoice{}, rpc.Errorf(rpc.Invalid, "no provider %q in credential profile %s: hutch auth provider add %s --profile %s --base-url ... --protocol anthropic|openai; usable: %s",
-			name, profile, name, profile, strings.Join(s.usableProviders(profile, a), ", "))
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "no provider %q in credential profile %s: add it there, with its base URL and protocol (anthropic or openai); usable: %s",
+			name, profile, strings.Join(s.usableProviders(profile, a), ", "))
 	}
 	key, err := s.providerKey(profile, name)
 	if err != nil {
@@ -289,7 +289,7 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 	}
 	// Through a gateway the prefix names the model's vendor, not a provider.
 	if prefix := modelProvider(a, model); prefix != "" && prefix != name && nativeProvider(a, name) {
-		return providerChoice{}, rpc.Errorf(rpc.Invalid, "model %s is a %s model, which disagrees with --provider %s", model, prefix, name)
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "model %s is a %s model, which disagrees with provider %s", model, prefix, name)
 	}
 	if nativeProvider(a, name) {
 		signedIn, err := s.borrowedSignInHeld(profile, a, name)
@@ -304,13 +304,13 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 			signedIn = files.version != 0
 		}
 		if key.Value == "" && !signedIn {
-			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s credential in credential profile %s: hutch auth set %s or hutch login %s --profile %s", name, profile, name, cmp.Or(borrowedSignIn(a, name), a.Name), profile)
+			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s credential in credential profile %s: sign in to %s, or add an API key", name, profile, cmp.Or(borrowedSignIn(a, name), a.Name))
 		}
 		return providerChoice{id: name, native: true}, nil
 	}
 	if protocol := endpointProtocol(a, bp, model); protocol != "" {
 		if key.Value == "" || len(key.Placeholders) == 0 {
-			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s API key in credential profile %s: hutch auth set %s --profile %s", name, profile, name, profile)
+			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s API key in credential profile %s: add one there", name, profile)
 		}
 		rec := &authRecord{ID: "providers/" + name, Kind: "provider", Profile: profile, Protocol: protocol, BaseURL: bp.Endpoints[protocol], Env: bp.KeyEnv}
 		return providerChoice{id: name, rec: rec, ph: key.Placeholders[0]}, nil
@@ -360,14 +360,14 @@ func (s *Server) customProvider(profile string, a *agents.Adapter, name string, 
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", a.Name)
 	}
 	if a.ProviderNeedsModel && strings.TrimSpace(model) == "" && !allowModelLater {
-		return providerChoice{}, rpc.Errorf(rpc.Invalid, "%s requires --model with --provider; use a model ID in the provider's format", a.Name)
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "%s needs a model with a provider: use a model ID in the provider's format", a.Name)
 	}
 	secs, err := s.authSecrets(profile, rec.ID)
 	if err != nil {
 		return providerChoice{}, err
 	}
 	if rec.Kind != "provider" || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-		return providerChoice{}, rpc.Errorf(rpc.Invalid, "no provider %q in credential profile %s: hutch auth provider add %s --profile %s --base-url ... --protocol anthropic|openai", name, profile, name, profile)
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "no provider %q in credential profile %s: add it there, with its base URL and protocol (anthropic or openai)", name, profile)
 	}
 	if len(a.Protocols) > 0 && !slices.Contains(a.Protocols, rec.Protocol) {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "agent %s speaks %s, which is incompatible with provider %s (%s)",
@@ -469,7 +469,7 @@ func nativeLaunch(a *agents.Adapter, c providerChoice, model string) (providerLa
 		// its own free models: both run the adapter's model for the provider.
 		i := slices.IndexFunc(a.Models, func(m string) bool { return strings.HasPrefix(m, c.id+"/") })
 		if i < 0 {
-			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s requires --model with --provider %s; use the provider's model ID", a.Name, c.id)
+			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s needs a model with provider %s: use the provider's model ID", a.Name, c.id)
 		}
 		return providerLaunch{model: a.Models[i]}, nil
 	}

@@ -522,7 +522,7 @@ func TestGitHubAccountOfNewEnvironments(t *testing.T) {
 	}
 	g.allow("acme/old", aliceToken, "push")
 	early, err := add("", "github.com/acme/old")
-	if err != nil || early.GitHub != "" || !strings.Contains(early.GitHubNote, "hutch login gh") {
+	if err != nil || early.GitHub != "" || !strings.Contains(early.GitHubNote, "sign in to GitHub") {
 		t.Fatalf("with no account signed in = %+v, %v", early, err)
 	}
 	if _, err := add("", "github.com/acme/unseen"); err != nil {

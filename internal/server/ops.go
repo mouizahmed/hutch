@@ -94,6 +94,22 @@ func (s *Server) setWaiting(ctx context.Context, what string) {
 	s.setOpWaiting(o, what, false)
 }
 
+// setOpBox records the name a create chose on the operation it runs in.
+func (s *Server) setOpBox(ctx context.Context, box string) {
+	o, _ := ctx.Value(opKey{}).(*operation)
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.info.Box = box
+	info := o.info
+	o.mu.Unlock()
+	if err := s.store.putOp(info); err != nil {
+		log.Printf("operations: record %s of %s: %v", info.ID, box, err)
+	}
+	s.publishOp(info)
+}
+
 func (s *Server) setOpWaiting(o *operation, what string, waitingForRoom bool) {
 	if o == nil {
 		return
@@ -214,7 +230,7 @@ func (s *Server) templateBusy(kind, box string) error {
 	}
 	for _, o := range s.ops.ops {
 		if was := o.snapshot(); was.Box == box && was.State == api.OperationRunning && templateWork[was.Kind] != "" {
-			return rpc.Errorf(rpc.Conflict, "a %s of %s is already running: wait for it, or stop it with hutch operations cancel %s",
+			return rpc.Errorf(rpc.Conflict, "a %s of %s is already running: wait for it, or cancel operation %s",
 				templateWork[was.Kind], strings.TrimSuffix(box, "-template"), was.ID)
 		}
 	}

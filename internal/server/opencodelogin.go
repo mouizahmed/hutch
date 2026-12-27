@@ -219,7 +219,7 @@ func (s *Server) loginClaudeAgent(ctx context.Context, w *workerConn, box, profi
 	if err == nil {
 		return nil
 	}
-	return rpc.Errorf(rpc.Invalid, "OpenCode in %s couldn't connect its claude-agent integration, which it uses for the Claude sign-in (%v: %s); update OpenCode in the box, or use an Anthropic API key: hutch auth profile set %s --provider opencode=anthropic:key",
+	return rpc.Errorf(rpc.Invalid, "OpenCode in %s couldn't connect its claude-agent integration, which it uses for the Claude sign-in (%v: %s); update OpenCode in the box, or have profile %s use an Anthropic API key for OpenCode",
 		box, err, strings.TrimSpace(stderr.String()), profile)
 }
 

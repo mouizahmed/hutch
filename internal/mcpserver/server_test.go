@@ -713,7 +713,7 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_get_box",
 			op:          "GetBox",
-			validArgs:   `{"id":"box-1"}`,
+			validArgs:   `{"box":"box-1"}`,
 			invalidArgs: `{}`,
 			check: func(t *testing.T, res toolCallResult) {
 				var box BoxInfo
@@ -878,7 +878,7 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_wake_box",
 			op:          "WakeBox",
-			validArgs:   `{"id":"box-2"}`,
+			validArgs:   `{"box":"box-2"}`,
 			invalidArgs: `{}`,
 			check: func(t *testing.T, res toolCallResult) {
 				var box BoxInfo
@@ -893,7 +893,7 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_sleep_box",
 			op:          "SleepBox",
-			validArgs:   `{"id":"box-1"}`,
+			validArgs:   `{"box":"box-1"}`,
 			invalidArgs: `{}`,
 			check: func(t *testing.T, res toolCallResult) {
 				var box BoxInfo
@@ -908,7 +908,7 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_remove_box",
 			op:          "RemoveBox",
-			validArgs:   `{"id":"box-2"}`,
+			validArgs:   `{"box":"box-2"}`,
 			invalidArgs: `{}`,
 			check: func(t *testing.T, res toolCallResult) {
 				var out map[string]any
@@ -1532,7 +1532,7 @@ func TestProxyLocalTools(t *testing.T) {
 	if res := mustTool(t, srv, "hutch_local_thing", `{"fail":true}`); !res.IsError || res.Content[0].Text != "it failed" {
 		t.Fatalf("local error: %+v", res)
 	}
-	if res := mustTool(t, srv, "hutch_get_box", `{"id":"box-1"}`); res.IsError {
+	if res := mustTool(t, srv, "hutch_get_box", `{"box":"box-1"}`); res.IsError {
 		t.Fatalf("forwarded call: %+v", res)
 	}
 	for _, m := range forwarded {
@@ -1606,7 +1606,7 @@ func TestServeStdioConcurrentAndCancel(t *testing.T) {
 func TestRemoveBoxPassesForce(t *testing.T) {
 	fb := newFakeBackend()
 	srv := New(fb, "1")
-	for _, args := range []string{`{"id":"box-1"}`, `{"id":"box-2","force":true}`} {
+	for _, args := range []string{`{"box":"box-1"}`, `{"box":"box-2","force":true}`} {
 		if res, rpcErr := toolCall(t, srv, "hutch_remove_box", args); rpcErr != nil || res.IsError {
 			t.Fatalf("%s: %+v %+v", args, rpcErr, res)
 		}

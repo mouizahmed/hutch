@@ -11,6 +11,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -21,6 +22,9 @@ import (
 // saveSnapshot saves box as the snapshot name. The box isn't woken or stopped.
 func (s *Server) saveSnapshot(ctx context.Context, box, name string) (api.Snapshot, error) {
 	var none api.Snapshot
+	if !names.Valid(name) {
+		return none, rpc.Errorf(rpc.Invalid, "invalid snapshot name %q: use up to %d lowercase letters, digits and hyphens, starting with a letter or digit", name, names.Max)
+	}
 	if err := s.checkNewName(name); err != nil {
 		return none, err
 	}
@@ -166,7 +170,7 @@ func (s *Server) snapshotRemovalTarget(name string) (api.Box, error) {
 		return b, rpc.Errorf(rpc.NotFound, "no snapshot %q", name)
 	}
 	if err == nil && b.Kind != api.BoxSnapshot {
-		return b, rpc.Errorf(rpc.NotFound, "%s is a box, not a snapshot: hutch rm %s deletes it", name, name)
+		return b, rpc.Errorf(rpc.NotFound, "%s is a box, not a snapshot: delete it as a box", name)
 	}
 	return b, err
 }

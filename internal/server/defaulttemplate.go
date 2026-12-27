@@ -25,8 +25,8 @@ import (
 
 // defaultTemplateSize is 2 vCPU and 4 GB, the size environment templates have
 // by default, or on a machine too small for that, the biggest smaller size
-// that fits. (size.cpu and size.memory are environment settings; a box without a
-// environment has none.) Its saved memory takes that much disk.
+// that fits. A size.cpu or size.memory you set doesn't change it: its forks are
+// resized. Its saved memory takes that much disk.
 func (s *Server) defaultTemplateSize() need {
 	sizes := []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}}
 	for _, n := range sizes {
@@ -132,7 +132,7 @@ func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out i
 			return "", err
 		}
 		if _, err := op.outcome(); err != nil {
-			return "", fmt.Errorf("default template: %w (hutch operations %s --log)", err, op.info.ID)
+			return "", fmt.Errorf("default template: %w (the log of operation %s says more)", err, op.info.ID)
 		}
 	}
 	return defaultTemplateID(w), nil

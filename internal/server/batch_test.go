@@ -87,7 +87,7 @@ func TestBatchNamesFailuresAndRefusals(t *testing.T) {
 	if r.status != http.StatusOK || len(got) != 3 || got[0] != "x-1" || !strings.Contains(got[1], "x-2: the disk is broken") || got[2] != "x-3" {
 		t.Fatalf("batch = %d %q", r.status, got)
 	}
-	if _, got := batchCall(t, s, writer, "", `{"image":"base","count":2}`); len(got) != 2 || got[0] == got[1] || !strings.HasPrefix(got[0], "box-") {
+	if _, got := batchCall(t, s, writer, "", `{"image":"base","count":2}`); len(got) != 2 || got[0] == got[1] || strings.Count(got[0], "-") != 1 {
 		t.Fatalf("unnamed batch = %q", got)
 	}
 

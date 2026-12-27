@@ -358,7 +358,7 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 	case "":
 	case agents.CredentialSignIn:
 		if from := borrowedSignIn(a, choice.id); from != "" && !slices.Contains(held, agents.CredentialSignIn) {
-			return false, rpc.Errorf(rpc.Invalid, "%s's %s sign-in is %s's, which has none in %s: hutch login %s", a.Name, choice.id, from, profile, from)
+			return false, rpc.Errorf(rpc.Invalid, "%s's %s sign-in is %s's, which has none in %s: sign in to %s", a.Name, choice.id, from, profile, from)
 		}
 		if !signIn || !slices.Contains(held, agents.CredentialSignIn) {
 			return false, rpc.Errorf(rpc.Invalid, "%s has no %s sign-in in %s", a.Name, choice.id, profile)

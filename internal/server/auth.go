@@ -242,7 +242,7 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 		Updated:  now,
 	}
 	if rec.BaseURL == "" {
-		return authRecord{}, errors.New("provider requires --base-url (https://...)")
+		return authRecord{}, errors.New("a provider needs a base URL (https://...)")
 	}
 	host, err := hostTargetFromHTTPS(rec.BaseURL)
 	if err != nil {
@@ -252,12 +252,12 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 	switch rec.Protocol {
 	case "anthropic":
 		if strings.TrimSpace(p.Env) != "" {
-			return authRecord{}, errors.New("--env is only supported for protocol http")
+			return authRecord{}, errors.New("a variable name for the key applies only to protocol http")
 		}
 		rec.Env, rec.Header = "ANTHROPIC_API_KEY", cmp.Or(rec.Header, "X-Api-Key")
 	case "openai":
 		if strings.TrimSpace(p.Env) != "" {
-			return authRecord{}, errors.New("--env is only supported for protocol http")
+			return authRecord{}, errors.New("a variable name for the key applies only to protocol http")
 		}
 		rec.Env = "OPENAI_API_KEY"
 	case "http":
@@ -272,15 +272,15 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 		}
 		for _, n := range []string{env, baseEnv} {
 			if reservedBoxEnv(n) {
-				return authRecord{}, fmt.Errorf("%s is already set in boxes; choose another --env or provider name", n)
+				return authRecord{}, fmt.Errorf("%s is already set in boxes; choose another variable or provider name", n)
 			}
 		}
 		if env == baseEnv {
-			return authRecord{}, fmt.Errorf("--env %s is the provider's base URL variable", env)
+			return authRecord{}, fmt.Errorf("%s is the provider's base URL variable: choose another for its key", env)
 		}
 		rec.Env = env
 	default:
-		return authRecord{}, fmt.Errorf("provider requires --protocol anthropic, openai or http, got %q", rec.Protocol)
+		return authRecord{}, fmt.Errorf("a provider's protocol is anthropic, openai or http, not %q", rec.Protocol)
 	}
 	return rec, nil
 }
@@ -586,7 +586,7 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 	rec, ph, name := choice.rec, choice.ph, choice.id
 	model = strings.TrimSpace(strings.TrimPrefix(model, name+"/"))
 	if model == "" && a.ProviderNeedsModel {
-		return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s requires --model with an endpoint provider", agentName)
+		return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s needs a model with an endpoint provider", agentName)
 	}
 	switch agentName {
 	case "pi":
@@ -826,7 +826,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	}
 	spec := a.OAuth
 	if spec == nil || spec.Flow == "" {
-		return nil, res, oauthInputError{fmt.Errorf("adapter %q does not support host-side OAuth; use hutch login %s or hutch auth set %s", p.Adapter, p.Adapter, p.Adapter)}
+		return nil, res, oauthInputError{fmt.Errorf("adapter %q does not support host-side OAuth: sign in from a box, or add an API key", p.Adapter)}
 	}
 	rawID := make([]byte, 16)
 	rand.Read(rawID)

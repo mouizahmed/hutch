@@ -1396,7 +1396,7 @@ func encodeCommits(c map[string]string) string {
 func (s *store) environment(id string) (api.Environment, error) {
 	e, err := s.environmentWhere(`id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = rpc.Errorf(rpc.NotFound, "no environment %s on the machine (run hutch init)", id)
+		err = rpc.Errorf(rpc.NotFound, "no environment %s on the machine: add it first", id)
 	}
 	return e, err
 }
@@ -1404,7 +1404,7 @@ func (s *store) environment(id string) (api.Environment, error) {
 func (s *store) environmentBySlug(slug string) (api.Environment, error) {
 	e, err := s.environmentWhere(`slug = ?`, slug)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = rpc.Errorf(rpc.NotFound, "no environment %q on the machine (run hutch init)", slug)
+		err = rpc.Errorf(rpc.NotFound, "no environment %q on the machine: add it first", slug)
 	}
 	return e, err
 }
@@ -1464,7 +1464,7 @@ func bumpConfig(tx *sql.Tx, environment string, categories ...string) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return rpc.Errorf(rpc.NotFound, "no environment %s on the machine (run hutch init)", environment)
+		return rpc.Errorf(rpc.NotFound, "no environment %s on the machine: add it first", environment)
 	}
 	return nil
 }
@@ -1579,7 +1579,7 @@ func (s *store) setEnvironment(id, column, value string) error {
 			return nil, err
 		}
 		if there == 0 {
-			return nil, rpc.Errorf(rpc.NotFound, "no environment %s on the machine (run hutch init)", id)
+			return nil, rpc.Errorf(rpc.NotFound, "no environment %s on the machine: add it first", id)
 		}
 		return nil, nil
 	})

@@ -549,7 +549,7 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 }
 
 type createBoxHTTPRequest struct {
-	ID           string   `json:"id" doc:"The new box's name: up to 63 lowercase letters, digits and hyphens, not one an environment keeps for its templates; generated when empty"`
+	ID           string   `json:"id" doc:"The new box's name: up to 63 lowercase letters, digits and hyphens, not one an environment keeps for its templates; when empty, one like quiet-fox, or for a copy <source>-fork-xxxx"`
 	Environment  string   `json:"environment"`
 	Image        string   `json:"image" doc:"Image to boot, for a box outside an environment"`
 	Branch       string   `json:"branch" doc:"The base branch of an environment's box, or a copy's own branch; not for a box booted from an image"`
@@ -673,7 +673,7 @@ func (req createBoxHTTPRequest) checkFields() error {
 		}
 		return nil
 	}
-	const resize = ", or resize the box once it's made (hutch resize, or POST /v1/boxes/{id}/resize)"
+	const resize = ", or resize the box once it's made"
 	const built = " doesn't apply to a box of an environment, which starts as its template was built: set "
 	switch {
 	case req.Image != "":
@@ -683,7 +683,7 @@ func (req createBoxHTTPRequest) checkFields() error {
 	case req.MemMiB != 0:
 		return errors.New("mem_mib" + built + "size.memory in the environment's hutch.toml and rebuild its template" + resize)
 	case req.DiskBytes != 0:
-		return errors.New("disk_bytes" + built + "disk.size in the environment's hutch.toml and rebuild its template, or grow the box's disk once it's made (hutch resize, or POST /v1/boxes/{id}/resize)")
+		return errors.New("disk_bytes" + built + "disk.size in the environment's hutch.toml and rebuild its template, or grow the box's disk once it's made")
 	}
 	return nil
 }
@@ -746,9 +746,7 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 
 func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (api.Box, int, error) {
 	id := strings.TrimSpace(req.ID)
-	if id == "" {
-		id = "box-" + randomHex(4)
-	}
+	// A token limited to some boxes allows no name it wasn't given.
 	if !tok.AllowsBox(id) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}

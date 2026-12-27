@@ -69,8 +69,7 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 
 	boot := func(p api.BootParams) api.Box {
 		t.Helper()
-		raw, _ := json.Marshal(p)
-		res, err := s.bootBox(ctx, raw, nil)
+		res, err := s.bootBox(ctx, p, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,8 +78,7 @@ func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 	fork := func(p api.ForkParams) api.Box {
 		t.Helper()
 		p.Credentials = []string{"*"}
-		raw, _ := json.Marshal(p)
-		res, err := s.forkBox(ctx, raw, nil)
+		res, err := s.forkBox(ctx, p, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -550,9 +548,9 @@ func TestFailedCreateNamespace(t *testing.T) {
 						t.Fatal(err)
 					}
 					recordOpen(t, s, "source")
-					_, err = s.forkBox(ctx, mustJSON(api.ForkParams{ID: "probe", Source: "source", Credentials: []string{"*"}}), nil)
+					_, err = s.forkBox(ctx, api.ForkParams{ID: "probe", Source: "source", Credentials: []string{"*"}}, nil)
 				} else {
-					_, err = s.bootBox(ctx, mustJSON(api.BootParams{ID: "probe", Agents: kind == "default", VCPUs: 1, MemMiB: 1024}), nil)
+					_, err = s.bootBox(ctx, api.BootParams{ID: "probe", Agents: kind == "default", VCPUs: 1, MemMiB: 1024}, nil)
 				}
 				if err == nil || store == nil {
 					t.Fatalf("create = %v, store = %+v; want a failed worker call", err, store)

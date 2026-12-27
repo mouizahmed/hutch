@@ -37,7 +37,7 @@ const workspace = "/workspace"
 // Give an environment hook the same default time budget as a template build.
 const onCreateTimeout = time.Hour
 
-var errNoTemplate = errors.New("this environment has no template yet: hutch template publish, or hutch new --image base for a bare box without the checkout")
+var errNoTemplate = errors.New("this environment has no template yet: publish the template first, or make a box from the base image, without the checkout")
 
 // addEnvironment makes an environment with its credential profile and GitHub
 // account, the main one when none is named.
@@ -55,7 +55,7 @@ func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (a
 		if login = c.Main; login != "" {
 			note = "uses the main GitHub account, " + login
 		} else if len(githubReposOf(add.Repos)) > 0 {
-			note = "has no GitHub login, so its boxes can only read public repositories: hutch login gh"
+			note = "has no GitHub login, so its boxes can only read public repositories: sign in to GitHub"
 		}
 	}
 	limits, err := s.accountSees(ctx, add.Repos, login)
@@ -164,7 +164,7 @@ func (s *Server) checkSlugFree(slug string) error {
 }
 
 func errSlugTaken(slug, box string) error {
-	return rpc.Errorf(rpc.Conflict, "the slug %q would take the name of box %s for its templates: remove that box (hutch rm %s) or choose another slug", slug, box, box)
+	return rpc.Errorf(rpc.Conflict, "the slug %q would take the name of box %s for its templates: remove that box or choose another slug", slug, box)
 }
 
 // step prints a heading for one build step.
@@ -329,7 +329,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		if diagnostic {
 			return b, err
 		}
-		return b, fmt.Errorf("%w\n  the template box is left running: hutch template shell", err)
+		return b, fmt.Errorf("%w\n  the template box is left running to look into", err)
 	}
 
 	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout); err != nil {
@@ -521,7 +521,7 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 	}
 	if origin, ok := strings.CutPrefix(strings.TrimSpace(found.String()), "checkout "); ok {
 		if have, err := normalizeRepo(origin); err == nil && !strings.EqualFold(have, r.Repo) {
-			return rpc.Errorf(rpc.Conflict, "%s has %s at %s, not %s: remove it (hutch rm %s) and build again", id, have, dir, r.Repo, id)
+			return rpc.Errorf(rpc.Conflict, "%s has %s at %s, not %s: delete box %s and build again", id, have, dir, r.Repo, id)
 		}
 		return nil
 	}
@@ -530,9 +530,9 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 		if _, ok := githubRepo(r.Repo); ok {
 			// The account may have changed since the build began.
 			if acct, _, aerr := s.boxGitHub(id); aerr == nil && acct != nil {
-				err = fmt.Errorf("%w; the environment's GitHub account is %s: if that one can't see the repository, hutch env github <account>", err, acct.Login)
+				err = fmt.Errorf("%w; the environment's GitHub account is %s: if that one can't see the repository, give the environment another account", err, acct.Login)
 			} else if aerr == nil {
-				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: hutch login gh, then hutch env github <account>", err)
+				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: sign in to GitHub, then give the environment that account", err)
 			}
 		}
 		return refused(fmt.Errorf("clone: %w", err), msg.String())
@@ -978,7 +978,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 	}
 	raw, err := s.store.templateParams(environment, v.Version)
 	if err != nil || raw == "" {
-		return api.Template{}, fmt.Errorf("v%d predates stored build settings; hutch template publish makes a fresh version", v.Version)
+		return api.Template{}, fmt.Errorf("v%d predates stored build settings; publish the template to make a fresh version", v.Version)
 	}
 	var p api.TemplateParams
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {

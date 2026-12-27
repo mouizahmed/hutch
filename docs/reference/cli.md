@@ -129,9 +129,9 @@ hutch fork <box or snapshot> [flags]
 | Flag | |
 | --- | --- |
 | `--branch <string>` | a copy's branch in an environment (default: hutch/ and its name) |
-| `--cpu <int>` | vCPUs (default: a copy's source's, or size.cpu with `--image`) |
+| `--cpu <int>` | vCPUs (default: a copy's source's; with `--image`, your size.cpu, else the default template's or 4) |
 | `--json` | print as JSON |
-| `--memory <string>` | memory, like 8G (default: a copy's source's, or size.memory with `--image`) |
+| `--memory <string>` | memory, like 8G (default: a copy's source's; with `--image`, your size.memory, else the default template's or 8G) |
 | `--name <string>` | the new box's name (default: a copy has its source's plus -fork- and four hex digits; others are generated, like quiet-fox) |
 | `--on <string>` | the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is |
 | `--profile <string>` | credential profile of the new box's logins, default agent and model (default: a copy's source's, else the environment's, else the default profile) |
@@ -210,13 +210,13 @@ hutch new ["<prompt>"] [flags]
 | `--branch <string>` | a copy's branch in an environment (default: hutch/ and its name) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--count <int>` | make this many boxes, at most 20; with `--name` x they are x-1, x-2 and so on (default `1`) |
-| `--cpu <int>` | vCPUs (default: a copy's source's, or size.cpu with `--image`) |
+| `--cpu <int>` | vCPUs (default: a copy's source's; with `--image`, your size.cpu, else the default template's or 4) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
 | `--from <string>` | box to copy, running or asleep, as hutch fork does, or snapshot to start from (default: this environment's template; outside an environment, the base image) |
 | `--from-worktree <string>` | with `--work-from`, take the work from that box's worktree with this branch checked out |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
-| `--memory <string>` | memory, like 8G (default: a copy's source's, or size.memory with `--image`) |
+| `--memory <string>` | memory, like 8G (default: a copy's source's; with `--image`, your size.memory, else the default template's or 8G) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--name <string>` | the new box's name (default: a copy has its source's plus -fork- and four hex digits; others are generated, like quiet-fox) |
 | `--on <string>` | the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is |
@@ -330,13 +330,13 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default: your autonomy setting and the environment's) |
-| `--cpu <int>` | with `--push` and `--image` or `--from`: vCPUs (default: size.cpu, or the source's) |
+| `--cpu <int>` | with `--push` and `--image` or `--from`: vCPUs (default: the source's; with `--image`, as for hutch new) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
 | `--from <string>` | with `--push`: box to copy, running or asleep, or snapshot to start from (default: the base image) |
 | `--image <string>` | with `--push`: cold boot from this image on the machine instead |
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--keep` | with `--push`: leave the box when the command ends |
-| `--memory <string>` | with `--push` and `--image` or `--from`: memory, like 8G (default: size.memory, or the source's) |
+| `--memory <string>` | with `--push` and `--image` or `--from`: memory, like 8G (default: the source's; with `--image`, as for hutch new) |
 | `--model <string>` | the agent's model (default: the box's credential profile's for the agent, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |

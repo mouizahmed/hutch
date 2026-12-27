@@ -16,8 +16,8 @@ Each box's size, and when it sleeps. The server applies these however a box is m
 | --- | --- | --- | --- |
 | `default_agent` | none | environment | Agent for the environment's new threads without `--agent` or `--cmd` (empty: the credential profile's default agent). *text.* |
 | `agents` | none | user, environment | Agents to install into templates (empty: every built-in agent). *list.* |
-| `size.cpu` | `4` | environment | vCPUs of every new box. *whole number, 1 to 64.* |
-| `size.memory` | `8G` | environment | Memory of every new box. *size, 1G to 512G.* |
+| `size.cpu` | `4` | user, environment | vCPUs of every new box. *whole number, 1 to 64.* |
+| `size.memory` | `8G` | user, environment | Memory of every new box. *size, 1G to 512G.* |
 | `disk.size` | `50G` | environment | Disk of every new box (sparse). *size, 8G to 16T.* |
 | `idle_timeout` | `10m` | environment | A box sleeps after this long without activity. *duration, 1m to 7d.* |
 | `idle.cpu_threshold` | `5%` | environment | CPU use of a box's vCPUs above which it counts as active. *percentage, 0% to 100%.* |

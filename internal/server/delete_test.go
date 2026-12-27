@@ -112,14 +112,14 @@ func TestDeletePlans(t *testing.T) {
 		args                      map[string]any
 		lost, blocked             bool
 	}{
-		{"box", "/v1/boxes/work", "hutch_remove_box", "its disk, and its backups", map[string]any{"id": "work"}, false, false},
+		{"box", "/v1/boxes/work", "hutch_remove_box", "its disk, and its backups", map[string]any{"box": "work"}, false, false},
 		{"snapshot", "/v1/snapshots/saved", "hutch_remove_snapshot", "saved from desktop", map[string]any{"name": "saved"}, false, false},
 		{"snapshot being saved", "/v1/snapshots/saving", "hutch_remove_snapshot", "saving from desktop", map[string]any{"name": "saving"}, false, false},
 		{"version", versionPath + "1", "hutch_remove_template_version", "all its builds", map[string]any{"environment": templateRmEnvironment, "version": 1}, false, false},
 		{"environment", "/v1/environments/quiet", "hutch_remove_environment", "recipe and revisions, secret files, and history", map[string]any{"environment": "quiet"}, false, false},
 		{"version in use", versionPath + "4", "hutch_remove_template_version", "all its builds", map[string]any{"environment": templateRmEnvironment, "version": 4}, false, true},
 		{"environment with unsaved work", "/v1/environments/" + url.PathEscape(env.ID), "hutch_remove_environment", "secret files", map[string]any{"environment": env.ID}, true, false},
-		{"template box", "/v1/boxes/" + templateBox, "hutch_remove_box", "its disk, and its backups", map[string]any{"id": templateBox}, true, false},
+		{"template box", "/v1/boxes/" + templateBox, "hutch_remove_box", "its disk, and its backups", map[string]any{"box": templateBox}, true, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			want := httpPlan(t, row.path+"?dry_run=true", http.StatusOK)

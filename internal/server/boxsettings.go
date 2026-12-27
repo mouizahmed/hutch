@@ -80,6 +80,15 @@ func (s *Server) applySettings(n *newBox) error {
 			n.Credentials = []string{}
 		}
 	}
+	// The default template has a size of its own, which only one you set replaces:
+	// without one the box starts from the template's memory, with no cold boot.
+	if n.row.disk == diskDefault {
+		vcpus, memMiB, err := setSize(cfg)
+		if err != nil {
+			return err
+		}
+		n.VCPUs, n.MemMiB = cmp.Or(n.VCPUs, vcpus), cmp.Or(n.MemMiB, memMiB)
+	}
 	// Other boxes start at the size of the disk they're made from.
 	if n.row.disk == diskImage {
 		n.VCPUs = cmp.Or(n.VCPUs, int(cfg.Int("size.cpu")))
@@ -87,6 +96,26 @@ func (s *Server) applySettings(n *newBox) error {
 		n.diskBytes = cmp.Or(n.diskBytes, cfg.Size("disk.size"))
 	}
 	return nil
+}
+
+// setSize is size.cpu and size.memory (in MiB) as cfg sets them, 0 for one it
+// leaves at its default.
+func setSize(cfg *config.Config) (vcpus, memMiB int, err error) {
+	cpu, err := cfg.Get("size.cpu")
+	if err != nil {
+		return 0, 0, err
+	}
+	memory, err := cfg.Get("size.memory")
+	if err != nil {
+		return 0, 0, err
+	}
+	if cpu.Layer != config.Default {
+		vcpus = int(cfg.Int("size.cpu"))
+	}
+	if memory.Layer != config.Default {
+		memMiB = int(cfg.Size("size.memory") >> 20)
+	}
+	return vcpus, memMiB, nil
 }
 
 // withheld is what e's hutch.toml, in cfg, asks for and doesn't get.

@@ -197,7 +197,7 @@ func TestSaveSnapshotRefused(t *testing.T) {
 		{"src", "before", "already exists", http.StatusConflict},
 		{"src", "src", "already exists", http.StatusConflict},
 		{"src", "app-v7", "reserved", http.StatusConflict},
-		{"src", "Not a name", "invalid box name", http.StatusBadRequest},
+		{"src", "Not a name", "invalid snapshot name", http.StatusBadRequest},
 		{"app-v1", "x", "isn't a box you work in", http.StatusBadRequest},
 		{"before", "x", "isn't a box you work in", http.StatusBadRequest},
 		{"nope", "x", "no box", http.StatusNotFound},
@@ -262,7 +262,7 @@ func TestSnapshotIsNoBox(t *testing.T) {
 		}
 		for method := range methods {
 			tried++
-			if got := v.call(strings.ToUpper(method), fill.Replace(path), map[string]any{}, http.StatusConflict); !strings.Contains(string(got), "hutch snapshot rm before") {
+			if got := v.call(strings.ToUpper(method), fill.Replace(path), map[string]any{}, http.StatusConflict); !strings.Contains(string(got), "start a box from it, or delete it") {
 				t.Errorf("%s %s: %s", method, path, got)
 			}
 		}
@@ -275,7 +275,7 @@ func TestSnapshotIsNoBox(t *testing.T) {
 		"rm": v.s.boxRm, "sleep": v.s.boxSleep, "wake": v.s.boxWake, "exec": v.s.boxExec, "move": v.s.boxMove, "resize": v.s.boxResize,
 		"profile": rpc.Typed(v.s.setBoxProfile),
 	} {
-		if _, err := h(t.Context(), mustJSON(map[string]any{"id": "before", "argv": []string{"true"}, "force": true, "profile": "p", "mem_mib": 2048}), nil); err == nil || !strings.Contains(err.Error(), "hutch snapshot rm before") {
+		if _, err := h(t.Context(), mustJSON(map[string]any{"id": "before", "argv": []string{"true"}, "force": true, "profile": "p", "mem_mib": 2048}), nil); err == nil || !strings.Contains(err.Error(), "start a box from it, or delete it") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

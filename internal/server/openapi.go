@@ -116,8 +116,9 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {
 			summary: "Estimate how many more boxes of each size fit per machine (fleet-wide boxes:read)",
 			query: []apiParam{
-				qInt("cpu", "Configured size in vCPUs, with mem_mib. Defaults to the server's configured size"),
-				qInt("mem_mib", "Configured size in MiB, with cpu. Defaults to the server's configured size"),
+				qInt("cpu", "Size to mark as current, in vCPUs, with mem_mib. Defaults to what a new box from image gets, and without image to your configured size"),
+				qInt("mem_mib", "Size to mark as current, in MiB, with cpu"),
+				{name: "image", typ: "string", doc: "Image of a new box, like base: the size it gets is marked when cpu and mem_mib are left out"},
 			},
 			resp: ty[[]api.SizeFit](),
 		},

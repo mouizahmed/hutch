@@ -1631,8 +1631,9 @@ export class HutchAPI {
   }
 
 
-  listSizes(size?: { cpu: number; memMiB: number }) {
-    const query = size ? `?cpu=${size.cpu}&mem_mib=${size.memMiB}` : "";
+  // Without a size, the one a new box from image gets is marked current.
+  listSizes(size?: { cpu: number; memMiB: number }, image?: string) {
+    const query = size ? `?cpu=${size.cpu}&mem_mib=${size.memMiB}` : image ? `?image=${encodeURIComponent(image)}` : "";
     return this.request<SizeFit[]>(`/v1/sizes${query}`);
   }
   listWorkers() {

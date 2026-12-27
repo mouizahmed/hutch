@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -34,9 +33,9 @@ type batchCreate struct {
 	req    any // what the key stands for
 	count  int
 	prefix string
-	// unnamed names a box as a single create of this kind would.
-	unnamed func() string
-	create  func(ctx context.Context, name string, out *rpc.Out) (api.BatchedBox, error)
+	// source is the box each is a copy of, for the names of unnamed ones.
+	source string
+	create func(ctx context.Context, name string, out *rpc.Out) (api.BatchedBox, error)
 }
 
 // createBatch runs b as an operation and returns what became of each box. An
@@ -87,23 +86,40 @@ func (s *Server) createBatch(ctx context.Context, b batchCreate, follow *rpc.Out
 
 func (s *Server) makeBatch(ctx context.Context, b batchCreate, out *rpc.Out, keep func(batchRecord)) (batchRecord, int, error) {
 	rec := batchRecord{Started: time.Now().UTC()}
-	// Every name, before the first box is made.
+	// Every name, before the first box is made. One it chooses is held until it
+	// has them all, so that no two are the same.
+	var held []string
+	release := func() {
+		for _, name := range held {
+			s.creatingNames.Delete(name)
+		}
+		held = nil
+	}
+	defer release()
 	for i := range b.count {
 		name := fmt.Sprintf("%s-%d", b.prefix, i+1)
 		if b.prefix == "" {
-			name = b.unnamed()
+			var err error
+			if name, err = s.reserveName(b.source); err != nil {
+				return rec, 0, err
+			}
+			held = append(held, name)
 		}
 		if b.tok != nil && !b.tok.AllowsBox(name) {
 			return rec, http.StatusForbidden, errors.New("forbidden")
 		}
-		if _, creating := s.creatingNames.Load(name); creating {
-			return rec, 0, rpc.Errorf(rpc.Conflict, "box %q is already being created", name)
-		}
-		if err := s.checkNewName(name); err != nil {
-			return rec, 0, err
+		if b.prefix != "" {
+			if _, creating := s.creatingNames.Load(name); creating {
+				return rec, 0, rpc.Errorf(rpc.Conflict, "box %q is already being created", name)
+			}
+			if err := s.checkNewName(name); err != nil {
+				return rec, 0, err
+			}
 		}
 		rec.Boxes = append(rec.Boxes, api.BatchedBox{Name: name, Error: batchInterrupted})
 	}
+	// Each create holds its own.
+	release()
 	stdout, _ := out.Writers()
 	made, failed := 0, 0
 	for i := range rec.Boxes {
@@ -174,7 +190,7 @@ func (s *Server) createBoxes(ctx context.Context, tok *api.APIToken, key string,
 	}
 	return s.createBatch(ctx, batchCreate{
 		tok: tok, key: key, req: req, count: req.Count, prefix: strings.TrimSpace(req.ID),
-		unnamed: func() string { return "box-" + randomHex(4) },
+		source: strings.TrimSpace(req.From),
 		create: func(ctx context.Context, name string, _ *rpc.Out) (api.BatchedBox, error) {
 			one := req.createBoxHTTPRequest
 			one.ID = name
@@ -215,24 +231,13 @@ func (s *Server) boxBatch(ctx context.Context, params json.RawMessage, out *rpc.
 	if (p.Boot == nil) == (p.Fork == nil) {
 		return nil, rpc.Errorf(rpc.Invalid, "give one of boot and fork")
 	}
-	taken := map[string]bool{}
-	boxes, err := s.store.boxes()
-	if err != nil {
-		return nil, err
-	}
-	for _, b := range boxes {
-		taken[b.ID] = true
+	source := ""
+	if p.Fork != nil {
+		source = p.Fork.Source
 	}
 	res, _, _, err := s.createBatch(ctx, batchCreate{
 		count: p.Count, prefix: p.Name,
-		unnamed: func() string {
-			if p.Fork != nil && p.Fork.Source != "" {
-				return copyName(p.Fork.Source)
-			}
-			name := names.New(taken)
-			taken[name] = true
-			return name
-		},
+		source: source,
 		create: func(ctx context.Context, name string, out *rpc.Out) (api.BatchedBox, error) {
 			var create rpc.Handler
 			var one any

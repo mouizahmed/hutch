@@ -468,7 +468,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	}
 	raw, err := s.store.templateParams(v.Environment, v.Version)
 	if err != nil || raw == "" {
-		return fmt.Errorf("template v%d can't be built for machine class %s: it predates per-class builds; run hutch template publish", v.Version, w.info.Class)
+		return fmt.Errorf("template v%d can't be built for machine class %s: it predates per-class builds: publish the template again", v.Version, w.info.Class)
 	}
 	var p api.TemplateParams
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {

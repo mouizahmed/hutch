@@ -69,7 +69,7 @@ func (c *githubAccounts) named(login string) (*githubAccount, error) {
 	if a := c.find(login); a != nil {
 		return a, nil
 	}
-	return nil, rpc.Errorf(rpc.NotFound, "no GitHub account %q (hutch github ls)", login)
+	return nil, rpc.Errorf(rpc.NotFound, "no GitHub account %q is signed in", login)
 }
 
 // forBox is the account a box of environment uses: the one the environment is linked
@@ -482,7 +482,7 @@ func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, l
 	invite := fmt.Sprintf("invite %s to it on GitHub", a.Login)
 	switch {
 	case others != "":
-		invite = fmt.Sprintf("but %s can: name that account instead (--github), or %s", others, invite)
+		invite = fmt.Sprintf("but %s can: name that account instead, or %s", others, invite)
 	case len(names) > 1:
 		invite = "and no signed-in account can see every repository here: " + invite
 	default:
@@ -740,10 +740,10 @@ func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (
 		}
 		if len(users) > 0 {
 			slices.Sort(users)
-			return rpc.Errorf(rpc.Conflict, "the GitHub account %s is used by %s; give them another first (hutch env github <account> --env <environment>)", login, strings.Join(users, ", "))
+			return rpc.Errorf(rpc.Conflict, "the GitHub account %s is used by %s; give those environments another account first", login, strings.Join(users, ", "))
 		}
 		if login == c.Main && len(c.Accounts) > 1 {
-			return rpc.Errorf(rpc.Conflict, "%s is the main GitHub account; make another the main one first (hutch github main <account>)", login)
+			return rpc.Errorf(rpc.Conflict, "%s is the main GitHub account; make another the main one first", login)
 		}
 		c.Accounts = slices.DeleteFunc(c.Accounts, func(a githubAccount) bool { return a.Login == login })
 		if len(c.Accounts) == 0 {

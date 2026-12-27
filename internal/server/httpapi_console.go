@@ -712,7 +712,7 @@ func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.Egres
 // noNetworkRecord is the error of a box the lead has no policy for, which
 // every box it makes or adopts has: it isn't run on a guess.
 func noNetworkRecord(id string) error {
-	return rpc.Errorf(rpc.Conflict, "%s has no recorded network policy, so it isn't run: remove it (hutch rm %s) and make it again", id, id)
+	return rpc.Errorf(rpc.Conflict, "%s has no recorded network policy, so it isn't run: delete it and make it again", id)
 }
 
 // syncNetwork sends a box's recorded network policy to the worker that has it.
@@ -862,9 +862,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		return api.Box{}, http.StatusBadRequest, errors.New("vcpus and mem_mib can't be negative")
 	}
 	newID := strings.TrimSpace(req.Name)
-	if newID == "" {
-		newID = copyName(srcID)
-	}
 	if !tok.AllowsBox(newID) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}

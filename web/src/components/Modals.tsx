@@ -24,6 +24,7 @@ import {
   type CreatedBox,
   type LeadHandover,
   type RunOnceResult,
+  type SizeFit,
   type Snapshot,
   type Environment,
   type GitWorktree,
@@ -156,6 +157,8 @@ export function CreateBoxModal({
   // "" asks for nothing: your size settings decide.
   const [vcpus, setVcpus] = useState("");
   const [memMib, setMemMib] = useState("");
+  // What an image box gets for them.
+  const [imageSize, setImageSize] = useState<SizeFit>();
   // "" asks for nothing: the box gets its environment's, its source box's or
   // your setting's.
   const [egress, setEgress] = useState<"" | "open" | "deny" | "allowlist">("");
@@ -199,6 +202,18 @@ export function CreateBoxModal({
   const logins = useLogins(listProfile, sourceType === "image");
   const tickedLogins = ticked ?? logins.own;
   const credentials = sourceType === "image" ? askedLogins(ticked, logins.own) : undefined;
+
+  useEffect(() => {
+    if (sourceType !== "image") return;
+    let live = true;
+    api.listSizes(undefined, image.trim() || "base").then(
+      (sizes) => live && setImageSize(sizes.find((s) => s.current)),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [sourceType, image]);
 
   const liveBoxAvailable = liveSources.some((b) => b.id === liveBox);
   useEffect(() => {
@@ -450,11 +465,11 @@ export function CreateBoxModal({
                 </div>
                 <div>
                   <label className={label}>vCPUs</label>
-                  <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} placeholder="default" className={field} />
+                  <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} placeholder={imageSize ? String(imageSize.cpu) : "default"} className={field} />
                 </div>
                 <div>
                   <label className={label}>Memory (MiB)</label>
-                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} placeholder="default" className={field} />
+                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} placeholder={imageSize?.memory ?? "default"} className={field} />
                 </div>
               </div>
             )}
@@ -531,7 +546,7 @@ export function CreateBoxModal({
                   </label>
                   <label>
                     <span className={label}>Name</span>
-                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={count > 1 ? "prefix: name-1, -2" : placed && workers.length > 1 ? "automatic" : "auto-generated"} className={field} />
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={count > 1 ? "prefix: name-1, -2" : sourceType === "box" || sourceType === "snapshot" ? "<source>-fork-xxxx" : "like quiet-fox"} className={field} />
                   </label>
                   <label>
                     <span className={`${label} truncate`}>Remove after</span>
@@ -769,9 +784,10 @@ export function ForkModal({
   onClose: () => void;
   onForked: (forked: Box) => void;
 }) {
-  const [name, setName] = useState(`${box.id.slice(0, 58)}-fork`);
-  // A fork of an environment box starts its own branch; other boxes have none.
-  const [branch, setBranch] = useState(box.environment && box.branch ? `${box.branch}-fork` : "");
+  // "" asks for nothing: hutchd names the copy, and its branch after it.
+  const [name, setName] = useState("");
+  const [branch, setBranch] = useState("");
+  const nameHint = `${box.id.slice(0, 53)}-fork-xxxx`;
   // "" asks for nothing: the copy keeps the box's size.
   const [vcpus, setVcpus] = useState("");
   const [memMib, setMemMib] = useState("");
@@ -815,6 +831,7 @@ export function ForkModal({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              placeholder={nameHint}
               className="ui-input w-full"
             />
           </div>
@@ -825,7 +842,7 @@ export function ForkModal({
                 type="text"
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
-                placeholder={`hutch/${name.trim() || "<name>"}`}
+                placeholder={`hutch/${name.trim() || nameHint}`}
                 className="ui-input w-full"
               />
             </div>

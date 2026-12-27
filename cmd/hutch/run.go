@@ -79,7 +79,7 @@ the box too.
 	cmd.Flags().StringVar(&push.name, "name", "", "with --push: the box's name (default: generated)")
 	cmd.Flags().StringVar(&push.from, "from", "", "with --push: box to copy, running or asleep, or snapshot to start from (default: the base image)")
 	cmd.Flags().StringVar(&push.image, "image", "", "with --push: cold boot from this image on the machine instead")
-	push.size.register(cmd, "with --push and --image or --from: vCPUs (default: size.cpu, or the source's)", "with --push and --image or --from: memory, like 8G (default: size.memory, or the source's)")
+	push.size.register(cmd, "with --push and --image or --from: vCPUs (default: the source's; with --image, as for hutch new)", "with --push and --image or --from: memory, like 8G (default: the source's; with --image, as for hutch new)")
 	cmd.Flags().StringVar(&push.on, "on", "", "with --push: the machine to start the box on")
 	cmd.Flags().BoolVar(&push.keep, "keep", false, "with --push: leave the box when the command ends")
 	cmd.Flags().StringVar(&push.profile, "profile", "", "with --push: credential profile the box's logins come from (default: the default profile)")

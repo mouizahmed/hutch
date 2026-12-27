@@ -56,7 +56,7 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 		return nil, err
 	}
 	if p.Provider != "" && p.Cmd != "" {
-		return nil, fmt.Errorf("--provider cannot be combined with --cmd")
+		return nil, fmt.Errorf("a command takes no provider: give one or the other")
 	}
 	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, p.Model, set)
 	if err != nil {
@@ -324,7 +324,7 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 	s.resetVerify(p.Box, p.N) // your message starts a new round
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: p.N, Message: p.Message}); err != nil {
 		if rpc.KindOf(err) == rpc.ThreadExited {
-			return nil, rpc.Errorf(rpc.ThreadExited, "the agent in %s/%d exited; open it to resume (hutch attach %s/%d)", p.Box, p.N, p.Box, p.N)
+			return nil, rpc.Errorf(rpc.ThreadExited, "the agent in %s/%d exited; open that terminal to resume it", p.Box, p.N)
 		}
 		return nil, err
 	}
@@ -332,5 +332,5 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 }
 
 func notInstalled(agent, box string) error {
-	return fmt.Errorf("%s isn't installed in box %s: use an environment template that installs it, or start a shell with hutch terminal %s --cmd bash", agent, box, box)
+	return fmt.Errorf("%s isn't installed in box %s: use an environment template that installs it, or start a shell there", agent, box)
 }

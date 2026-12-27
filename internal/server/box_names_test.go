@@ -20,7 +20,7 @@ func TestReservedBoxNames(t *testing.T) {
 		}
 	}
 	for _, slug := range []string{"app", "web-2"} {
-		if _, err := s.newEnvironment(api.EnvironmentParams{Slug: slug}); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "hutch rm") {
+		if _, err := s.newEnvironment(api.EnvironmentParams{Slug: slug}); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove that box") {
 			t.Errorf("slug %s: %v", slug, err)
 		}
 	}

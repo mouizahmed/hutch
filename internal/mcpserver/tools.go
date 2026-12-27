@@ -168,12 +168,12 @@ func toolDefinitions() []toolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"id": map[string]any{
+					"box": map[string]any{
 						"type":        "string",
 						"description": "Sandbox ID.",
 					},
 				},
-				"required":             []string{"id"},
+				"required":             []string{"box"},
 				"additionalProperties": false,
 			},
 		},
@@ -209,7 +209,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"id": map[string]any{
 						"type":        "string",
-						"description": "Optional sandbox ID.",
+						"description": "Optional sandbox ID. Omit for one like quiet-fox, or for a copy <source>-fork-xxxx.",
 					},
 					"environment": map[string]any{
 						"type":        "string",
@@ -547,12 +547,12 @@ func toolDefinitions() []toolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"id": map[string]any{
+					"box": map[string]any{
 						"type":        "string",
 						"description": "Sandbox ID.",
 					},
 				},
-				"required":             []string{"id"},
+				"required":             []string{"box"},
 				"additionalProperties": false,
 			},
 		},
@@ -562,12 +562,12 @@ func toolDefinitions() []toolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"id": map[string]any{
+					"box": map[string]any{
 						"type":        "string",
 						"description": "Sandbox ID.",
 					},
 				},
-				"required":             []string{"id"},
+				"required":             []string{"box"},
 				"additionalProperties": false,
 			},
 		},
@@ -583,7 +583,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"name": map[string]any{
 						"type":        "string",
-						"description": "Optional ID for the new sandbox.",
+						"description": "Optional ID for the new sandbox. Omit for <source>-fork-xxxx.",
 					},
 					"branch": map[string]any{
 						"type":        "string",
@@ -678,7 +678,7 @@ func toolDefinitions() []toolDefinition {
 				"type": "object",
 				"properties": map[string]any{
 					"dry_run": deleteDryRun,
-					"id": map[string]any{
+					"box": map[string]any{
 						"type":        "string",
 						"description": "Sandbox ID.",
 					},
@@ -687,7 +687,7 @@ func toolDefinitions() []toolDefinition {
 						"description": "Remove it even if it has uncommitted files or unpushed commits, which are lost.",
 					},
 				},
-				"required":             []string{"id"},
+				"required":             []string{"box"},
 				"additionalProperties": false,
 			},
 		},
@@ -1099,18 +1099,18 @@ func (s *Server) toolListBoxes(ctx context.Context, raw json.RawMessage) (*toolC
 
 func (s *Server) toolGetBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		ID string `json:"id"`
+		Box string `json:"box"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
 	}
-	if strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	box, err := s.backend.GetBox(ctx, args.ID)
+	box, err := s.backend.GetBox(ctx, args.Box)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
@@ -1394,18 +1394,18 @@ func (s *Server) toolGitDiff(ctx context.Context, raw json.RawMessage) (*toolCal
 
 func (s *Server) toolWakeBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		ID string `json:"id"`
+		Box string `json:"box"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
 	}
-	if strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	box, err := s.backend.WakeBox(ctx, args.ID)
+	box, err := s.backend.WakeBox(ctx, args.Box)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
@@ -1414,18 +1414,18 @@ func (s *Server) toolWakeBox(ctx context.Context, raw json.RawMessage) (*toolCal
 
 func (s *Server) toolSleepBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		ID string `json:"id"`
+		Box string `json:"box"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
 	}
-	if strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	box, err := s.backend.SleepBox(ctx, args.ID)
+	box, err := s.backend.SleepBox(ctx, args.Box)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
@@ -1434,31 +1434,31 @@ func (s *Server) toolSleepBox(ctx context.Context, raw json.RawMessage) (*toolCa
 
 func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		ID     string `json:"id"`
+		Box    string `json:"box"`
 		Force  bool   `json:"force"`
 		DryRun bool   `json:"dry_run"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
 	}
-	if strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
 	if args.DryRun {
 		return s.call(func() (any, error) {
-			return s.backend.PreviewDelete(ctx, "box", args.ID, 0)
+			return s.backend.PreviewDelete(ctx, "box", args.Box, 0)
 		})
 	}
-	pending, err := s.backend.RemoveBox(ctx, args.ID, args.Force)
+	pending, err := s.backend.RemoveBox(ctx, args.Box, args.Force)
 	if err != nil {
 		return deleteToolError(err), nil
 	}
 	out := map[string]any{
 		"ok": true,
-		"id": args.ID,
+		"id": args.Box,
 	}
 	if pending != "" {
 		out["pending"] = pending

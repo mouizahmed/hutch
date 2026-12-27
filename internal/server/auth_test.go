@@ -1178,7 +1178,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 	for _, tt := range []struct{ agent, provider, message string }{
 		{"agy", "openrouter", "agent agy can't use provider openrouter"},
 		{"agy", "gw", "agent agy can't use a custom provider"},
-		{"pi", "gw", "pi requires --model with --provider; use a model ID in the provider's format"},
+		{"pi", "gw", "pi needs a model with a provider: use a model ID in the provider's format"},
 	} {
 		t.Run(tt.agent+"/"+tt.provider, func(t *testing.T) {
 			s := newTestServer(t)

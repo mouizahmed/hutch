@@ -182,7 +182,7 @@ func (s *Server) resolveProfile(name string) (string, error) {
 		return c.Default, nil
 	}
 	if c.find(name) < 0 {
-		return "", rpc.Errorf(rpc.NotFound, "no credential profile %q (hutch auth profile list)", name)
+		return "", rpc.Errorf(rpc.NotFound, "no credential profile %q", name)
 	}
 	return name, nil
 }
@@ -374,7 +374,7 @@ func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfilePa
 	if p.DefaultAgent != nil {
 		a := strings.TrimSpace(*p.DefaultAgent)
 		if a != "" && (set[a] == nil || !set[a].Agent()) {
-			return rpc.Errorf(rpc.Invalid, "default agent %q isn't an agent (hutch agents lists them)", a)
+			return rpc.Errorf(rpc.Invalid, "default agent %q isn't an agent", a)
 		}
 		prof.DefaultAgent = a
 	}
@@ -701,11 +701,11 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	}
 	if c.Default == name {
 		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Conflict, "%s is the default profile; make another the default first (hutch auth profile default <name>)", name)
+		return rpc.Errorf(rpc.Conflict, "%s is the default profile; make another the default first", name)
 	}
 	if users := s.profileUsers(name); len(users) > 0 {
 		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; move those boxes (hutch profile) or remove them, and give those environments another profile (hutch env profile), first", name, strings.Join(users, ", "))
+		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; move those boxes to another profile or remove them, and give those environments another profile, first", name, strings.Join(users, ", "))
 	}
 	parts, err := s.store.layerParts(profileParts(name))
 	if err != nil {

@@ -61,11 +61,6 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 		return err
 	}
 	name := o.name
-	if name == "" {
-		if name, err = newBoxName(ctx, sess); err != nil {
-			return err
-		}
-	}
 
 	// From here the box may exist, so it is removed however the run ends. The
 	// removal gets its own context: Ctrl-C has cancelled ctx.
@@ -73,6 +68,9 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	defer func() {
 		if !created && rpc.KindOf(err) == rpc.Conflict {
 			return // the name is another box's
+		}
+		if name == "" {
+			return // nothing was made
 		}
 		if o.keep && created {
 			fmt.Fprintf(stderr, "hutch: kept %s\n", name)
@@ -102,9 +100,10 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 			Worker: o.on, Profile: o.profile, Agents: true}, &b, stderr, stderr)
 	}
 	if err != nil {
+		name = createdName(ctx, sess, name, err)
 		return err
 	}
-	created = true
+	name, created = b.ID, true
 	printWithheld(b.Environment, b.Withheld)
 	fmt.Fprintf(stderr, "hutch: %s started in %s; copying %s\n", name, time.Since(start).Round(time.Millisecond), plural(fmt.Sprint(len(files)), "file"))
 

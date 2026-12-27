@@ -79,9 +79,9 @@ var Keys = []*Key{
 	{Path: "agents", Kind: List, Layers: userEnvironment,
 		Doc: "agents to install into templates (empty: every built-in agent)"},
 
-	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: environment,
+	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: userEnvironment,
 		Doc: "vCPUs of every new box"},
-	{Path: "size.memory", Kind: Size, Default: "8G", Min: "1G", Max: "512G", Layers: environment,
+	{Path: "size.memory", Kind: Size, Default: "8G", Min: "1G", Max: "512G", Layers: userEnvironment,
 		Doc: "memory of every new box"},
 	{Path: "disk.size", Kind: Size, Default: "50G", Min: "8G", Max: "16T", Layers: environment,
 		Doc: "disk of every new box (sparse)"},
