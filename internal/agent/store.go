@@ -174,7 +174,8 @@ func due(boxes []*worker.Box, failed map[string]failure, now time.Time) []*worke
 	var templates, rest []*worker.Box
 	waiting := map[string]bool{} // templates whose boxes wait for them
 	for _, b := range boxes {
-		if !b.Pending() {
+		// A snapshot is uploaded once, and its backup says whether it was finished.
+		if !b.Pending() || b.Snapshot && b.Creating {
 			continue
 		}
 		f := failed[b.Store.Prefix]

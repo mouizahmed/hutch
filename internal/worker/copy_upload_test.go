@@ -18,6 +18,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -192,8 +193,8 @@ func (c *copies) restores(id string) {
 	if err := os.MkdirAll(filepath.Join(other.Root, "boxes"), 0o755); err != nil {
 		c.t.Fatal(err)
 	}
-	if _, err := other.Restore(c.t.Context(), id, b.Store, b.Uploaded, c.st, c.key(id)); err != nil {
-		c.t.Fatalf("restore %s: %v", id, err)
+	if r, err := other.Restore(c.t.Context(), id, b.Store, b.Uploaded, c.st, c.key(id)); err != nil || r.Snapshot != b.Snapshot {
+		c.t.Fatalf("restore %s: %+v, %v", id, r, err)
 	}
 	got, err := os.ReadFile(filepath.Join(other.boxDir(id), "rootfs.ext4"))
 	if err != nil || !bytes.Equal(got, c.disks[id]) {
@@ -251,6 +252,65 @@ func TestCopyInOneEnvironment(t *testing.T) {
 		t.Errorf("the copy of the copy wrote %d chunks, want 1", n)
 	}
 	c.restores("c")
+}
+
+// A snapshot is all its box's newest save held, is on disk at once, never starts, and
+// is what a copy of it, or its backup, is made of once its box is gone.
+func TestSnapshot(t *testing.T) {
+	for _, memory := range []bool{true, false} {
+		t.Run(fmt.Sprintf("memory %v", memory), func(t *testing.T) {
+			c := newCopies(t, "env")
+			gen, want := c.w.genDir("a", 1), Archived
+			if memory {
+				want = Asleep
+				for _, f := range []string{"mem", "vmstate"} {
+					if err := os.WriteFile(filepath.Join(gen, f), []byte(f+" of a"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// As a save leaves it until it's on disk.
+			if err := c.w.markUnsynced(gen); err != nil {
+				t.Fatal(err)
+			}
+			b, err := c.w.Snapshot(t.Context(), "a", "s", []string{"10.0.0.5:5432"}, c.place("s", "env"), true, keys.EgressPolicy{Mode: keys.EgressDeny})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved, err := c.w.load("s"); err != nil || saved.State != want || !saved.Snapshot || !saved.Creating || saved.Egress != keys.EgressDeny || len(saved.Allow) != 1 || b.Size < 3*durable.ChunkSize {
+				t.Fatalf("snapshot = %+v, %v, of %d bytes", saved, err, b.Size)
+			}
+			if c.w.unsynced("s", 1) {
+				t.Error("answered before it was on disk")
+			}
+			if mem, _ := os.ReadFile(filepath.Join(c.w.genDir("s", 1), "mem")); memory != (string(mem) == "mem of a") {
+				t.Errorf("its memory is %q", mem)
+			}
+			if _, err := c.w.Wake(t.Context(), "s"); rpc.KindOf(err) != rpc.Conflict {
+				t.Errorf("wake: %v", err)
+			}
+			c.disks["s"] = c.disks["a"]
+			if n := c.upload("s"); memory != (n > 0) {
+				t.Errorf("its upload wrote %d chunks: only its memory is new", n)
+			}
+			c.restores("s")
+			if err := c.w.Remove("a"); err != nil {
+				t.Fatal(err)
+			}
+			if b, err = c.w.Fork(t.Context(), "s", "n", Idle{}, nil, c.place("n", "env"), false, false); err != nil || b.Snapshot {
+				t.Fatalf("box from it = %+v, %v", b, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(c.w.boxDir("n"), "rootfs.ext4")); err != nil || !bytes.Equal(got, c.disks["a"]) {
+				t.Errorf("the box from it has another disk (%v)", err)
+			}
+			if err := c.w.Remove("s"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(c.w.boxDir("s")); !os.IsNotExist(err) {
+				t.Errorf("deleted, it left its folder: %v", err)
+			}
+		})
+	}
 }
 
 func TestCopyUploadsAfterSourceIsCollected(t *testing.T) {

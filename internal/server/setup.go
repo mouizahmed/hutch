@@ -98,6 +98,16 @@ var (
 		disk: diskSource, code: codeSources, secrets: secretsInDisk,
 		network: netCopy, logins: loginsSource}
 
+	// The same, of a snapshot, which may be older than the environment's secrets.
+	fromSnapshot = boxRow{name: "copy of a snapshot", own: true,
+		disk: diskSource, code: codeSources, secrets: secretsCurrent,
+		network: netCopy, logins: loginsSource}
+
+	// hutch snapshot save: the box as it is, never started.
+	asSnapshot = boxRow{name: "snapshot", own: true,
+		disk: diskSource, secrets: secretsInDisk,
+		network: netGiven, logins: loginsNoneAdded}
+
 	// --work-from.
 	fromWork = boxRow{name: "work", own: true,
 		disk: diskVersion, code: codeWork, secrets: secretsCurrent,
@@ -218,7 +228,11 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	}
 	defer done()
 	var b api.Box
-	err = bounded(ctx, bootLimit, io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) (err error) {
+	limit := bootLimit
+	if n.Snapshot {
+		limit = saveLimit(n.source.MemMiB) // it's written to the disk
+	}
+	err = bounded(ctx, limit, io.Discard, io.Discard, func(ctx context.Context, _, _ io.Writer) (err error) {
 		b, err = s.startBox(ctx, w, n)
 		return err
 	})
@@ -459,7 +473,7 @@ func (s *Server) settle(ctx context.Context, n *newBox) error {
 	// The disk the box starts with, when it has been used before.
 	disk, what := "", ""
 	switch {
-	case n.row.disk == diskSource && n.source.Kind == api.BoxWork:
+	case n.row.disk == diskSource && n.source.Kind.Yours():
 		disk, what = n.source.ID, n.source.ID
 	case n.row.disk == diskVersion && n.row.own:
 		disk, what = n.version.Box, fmt.Sprintf("template v%d of %s", n.version.Version, n.env.Slug)
@@ -487,9 +501,10 @@ func (s *Server) settle(ctx context.Context, n *newBox) error {
 
 	// A disk may hold real logins, so its box can't be granted fewer.
 	switch {
+	case n.row.logins == loginsNoneAdded:
 	case n.row.disk == diskSource:
 		return s.forkLogins(n.source.ID, n.Credentials)
-	case n.row.disk == diskVersion && n.row.logins != loginsNoneAdded:
+	case n.row.disk == diskVersion:
 		return s.forkLogins(n.version.Box, n.Credentials)
 	}
 	return nil

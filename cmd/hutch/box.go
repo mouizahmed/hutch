@@ -265,7 +265,7 @@ checkout is unchanged.`,
 	}
 	agent.register(newCmd)
 	made.register(newCmd)
-	newCmd.Flags().StringVar(&from, "from", "", "box to copy, running or asleep, as hutch fork does (default: this environment's template; outside an environment, the base image)")
+	newCmd.Flags().StringVar(&from, "from", "", "box to copy, running or asleep, as hutch fork does, or snapshot to start from (default: this environment's template; outside an environment, the base image)")
 	newCmd.Flags().StringVar(&workFrom, "work-from", "", "running environment box whose branch and uncommitted Git work the new box starts with")
 	newCmd.Flags().StringVar(&fromWorktree, "from-worktree", "", "with --work-from, take the work from that box's worktree with this branch checked out")
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
@@ -276,14 +276,16 @@ checkout is unchanged.`,
 	var forked copyFlags
 	var forkJSON bool
 	forkCmd := &cobra.Command{
-		Use:   "fork <box>",
+		Use:   "fork <box or snapshot>",
 		Short: "Copy a box: its disk, and its memory if it is running",
 		Long: `Copy a box into a new one. A running box is checkpointed and forked with its
 memory as it is now, and runs on; a sleeping box is copied as it was saved.
 The copy is named --name (default: the box's name, cut to fit 63 characters,
 -fork-, and four hex digits);
 in an environment it starts a new branch, --branch (default: hutch/ and the copy's
-name). The copy is made on the machine the box is on.`,
+name). The copy is made on the machine the box is on. A snapshot is copied the same
+way: the new box has what the snapshot's box held when it was saved, with the
+environment's secret files as they are now.`,
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -584,7 +586,8 @@ cat -- "$p"`
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			b, err := findBox(ctx, sess, args[0])
-			if err != nil {
+			// The machine says what else has the name, like a snapshot.
+			if err != nil && rpc.KindOf(err) != rpc.NotFound {
 				return err
 			}
 			if !force && (b.Unpushed > 0 || b.Changes > 0) {

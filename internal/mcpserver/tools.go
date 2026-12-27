@@ -247,7 +247,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"from": map[string]any{
 						"type":        "string",
-						"description": "Optional box ID to copy into the new box, as hutch_fork_box does: what it holds now, with its network, logins and size unless asked otherwise. branch then names the copy's branch.",
+						"description": "Optional box ID to copy into the new box, as hutch_fork_box does: what it holds now, with its network, logins and size unless asked otherwise. branch then names the copy's branch. Or a snapshot's name, to start from what its box held when it was saved.",
 					},
 					"work_from": map[string]any{
 						"type":        "string",
@@ -388,7 +388,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"from": map[string]any{
 						"type":        "string",
-						"description": "Box to copy, running or asleep, instead of starting from the base image.",
+						"description": "Box to copy, running or asleep, or snapshot to start from, instead of the base image.",
 					},
 					"image": map[string]any{
 						"type":        "string",
@@ -577,7 +577,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"box": map[string]any{
 						"type":        "string",
-						"description": "Sandbox ID to fork.",
+						"description": "Sandbox ID to fork, or a snapshot's name.",
 					},
 					"name": map[string]any{
 						"type":        "string",
@@ -703,6 +703,28 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_save_snapshot",
+			Description: "Save a Hutch sandbox as a snapshot: a copy of its disk and, if it is running, its memory as they are now, kept under a name until it's removed, after the sandbox changes or is gone too. The sandbox runs on. Start sandboxes from it with from in hutch_create_box, or with hutch_fork_box.",
+			InputSchema: object(map[string]any{
+				"box":             map[string]any{"type": "string", "description": "Sandbox ID to save."},
+				"name":            map[string]any{"type": "string", "description": "The snapshot's name, which no sandbox or other snapshot has."},
+				"idempotency_key": map[string]any{"type": "string", "maxLength": 255, "description": "Optional key that makes a retry safe, as hutch_fork_box's."},
+			}, "box", "name"),
+		},
+		{
+			Name:        "hutch_list_snapshots",
+			Description: "List snapshots: each one's name, the sandbox and environment it was saved from, when, its size, and whether it's in the bucket, where it outlives its machine.",
+			InputSchema: object(map[string]any{
+				"box":         map[string]any{"type": "string", "description": "Only those saved from this sandbox."},
+				"environment": map[string]any{"type": "string", "description": "Only those of this environment: its ID, slug or repository."},
+			}),
+		},
+		{
+			Name:        "hutch_remove_snapshot",
+			Description: "Remove a snapshot, on its machine and in the bucket. Sandboxes started from it stay. pending in the result says what of it is still to be freed.",
+			InputSchema: object(map[string]any{"name": map[string]any{"type": "string", "description": "The snapshot's name."}}, "name"),
+		},
+		{
 			Name:        "hutch_remove_template_version",
 			Description: "Remove an environment's template version. The version in use is protected. The tool refuses a version used by boxes unless force is true.",
 			InputSchema: map[string]any{
@@ -825,6 +847,12 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolRemoveBox(ctx, args)
 	case "hutch_use_template_version":
 		return s.toolUseTemplateVersion(ctx, args)
+	case "hutch_save_snapshot":
+		return s.toolSaveSnapshot(ctx, args)
+	case "hutch_list_snapshots":
+		return s.toolListSnapshots(ctx, args)
+	case "hutch_remove_snapshot":
+		return s.toolRemoveSnapshot(ctx, args)
 	case "hutch_remove_template_version":
 		return s.toolRemoveTemplateVersion(ctx, args)
 	case "hutch_list_environments":
@@ -1388,6 +1416,66 @@ func (s *Server) toolUseTemplateVersion(ctx context.Context, raw json.RawMessage
 	return s.call(func() (any, error) {
 		return s.backend.UseTemplateVersion(ctx, args.Environment, args.Version, args.RestoreRecipe)
 	})
+}
+
+func (s *Server) toolSaveSnapshot(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args SaveSnapshotRequest
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.Box) == "" || strings.TrimSpace(args.Name) == "" {
+		return nil, invalidParams("box and name are required")
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.SaveSnapshot(ctx, args)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolListSnapshots(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Box         string `json:"box"`
+		Environment string `json:"environment"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.ListSnapshots(ctx, args.Box, args.Environment)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, map[string]any{"snapshots": res}, false), nil
+}
+
+func (s *Server) toolRemoveSnapshot(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Name string `json:"name"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.Name) == "" {
+		return nil, invalidParams("name is required")
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	pending, err := s.backend.RemoveSnapshot(ctx, args.Name)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	out := map[string]any{"ok": true, "name": args.Name}
+	if pending != "" {
+		out["pending"] = pending
+	}
+	return toolJSONResult(out, out, false), nil
 }
 
 func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

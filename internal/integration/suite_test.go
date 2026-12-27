@@ -455,6 +455,15 @@ func cleanupBox(t *testing.T, id string) {
 	t.Cleanup(func() { removeBox(t, id) })
 }
 
+// cleanupSnapshot is cleanupBox for a snapshot.
+func cleanupSnapshot(t *testing.T, s *suite, name string) {
+	t.Cleanup(func() {
+		if status, body, err := s.request("DELETE", "/v1/snapshots/"+name, nil); err != nil || status != 200 && status != 404 {
+			t.Errorf("remove snapshot %s: %d %s %v", name, status, body, err)
+		}
+	})
+}
+
 func removeBox(t *testing.T, id string) {
 	err := cleanupCall(api.BoxRm, api.RmParams{ID: id, Force: true}, nil)
 	if err == nil || rpc.KindOf(err) == rpc.NotFound {

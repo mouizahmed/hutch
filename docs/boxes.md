@@ -157,6 +157,25 @@ That holds however a box is copied: fork or `--from`. A box made with `--work-fr
 
 In an environment it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork`, `POST /v1/boxes` with `from` and the MCP `hutch_fork_box` tool do the same and take the same options; `hutch new --from <box>` also starts an agent in the copy.
 
+## Snapshots
+
+Save a box under a name, to start others from later:
+
+```sh
+hutch snapshot save <box> <name>
+hutch new --from <name>
+hutch snapshot ls [--env <environment>] [--json]
+hutch snapshot rm <name>
+```
+
+A running box is saved first and runs on; a sleeping one isn't woken. The snapshot holds its files, uncommitted changes included, and its memory if it had any, along with its size, logins, network policy and idle settings. It never holds a `--ttl`. A template box, a template version, another snapshot and a box still being created can't be saved.
+
+A snapshot's name is one no box or other snapshot has. It stays until you delete it: it never runs, is never cleaned up, and doesn't go with its box. `ls` shows how much disk each one takes, counting what it shares with its box, and whether it's in the [bucket](backups.md), where it outlives its machine. There's no limit on how many you keep. An environment that has snapshots can't be deleted until they are.
+
+A box started from one is a [copy](#fork-a-box), made on the machine the snapshot is on, with one difference: its secret files are the environment's as they are now, and those the environment no longer has are deleted. Its code is as it was saved, on a branch of its own, and `on-create.sh` doesn't run. Its network is the stricter of the box's when it was saved and the environment's now. `hutch new --from`, `hutch fork` and `hutch run --push --from` all take a snapshot's name.
+
+Deleting a snapshot leaves the boxes started from it. `/v1/snapshots` and the MCP tools `hutch_save_snapshot`, `hutch_list_snapshots` and `hutch_remove_snapshot` do the same.
+
 ## Move and resize
 
 ```sh

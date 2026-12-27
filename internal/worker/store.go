@@ -105,7 +105,7 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	name := ManifestName(b.Store, b.Generation)
 	template := strings.HasPrefix(b.Store.Environment, durable.SharedPrefix)
 	m := &durable.Manifest{Created: time.Now().UTC(), Files: map[string]*durable.File{},
-		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class, Creating: b.Creating,
+		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class, Creating: b.Creating, Snapshot: b.Snapshot,
 			IdleTimeout: b.Idle.Timeout, CPUThreshold: b.Idle.CPUThreshold, Allow: b.Allow, Egress: b.Egress, Domains: b.Domains}}
 	for _, name := range snapshotFiles {
 		// A default template is stored for the chunks boxes share with it, never
@@ -387,7 +387,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
 		return nil, err
 	}
-	b := &Box{ID: id, Image: m.Box.Image, VCPUs: m.Box.VCPUs, MemMiB: m.Box.MemMiB, FCVersion: m.Box.FCVersion, GVisor: m.Box.GVisor, GVisorFeatures: m.Box.GVisorFeatures, Token: m.Box.GuestToken, GuestProto: m.Box.GuestProto, Class: m.Box.Class,
+	b := &Box{ID: id, Image: m.Box.Image, VCPUs: m.Box.VCPUs, MemMiB: m.Box.MemMiB, FCVersion: m.Box.FCVersion, GVisor: m.Box.GVisor, GVisorFeatures: m.Box.GVisorFeatures, Token: m.Box.GuestToken, GuestProto: m.Box.GuestProto, Class: m.Box.Class, Snapshot: m.Box.Snapshot,
 		State: Asleep, Generation: gen, Uploaded: gen, Created: time.Now().UTC(), Store: store,
 		Idle: Idle{Timeout: m.Box.IdleTimeout, CPUThreshold: m.Box.CPUThreshold}, Allow: m.Box.Allow, Egress: m.Box.Egress, Domains: m.Box.Domains}
 	if !warm {

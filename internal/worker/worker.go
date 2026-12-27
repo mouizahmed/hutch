@@ -139,6 +139,10 @@ type Box struct {
 	// StaleGuest is set on the box Fork returns when it cold booted because its
 	// source's snapshot held an older guest; never saved.
 	StaleGuest bool `json:"-"`
+	// Snapshot is a copy of a box, kept to start others from and never started.
+	Snapshot bool `json:"snapshot,omitempty"`
+	// Size is set on the box Snapshot returns: the disk it takes; never saved.
+	Size int64 `json:"-"`
 	// Uploaded is the generation the bucket last stored.
 	Uploaded int `json:"uploaded,omitempty"`
 	// RefFrom is the manifest a copy's upload reference was taken from, its

@@ -117,6 +117,10 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/boxes/{id}/wake", s.withBoxAuth("boxes:write", s.httpWakeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/sleep", s.withBoxAuth("boxes:write", s.httpSleepBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/fork", s.withBoxAuth("boxes:write", s.httpForkBox))
+	mux.HandleFunc("GET /v1/snapshots", s.withAuth("boxes:read", s.httpListSnapshots))
+	mux.HandleFunc("POST /v1/snapshots", s.withAuth("boxes:write", s.httpSaveSnapshot))
+	mux.HandleFunc("GET /v1/snapshots/{name}", s.withBoxAuth("boxes:read", s.httpGetSnapshot))
+	mux.HandleFunc("DELETE /v1/snapshots/{name}", s.withBoxAuth("boxes:write", s.httpDeleteSnapshot))
 	mux.HandleFunc("GET /v1/boxes/{id}/network", s.withBoxAuth("boxes:read", s.httpBoxNetworkGet))
 	mux.HandleFunc("PATCH /v1/boxes/{id}/network", s.withBoxAuth("boxes:write", s.httpBoxNetworkPatch))
 
@@ -401,7 +405,8 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)
 
 // auth wraps fn with requireAuth and a scope check; with box, the token must
-// also allow the {id} box (and its environment when environment-scoped).
+// also allow the {id} box or {name} snapshot (and its environment when
+// environment-scoped). A snapshot is no {id}, but to copy it.
 func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := s.requireAuth(w, r, query)
@@ -413,16 +418,19 @@ func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.Hand
 			return
 		}
 		if box {
-			id := r.PathValue("id")
+			id := cmp.Or(r.PathValue("id"), r.PathValue("name"))
 			if id == "" || !tok.AllowsBox(id) {
 				writeJSONError(w, http.StatusForbidden, "forbidden")
 				return
 			}
-			if tok.Environment != "" {
-				if b, err := s.store.box(id); err != nil || !tok.AllowsEnvironment(b.Environment) {
-					writeJSONError(w, http.StatusForbidden, "forbidden")
-					return
-				}
+			b, err := s.store.box(id)
+			if tok.Environment != "" && (err != nil || !tok.AllowsEnvironment(b.Environment)) {
+				writeJSONError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+			if b.Kind == api.BoxSnapshot && r.PathValue("id") != "" && !strings.HasSuffix(r.Pattern, "/fork") {
+				writeErr(w, notVersion(b))
+				return
 			}
 		}
 		fn(w, r.WithContext(limitLogins(r.Context(), tok)), tok)
@@ -541,7 +549,7 @@ type createBoxHTTPRequest struct {
 	VCPUs        int      `json:"vcpus" doc:"With image or from: a box of an environment is the size its template was built with, and is refused one"`
 	MemMiB       int      `json:"mem_mib" doc:"As vcpus"`
 	DiskBytes    int64    `json:"disk_bytes" doc:"With image only"`
-	From         string   `json:"from" doc:"A box to copy, as POST /v1/boxes/{id}/fork does: what it holds now"`
+	From         string   `json:"from" doc:"A box to copy, as POST /v1/boxes/{id}/fork does: what it holds now. Or a snapshot to start from: what its box held when it was saved"`
 	WorkFrom     string   `json:"work_from,omitempty" doc:"Start from a running environment box's branch, commits, and uncommitted Git work. Selects the environment template and branch."`
 	FromWorktree string   `json:"from_worktree,omitempty" doc:"With work_from, take the work from the box's worktree that has this branch checked out, instead of from /workspace"`
 	Egress       string   `json:"egress"`
@@ -593,6 +601,8 @@ func validateEgressRequest(egress string, domains []string) (keys.EgressMode, []
 
 var errFromWorktree = rpc.Errorf(rpc.Invalid, "from_worktree is a worktree of work_from, which is missing")
 
+var errBoxLimited = errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
+
 // authorizeWorkFrom runs before looking up the source, including for dry runs.
 func (s *Server) authorizeWorkFrom(tok *api.APIToken, req createBoxHTTPRequest) (int, error) {
 	if !tok.HasScope("boxes:read") || !tok.AllowsBox(req.WorkFrom) {
@@ -604,7 +614,7 @@ func (s *Server) authorizeWorkFrom(tok *api.APIToken, req createBoxHTTPRequest) 
 		}
 	}
 	if len(tok.Boxes) > 0 {
-		return http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
+		return http.StatusForbidden, errBoxLimited
 	}
 	if req.Environment != "" || req.Branch != "" || req.Image != "" || req.From != "" {
 		return http.StatusBadRequest, errors.New("work_from selects the environment and branch and can't be combined with environment, branch, image, or from")
@@ -767,7 +777,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	}
 	req.Environment = environment
 	if req.Environment != "" && len(tok.Boxes) > 0 {
-		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
+		return api.Box{}, http.StatusForbidden, errBoxLimited
 	}
 	if err := req.checkFields(); err != nil {
 		return api.Box{}, http.StatusBadRequest, err
@@ -2012,6 +2022,28 @@ func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) 
 		return "", err
 	}
 	return res.(api.RmResult).Pending, nil
+}
+
+func (b *tokenMCPBackend) SaveSnapshot(ctx context.Context, req mcpserver.SaveSnapshotRequest) (any, error) {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return nil, err
+	}
+	sn, _, _, err := b.s.saveSnapshotIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), api.SnapshotParams{Box: req.Box, Name: req.Name})
+	return sn, err
+}
+
+func (b *tokenMCPBackend) ListSnapshots(_ context.Context, box, environment string) (any, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	return b.s.listSnapshots(b.tok, box, environment)
+}
+
+func (b *tokenMCPBackend) RemoveSnapshot(ctx context.Context, name string) (pending string, err error) {
+	if err := b.checkBox("boxes:write", name); err != nil {
+		return "", err
+	}
+	return b.s.removeSnapshot(ctx, name)
 }
 
 func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) (pending string, err error) {

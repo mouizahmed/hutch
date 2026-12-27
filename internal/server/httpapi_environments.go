@@ -841,7 +841,7 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 			return e, err
 		}
 		if slices.ContainsFunc(boxes, func(b api.Box) bool { return b.Environment == e.ID }) {
-			return e, rpc.Errorf(rpc.Conflict, "%s has boxes named after it: remove them before changing its slug", e.Slug)
+			return e, rpc.Errorf(rpc.Conflict, "%s has boxes or snapshots named after it: remove them before changing its slug", e.Slug)
 		}
 		if _, err := s.store.environmentBySlug(next.Slug); err == nil {
 			return e, rpc.Errorf(rpc.Conflict, "the slug %q is taken", next.Slug)

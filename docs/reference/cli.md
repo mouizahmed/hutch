@@ -120,10 +120,10 @@ hutch exec <box> -- <command> [args...] [flags]
 
 ### hutch fork
 
-Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is copied as it was saved. The copy is named `--name` (default: the box's name, cut to fit 63 characters, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
+Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is copied as it was saved. The copy is named `--name` (default: the box's name, cut to fit 63 characters, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on. A snapshot is copied the same way: the new box has what the snapshot's box held when it was saved, with the environment's secret files as they are now.
 
 ```text
-hutch fork <box> [flags]
+hutch fork <box or snapshot> [flags]
 ```
 
 | Flag | |
@@ -210,7 +210,7 @@ hutch new ["<prompt>"] [flags]
 | `--cpu <int>` | vCPUs (default: a copy's source's, or size.cpu with `--image`) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
-| `--from <string>` | box to copy, running or asleep, as hutch fork does (default: this environment's template; outside an environment, the base image) |
+| `--from <string>` | box to copy, running or asleep, as hutch fork does, or snapshot to start from (default: this environment's template; outside an environment, the base image) |
 | `--from-worktree <string>` | with `--work-from`, take the work from that box's worktree with this branch checked out |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--memory <string>` | memory, like 8G (default: a copy's source's, or size.memory with `--image`) |
@@ -329,7 +329,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--autonomy <string>` | agent autonomy mode: full or ask (default: your autonomy setting and the environment's) |
 | `--cpu <int>` | with `--push` and `--image` or `--from`: vCPUs (default: size.cpu, or the source's) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
-| `--from <string>` | with `--push`: box to copy, running or asleep (default: the base image) |
+| `--from <string>` | with `--push`: box to copy, running or asleep, or snapshot to start from (default: the base image) |
 | `--image <string>` | with `--push`: cold boot from this image on the machine instead |
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--keep` | with `--push`: leave the box when the command ends |
@@ -403,6 +403,41 @@ Save a box and stop its VM.
 
 ```text
 hutch sleep <box>
+```
+
+### hutch snapshot
+
+Keep copies of boxes by name, to start others from.
+
+A snapshot holds a box's files and, if it was running, its memory, as they were when it was saved. It stays until you delete it, after the box changes or is gone too. Start a box from it with hutch new `--from` `<name>`.
+
+### hutch snapshot ls
+
+List snapshots.
+
+```text
+hutch snapshot ls [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--env <string>` | only those of this environment, ID or slug |
+| `--json` | print as JSON |
+
+### hutch snapshot rm
+
+Delete a snapshot and its backup; boxes started from it stay.
+
+```text
+hutch snapshot rm <name>
+```
+
+### hutch snapshot save
+
+Save a box as it is now; a running one runs on.
+
+```text
+hutch snapshot save <box> <name>
 ```
 
 ### hutch status

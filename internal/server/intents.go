@@ -196,13 +196,14 @@ func takenSlugs(q querier) (map[string]string, error) {
 }
 
 // recordMove records that box b is where in moved it, and leaves its old copy to
-// be removed. One on a lost machine may hold newer work: it's kept if it returns.
+// be removed. One on a lost machine is kept if it returns, as it may hold newer work,
+// unless it's of a snapshot, which never changes.
 func (s *store) recordMove(in intent, b api.Box) error {
 	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) {
 		var from, owner string
-		var lost bool
-		if err := tx.QueryRow(`SELECT worker_id, COALESCE(owner, ''), gone FROM boxes JOIN workers ON workers.id = worker_id
-			LEFT JOIN box_meta ON box_id = boxes.id WHERE boxes.id = ?`, in.target).Scan(&from, &owner, &lost); err != nil {
+		var lost, snapshot bool
+		if err := tx.QueryRow(`SELECT worker_id, COALESCE(owner, ''), gone, COALESCE(kind, '') = '`+string(api.BoxSnapshot)+`' FROM boxes JOIN workers ON workers.id = worker_id
+			LEFT JOIN box_meta ON box_id = boxes.id WHERE boxes.id = ?`, in.target).Scan(&from, &owner, &lost, &snapshot); err != nil {
 			return nil, err
 		} else if in.Relocation && !lost {
 			return nil, rpc.Errorf(rpc.Conflict, "the lost machine of %s is back with it: try again", in.target)
@@ -213,7 +214,7 @@ func (s *store) recordMove(in intent, b api.Box) error {
 		if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, in.Owner, in.target); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id); err != nil || from == b.Worker || from == unknownMachine || in.Relocation {
+		if _, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, in.id); err != nil || from == b.Worker || from == unknownMachine || in.Relocation && !snapshot {
 			return nil, err
 		}
 		return []intent{in.moved(from, owner)}, nil
@@ -486,7 +487,11 @@ func (s *Server) keepEnded(ctx context.Context, in intent) (bool, error) {
 			return nil, err
 		}
 		if b.UID == "" {
-			if err := putMetaIn(tx, b.ID, boxMeta{environment: in.Environment, uid: in.UID, shared: m.Shared}); err != nil {
+			kind := api.BoxWork
+			if m.Box.Snapshot {
+				kind = api.BoxSnapshot
+			}
+			if err := putMetaIn(tx, b.ID, boxMeta{environment: in.Environment, uid: in.UID, shared: m.Shared, kind: kind}); err != nil {
 				return nil, err
 			}
 		}
@@ -513,7 +518,7 @@ func (s *Server) loseMissing(w *workerConn, here []api.Box) error {
 		return err
 	}
 	for _, b := range boxes {
-		if _, err := s.storeOf(b); err != nil || b.Worker != w.id || b.Kind != api.BoxWork || b.Creating == api.CreatingSetup ||
+		if _, err := s.storeOf(b); err != nil || b.Worker != w.id || !b.Kind.Yours() || b.Creating == api.CreatingSetup ||
 			slices.ContainsFunc(here, func(h api.Box) bool { return h.ID == b.ID }) {
 			continue
 		}

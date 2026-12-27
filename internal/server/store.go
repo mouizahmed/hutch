@@ -190,6 +190,12 @@ CREATE TABLE IF NOT EXISTS box_network (
 	inbound TEXT NOT NULL DEFAULT 'proxy',
 	allow   TEXT NOT NULL DEFAULT '[]' -- network.allow
 );
+-- What only a snapshot has: the box it was saved from, and the disk it takes.
+CREATE TABLE IF NOT EXISTS snapshots (
+	box_id     TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+	source     TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL
+);
 -- When the lead removes a box that was created with a ttl.
 CREATE TABLE IF NOT EXISTS box_expiry (
 	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,

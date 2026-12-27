@@ -134,7 +134,7 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	if err != nil {
 		return nil, err
 	}
-	// A machine's default template isn't anyone's box.
+	// A machine's default template isn't anyone's box, and a snapshot isn't one.
 	boxes := all[:0]
 	grants, err := s.store.allBoxCredentials()
 	if err != nil {
@@ -149,7 +149,7 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 		return nil, err
 	}
 	for _, b := range all {
-		if b.Kind != api.BoxDefault {
+		if b.Kind != api.BoxDefault && b.Kind != api.BoxSnapshot {
 			b.Profile = keys.GrantProfile(grants[b.ID])
 			if a := accounts.forBox(b.Environment, links); a != nil && grantsGitHub(grants[b.ID]) {
 				b.GitHub = a.Login
@@ -394,10 +394,7 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.box(p.ID); err == nil {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
-	}
-	if err := s.checkBoxName(p.ID); err != nil {
+	if err := s.checkNewName(p.ID); err != nil {
 		return nil, err
 	}
 	n := &newBox{
@@ -432,10 +429,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.box(p.ID); err == nil {
-		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
-	}
-	if err := s.checkBoxName(p.ID); err != nil {
+	if err := s.checkNewName(p.ID); err != nil {
 		return nil, err
 	}
 	if p.FromWorktree != "" && p.WorkFrom == "" {
@@ -446,6 +440,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if from := cmp.Or(p.WorkFrom, p.Source); from != "" {
 		// Refused, not waited for: an on-create.sh may run for an hour.
 		if err := s.refuseCreating(ctx, from); err != nil {
+			return nil, err
+		}
+		if err := s.bringBack(ctx, from, stderr); err != nil {
 			return nil, err
 		}
 		// A copy is made from the box as it is once whatever changes it has ended,
@@ -520,9 +517,12 @@ func (s *Server) newCopy(n *newBox) error {
 		return err
 	}
 	n.row, n.source = fromBoxCopy, src
+	if src.Kind == api.BoxSnapshot {
+		n.row = fromSnapshot
+	}
 	// A version holds its environment's secret files: a copy of the disk would
 	// be a box in no environment with them.
-	if src.Kind == api.BoxVersion || src.Kind != api.BoxWork && s.isolatedEnvironment(src.Environment) {
+	if src.Kind == api.BoxVersion || !src.Kind.Yours() && s.isolatedEnvironment(src.Environment) {
 		return rpc.Errorf(rpc.Invalid, "%s is a template: make boxes of it by naming the environment", src.ID)
 	}
 	if src.Environment != "" {
@@ -531,7 +531,7 @@ func (s *Server) newCopy(n *newBox) error {
 			return err
 		}
 	}
-	if src.Kind != api.BoxWork || src.Environment == "" {
+	if !src.Kind.Yours() || src.Environment == "" {
 		n.row.code = codeNone
 		if n.Branch != "" && n.Delta == nil {
 			return rpc.Errorf(rpc.Invalid, "%s is in no environment, so its copy has no branch to name", src.ID)
@@ -549,7 +549,7 @@ func (s *Server) newCopy(n *newBox) error {
 	if n.meta, err = s.store.meta(src.ID); err != nil {
 		return err
 	}
-	n.meta.isolated = n.env.Isolated
+	n.meta.kind, n.meta.isolated = api.BoxWork, n.env.Isolated
 	return nil
 }
 
@@ -570,6 +570,25 @@ func (s *Server) nameCopy(next rpc.Handler) rpc.Handler {
 		}
 		return next(ctx, raw, out)
 	}
+}
+
+// bringBack restores box id from the bucket when the machine it was on is lost, for
+// a copy of it, which doesn't wake it.
+func (s *Server) bringBack(ctx context.Context, id string, out io.Writer) error {
+	b, err := s.store.box(id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.worker(b.Worker); err == nil {
+		return nil
+	}
+	ctx, release, err := s.hold(ctx, id, holdOpen, "being restored", out)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, _, err = s.boxWorker(ctx, b)
+	return err
 }
 
 func copyName(source string) string {
@@ -645,6 +664,8 @@ func notVersion(b api.Box) error {
 	switch b.Kind {
 	case api.BoxVersion:
 		return fmt.Errorf("%s is a frozen template version; use hutch template shell", b.ID)
+	case api.BoxSnapshot:
+		return rpc.Errorf(rpc.Conflict, "%s is a snapshot, which never runs: start a box from it with hutch new --from %s, or delete it with hutch snapshot rm %s", b.ID, b.ID, b.ID)
 	case api.BoxDefault:
 		return fmt.Errorf("%s is this machine's default template, which hutchd manages", b.ID)
 	case api.BoxWork, api.BoxTemplate:

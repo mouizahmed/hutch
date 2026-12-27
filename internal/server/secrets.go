@@ -122,9 +122,10 @@ func (r secretState) encode() string {
 // bringSecrets makes box's secret files those of environment e: it writes them,
 // deletes those it wrote that e no longer has, and keeps Git from committing
 // them. With keep, a file changed in the box since is left, and named in the
-// error. Without any to change it does nothing. It reports whether it changed
-// them. The caller holds the box.
-func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environment string, keep bool, stdout io.Writer) (bool, error) {
+// error. Without any to change it does nothing, unless edited says that the box's
+// own may be changed ones. It reports whether e's may be others than the box was
+// given. The caller holds the box.
+func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environment string, keep, edited bool, stdout io.Writer) (bool, error) {
 	files, _, err := s.environmentSecretFiles(environment)
 	if err != nil {
 		return false, err
@@ -135,7 +136,8 @@ func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environme
 	}
 	want := recordOf(files)
 	state := m.secretState
-	if (state.Files != nil || state.Known == nil) && m.secrets.equal(want) {
+	same := (state.Files != nil || state.Known == nil) && m.secrets.equal(want)
+	if same && (!edited || len(want) == 0) {
 		return false, nil
 	}
 	if keep {
@@ -179,14 +181,14 @@ func (s *Server) bringSecrets(ctx context.Context, w *workerConn, box, environme
 		return false, err
 	}
 	state.Files = want
-	return true, s.store.setBoxSecrets(box, state, keep)
+	return !same, s.store.setBoxSecrets(box, state, keep)
 }
 
 // currentSecrets gives a box being set up its environment's secret files as
 // they are now, whatever its disk has. Services that were running from the disk
 // hold the old values, so those are restarted when the files differ.
 func (s *Server) currentSecrets(ctx context.Context, w *workerConn, n *newBox, box string, stdout io.Writer) error {
-	changed, err := s.bringSecrets(ctx, w, box, n.env.ID, false, stdout)
+	changed, err := s.bringSecrets(ctx, w, box, n.env.ID, false, n.row.disk == diskSource, stdout)
 	if err != nil {
 		return err
 	}
@@ -195,8 +197,11 @@ func (s *Server) currentSecrets(ctx context.Context, w *workerConn, n *newBox, b
 			return fmt.Errorf("restart services: %w", err)
 		}
 	}
-	// With them it has all that applying the environment's config would give it.
-	n.meta.configVersion = n.env.ConfigVersion
+	// With them it has all that applying the environment's config would give it. A box
+	// from a snapshot may not: its logins are as old as that.
+	if n.row.disk != diskSource {
+		n.meta.configVersion = n.env.ConfigVersion
+	}
 	return s.store.putMeta(box, n.meta)
 }
 

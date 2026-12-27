@@ -201,6 +201,18 @@ func (f *fakeBackend) UseTemplateVersion(context.Context, string, int, bool) (an
 	return nil, nil
 }
 
+func (f *fakeBackend) SaveSnapshot(_ context.Context, req SaveSnapshotRequest) (any, error) {
+	return req, f.checkErrLocked("SaveSnapshot")
+}
+
+func (f *fakeBackend) ListSnapshots(_ context.Context, box, environment string) (any, error) {
+	return []string{box, environment}, f.checkErrLocked("ListSnapshots")
+}
+
+func (f *fakeBackend) RemoveSnapshot(context.Context, string) (string, error) {
+	return "w2 is offline", f.checkErrLocked("RemoveSnapshot")
+}
+
 func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, _ bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -574,6 +586,9 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_remove_box",
 		"hutch_use_template_version",
 		"hutch_remove_template_version",
+		"hutch_save_snapshot",
+		"hutch_list_snapshots",
+		"hutch_remove_snapshot",
 		"hutch_read_recipe_file",
 		"hutch_write_recipe_file",
 		"hutch_import_recipe",
@@ -876,6 +891,39 @@ func TestToolsCallAllTools(t *testing.T) {
 				}
 				if out["ok"] != true || out["id"] != "box-2" {
 					t.Fatalf("unexpected remove result: %+v", out)
+				}
+			},
+		},
+		{
+			name:        "hutch_save_snapshot",
+			op:          "SaveSnapshot",
+			validArgs:   `{"box":"box-1","name":"before"}`,
+			invalidArgs: `{"box":"box-1"}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if res.Content[0].Text != `{"box":"box-1","name":"before"}` {
+					t.Fatalf("save = %+v", res)
+				}
+			},
+		},
+		{
+			name:        "hutch_list_snapshots",
+			op:          "ListSnapshots",
+			validArgs:   `{"box":"box-1","environment":"demo"}`,
+			invalidArgs: `{"name":"before"}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if res.Content[0].Text != `["box-1","demo"]` {
+					t.Fatalf("list = %+v", res)
+				}
+			},
+		},
+		{
+			name:        "hutch_remove_snapshot",
+			op:          "RemoveSnapshot",
+			validArgs:   `{"name":"before"}`,
+			invalidArgs: `{}`,
+			check: func(t *testing.T, res toolCallResult) {
+				if res.Content[0].Text != `{"name":"before","ok":true,"pending":"w2 is offline"}` {
+					t.Fatalf("remove = %+v", res)
 				}
 			},
 		},

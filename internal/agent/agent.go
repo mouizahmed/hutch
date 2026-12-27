@@ -185,6 +185,9 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 	if b.Creating {
 		ab.Creating = api.CreatingSetup
 	}
+	if b.Snapshot {
+		ab.Kind, ab.Size = api.BoxSnapshot, b.Size
+	}
 	if b.Problem != "" {
 		ab.Warnings = []string{b.Problem}
 	}
@@ -283,6 +286,9 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return b, err
 		}),
 		api.BoxFork: boxHandler(w, m, u, func(ctx context.Context, p api.ForkParams) (*worker.Box, error) {
+			if p.Snapshot {
+				return w.Snapshot(ctx, p.Source, p.ID, p.Allow, toStore(p.Store), p.Creating, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			}
 			b, err := w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, p.Creating, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 			if err != nil {
 				log.Printf("fork %s from %s: kind=%q: %v", p.ID, p.Source, rpc.KindOf(err), err)
@@ -343,7 +349,10 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return w.GuestStatus(ctx, p.ID)
 		}),
 		api.BoxCreated: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
-			_, err := w.SetCreating(p.ID, false)
+			b, err := w.SetCreating(p.ID, false)
+			if err == nil && b.Pending() {
+				u.kick()
+			}
 			return nil, err
 		}),
 		api.BoxSleep: byID(w.Sleep),

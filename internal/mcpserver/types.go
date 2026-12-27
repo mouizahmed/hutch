@@ -355,6 +355,13 @@ type ImportRecipeRequest struct {
 	Preview     bool     `json:"preview"`
 }
 
+// SaveSnapshotRequest saves a box as a snapshot.
+type SaveSnapshotRequest struct {
+	Box            string `json:"box"`
+	Name           string `json:"name"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
 	ListMachines(ctx context.Context) ([]MachineInfo, error)
@@ -379,6 +386,10 @@ type Backend interface {
 	RemoveBox(ctx context.Context, id string, force bool) (pending string, err error)
 	RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) (pending string, err error)
 	UseTemplateVersion(ctx context.Context, environment string, version int, restoreRecipe bool) (any, error)
+	// The snapshot methods are the /v1/snapshots routes.
+	SaveSnapshot(ctx context.Context, req SaveSnapshotRequest) (any, error)
+	ListSnapshots(ctx context.Context, box, environment string) (any, error)
+	RemoveSnapshot(ctx context.Context, name string) (pending string, err error)
 	// The environment methods are the /v1/environments routes of the same names.
 	ListEnvironments(ctx context.Context) (any, error)
 	GetEnvironment(ctx context.Context, environment string) (any, error)

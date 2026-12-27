@@ -29,8 +29,9 @@ const (
 
 // The operations a key is kept for. A fork's source box is part of its request.
 const (
-	idemCreateBox = "create_box"
-	idemForkBox   = "fork_box"
+	idemCreateBox    = "create_box"
+	idemForkBox      = "fork_box"
+	idemSaveSnapshot = "save_snapshot"
 )
 
 // errIdempotencyMismatch is a key reused with a different request; /v1 answers it with 422.

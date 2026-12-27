@@ -39,6 +39,7 @@ Hutch also saves the bucket's details on this computer, sealed with the passphra
 | A box going to sleep | As it sleeps | As above |
 | The lead's state: environments, boxes, logins, settings | Every `backup.interval` (1 minute), when it changed | `retention.backups` (30 days), thinning to one per hour, then one per day |
 | Template versions | When they're made | As long as the version |
+| [Snapshots](boxes.md#snapshots) | When they're saved | Until you delete the snapshot |
 
 A box's backups are sealed with its environment's key; a box outside an environment has a key of its own. Backups are split into chunks, so unchanged data is uploaded once. Boxes outside an environment start from their machine's default template, the base image with the agents installed: the bucket holds that once per build, under a key of its own, and each box stores only what it changed since, under the box's key. The template's data stays for as long as any box or its backups use it, also after the template is rebuilt. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
 
@@ -80,7 +81,7 @@ This first fences the machine over SSH, restarting its `hutchd` with every box a
 
 If the machine can't be reached over SSH, add `--down`, but only if you know it's off or cut off from the bucket and the other machines: otherwise two copies of each of its boxes would keep working. Every machine writes a heartbeat to the bucket, and `--down` is refused while the machine's heartbeat is recent.
 
-A lost machine that comes back and is added again keeps its old copies asleep as `<box>-returned`, for you to look through or remove. Boxes and template versions you deleted meanwhile are removed from it.
+A lost machine that comes back and is added again keeps its old copies asleep as `<box>-returned`, for you to look through or remove. Boxes, snapshots and template versions you deleted meanwhile are removed from it, and so is its copy of a snapshot that came back elsewhere, since a snapshot never changes.
 
 ## A lost lead
 

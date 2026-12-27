@@ -263,6 +263,9 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 				v.idles[p.ID] = v.idles[p.Source]
 			}
 			v.mu.Unlock()
+			if p.Snapshot {
+				return api.Box{ID: p.ID, State: api.BoxAsleep, Kind: api.BoxSnapshot, Generation: 1, VCPUs: 1, MemMiB: 1024, Created: time.Now().UTC(), Size: 5 << 20}, err
+			}
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: 1, MemMiB: 1024, Created: time.Now().UTC()}, err
 		}),
 		api.BoxThreadOp: rpc.Typed(func(_ context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {

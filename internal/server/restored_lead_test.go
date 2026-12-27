@@ -24,6 +24,7 @@ type keeper struct {
 	fakeMachine
 	onRestore func(p api.RestoreParams)
 	onBoot    func()
+	onPut     func() // called after each change of what it has
 }
 
 func (m *keeper) list() []api.Box {
@@ -42,6 +43,9 @@ func (m *keeper) named(id string) (api.Box, bool) {
 }
 
 func (m *keeper) put(old string, b api.Box) api.Box {
+	if m.onPut != nil {
+		defer m.onPut()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.has = append(slices.DeleteFunc(m.has, func(o api.Box) bool { return o.ID == old }), b)
@@ -57,6 +61,11 @@ func (m *keeper) join(t *testing.T, s *Server) {
 			}
 			b := onMachine(p.ID, p.Store.Environment, path.Base(p.Store.Prefix), p.Store.Owner)
 			b.Generation, b.Uploaded, b.VCPUs, b.MemMiB = p.Generation, p.Generation, 2, 2048
+			if d, err := s.bucketStore(); err == nil {
+				if have, err := d.GetManifest(context.Background(), s.master.EnvironmentKey(p.Store.Environment), durable.ManifestName(p.Store.Prefix, p.Store.Owner, p.Generation)); err == nil && have.Box != nil && have.Box.Snapshot {
+					b.Kind = api.BoxSnapshot
+				}
+			}
 			return m.put(p.ID, b), nil
 		}),
 		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
@@ -68,7 +77,23 @@ func (m *keeper) join(t *testing.T, s *Server) {
 			if p.Store != nil {
 				b.UID, b.Environment = path.Base(p.Store.Prefix), p.Store.Environment
 			}
+			if p.Snapshot {
+				b.State, b.Kind, b.Generation, b.Size, b.Creating = api.BoxAsleep, api.BoxSnapshot, 1, 5<<20, api.CreatingSetup
+			}
 			return m.put(p.ID, b), nil
+		}),
+		// A snapshot is uploaded from then on.
+		api.BoxCreated: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			b, ok := m.named(p.ID)
+			if b.Creating = ""; !ok || b.Kind != api.BoxSnapshot {
+				return nil, nil
+			}
+			b.Uploaded = 1
+			m.put(p.ID, b)
+			at := &api.Store{Environment: b.Environment, Prefix: s.environmentPrefix(b.Environment) + "/boxes/" + b.UID}
+			s.environmentRecord(context.Background(), b.Environment)
+			return nil, (&durable.Store{Bucket: s.vault.Load().bucket}).PutManifest(context.Background(), s.master.EnvironmentKey(b.Environment), durable.ManifestName(at.Prefix, "", 1),
+				&durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Image: "img", VCPUs: 1, MemMiB: 1024, Class: "intel", Snapshot: true}})
 		}),
 		api.BoxSleep: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			b, _ := m.named(p.ID)
@@ -80,6 +105,11 @@ func (m *keeper) join(t *testing.T, s *Server) {
 					(&durable.Store{Bucket: v.bucket}).PutManifest(context.Background(), s.master.EnvironmentKey(b.Environment), name, &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Image: "img", VCPUs: 1, MemMiB: 1024, Class: "intel"}})
 				}
 			}
+			return m.put(p.ID, b), nil
+		}),
+		api.BoxArchive: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			b, _ := m.named(p.ID)
+			b.State, b.Generation = api.BoxArchived, b.Generation+1
 			return m.put(p.ID, b), nil
 		}),
 		api.BoxWake: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {

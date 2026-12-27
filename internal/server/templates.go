@@ -140,6 +140,16 @@ func (s *Server) checkBoxName(name string) error {
 	return errNameReserved(name, slug)
 }
 
+// checkNewName is whether someone may make a box or a snapshot called name.
+func (s *Server) checkNewName(name string) error {
+	if b, err := s.store.box(name); err == nil && b.Kind == api.BoxSnapshot {
+		return rpc.Errorf(rpc.Conflict, "a snapshot called %q already exists", name)
+	} else if err == nil {
+		return rpc.Errorf(rpc.Conflict, "box %q already exists", name)
+	}
+	return s.checkBoxName(name)
+}
+
 func errNameReserved(name, slug string) error {
 	return rpc.Errorf(rpc.Conflict, "the box name %q is reserved for the templates of environment %s: choose another name", name, slug)
 }
@@ -374,7 +384,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return fail(err)
 	}
 	limited = p.Egress.Restricted()
-	if _, err := s.bringSecrets(ctx, w, id, environment.ID, false, stdout); err != nil {
+	if _, err := s.bringSecrets(ctx, w, id, environment.ID, false, false, stdout); err != nil {
 		return fail(err)
 	}
 	if _, ok := p.Recipe["services"]; ok {
@@ -1583,10 +1593,14 @@ func (s *Server) boxesToGo(environment api.Environment) (own []string, err error
 	if err != nil {
 		return nil, err
 	}
-	var work []string
+	var work, snapshots []string
 	for _, b := range boxes {
 		switch {
 		case b.Environment != environment.ID:
+		case b.Kind == api.BoxSnapshot:
+			if b.Creating == "" {
+				snapshots = append(snapshots, b.ID)
+			}
 		case !workBox(environment, b):
 			own = append(own, b.ID)
 		case b.Creating != api.CreatingSetup:
@@ -1595,6 +1609,9 @@ func (s *Server) boxesToGo(environment api.Environment) (own []string, err error
 	}
 	if len(work) > 0 {
 		return nil, rpc.Errorf(rpc.Conflict, "remove its boxes first: %s", strings.Join(work, ", "))
+	}
+	if len(snapshots) > 0 {
+		return nil, rpc.Errorf(rpc.Conflict, "delete its snapshots first: %s", strings.Join(snapshots, ", "))
 	}
 	begun, err := beingMade(s.store.writeDB, environment.ID)
 	for _, in := range begun {

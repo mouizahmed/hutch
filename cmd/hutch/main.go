@@ -56,7 +56,7 @@ func newRoot() *cobra.Command {
 	root.AddGroup(&cobra.Group{ID: "boxes", Title: "Boxes:"}, &cobra.Group{ID: "environments", Title: "Environments and templates:"},
 		&cobra.Group{ID: "setup", Title: "Setup:"})
 	root.AddCommand(boxCommands()...)
-	root.AddCommand(headlessRunCommand())
+	root.AddCommand(headlessRunCommand(), snapshotCommands())
 	root.AddCommand(sessionCommands()...)
 	root.AddCommand(threadCommands()...)
 	root.AddCommand(gitCommands()...)
