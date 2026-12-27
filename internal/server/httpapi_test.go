@@ -1308,7 +1308,7 @@ func TestMCPMachinePlacementAndDrain(t *testing.T) {
 		if reply.Result == nil || reply.Result.IsError != wantError {
 			t.Fatalf("%s: %+v", name, reply.Result)
 		}
-		if wantError && !strings.Contains(reply.Result.Content[0].Text, "token lacks admin scope") {
+		if wantError && !strings.Contains(reply.Result.Content[0].Text, "forbidden") {
 			t.Fatalf("%s: %+v", name, reply.Result.Content)
 		}
 		return reply.Result.StructuredContent

@@ -236,11 +236,15 @@ func TestBatchOverRPCAndMCP(t *testing.T) {
 	if got := outcomes(res.(api.BoxBatch)); !slices.Equal(got, []string{"c-1", "c-2"}) {
 		t.Fatalf("rpc = %q", got)
 	}
-	out, err := (&tokenMCPBackend{s: s, tok: writer}).CreateBoxes(t.Context(), mcpserver.CreateBoxesRequest{CreateBoxRequest: mcpserver.CreateBoxRequest{ID: "m", Image: "base"}, Count: 2})
+	out, err := mcpTool(t, s, writer, "hutch_create_boxes", map[string]any{"id": "m", "image": "base", "count": 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out.(mcpserver.CreateBoxesResult).Boxes; len(got) != 2 || got[1].Name != "m-2" || got[1].Box == nil || got[1].Box.ID != "m-2" {
-		t.Fatalf("mcp = %+v", got)
+	var made mcpserver.CreateBoxesResult
+	if err := json.Unmarshal([]byte(out), &made); err != nil {
+		t.Fatal(err)
+	}
+	if got := made.Boxes; len(got) != 2 || got[1].Name != "m-2" || got[1].Box == nil || got[1].Box.ID != "m-2" {
+		t.Fatalf("mcp = %s", out)
 	}
 }

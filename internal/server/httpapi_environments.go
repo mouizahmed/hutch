@@ -365,8 +365,9 @@ type startOnly struct{}
 
 // runOp runs fn as an operation of kind and answers the request with it: its
 // ID, its output and its result, as server-sent events or one JSON response.
-// The request ending stops the answer, not the operation.
-func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string, status int, fn func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error)) {
+// The request ending stops the answer, not the operation. known is what a
+// startOnly answer has beside the ID.
+func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string, status int, fn func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error), known ...opDoneHTTPResponse) {
 	op, err := s.startOp(kind, box, func(ctx context.Context, out *rpc.Out) (any, error) {
 		return fn(keepLoginLimit(ctx, r.Context()), out)
 	})
@@ -375,7 +376,12 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string,
 		return
 	}
 	if r.Context().Value(startOnly{}) != nil {
-		writeJSON(w, http.StatusAccepted, map[string]string{"operation": op.info.ID})
+		var started opDoneHTTPResponse
+		if len(known) > 0 {
+			started = known[0]
+		}
+		started.Operation = op.info.ID
+		writeJSON(w, http.StatusAccepted, started)
 		return
 	}
 	stream := newSSEOpStream(w, r)
@@ -597,7 +603,7 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 			fmt.Fprintln(stdout, environment.Slug, environment.GitHubNote)
 		}
 		return create.setUp(ctx, environment, out)
-	})
+	}, opDoneHTTPResponse{Environment: &environment})
 }
 
 // environmentCreation is a checked request for a new environment: register makes

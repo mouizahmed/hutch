@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -101,31 +100,35 @@ func TestRecipeImportFromGitHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"admin"}}}
-	req := mcpserver.ImportRecipeRequest{Environment: "bob", Repo: "https://github.com/bob/app.git"}
-	if _, err := b.ImportRecipe(t.Context(), req); rpc.KindOf(err) != rpc.NotFound {
+	admin := &api.APIToken{Scopes: []string{"admin"}}
+	args := map[string]any{"environment": "bob", "repo": "https://github.com/bob/app.git"}
+	imported := func() error {
+		_, err := mcpTool(t, s, admin, "hutch_import_recipe", args)
+		return err
+	}
+	if err := imported(); err == nil || !strings.Contains(err.Error(), ".hutch") {
 		t.Fatalf("without a .hutch/ = %v", err)
 	}
 	g.mu.Lock()
 	g.recipe = map[string]string{"on-create.sh": "make\n", "conf/x": "\xff"}
 	g.mu.Unlock()
-	if _, err := b.ImportRecipe(t.Context(), req); err != nil {
+	if err := imported(); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.store.recipe(e.ID, 0)
 	if err != nil || r.revision != 1 || len(r.files) != 2 || string(r.files["on-create.sh"]) != "make\n" || string(r.files["conf/x"]) != "\xff" {
 		t.Fatalf("recipe = %+v, %v", r, err)
 	}
-	req.Ref = "gone"
-	if _, err := b.ImportRecipe(t.Context(), req); err == nil || !strings.Contains(err.Error(), "no branch, tag or commit") {
+	args["ref"] = "gone"
+	if err := imported(); err == nil || !strings.Contains(err.Error(), "no branch, tag or commit") {
 		t.Fatalf("at a ref that isn't there = %v", err)
 	}
-	req.Repo = "gitlab.com/bob/app"
-	if _, err := b.ImportRecipe(t.Context(), req); rpc.KindOf(err) != rpc.Invalid {
+	args["repo"] = "gitlab.com/bob/app"
+	if err := imported(); err == nil || !strings.Contains(err.Error(), "github.com") {
 		t.Fatalf("another host = %v", err)
 	}
-	if history, err := b.RecipeHistory(t.Context(), "bob"); err != nil || history.([]recipeRevision)[0].Note != "Imported from bob/app" {
-		t.Fatalf("history = %+v, %v", history, err)
+	if history, err := mcpTool(t, s, admin, "hutch_restore_recipe", map[string]any{"environment": "bob"}); err != nil || !strings.Contains(history, "Imported from bob/app") {
+		t.Fatalf("history = %s, %v", history, err)
 	}
 }
 

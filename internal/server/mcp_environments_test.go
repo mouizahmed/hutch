@@ -102,8 +102,19 @@ func TestMCPEnvironmentTools(t *testing.T) {
 	if got := repos(map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/app"}}}); !slices.Equal(got, []string{"."}) {
 		t.Fatalf("set: %v", got)
 	}
-	if _, failed := v.mcpCall(v.token, "hutch_update_environment_repos", map[string]any{"environment": "multi"}); !strings.Contains(failed, "exactly one") {
+	if _, failed := v.mcpCall(v.token, "hutch_update_environment_repos", map[string]any{"environment": "multi"}); !strings.Contains(failed, "repos is required") {
 		t.Fatalf("nothing to change = %q", failed)
+	}
+	// Two changes at once are refused, and neither is made.
+	for _, two := range []map[string]any{
+		{"repos": []map[string]any{}, "remove": "."},
+		{"add": map[string]any{"repo": "github.com/acme/private"}, "remove": "."},
+		{"repos": []map[string]any{}, "add": map[string]any{"repo": "github.com/acme/private"}},
+	} {
+		two["environment"] = "multi"
+		if _, failed := v.mcpCall(v.token, "hutch_update_environment_repos", two); failed == "" {
+			t.Fatalf("%v was taken", two)
+		}
 	}
 
 	read := ok("hutch_read_recipe_file", map[string]any{"environment": "sand", "path": "on-create.sh"})

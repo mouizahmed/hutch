@@ -18,7 +18,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -126,7 +125,6 @@ func TestEveryCopyKeepsNetworkPolicy(t *testing.T) {
 	e.settings(t, "[grants.\"env_app\"]\nnetwork.allow = [\"10.0.0.5:5432\"]\n")
 	e.source(t, "outside", "", keys.EgressAllowlist, "go.dev")
 	e.source(t, "inside", envID, keys.EgressDeny)
-	admin := &tokenMCPBackend{s: e.s, tok: &e.admin.Token}
 	id := 0
 	for _, src := range []string{"outside", "inside"} {
 		http := func(path string, body map[string]any) func() (string, error) {
@@ -152,12 +150,13 @@ func TestEveryCopyKeepsNetworkPolicy(t *testing.T) {
 			},
 			"hutch_create_box from": func() (string, error) {
 				n := name()
-				_, err := admin.CreateBox(t.Context(), mcpserver.CreateBoxRequest{ID: n, From: src})
+				_, err := mcpTool(t, e.s, &e.admin.Token, "hutch_create_box", map[string]any{"id": n, "from": src})
 				return n, err
 			},
 			"hutch_fork_box": func() (string, error) {
-				b, err := admin.ForkBox(t.Context(), mcpserver.ForkBoxRequest{Box: src, Name: name()})
-				return b.ID, err
+				n := name()
+				_, err := mcpTool(t, e.s, &e.admin.Token, "hutch_fork_box", map[string]any{"box": src, "name": n})
+				return n, err
 			},
 		}
 		for _, way := range slices.Sorted(maps.Keys(ways)) {

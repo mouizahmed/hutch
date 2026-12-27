@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,13 +68,14 @@ func TestMCPWatch(t *testing.T) {
 		t.Fatal("the wait didn't end when its box was removed")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	scoped := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"boxes:read"}, Boxes: []string{"other"}}}
-	if err := scoped.Watch(ctx, "wb", func(mcpserver.BoxInfo, []mcpserver.ThreadInfo) bool { return true }); err == nil {
-		t.Fatal("a token for another box watched this one")
+	scoped := &api.APIToken{Scopes: []string{"boxes:read"}, Boxes: []string{"other"}}
+	if _, err := mcpTool(t, s, scoped, "hutch_wait", map[string]any{"box": "wb", "timeout_seconds": 1}); err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Fatalf("a token for another box watched this one: %v", err)
 	}
-	if _, err := scoped.ForkBox(ctx, mcpserver.ForkBoxRequest{Box: "wb"}); err == nil {
+	if _, err := mcpTool(t, s, scoped, "hutch_git_diff", map[string]any{"box": "wb"}); err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Fatalf("a token for another box read this one's diff: %v", err)
+	}
+	if _, err := mcpTool(t, s, scoped, "hutch_fork_box", map[string]any{"box": "wb"}); err == nil {
 		t.Fatal("a read-only token forked a box")
 	}
 }

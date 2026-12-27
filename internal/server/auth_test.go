@@ -21,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -1208,10 +1207,8 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 				t.Fatalf("create status = %d", status)
 			}
 
-			mcp := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"boxes:write", "run"}}}
-			_, err = mcp.CreateBox(ctx, mcpserver.CreateBoxRequest{
-				ID: "rejected", Thread: &mcpserver.CreateBoxThread{Agent: tt.agent, Provider: tt.provider},
-			})
+			mcp := &api.APIToken{Scopes: []string{"boxes:write", "run", "logins"}}
+			_, err = mcpTool(t, s, mcp, "hutch_create_box", map[string]any{"id": "rejected", "thread": map[string]any{"agent": tt.agent, "provider": tt.provider}})
 			assertRefused(err)
 			if err := s.store.ensureWorker("w1", "w1"); err != nil {
 				t.Fatal(err)
@@ -1221,7 +1218,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 			}
 			_, err = s.threadNew(ctx, raw, nil)
 			assertRefused(err)
-			_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: tt.agent, Provider: tt.provider, Prompt: "hi"})
+			_, err = mcpTool(t, s, mcp, "hutch_run_agent", map[string]any{"box": "test", "agent": tt.agent, "provider": tt.provider, "prompt": "hi"})
 			assertRefused(err)
 		})
 	}

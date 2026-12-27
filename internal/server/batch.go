@@ -174,7 +174,7 @@ type createBoxesHTTPRequest struct {
 	Count int `json:"count" doc:"How many boxes to make, at most 20. With id they are named id-1, id-2 and so on"`
 }
 
-// createBoxes is POST /v1/boxes/batch and hutch_create_boxes: createBoxWithThread
+// createBoxes is POST /v1/boxes/batch: createBoxWithThread
 // once per box, so each is held to what a single create is.
 func (s *Server) createBoxes(ctx context.Context, tok *api.APIToken, key string, req createBoxesHTTPRequest) (api.BoxBatch, int, bool, error) {
 	// What would fail every box alike refuses the batch.

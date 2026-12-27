@@ -393,40 +393,38 @@ func TestEnvironmentTokenEventsAndMCPFiltering(t *testing.T) {
 	}
 
 	// MCP backend enforces environment scope.
-	mcp := &tokenMCPBackend{s: s, tok: &alphaTok.Token}
-	if _, err := mcp.ListModels(t.Context(), ""); err == nil {
-		t.Fatal("expected MCP ListModels to fail for environment token")
+	mcp := func(tool string, args map[string]any) (string, error) {
+		return mcpTool(t, s, &alphaTok.Token, tool, args)
 	}
-	if _, err := mcp.ListMachines(t.Context()); err == nil {
-		t.Fatal("expected MCP ListMachines to fail for environment token")
+	version := func(environment string) map[string]any {
+		return map[string]any{"environment": environment, "version": 1}
 	}
-	if err := mcp.SetMachineDraining(t.Context(), "w1", true); err == nil {
-		t.Fatal("expected MCP SetMachineDraining to fail for environment token")
+	for tool, args := range map[string]map[string]any{
+		"hutch_list_models":             {},
+		"hutch_list_machines":           {},
+		"hutch_drain_machine":           {"id": "w1"},
+		"hutch_get_box":                 {"box": "beta-box"},
+		"hutch_create_box":              {"environment": "github.com/acme/beta"},
+		"hutch_remove_template_version": version("github.com/acme/beta"),
+		"hutch_use_template_version":    version("github.com/acme/beta"),
+	} {
+		if text, err := mcp(tool, args); err == nil || !strings.Contains(err.Error(), "forbidden") {
+			t.Fatalf("expected MCP %s to be refused an environment token, got %s %v", tool, text, err)
+		}
 	}
-	if _, err := mcp.GetBox(t.Context(), "beta-box"); err == nil {
-		t.Fatal("expected MCP GetBox(beta-box) to fail for environment token")
+	if _, err := mcp("hutch_get_box", map[string]any{"box": "alpha-box"}); err != nil {
+		t.Fatalf("expected MCP get_box(alpha-box) to succeed, got %v", err)
 	}
-	if _, err := mcp.GetBox(t.Context(), "alpha-box"); err != nil {
-		t.Fatalf("expected MCP GetBox(alpha-box) to succeed, got %v", err)
+	var mcpBoxes []mcpserver.BoxInfo
+	listed, err := mcp("hutch_list_boxes", nil)
+	if err == nil {
+		err = json.Unmarshal([]byte(listed), &mcpBoxes)
 	}
-	mcpBoxes, err := mcp.ListBoxes(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(mcpBoxes) != 1 || mcpBoxes[0].ID != "alpha-box" {
+		t.Fatalf("MCP list_boxes = %s %v, want only alpha-box", listed, err)
 	}
-	if len(mcpBoxes) != 1 || mcpBoxes[0].ID != "alpha-box" {
-		t.Fatalf("MCP ListBoxes = %+v, want only alpha-box", mcpBoxes)
-	}
-	if _, err := mcp.CreateBox(t.Context(), mcpserver.CreateBoxRequest{Environment: "github.com/acme/beta"}); err == nil {
-		t.Fatal("expected MCP CreateBox in beta to fail")
-	}
-	if _, err := mcp.RemoveTemplateVersion(t.Context(), "github.com/acme/beta", 1, false); err == nil {
-		t.Fatal("expected MCP RemoveTemplateVersion in beta to fail")
-	}
-	if _, err := mcp.UseTemplateVersion(t.Context(), "github.com/acme/beta", 1, false); err == nil {
-		t.Fatal("expected MCP UseTemplateVersion in beta to fail")
-	}
-	if _, err := mcp.UseTemplateVersion(t.Context(), "github.com/acme/alpha", 1, false); err != nil {
-		t.Fatalf("MCP UseTemplateVersion in alpha: %v", err)
+	if _, err := mcp("hutch_use_template_version", version("github.com/acme/alpha")); err != nil {
+		t.Fatalf("MCP use_template_version in alpha: %v", err)
 	}
 
 	// /v1/openapi.json includes environment on TokenCreateParams and APIToken.
