@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -33,7 +34,6 @@ const (
 	stdinChunkBytes      = 64 << 10 // 64 KiB
 )
 
-// HTTPHandler returns the HTTP/JSON + SSE + MCP control plane handler.
 // handoverGate holds every request that can change state to the same pause as
 // RPC calls (handover.go), so a lead handover copies a database nothing is
 // writing to.
@@ -53,7 +53,8 @@ func (s *Server) handoverGate(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) HTTPHandler() http.Handler {
+// apiRoutes is /v1 without what guards the network and without the Console.
+func (s *Server) apiRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Unauthenticated health, OpenAPI spec, and browser session endpoints.
@@ -181,6 +182,13 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/push/devices/{id}", s.withMachineAuth("admin", s.httpPushUnsubscribe))
 	s.registerWebhookRoutes(mux)
 	s.registerShareRoutes(mux)
+
+	return mux
+}
+
+// HTTPHandler returns the HTTP/JSON + SSE + MCP control plane handler.
+func (s *Server) HTTPHandler() http.Handler {
+	mux := s.apiRoutes()
 
 	// Mounted MCP Streamable HTTP endpoint (token-scoped backend).
 	mux.HandleFunc("POST /mcp", s.httpMCP)
@@ -1738,6 +1746,20 @@ func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 		Expires:     b.Expires,
 		Warnings:    b.Warnings,
 	}
+}
+
+// Route serves a tool with the route itself, so it is refused what the route refuses.
+func (b *tokenMCPBackend) Route(ctx context.Context, method, target string, body []byte) (int, []byte, error) {
+	ctx = context.WithValue(context.WithValue(ctx, cliCaller{}, b.tok), startOnly{}, true)
+	r, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	// Tools wake a sleeping box, as a token's request does.
+	r.Header.Set("X-Hutch-Wake", "1")
+	w := httptest.NewRecorder()
+	b.s.handoverGate(b.s.apiRoutes()).ServeHTTP(w, r)
+	return w.Code, w.Body.Bytes(), nil
 }
 
 func (b *tokenMCPBackend) checkScope(scope string) error {

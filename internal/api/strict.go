@@ -60,7 +60,7 @@ func unknownField(value any, t reflect.Type, at string) error {
 				}
 				field, ok := fields[name]
 				if !ok {
-					return unknown(at, k, slices.Sorted(maps.Keys(fields)))
+					return UnknownField(at, k, slices.Sorted(maps.Keys(fields)))
 				}
 				if err := unknownField(v[k], field, at+k+"."); err != nil {
 					return err
@@ -89,7 +89,8 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 	return out
 }
 
-func unknown(at, name string, known []string) error {
+// UnknownField refuses the field name at a path, naming the one of known probably meant.
+func UnknownField(at, name string, known []string) error {
 	msg := fmt.Sprintf("unknown field %q", at+name)
 	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "_", "")) }
 	best, distance := "", 3

@@ -280,7 +280,7 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 39 tools (`hutch_list_environments`, `hutch_get_environment`, `hutch_create_environment`, `hutch_update_environment_repos`, `hutch_apply_environment_config`, `hutch_list_machines`, `hutch_list_models`, `hutch_list_profiles`, `hutch_list_providers`, `hutch_list_mcp_sign_ins`, `hutch_list_mcp_servers`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_save_snapshot`, `hutch_list_snapshots`, `hutch_remove_snapshot`, `hutch_use_template_version`, `hutch_remove_template_version`, `hutch_read_recipe_file`, `hutch_write_recipe_file`, `hutch_import_recipe`, `hutch_restore_recipe`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 51 tools (`hutch_list_environments`, `hutch_get_environment`, `hutch_create_environment`, `hutch_update_environment_repos`, `hutch_apply_environment_config`, `hutch_list_machines`, `hutch_list_models`, `hutch_list_profiles`, `hutch_list_providers`, `hutch_list_mcp_sign_ins`, `hutch_list_mcp_servers`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_save_snapshot`, `hutch_list_snapshots`, `hutch_remove_snapshot`, `hutch_use_template_version`, `hutch_remove_template_version`, `hutch_read_recipe_file`, `hutch_write_recipe_file`, `hutch_import_recipe`, `hutch_restore_recipe`, `hutch_fork_box`, `hutch_wait`, `hutch_update_environment`, `hutch_remove_environment`, `hutch_environment_secrets`, `hutch_recipe_files`, `hutch_template`, `hutch_resize_box`, `hutch_move_box`, `hutch_box_network`, `hutch_box_ports`, `hutch_terminal`, `hutch_git`, `hutch_cancel_operation`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
 
 - `hutch_list_environments` and `hutch_get_environment` read [environments](#environments); `hutch_create_environment` makes one, `hutch_update_environment_repos` changes its repositories, `hutch_read_recipe_file`, `hutch_write_recipe_file`, `hutch_import_recipe` and `hutch_restore_recipe` work with its recipe, and `hutch_apply_environment_config` updates its running boxes.
 - `hutch_list_machines` requires `boxes:read` and excludes removed machines. Each entry gives the ID, name, online, lead and draining flags, runtime, CPU count, free memory in MiB and free disk in bytes. Free memory estimates capacity from awake boxes' reservations, using reported usage for gVisor when available. Placement also applies the machine’s configured limits. Pass the name of an online, non-draining machine with a compatible runtime and sufficient capacity as `worker` to `hutch_fork_box`.
@@ -297,8 +297,37 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 - `hutch_save_snapshot` (`box`, `name`, `idempotency_key`), `hutch_list_snapshots` (`box`, `environment`) and `hutch_remove_snapshot` (`name`) are the [`/v1/snapshots`](#snapshots) routes.
 - `hutch_wait` blocks until a box or one of its threads reaches a state: `idle` (the default: the thread, or every agent thread, has stopped working), `finished` (its task ended, after the verify loop settled, since a message was last sent to it; each such thread carries `finished` with `verify` and `attempts`, and a wait that starts after the event still sees it, including after a `hutchd` restart), `exited`, `asleep` or `awake`. It returns the box and its threads with `met`, or `timed_out` after `timeout_seconds` (default 300, at most 3600). Over stdio, `hutch mcp` handles requests concurrently, so a wait doesn't hold up other calls, and `notifications/cancelled` ends one.
 
+- These are `/v1` routes: a call is answered by the route itself, so a token is refused what the route refuses, and one that starts long work returns an `operation` to follow with `hutch_get_operation`.
+  - `hutch_update_environment` (`PATCH /v1/environments/{id}`) and `hutch_remove_environment` change and delete an environment.
+  - `hutch_environment_secrets` (`operation`: `list`, `set`, `delete`) works with its secret files. No tool returns a secret's contents.
+  - `hutch_recipe_files` (`list`, `delete`) lists and deletes recipe files.
+  - `hutch_template` (`box`, `build`, `publish`, `doctor`) starts the template box, builds, publishes and checks a template.
+  - `hutch_resize_box` and `hutch_move_box` resize and move a box.
+  - `hutch_box_network` reads a box's network limits, or changes the ones passed.
+  - `hutch_box_ports` gives a box's status with its listening ports, or with `port` a preview link.
+  - `hutch_terminal` (`list`, `start`, `send`, `resume`, `rename`, `close`) works with a box's terminals.
+  - `hutch_git` does the `git/*` routes and `pr`: `status`, `diff`, `log`, `show`, `branches`, `stashes`, `stash-show`, `worktrees`, `pr` (the pull request now), `open-pr`, `worktree-add`, `worktree-remove`, and each `git/{op}` (`commit`, `push`, `pull`, `stash` and the rest). `repo` and `worktree` pick the checkout.
+  - `hutch_cancel_operation` cancels an operation, or with `give_up` one still waiting for room.
+
 Over its default local/SSH connection, `hutch mcp` also serves two tools itself, since they work on the checkout where it runs: `hutch_move_to_box` is `hutch cloud` (the checkout's work and newest agent session into a new box) and `hutch_bring_back` is `hutch local` (a box's branch and sessions into the checkout; the box sleeps). Both take a `dir`, defaulting to where `hutch mcp` runs. `hutchd`'s own `/mcp` endpoint and `hutch mcp --url` don't have them.
 
 - **Zero-config local/SSH mode (default):** `hutch mcp` reuses your configured Hutch machine over SSH/Unix RPC.
 - **HTTP API mode:** set `HUTCH_API_URL` and `HUTCH_API_TOKEN` (or pass `--url` / `--token`).
 - **Streamable HTTP mode:** `hutch mcp --http 127.0.0.1:7422`, whose clients send `Authorization: Bearer <token>` with the token it prints (or `HUTCH_MCP_TOKEN`); browsers are refused. or point MCP clients directly at `hutchd`'s `POST http://<host>:7420/mcp` with `Authorization: Bearer ht_...`.
+
+### Routes without a tool
+
+Every other `/v1` route on boxes, environments, snapshots, templates and operations has a tool. These are left out on purpose, and a test fails when a route is added without one or a line here.
+
+| Route | Why it has no tool |
+| --- | --- |
+| `GET /v1/boxes/{id}/attach`, `GET /v1/boxes/{id}/serial` | Interactive terminals over a WebSocket. `hutch_terminal` and `hutch_exec` drive a box. |
+| `GET /v1/boxes/{id}/console` | The VM's serial log, for a person debugging a guest that won't answer. |
+| `/v1/boxes/{id}/ports/{port}`, `/v1/boxes/{id}/ports/{port}/{rest...}` | A proxy for a browser. `hutch_box_ports` gives the link, and `hutch_exec` reaches the port inside the box. |
+| `POST /v1/boxes/{id}/ports/{port}/shares`, `GET /v1/boxes/{id}/shares`, `DELETE /v1/boxes/{id}/shares/{share}` | Handing a port to outside people is your decision, not an agent's. |
+| `PUT /v1/boxes/{id}/profile` | Which logins a box holds is your decision. |
+| `GET /v1/environments/{id}/github` | GitHub accounts are yours to manage; a refused account names one that works. |
+| `PUT /v1/environments/{id}/secrets` | It replaces every secret file, including ones an agent can't read. `hutch_environment_secrets` sets and deletes them one at a time. |
+| `GET /v1/boxes/{id}/workspace/list`, `GET /v1/boxes/{id}/workspace/file`, `GET /v1/boxes/{id}/workspace/stat`, `GET /v1/boxes/{id}/workspace/download`, `PUT /v1/boxes/{id}/workspace/file`, `DELETE /v1/boxes/{id}/workspace/file`, `POST /v1/boxes/{id}/workspace/mkdir`, `POST /v1/boxes/{id}/workspace/rename` | The console's file browser. `hutch_read_file`, `hutch_write_file` and `hutch_exec` do the same. |
+| `GET /v1/boxes/{id}/git/blob`, `GET /v1/boxes/{id}/git/text`, `GET /v1/boxes/{id}/git/compare`, `GET /v1/boxes/{id}/git/blame`, `GET /v1/boxes/{id}/git/pr-draft`, `POST /v1/boxes/{id}/git/apply` | The console's diff viewer and pull request form. `hutch_git` and `hutch_exec` cover them. |
+

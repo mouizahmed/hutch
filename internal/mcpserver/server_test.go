@@ -437,6 +437,10 @@ func (f *fakeBackend) setState(box, state string, threads ...ThreadInfo) {
 	f.threads[box] = threads
 }
 
+func (f *fakeBackend) Route(context.Context, string, string, []byte) (int, []byte, error) {
+	return 200, []byte(`{}`), nil
+}
+
 // Watch polls: what it reports is the same as an event stream's, only later.
 func (f *fakeBackend) Watch(ctx context.Context, box string, state func(BoxInfo, []ThreadInfo) bool) error {
 	var last string
@@ -602,6 +606,18 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_create_environment",
 		"hutch_update_environment_repos",
 		"hutch_apply_environment_config",
+		"hutch_update_environment",
+		"hutch_remove_environment",
+		"hutch_environment_secrets",
+		"hutch_recipe_files",
+		"hutch_template",
+		"hutch_resize_box",
+		"hutch_move_box",
+		"hutch_box_network",
+		"hutch_box_ports",
+		"hutch_terminal",
+		"hutch_git",
+		"hutch_cancel_operation",
 	}
 	if len(parsed.Tools) != len(wantNames) {
 		t.Fatalf("got %d tools, want %d", len(parsed.Tools), len(wantNames))
