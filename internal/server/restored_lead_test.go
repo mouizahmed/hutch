@@ -495,8 +495,14 @@ func TestMissingBoxFoundMeanwhile(t *testing.T) {
 	w1.has = nil
 	w1.join(t, d.s)
 	d.must(d.down.Delete(t.Context(), durable.ManifestName(d.at.Prefix, "", 1))) // as if deleted
+	// Held first: the connection settles what's missing in the background.
+	var release func()
+	eventually(t, "x is still held", func() (free bool) {
+		var busy string
+		_, release, busy = d.s.tryHold(t.Context(), "x", holdOpen, "being used")
+		return busy == ""
+	})
 	d.s.vault.Store(&vault{bucket: d.down})
-	_, release, _ := d.s.tryHold(t.Context(), "x", holdOpen, "being used")
 	d.s.settleLost(t.Context())
 	if _, err := d.s.store.box("x"); err != nil {
 		t.Fatalf("dropped while it's held: %v", err)
