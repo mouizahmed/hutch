@@ -150,7 +150,7 @@ func TestBatchQueuesAndCancels(t *testing.T) {
 		done <- got
 	}()
 	var op api.Operation
-	for deadline := time.Now().Add(10 * time.Second); op.Waiting == ""; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(op.Waiting, "room"); time.Sleep(10 * time.Millisecond) {
 		ops, err := s.listOps(false, "")
 		if err != nil {
 			t.Fatal(err)
