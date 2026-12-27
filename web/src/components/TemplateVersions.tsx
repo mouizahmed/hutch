@@ -4,10 +4,9 @@ import { commitSummary, imageName } from "../lib/environments";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { DeletedModal, ModalFrame } from "./Modals";
-import { FoldingCard } from "./Sections";
 
 /** The environment's template versions, the newest first. */
-export function TemplateVersionsCard({
+export function TemplateVersions({
   environmentId,
   templates,
   recipeDigest,
@@ -23,7 +22,7 @@ export function TemplateVersionsCard({
   const [removing, setRemoving] = useState<number | null>(null);
   const [using, setUsing] = useState<EnvironmentTemplate | null>(null);
   return (
-    <FoldingCard id="templates" title="Template versions" startOpen>
+    <>
       {templates.length === 0 ? (
         <div className="px-5 py-4 text-ui-body text-ink-3">None yet. Publish makes v1.</div>
       ) : (
@@ -91,7 +90,7 @@ export function TemplateVersionsCard({
           }}
         />
       )}
-    </FoldingCard>
+    </>
   );
 }
 

@@ -25,6 +25,20 @@ export interface Deleted {
   pending?: string;
 }
 
+/** A copy of a box kept under a name (api.Snapshot). */
+export interface Snapshot {
+  name: string;
+  /** The box it was saved from, which may be gone by now. */
+  box?: string;
+  environment?: string;
+  created: string;
+  size_bytes: number;
+  vcpus: number;
+  mem_mib: number;
+  machine: string;
+  in_bucket: boolean;
+}
+
 export interface Thread {
   box: string;
   n: number;
@@ -1306,6 +1320,18 @@ export class HutchAPI {
   // The console confirms by typing the box's name, so it always forces.
   removeBox(id: string) {
     return this.request<Deleted>(`/v1/boxes/${encodeURIComponent(id)}?force=true`, { method: "DELETE" });
+  }
+  listSnapshots(environment?: string) {
+    return this.request<Snapshot[]>(`/v1/snapshots${environment ? `?environment=${encodeURIComponent(environment)}` : ""}`);
+  }
+  getSnapshot(name: string) {
+    return this.request<Snapshot>(`/v1/snapshots/${encodeURIComponent(name)}`);
+  }
+  saveSnapshot(box: string, name: string) {
+    return this.request<Snapshot>("/v1/snapshots", { method: "POST", body: JSON.stringify({ box, name }) });
+  }
+  deleteSnapshot(name: string) {
+    return this.request<Deleted>(`/v1/snapshots/${encodeURIComponent(name)}`, { method: "DELETE" });
   }
   forkBox(
     id: string,

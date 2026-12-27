@@ -7,6 +7,7 @@ export type Route =
   | { page: "machines" }
   | { page: "environments" }
   | { page: "environment"; id: string; tab?: string | undefined }
+  | { page: "snapshots" }
   | { page: "keys" }
   | { page: "agents" }
   | { page: "user-layer" }
@@ -24,6 +25,7 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   machines: { path: "machines" },
   environments: { path: "environments" },
   environment: { path: "environments/:id", query: ["tab"] },
+  snapshots: { path: "snapshots" },
   keys: { path: "keys" },
   agents: { path: "agents" },
   "user-layer": { path: "user-layer" },

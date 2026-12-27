@@ -3,10 +3,12 @@ import { api, errText, type Box, type Environment, type EnvironmentDetail, type 
 import { buildRefs, environmentURL, olderConfig, repoSummary, shortRepo } from "../lib/environments";
 import { templateOperation } from "../lib/fleet";
 import { useGitHubLogins, useProfiles } from "../lib/hooks";
+import { environmentHolds, NONE } from "../lib/snapshots";
 import { unsavedWork } from "../lib/states";
 import { ActionButton, IconButton, RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { DriftBanners } from "./EnvironmentDrift";
+import { useFilter } from "./Filter";
 import { HistoryCard } from "./EnvironmentHistory";
 import { ReposCard } from "./EnvironmentRepos";
 import { SecretsCard } from "./EnvironmentSecrets";
@@ -24,31 +26,16 @@ import {
   PixelTerminal as Terminal,
   PixelTools as Tools,
 } from "./PixelIcons";
-import { PixelSelect, type PixelSelectOption } from "./PixelSelect";
+import { PixelSelect } from "./PixelSelect";
 import { RecipeCard } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
-import { TemplateVersionsCard } from "./TemplateVersions";
+import { FoldingCard } from "./Sections";
+import { SnapshotTable, useSnapshots } from "./Snapshots";
+import { TemplateVersions } from "./TemplateVersions";
 
 function IsolatedTag() {
   return <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption font-normal text-warn">isolated</span>;
 }
-
-/** One of the list's filters, hidden while there's nothing to tell apart. "" is everything. */
-function useFilter(all: string, options: PixelSelectOption[]) {
-  const [picked, setPicked] = useState("");
-  const show = options.length > 1;
-  // A choice that's gone, like a deleted profile, shows everything.
-  const value = show && options.some((o) => o.value === picked) ? picked : "";
-  const select = show && (
-    <div className="min-w-0 lg:w-[200px]">
-      <PixelSelect ariaLabel={`Filter: ${all}`} value={value} onChange={setPicked} options={[{ value: "", label: all }, ...options]} />
-    </div>
-  );
-  return [value, select] as const;
-}
-
-/** The filter value for environments without an account or repository. */
-const NONE = "-";
 
 const sorted = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b));
 
@@ -201,6 +188,7 @@ export function EnvironmentDetailPage({
   onOpenBox,
   onOpenBoxConsole,
   onNewBoxForEnvironment,
+  onNewBoxFromSnapshot,
   operations,
   onRunOperation,
   onFollowOperation,
@@ -217,6 +205,7 @@ export function EnvironmentDetailPage({
   onOpenBox: (boxId: string) => void;
   onOpenBoxConsole: (box: Box) => void;
   onNewBoxForEnvironment: (environmentId: string) => void;
+  onNewBoxFromSnapshot: (snapshot: string) => void;
   onRunOperation: (
     title: string,
     subtitle: string,
@@ -260,6 +249,7 @@ export function EnvironmentDetailPage({
       setError(errText(e));
     }
   }, [environmentId]);
+  const snapshots = useSnapshots(environmentId, refreshSeq);
   useEffect(() => {
     void load();
   }, [load, refreshSeq]);
@@ -498,7 +488,12 @@ export function EnvironmentDetailPage({
               </div>
             )}
           </div>
-          <TemplateVersionsCard environmentId={environmentId} templates={templates} recipeDigest={detail.recipe_digest} onChanged={changed} onNotify={onNotify} />
+          <FoldingCard id="snapshots" title="Snapshots" startOpen>
+            <h3 className="px-5 pt-4 text-ui-body font-medium text-ink">Template versions</h3>
+            <TemplateVersions environmentId={environmentId} templates={templates} recipeDigest={detail.recipe_digest} onChanged={changed} onNotify={onNotify} />
+            <h3 className="border-t-2 border-bg px-5 pt-4 text-ui-body font-medium text-ink">Saved snapshots</h3>
+            <SnapshotTable load={snapshots} bordered={false} onNewBox={onNewBoxFromSnapshot} onNotify={onNotify} />
+          </FoldingCard>
           <HistoryCard environmentId={environmentId} refreshSeq={refreshSeq} running={running?.op.id} onOpen={(title, op) => onFollowOperation(title, environment.slug, op)} />
         </TabSection>
         <TabSection id="setup">
@@ -590,12 +585,16 @@ function DoctorModal({ onClose, onRun }: { onClose: () => void; onRun: (twice: b
 
 function DeleteEnvironmentModal({ environment, boxes, onClose, onDeleted }: { environment: Environment; boxes: number; onClose: () => void; onDeleted: () => void }) {
   const { id, slug } = environment;
-  if (boxes > 0) {
+  const [snapshots] = useSnapshots(id);
+  const holds = environmentHolds(boxes, snapshots.data ?? []);
+  if (holds.length > 0) {
     return (
       <ModalFrame title={`Delete ${slug} permanently`} onClose={onClose}>
-        <p className="text-ui-body text-ink-2">
-          It still has {boxes === 1 ? "a box" : `${boxes} boxes`}. Delete {boxes === 1 ? "it" : "them"} first.
-        </p>
+        {holds.map((reason) => (
+          <p key={reason} className="text-ui-body break-words text-ink-2">
+            {reason}
+          </p>
+        ))}
         <div className="mt-5 flex justify-end">
           <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             Close
