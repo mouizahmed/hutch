@@ -259,7 +259,7 @@ func (s *Server) eventStream(ctx context.Context, _ json.RawMessage, conn net.Co
 
 // runningOpEvents are the running operations as events, for a stream to start with.
 func (s *Server) runningOpEvents() []api.Event {
-	ops, err := s.store.ops(false, "")
+	ops, err := s.listOps(false, "")
 	if err != nil {
 		return nil
 	}

@@ -661,6 +661,9 @@ func TestQueuedCreateOperation(t *testing.T) {
 				if !strings.Contains(info.Waiting, "room") {
 					t.Errorf("GET /v1/operations waiting = %q, want a room wait", info.Waiting)
 				}
+				if first := s.runningOpEvents(); len(first) != 1 || first[0].Operation.Waiting != info.Waiting {
+					t.Errorf("a new event stream starts with %s, want what it waits for", mustJSON(first))
+				}
 				mcp, err := (&tokenMCPBackend{s: s, tok: tok}).GetOperation(ctx, info.ID)
 				data := mustJSON(mcp)
 				if err != nil || !strings.Contains(string(data), `"waiting":`) {
