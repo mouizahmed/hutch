@@ -18,10 +18,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// gitStatusDir holds the status poll's copy of the index.
 const gitStatusDir = "/run/hutch-git"
 
-// sessions counts open exec and terminal requests.
 var sessions atomic.Int64
 
 func status(p guestproto.StatusParams) guestproto.Status {
@@ -72,7 +70,6 @@ git rev-parse -q --verify HEAD >/dev/null || base=$(git hash-object -t tree /dev
   git ls-files -z -o --exclude-standard | head -z -n 500 | xargs -0 -r grep -IHc '' -- 2>/dev/null | sed 's/.*:\([0-9]*\)$/\1\t0/'
 } | awk '$1 != "-" { a += $1; d += $2 } END { print a + 0, d + 0 }'`
 
-// gitStatus reads /workspace's repository, or nil when it has none.
 func gitStatus() *guestproto.GitStatus {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -91,9 +88,7 @@ func gitStatus() *guestproto.GitStatus {
 	return g
 }
 
-// listeningPorts reads TCP sockets in LISTEN state from /proc/net/tcp{,6}.
 func listeningPorts() []guestproto.ListenPort {
-	// Not hutch-guest's own.
 	return slices.DeleteFunc(listeningPortsFrom("/proc/net/tcp", "/proc/net/tcp6"),
 		func(p guestproto.ListenPort) bool { return p.Port == guestproto.Port })
 }
@@ -131,8 +126,6 @@ func listeningPortsFrom(files ...string) []guestproto.ListenPort {
 	return ports
 }
 
-// asDev runs a command as user dev and returns its stdout; on failure the error
-// includes stderr.
 func asDev(ctx context.Context, dir, name string, args ...string) (string, error) {
 	u, err := user.Lookup("dev")
 	if err != nil {

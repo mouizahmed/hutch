@@ -32,8 +32,6 @@ func (r *forkOnly) coldStart(ctx context.Context, b *Box) error {
 func (r *forkOnly) stop(*Box)      {}
 func (r *forkOnly) owns(*Box) bool { return false }
 
-// copies is a worker with a sleeping box "a", uploaded, and a bucket that counts
-// the chunks written to it.
 type copies struct {
 	t      *testing.T
 	w      *Worker
@@ -41,7 +39,6 @@ type copies struct {
 	st     *durable.Store
 	master durable.Key
 	disks  map[string][]byte
-	// shared is the default template that boxes under keys of their own share.
 	shared string
 }
 
@@ -50,10 +47,8 @@ type countingBucket struct {
 	chunks atomic.Int64
 	onPut  func(key string)
 	// linked: a linked machine's, which only creates objects.
-	linked bool
-	// fail is how many more reads and writes of a key fail.
-	fail map[string]int
-	// refused is a key the lead refuses this machine.
+	linked  bool
+	fail    map[string]int
 	refused string
 }
 
@@ -120,7 +115,6 @@ func newCopies(t *testing.T, environment string) *copies {
 	return c
 }
 
-// place is box id's: under environment's key, or one of its own.
 func (c *copies) place(id, environment string) *Store {
 	shared := ""
 	if environment == "" {
@@ -137,7 +131,6 @@ func (c *copies) key(id string) durable.Key {
 	return c.master.EnvironmentKey(b.Store.Environment)
 }
 
-// upload stores id and returns the chunks it wrote.
 func (c *copies) upload(id string) int64 {
 	c.t.Helper()
 	before := c.bk.chunks.Load()
@@ -147,7 +140,6 @@ func (c *copies) upload(id string) int64 {
 	return c.bk.chunks.Load() - before
 }
 
-// fork copies src to id, then changes one chunk of the copy and puts it to sleep.
 func (c *copies) fork(src, id, environment string) {
 	c.t.Helper()
 	if _, err := c.w.Fork(c.t.Context(), src, id, Idle{}, nil, c.place(id, environment), false, false); err != nil {
@@ -182,7 +174,6 @@ func (c *copies) fork(src, id, environment string) {
 	}
 }
 
-// restores restores id's backup as another machine would and compares the disk.
 func (c *copies) restores(id string) {
 	c.t.Helper()
 	b, err := c.w.load(id)
@@ -202,7 +193,6 @@ func (c *copies) restores(id string) {
 	}
 }
 
-// removeAndCollect removes a box, its manifest and the chunks nothing names.
 func (c *copies) removeAndCollect(id string) {
 	c.t.Helper()
 	b, err := c.w.load(id)

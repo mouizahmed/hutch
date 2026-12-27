@@ -108,8 +108,7 @@ docs/networking.md.`,
 	return cmd
 }
 
-// shareURL puts the machine's name in a share link whose preview listener
-// listens on every address, so it names something a browser can reach.
+// The preview listener listens on every address, so the link names something a browser can reach.
 func shareURL(link string, machine func() string) string {
 	u, err := url.Parse(link)
 	if err != nil {
@@ -130,8 +129,6 @@ func shareURL(link string, machine func() string) string {
 	return u.String()
 }
 
-// machineHostname is the name of the machine the CLI talks to: the remote
-// one's SSH host name, or this computer's.
 func machineHostname() string {
 	if t := machineTarget(); t != "" {
 		return sshHostname(t)

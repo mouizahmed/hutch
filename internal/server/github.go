@@ -22,17 +22,13 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// GitHub accounts. Each is known by its GitHub username and holds its login,
-// the name and email its commits carry, and optionally the credential profile
-// its environments take. An environment is linked to one account. A box's account is
-// looked up from its environment each time, the main one without an environment, and is
+// A box's account is looked up from its environment each time, the main one without an environment,
 // never kept on the box: the keys proxy's table grants a box that account's
 // login and no other's.
 const (
 	// githubPart holds every account, so a change to them is one write.
 	githubPart = "github/accounts"
-	// githubAdapter is GitHub's name among the adapters, and in the credentials
-	// setting, which decides whether a box gets GitHub at all.
+	// In the credentials setting, which decides whether a box gets GitHub at all.
 	githubAdapter = "gh"
 )
 
@@ -44,9 +40,7 @@ type githubAccount struct {
 	Secret keys.Secret `json:"secret"`
 }
 
-// loginName is the account's name in the keys proxy's table and usage. grant is
-// what a box is granted to use it: its slash keeps it apart from any credential
-// profile's grants ("work:*").
+// The keys proxy's name for the account; its slash keeps it apart from a profile's grants.
 func (a githubAccount) loginName() string { return "github/" + a.Login }
 func (a githubAccount) grant() string     { return profLogin(a.loginName(), githubAdapter) }
 
@@ -72,8 +66,7 @@ func (c *githubAccounts) named(login string) (*githubAccount, error) {
 	return nil, rpc.Errorf(rpc.NotFound, "no GitHub account %q is signed in", login)
 }
 
-// forBox is the account a box of environment uses: the one the environment is linked
-// to, or the main one without an environment. nil is none.
+// nil is none.
 func (c *githubAccounts) forBox(environment string, links map[string]string) *githubAccount {
 	if environment == "" {
 		return c.find(c.Main)
@@ -95,7 +88,6 @@ func (s *Server) githubAccounts() (*githubAccounts, error) {
 	return &c, json.Unmarshal(p.content, &c)
 }
 
-// changeGitHub applies fn to the accounts and stores them.
 func (s *Server) changeGitHub(fn func(*githubAccounts) error) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
@@ -110,8 +102,6 @@ func (s *Server) changeGitHub(fn func(*githubAccounts) error) error {
 	return err
 }
 
-// grantsGitHub reports whether a box's grants include GitHub, in whichever
-// credential profile they are.
 func grantsGitHub(creds []string) bool {
 	prof := keys.GrantProfile(creds)
 	return prof != "" && granted(creds, profLogin(prof, githubAdapter))
@@ -130,8 +120,7 @@ func (s *Server) environmentAccount(environment string) (*githubAccount, error) 
 	return c.forBox(environment, links), nil
 }
 
-// environmentLogin names the account whose login an environment's box granted creds
-// gets, "" for none.
+// "" for none.
 func (s *Server) environmentLogin(environment string, creds []string) (string, error) {
 	a, err := s.environmentAccount(environment)
 	if a == nil || !grantsGitHub(creds) {
@@ -140,7 +129,6 @@ func (s *Server) environmentLogin(environment string, creds []string) (string, e
 	return a.Login, nil
 }
 
-// boxGitHub is the account a box uses, and whether it's granted its login.
 func (s *Server) boxGitHub(box string) (*githubAccount, bool, error) {
 	b, err := s.store.box(box)
 	if err != nil {
@@ -154,8 +142,7 @@ func (s *Server) boxGitHub(box string) (*githubAccount, bool, error) {
 	return a, grantsGitHub(creds), err
 }
 
-// githubLogins adds each account's login to the keys proxy's table, and to each
-// box's grants only its own account's. Called with keysMu.
+// Each box's grants get only its own account's login. Called with keysMu.
 func (s *Server) githubLogins(t *keys.Table, boxes []api.Box) error {
 	c, err := s.githubAccounts()
 	if err != nil || len(c.Accounts) == 0 {
@@ -207,10 +194,8 @@ fi
 git config --global --get-all credential.https://github.com.helper >/dev/null && exit 0
 ` + gitHubHelper
 
-// githubMarkScript prints the account githubScript last gave a box.
 const githubMarkScript = `git config --global --get hutch.github || :`
 
-// githubMark is the GitHub account and identity box has from Hutch.
 func (s *Server) githubMark(ctx context.Context, w *workerConn, box string) (string, error) {
 	var out bytes.Buffer
 	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", githubMarkScript}}, &out, io.Discard); err != nil {
@@ -219,8 +204,7 @@ func (s *Server) githubMark(ctx context.Context, w *workerConn, box string) (str
 	return strings.TrimSpace(out.String()), nil
 }
 
-// writeGitHub writes a box's GitHub login and commit identity as its account is
-// now. gh and git read both each time they run, so a running box switches at
+// gh and git read both each time they run, so a running box switches at once.
 // once. Writes to one box are ordered, so the last one has the latest account.
 func (s *Server) writeGitHub(ctx context.Context, w *workerConn, box string, fresh, proxied bool) error {
 	defer s.githubWrites.lock(box)()
@@ -254,14 +238,11 @@ func (s *Server) writeGitHub(ctx context.Context, w *workerConn, box string, fre
 	return err
 }
 
-// ghHosts is gh's hosts.yml for a token, as gh's own login leaves it.
 func ghHosts(token, user string) string {
 	return fmt.Sprintf("github.com:\n    oauth_token: %s\n    git_protocol: https\n    user: %s\n", token, user)
 }
 
-// pushGitHub gives running boxes their account as it is now, and drops a
-// GH_TOKEN left in their environment by an earlier version. Sleeping ones get it
-// when they wake (refreshCredentials), and ones that can't be reached when their
+// Sleeping boxes get it when they wake (refreshCredentials); unreachable ones when their
 // machine connects again.
 func (s *Server) pushGitHub(ctx context.Context, which func(api.Box) bool) {
 	boxes, err := s.store.boxes()
@@ -301,7 +282,6 @@ func (s *Server) pushGitHub(ctx context.Context, which func(api.Box) bool) {
 	wg.Wait()
 }
 
-// pushMissedGitHub does pushGitHub for a worker's boxes that one missed.
 func (s *Server) pushMissedGitHub(ctx context.Context, worker string) {
 	s.pushGitHub(ctx, func(b api.Box) bool {
 		_, missed := s.githubMissed.Load(b.ID)
@@ -309,7 +289,6 @@ func (s *Server) pushMissedGitHub(ctx context.Context, worker string) {
 	})
 }
 
-// usesGitHub picks the boxes that use the account login.
 func (s *Server) usesGitHub(login string) (func(api.Box) bool, error) {
 	c, err := s.githubAccounts()
 	if err != nil {
@@ -355,7 +334,6 @@ func githubGet(ctx context.Context, token, path string, v any) (status int, head
 	return resp.StatusCode, resp.Header, nil
 }
 
-// repoAccess is what an account can do with a repository.
 type repoAccess string
 
 const (
@@ -366,13 +344,11 @@ const (
 	accessUnknown repoAccess = "unknown"
 )
 
-// githubRepoAccess is what a token's account can do with owner/name on GitHub.
 func githubRepoAccess(ctx context.Context, token, repo string) (repoAccess, error) {
 	access, _, err := githubRepoInfo(ctx, token, repo)
 	return access, err
 }
 
-// githubRepoInfo is githubRepoAccess with the repository's default branch.
 func githubRepoInfo(ctx context.Context, token, repo string) (access repoAccess, branch string, err error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
@@ -419,7 +395,6 @@ func githubRepo(repo string) (name string, ok bool) {
 	return strings.CutPrefix(repo, "github.com/")
 }
 
-// githubReposOf is the owner/name of the GitHub repositories of repos.
 func githubReposOf(repos []api.EnvironmentRepo) (names []string) {
 	for _, r := range repos {
 		if name, ok := githubRepo(r.Repo); ok {
@@ -491,8 +466,7 @@ func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, l
 	return "", rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see github.com/%s, %s", a.Login, name, invite)
 }
 
-// addGitHubAccount signs in to the account token belongs to, or replaces its
-// login. The first one takes the environments made without an account.
+// The first one takes the environments made without an account.
 func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHubSignIn, error) {
 	token = strings.TrimSpace(token)
 	if err := validateAPIKeyValue(token); err != nil {
@@ -564,8 +538,6 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 // gitLine is a name safe for one line of git's config.
 func gitLine(v string) string { return strings.Join(strings.Fields(v), " ") }
 
-// linkEnvironments links the environments made before any account was signed in
-// to the first one, where it sees their repositories, and returns them.
 func (s *Server) linkEnvironments(ctx context.Context, login string) ([]string, error) {
 	links, err := s.store.environmentAccounts()
 	if err != nil {
@@ -590,8 +562,7 @@ func (s *Server) linkEnvironments(ctx context.Context, login string) ([]string, 
 	return linked, nil
 }
 
-// setEnvironmentGitHub links an environment to an account that can see its repository
-// ("" for none) and switches its running boxes to it.
+// "" for none.
 func (s *Server) setEnvironmentGitHub(ctx context.Context, environment, login string) (api.Environment, error) {
 	e, err := s.store.environment(environment)
 	if err != nil {
@@ -603,7 +574,6 @@ func (s *Server) setEnvironmentGitHub(ctx context.Context, environment, login st
 	return s.useGitHub(ctx, environment, login)
 }
 
-// useGitHub is setEnvironmentGitHub for an account already checked.
 func (s *Server) useGitHub(ctx context.Context, environment, login string) (api.Environment, error) {
 	err := func() error {
 		// So the account can't be removed in between.
@@ -647,7 +617,6 @@ func (s *Server) listGitHub() (api.GitHubAccounts, error) {
 	return out, nil
 }
 
-// githubUpdate edits an account's commit name and email.
 func (s *Server) githubUpdate(ctx context.Context, login string, p githubUpdateHTTPRequest) (api.GitHubAccount, error) {
 	var out api.GitHubAccount
 	if err := validGitIdentity(p.GitName, p.GitEmail); err != nil {
@@ -686,7 +655,6 @@ func (s *Server) githubUpdate(ctx context.Context, login string, p githubUpdateH
 	return out, nil
 }
 
-// githubMain chooses the main account, which boxes without an environment use.
 func (s *Server) githubMain(ctx context.Context, login string) (api.GitHubAccounts, error) {
 	err := s.changeGitHub(func(c *githubAccounts) error {
 		a, err := c.named(login)
@@ -703,8 +671,7 @@ func (s *Server) githubMain(ctx context.Context, login string) (api.GitHubAccoun
 	return s.listGitHub()
 }
 
-// githubRm signs out of an account. One that environments use stays, and so does the
-// main one while there are others.
+// An account that environments use stays, and so does the main one while there are others.
 func (s *Server) githubRm(ctx context.Context, name string) error {
 	err := s.changeGitHub(func(c *githubAccounts) error {
 		a, err := c.named(name)
@@ -743,8 +710,6 @@ func (s *Server) githubRm(ctx context.Context, name string) error {
 	return nil
 }
 
-// --- /v1 ---
-
 func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/github/oauth", s.withMachineAuth("admin", s.httpGitHubOAuth))
 	mux.HandleFunc("GET /v1/github/accounts", s.withMachineAuth("admin", s.httpGitHubList))
@@ -779,7 +744,6 @@ func (s *Server) httpGitHubAdd(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeResult(w, http.StatusCreated, res, err)
 }
 
-// githubUpdateHTTPRequest is a PATCH of an account: the fields it names change.
 type githubUpdateHTTPRequest struct {
 	GitName  *string `json:"git_name,omitempty" doc:"Author name of commits in its boxes"`
 	GitEmail *string `json:"git_email,omitempty" doc:"Author email of commits in its boxes"`
@@ -819,8 +783,7 @@ type environmentGitHubHTTPResponse struct {
 	Accounts []environmentGitHubAccount `json:"accounts"`
 }
 
-// httpEnvironmentGitHubList lists every account with what it can do with a
-// environment's repository, so a client offers only those that can see it.
+// So a client offers only the accounts that can see the environment's repository.
 func (s *Server) httpEnvironmentGitHubList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	environment, err := s.lookupEnvironment(r.PathValue("id"))
 	if err != nil {
@@ -856,7 +819,6 @@ func writeResult(w http.ResponseWriter, status int, v any, err error) {
 	writeJSON(w, status, v)
 }
 
-// repos is every repository an account's login lists, the latest pushed first.
 func (a githubAccount) repos(ctx context.Context) ([]httpGitRepo, error) {
 	var out []httpGitRepo
 	for page := 1; page <= 2; page++ {
@@ -889,8 +851,7 @@ func (a githubAccount) repos(ctx context.Context) ([]httpGitRepo, error) {
 	return out, nil
 }
 
-// httpGitHubRepos lists every account's repositories in one list. One that two
-// accounts can see is there twice, once for each.
+// A repository two accounts can see is listed twice, once for each.
 func (s *Server) httpGitHubRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	c, err := s.githubAccounts()
 	if err != nil {
@@ -928,14 +889,12 @@ func (s *Server) httpGitHubRepos(w http.ResponseWriter, r *http.Request, _ *api.
 	writeJSON(w, http.StatusOK, out)
 }
 
-// githubRepoAs is a repository and the account it's reached as.
 type githubRepoAs struct {
 	account githubAccount
 	path    string // its path in GitHub's API
 	branch  string // its default branch
 }
 
-// reachRepo looks a repository up as the account login, the main one without it.
 func (s *Server) reachRepo(ctx context.Context, repo, login string) (githubRepoAs, error) {
 	full, ok := githubRepo(repo)
 	if !ok {
@@ -966,7 +925,6 @@ type githubBranchesHTTPResponse struct {
 	Tags     []string `json:"tags" doc:"At most 100"`
 }
 
-// httpGitHubBranches lists a GitHub repository's branches and tags.
 func (s *Server) httpGitHubBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
 	id, err := normalizeRepo(q.Get("repo"))

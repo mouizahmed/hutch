@@ -33,7 +33,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// withServer runs f with a session to the server.
 var openCommandServer = connectContext
 
 func withServer(f func(ctx context.Context, sess *yamux.Session, args []string) error) func(*cobra.Command, []string) error {
@@ -51,7 +50,6 @@ func withServer(f func(ctx context.Context, sess *yamux.Session, args []string) 
 	}
 }
 
-// writeTable writes tab-aligned rows to stdout, with an optional header line.
 func writeTable(header string, write func(io.Writer)) error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	if header != "" {
@@ -61,8 +59,6 @@ func writeTable(header string, write func(io.Writer)) error {
 	return tw.Flush()
 }
 
-// gitSummary is a box's branch when it isn't its own hutch/<box>, and its work
-// that is only in the box.
 func gitSummary(b api.Box) string {
 	var parts []string
 	if b.Branch != "" && b.Branch != "hutch/"+b.ID {
@@ -77,7 +73,6 @@ func gitSummary(b api.Box) string {
 	return strings.Join(parts, " · ")
 }
 
-// threadAgent is what a thread runs: its agent, or a command.
 func threadAgent(t api.Thread) string {
 	if t.Agent == "" {
 		return "cmd"
@@ -85,8 +80,6 @@ func threadAgent(t api.Thread) string {
 	return t.Agent
 }
 
-// threadState is a thread's state as lists show it; a sleeping box's threads
-// have none.
 func threadState(b api.Box, t api.Thread) string {
 	if b.State != api.BoxRunning {
 		return string(api.BoxAsleep)
@@ -102,8 +95,6 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 	return boxes, rpc.Call(ctx, sess, api.BoxList, struct{}{}, &boxes)
 }
 
-// copyFlags name and place a new box, the same for fork and new, whose --from
-// copies a box with them.
 type copyFlags struct {
 	name, branch, on, ttl, profile string
 	size                           sizeFlags
@@ -118,12 +109,10 @@ func (f *copyFlags) register(c *cobra.Command) {
 	f.size.register(c, "vCPUs (default: a copy's source's; with --image, your size.cpu, else the default template's or 4)", "memory, like 8G (default: a copy's source's; with --image, your size.memory, else the default template's or 8G)")
 }
 
-// of is the copy of box source these flags ask for.
 func (f *copyFlags) of(source string, memMiB int) api.ForkParams {
 	return api.ForkParams{Source: source, ID: f.name, Branch: f.branch, VCPUs: f.size.cpu, MemMiB: memMiB, Worker: f.on, TTL: f.ttl, Profile: f.profile}
 }
 
-// sizeFlags are --cpu and --memory, as every command that sizes a box takes them.
 type sizeFlags struct {
 	cpu    int
 	memory string
@@ -234,7 +223,6 @@ checkout is unchanged.`,
 				if count != 1 {
 					return many(api.BoxBatchParams{Boot: &p})
 				}
-				// Shows building the machine's default template, when a box waits for it.
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
 					var bs []api.Box
@@ -627,7 +615,6 @@ cat -- "$p"`
 	}
 }
 
-// sayPending says what of a delete is still to be freed.
 func sayPending(r api.RmResult) {
 	if r.Pending != "" {
 		fmt.Fprintln(os.Stderr, "Still to be freed:", r.Pending)
@@ -673,12 +660,10 @@ func newThread(ctx context.Context, sess *yamux.Session, p api.ThreadParams) (ap
 	return t, v1Do(ctx, sess, http.MethodPost, v1Path("boxes", p.Box, "threads"), p, &t)
 }
 
-// threadPath is the /v1 path of terminal n of box, or of something of it.
 func threadPath(box string, n int, parts ...string) string {
 	return v1Path(append([]string{"boxes", box, "threads", strconv.Itoa(n)}, parts...)...)
 }
 
-// parseTarget splits "box" or "box/3".
 func parseTarget(s string) (box string, n int, err error) {
 	box, num, ok := strings.Cut(s, "/")
 	if !ok {
@@ -763,8 +748,7 @@ func threadSubcommands() []*cobra.Command {
 	return []*cobra.Command{rm, rename}
 }
 
-// boxSummary is status's first line. The server names the machine only when
-// there is more than one, so a single machine gets no location.
+// The server names the machine only when there is more than one, so a single machine gets no location.
 func boxSummary(b api.Box) string {
 	line := fmt.Sprintf("%s  %s, %d vCPU, %s", b.ID, boxState(b), b.VCPUs, mib(b.MemMiB))
 	if b.Machine != "" {
@@ -894,14 +878,12 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 	return cmd
 }
 
-// printWarnings says what a box was set up without.
 func printWarnings(warnings []string) {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
 }
 
-// newBoxes is hutch new --count: it makes p's boxes and says what became of each.
 func newBoxes(ctx context.Context, sess *yamux.Session, p api.BoxBatchParams, asked bool) error {
 	start := time.Now()
 	var res api.BoxBatch
@@ -935,8 +917,6 @@ func newBoxes(ctx context.Context, sess *yamux.Session, p api.BoxBatchParams, as
 	return nil
 }
 
-// printPlan shows what hutch new would do: where the box goes and why, and what
-// it would get.
 func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags, asked bool) error {
 	var plan api.Plan
 	ask := map[string]any{"dry_run": true, "id": p.ID, "environment": p.Environment, "work_from": p.WorkFrom, "from_worktree": p.FromWorktree, "worker": p.Worker, "profile": p.Profile,
@@ -1016,7 +996,6 @@ func splitBoxPath(arg string) (box, path string, ok bool) {
 	return arg[:i], arg[i+1:], true
 }
 
-// runCopy runs a copy script in a box and turns its failure into an error.
 func runCopy(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.Reader, stdout io.Writer) error {
 	code, err := execWithInput(ctx, sess, p, in, stdout, os.Stderr)
 	if err != nil {
@@ -1028,8 +1007,7 @@ func runCopy(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.R
 	return nil
 }
 
-// execWithInput runs a command in a box with in as its input, over a stream that
-// speaks hutch-guest's frames end to end.
+// The stream speaks hutch-guest's frames end to end.
 func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.Reader, stdout, stderr io.Writer) (int, error) {
 	conn, err := rpc.OpenStream(ctx, sess, api.BoxExecIn, p)
 	if err != nil {
@@ -1067,7 +1045,6 @@ func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, i
 	}
 }
 
-// boxState is a box's state as ls and status show it.
 func boxState(b api.Box) string {
 	if b.Creating != "" {
 		return "creating"

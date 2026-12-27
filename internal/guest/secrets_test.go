@@ -23,8 +23,6 @@ func TestWriteUnder(t *testing.T) {
 		}
 	}
 	hash := func(s string) []string { return []string{fmt.Sprintf("%x", sha256.Sum256([]byte(s)))} }
-	// run writes content at p ("-" removes it), where Hutch last wrote was, and
-	// checks what's there then and what the error says.
 	run := func(keep bool, p, content string, was []string, there, says string) {
 		t.Helper()
 		f := guestproto.File{Path: p, Mode: 0o600, Data: []byte(content), Was: was}
@@ -46,16 +44,16 @@ func TestWriteUnder(t *testing.T) {
 
 	run(true, "deep/new/.env", "1", nil, "1", "")
 	run(true, "deep/new/.env", "2", hash("1"), "2", "")
-	run(true, "deep/new/.env", "2", hash("1"), "2", "") // again, after a crash
+	run(true, "deep/new/.env", "2", hash("1"), "2", "")
 	put("deep/new/.env", "mine")
-	run(true, "deep/new/.env", "2", hash("2"), "mine", "") // the secret didn't change
+	run(true, "deep/new/.env", "2", hash("2"), "mine", "")
 	run(true, "deep/new/.env", "3", hash("2"), "mine", "edited")
 	run(true, "deep/new/.env", "-", hash("2"), "mine", "edited")
-	run(false, "deep/new/.env", "3", nil, "3", "") // a new box
+	run(false, "deep/new/.env", "3", nil, "3", "")
 	run(true, "deep/new/.env", "-", hash("3"), "-", "")
 	run(true, "deep/new/.env", "-", hash("3"), "-", "")
 	run(true, "gone/.env", "-", hash("3"), "-", "")
-	run(true, ".env", "4", hash("3"), "4", "") // deleted by hand, or never there
+	run(true, ".env", "4", hash("3"), "4", "")
 	put("own", "mine")
 	run(true, "own", "1", nil, "mine", "own file")
 
@@ -69,7 +67,6 @@ func TestWriteUnder(t *testing.T) {
 	if left, err := os.ReadDir(outside); err != nil || len(left) != 0 {
 		t.Fatalf("outside the root: %v %v", left, err)
 	}
-	// A removal never follows one either.
 	if err := os.WriteFile(filepath.Join(outside, "inside"), []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +80,7 @@ func TestWriteUnder(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(true, "link", "1", nil, "untouched", "symlink")
-	run(false, "link", "1", nil, "1", "") // replaced, not followed
+	run(false, "link", "1", nil, "1", "")
 	if got, err := os.ReadFile(target); err != nil || string(got) != "untouched" {
 		t.Fatalf("target = %q %v", got, err)
 	}

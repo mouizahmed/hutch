@@ -28,20 +28,19 @@ import (
 const templateBoxScopeError = "forbidden: removing or choosing a template version requires a token without a box allowlist"
 
 type httpGitRepo struct {
-	ID            string `json:"id"`
-	FullName      string `json:"full_name"`
-	Name          string `json:"name"`
-	Owner         string `json:"owner"`
-	Private       bool   `json:"private"`
-	Description   string `json:"description,omitempty"`
-	DefaultBranch string `json:"default_branch,omitempty"`
-	Language      string `json:"language,omitempty"`
-	PushedAt      string `json:"pushed_at,omitempty"`
-	Registered    bool   `json:"registered"`
-	Account       string `json:"account" doc:"The GitHub account that lists it"`
-	CanPush       bool   `json:"can_push" doc:"Whether that account can push to it, not only read it"`
-	// UsedBy is the environments that check it out, at any path.
-	UsedBy []string `json:"used_by,omitempty" doc:"Slugs of the environments that have this repository, at any path"`
+	ID            string   `json:"id"`
+	FullName      string   `json:"full_name"`
+	Name          string   `json:"name"`
+	Owner         string   `json:"owner"`
+	Private       bool     `json:"private"`
+	Description   string   `json:"description,omitempty"`
+	DefaultBranch string   `json:"default_branch,omitempty"`
+	Language      string   `json:"language,omitempty"`
+	PushedAt      string   `json:"pushed_at,omitempty"`
+	Registered    bool     `json:"registered"`
+	Account       string   `json:"account" doc:"The GitHub account that lists it"`
+	CanPush       bool     `json:"can_push" doc:"Whether that account can push to it, not only read it"`
+	UsedBy        []string `json:"used_by,omitempty" doc:"Slugs of the environments that have this repository, at any path"`
 }
 
 type httpGitReposResp struct {
@@ -100,13 +99,10 @@ type environmentCreateHTTPRequest struct {
 	MemMiB   int                   `json:"mem_mib,omitempty"`
 	DiskGB   int                   `json:"disk_gb,omitempty"`
 	Image    string                `json:"image,omitempty"`
-	// Profile is the credential profile the environment's boxes take.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the environment's boxes and template builds take; empty is the default profile"`
-	// GitHub is the account its boxes use.
-	GitHub string `json:"github,omitempty" doc:"Username of the GitHub account its boxes and template builds use; empty is the main one. One that can't see every repository is refused, and github_note says when it can't push to one"`
+	Profile  string                `json:"profile,omitempty" doc:"Credential profile the environment's boxes and template builds take; empty is the default profile"`
+	GitHub   string                `json:"github,omitempty" doc:"Username of the GitHub account its boxes and template builds use; empty is the main one. One that can't see every repository is refused, and github_note says when it can't push to one"`
 }
 
-// environmentUpdateHTTPRequest changes the fields it has.
 type environmentUpdateHTTPRequest struct {
 	Name     *string `json:"name,omitempty"`
 	Slug     *string `json:"slug,omitempty" doc:"Refused while the environment has boxes or snapshots, which are named after it"`
@@ -200,8 +196,6 @@ func wantsSSE(r *http.Request) bool {
 	return q == "1" || strings.EqualFold(q, "true")
 }
 
-// startSSE starts a Server-Sent Events response: its headers, a 200 and a
-// flush. It returns the flush for each event after.
 func startSSE(w http.ResponseWriter) (flush func()) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -215,8 +209,6 @@ func startSSE(w http.ResponseWriter) (flush func()) {
 	return flush
 }
 
-// sseOpStream bridges an rpc.Out writer to Server-Sent Events when the caller
-// requests text/event-stream, or buffers output for standard JSON responses.
 type sseOpStream struct {
 	w      http.ResponseWriter
 	rc     *http.ResponseController
@@ -324,8 +316,6 @@ func (s *sseOpStream) Done(status int, payload opDoneHTTPResponse) {
 	_ = s.rc.Flush()
 }
 
-// DoneRaw ends an SSE stream with result, an operation's recorded result, as
-// the data of its done event.
 func (s *sseOpStream) DoneRaw(result json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -417,7 +407,6 @@ func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *a
 	writeResult(w, http.StatusOK, out, err)
 }
 
-// environmentSummaries is the environments tok may reach.
 func (s *Server) environmentSummaries(ctx context.Context, tok *api.APIToken) ([]httpEnvironmentSummary, error) {
 	environments, err := s.environmentList()
 	if err != nil {
@@ -485,12 +474,10 @@ func environmentBoxes(e api.Environment, all []api.Box) (template *api.Box, work
 	return template, work, outdated
 }
 
-// templateStale says e's config changed since v, its version in use, was built.
 func templateStale(e api.Environment, v api.Template) bool {
 	return v.Version > 0 && e.ConfigVersion > v.ConfigVersion
 }
 
-// withoutData is files without what's in them.
 func withoutData(files []guestproto.File) []guestproto.File {
 	out := make([]guestproto.File, len(files))
 	for i, f := range files {
@@ -524,7 +511,6 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 	writeResult(w, http.StatusOK, out, err)
 }
 
-// environmentDetail is environment id as tok sees it.
 func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id string) (httpEnvironmentDetailResp, error) {
 	var none httpEnvironmentDetailResp
 	environment, err := s.environment(id)
@@ -962,10 +948,8 @@ func (s *Server) httpEnvironmentRepoDelete(w http.ResponseWriter, r *http.Reques
 	s.editEnvironmentRepos(w, r, tok, http.StatusOK, removeRepo(p))
 }
 
-// repoEdit makes an environment's new list of repositories from what it has.
 type repoEdit func(api.Environment) ([]api.EnvironmentRepo, error)
 
-// addRepo appends req, in a directory named after it unless it is the only one.
 func addRepo(req api.EnvironmentRepo) repoEdit {
 	return func(e api.Environment) ([]api.EnvironmentRepo, error) {
 		if strings.TrimSpace(req.Path) == "" {
@@ -992,8 +976,6 @@ func removeRepo(p string) repoEdit {
 	}
 }
 
-// editEnvironmentRepos replaces an environment's repositories with what edit
-// makes of them, checked as a new environment's are.
 func (s *Server) editEnvironmentRepos(w http.ResponseWriter, r *http.Request, tok *api.APIToken, status int, edit repoEdit) {
 	found, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
@@ -1158,8 +1140,6 @@ func (s *Server) httpEnvironmentDoctor(w http.ResponseWriter, r *http.Request, t
 	})
 }
 
-// templateOp answers a request to build something from an environment's recipe,
-// with an operation of kind that resolves what to build and passes it to fn.
 func (s *Server) templateOp(w http.ResponseWriter, r *http.Request, tok *api.APIToken, kind string, fn func(context.Context, api.TemplateParams, json.RawMessage, *rpc.Out) (opDoneHTTPResponse, error)) {
 	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
@@ -1402,8 +1382,6 @@ func (s *Server) httpEnvironmentSecretDelete(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// baseWebTemplateParams constructs TemplateParams from server settings, the
-// environment's recipe and its hutch.toml, and explicit request overrides.
 func (s *Server) baseWebTemplateParams(environment api.Environment, req environmentTemplateHTTPRequest) (api.TemplateParams, error) {
 	r, err := s.store.recipe(environment.ID, 0)
 	if err != nil {

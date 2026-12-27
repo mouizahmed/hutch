@@ -388,7 +388,6 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-// runCtx is Run's context, or the background before Run (in tests).
 func (s *Server) runCtx() context.Context {
 	if c := s.life.Load(); c != nil {
 		return *c
@@ -406,10 +405,8 @@ func (s *Server) resolveHTTPListen() string {
 	return ""
 }
 
-// listenNote is why the HTTP API or previews aren't where key asks.
 type listenNote struct{ detail, key string }
 
-// listenNote logs n and keeps it for doctor.
 func (s *Server) listenNote(n listenNote) {
 	log.Print(n.detail)
 	s.mu.Lock()
@@ -483,8 +480,6 @@ func yamuxConfig() *yamux.Config {
 	return c
 }
 
-// AttachWorker serves the worker on this machine over conn, the other end of
-// which its agent serves, until conn closes.
 func (s *Server) AttachWorker(ctx context.Context, id, name string, conn net.Conn) {
 	s.mu.Lock()
 	s.local = id
@@ -493,8 +488,6 @@ func (s *Server) AttachWorker(ctx context.Context, id, name string, conn net.Con
 	s.attach(ctx, id, name, conn, false)
 }
 
-// attach serves a worker over conn until it closes: the one on this machine, or
-// a linked one.
 func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, linked bool) {
 	if !linked {
 		if err := s.store.ensureWorker(id, name); err != nil {
@@ -647,7 +640,6 @@ func rpcCall(ctx context.Context, w *workerConn, method string, params any) erro
 	return err
 }
 
-// workerKeys is a connected worker's part of the keys table.
 func (s *Server) workerKeys(id string) keys.Table {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -667,7 +659,6 @@ func (s *Server) worker(id string) (*workerConn, error) {
 	return w, nil
 }
 
-// workerMux serves calls a worker makes to the server.
 func (s *Server) workerMux(workerID string) rpc.Mux {
 	return rpc.Mux{
 		api.WorkerKeysCert: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -833,7 +824,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 	}
 }
 
-// afterThreads acts on what a report of threads brought, with s.mu released.
+// Called with s.mu released.
 func (s *Server) afterThreads(alerts, verify, finished []api.Thread) {
 	for _, t := range alerts {
 		s.alert(t)
@@ -923,10 +914,6 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 	return alerts, verify, finished
 }
 
-// threadTitle is your name for a thread, else the title its program gives its
-// terminal (without leading status symbols, a trailing " | <folder>" or
-// " - <folder>" for the box's folder, and not the bare hostname), else the first
-// line of what it was started with.
 func threadTitle(b api.Box, t api.ThreadState) string {
 	// The box chose these: control characters (CR, LF, BS) in them could forge
 	// rows in hutch ls or rewrite the operator's terminal line.

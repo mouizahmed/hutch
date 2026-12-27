@@ -14,14 +14,11 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A batch is several boxes made by the single create, one at a time, as one operation.
-
 const (
 	batchInterrupted = "not made: hutchd stopped first"
 	batchCanceled    = "not made: the batch was canceled"
 )
 
-// batchRecord is what is kept under a batch's idempotency key as it goes.
 type batchRecord struct {
 	Started time.Time `json:"started"`
 	api.BoxBatch
@@ -168,7 +165,6 @@ func (s *Server) findBatched(ctx context.Context, rec *batchRecord) {
 	}
 }
 
-// createBoxesHTTPRequest is POST /v1/boxes's body with how many to make.
 type createBoxesHTTPRequest struct {
 	createBoxHTTPRequest
 	Count int `json:"count" doc:"How many boxes to make, at most 20. With id they are named id-1, id-2 and so on"`
@@ -222,7 +218,6 @@ func (s *Server) httpCreateBoxes(w http.ResponseWriter, r *http.Request, tok *ap
 	}
 }
 
-// boxBatch is hutch new --count: the CLI's single create and terminal, once per box.
 func (s *Server) boxBatch(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.BoxBatchParams
 	if err := rpc.Decode(params, &p); err != nil {

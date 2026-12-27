@@ -28,7 +28,6 @@ type Token struct {
 	Expires time.Time `json:"expires"`
 }
 
-// RefreshCall is a box's token refresh, as the box sent it.
 type RefreshCall struct {
 	Box      string      `json:"box"`
 	Login    string      `json:"login"`
@@ -47,8 +46,6 @@ type RefreshAnswer struct {
 	Changes []Change    `json:"changes,omitempty"`
 }
 
-// SignCert signs a certificate for host and the public key pub (PKIX DER) with
-// the machine's CA.
 func (p *Proxy) SignCert(host string, pub []byte) ([]byte, error) {
 	p.mu.Lock()
 	ca, caCert := p.ca, p.caCert
@@ -76,7 +73,6 @@ func (p *Proxy) SignCert(host string, pub []byte) ([]byte, error) {
 	return x509.CreateCertificate(rand.Reader, tmpl, caCert, key, ca.PrivateKey)
 }
 
-// SignIdentity signs box's identity for host.
 func (p *Proxy) SignIdentity(box, host string) (Token, error) {
 	p.mu.Lock()
 	seed, environment := p.table.IdentitySeed, p.table.Environments[box]
@@ -86,8 +82,6 @@ func (p *Proxy) SignIdentity(box, host string) (Token, error) {
 	return Token{Token: token, Expires: now.Add(identityTTL)}, err
 }
 
-// Refresh performs a box's token refresh that a worker passed on, if it's one
-// of a login the box is granted, to that login's token URL.
 func (p *Proxy) Refresh(ctx context.Context, c RefreshCall) (RefreshAnswer, error) {
 	host, port, err := net.SplitHostPort(c.HostPort)
 	if err != nil {
@@ -124,7 +118,6 @@ func (t Table) Intercepts(host string) bool {
 	return false
 }
 
-// Identifies reports whether box's requests to host carry its identity.
 func (t Table) Identifies(box, host string) bool {
 	_, exists := t.Environments[box]
 	return exists && identityHost(t.IdentityHosts, host)

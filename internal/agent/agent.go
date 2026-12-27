@@ -1,6 +1,5 @@
 //go:build linux
 
-// Package agent serves the server's calls to the boxes on this machine.
 package agent
 
 import (
@@ -37,7 +36,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
-// Agent serves the lead's calls to the boxes on this machine.
 type Agent struct {
 	w       *worker.Worker
 	m       *monitor
@@ -47,9 +45,8 @@ type Agent struct {
 	keys    *keys.Proxy
 	// fenced says why this machine was fenced: its boxes stay asleep and its CLI
 	// refuses until it joins a lead again.
-	fenced atomic.Pointer[string]
-	dir    link.Dir
-	// Restart restarts hutchd: after taking the lead, it starts leading.
+	fenced  atomic.Pointer[string]
+	dir     link.Dir
 	Restart func()
 }
 
@@ -427,7 +424,6 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 				PTY: &guestproto.PTY{Argv: p.Argv, User: p.User, Term: p.Term, Rows: p.Rows, Cols: p.Cols}}
 			return relayTerminal(ctx, conn, w.DialGuest(p.ID), req, false)
 		},
-		// Native persistent PTY thread attach (replaces tmux view sessions).
 		api.BoxAttach: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 			var p api.AttachParams
 			if err := rpc.Decode(params, &p); err != nil {
@@ -611,7 +607,6 @@ func followFile(ctx context.Context, path string, offset int64, follow bool, che
 	}
 }
 
-// leadKeys has the lead sign and refresh for this machine's keys proxy.
 type leadKeys struct{ a *Agent }
 
 func (l leadKeys) call(ctx context.Context, method string, params, out any) error {

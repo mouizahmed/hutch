@@ -17,7 +17,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// machineTailnetCommand shows, joins and leaves the lead's embedded Tailscale node.
 func machineTailnetCommand() *cobra.Command {
 	var asJSON bool
 	c := &cobra.Command{

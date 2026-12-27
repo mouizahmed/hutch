@@ -24,7 +24,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
-// modelsCommand lists the models each provider offers.
 func modelsCommand() *cobra.Command {
 	var asJSON bool
 	var profile string
@@ -443,8 +442,6 @@ func runOAuth(ctx context.Context, sess *yamux.Session, path string, params any,
 	return nil
 }
 
-// waitForDevice waits for you to approve login, a device sign-in hutchd polls the
-// provider for. Ctrl-C cancels it.
 func waitForDevice(ctx context.Context, sess *yamux.Session, login string) (api.AuthEntry, error) {
 	for {
 		var now struct {
@@ -551,9 +548,7 @@ type localCredential struct {
 	value   string
 }
 
-// detectLocalCredentials finds safe, non-rotating local credentials to import
-// into hutchd and explicitly warns against importing rotating OAuth files whose
-// shared refresh tokens would cause mutual logouts between laptop and hutchd.
+// Rotating OAuth files are not imported: a shared refresh token would log laptop and hutchd out of each other.
 func detectLocalCredentials(home string, getenv func(string) string, readGH func() string) ([]localCredential, []string) {
 	var found []localCredential
 	var warnings []string

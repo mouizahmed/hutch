@@ -1,4 +1,3 @@
-// Package api holds the methods and types shared by the CLI, server, and hutchd.
 package api
 
 import (
@@ -28,28 +27,26 @@ const BoxExecDetach = "box.exec_detach"
 // rest (V1), and names of events. The box.* methods are also served by hutchd to
 // the server, which forwards them to the box's worker.
 const (
-	BoxList     = "box.list"
-	BoxBoot     = "box.boot"
-	BoxFork     = "box.fork"
-	BoxNewBatch = "box.batch"
-	BoxSleep    = "box.sleep"
-	BoxWake     = "box.wake"
-	BoxCreated  = "box.created" // hutchd only: a box's create has ended
-	BoxRm       = "box.rm"
-	BoxExec     = "box.exec"
-	BoxExecIn   = "box.exec_in" // a stream: exec with the caller's input
-	BoxGuest    = "box.guest"   // a stream to a box's hutch-guest, lead to worker
-	BoxRun      = "box.run"     // a stream: headless structured agent run
-	BoxPTY      = "box.pty"
-	BoxAttach   = "box.attach"    // a stream: attach to a native persistent thread PTY
-	BoxThreadOp = "box.thread_op" // hutchd only: native persistent thread control
-	BoxConsole  = "box.console"
-	BoxSerial   = "box.serial"
-	BoxRename   = "box.rename" // hutchd only
-	// BoxSetStore gives a sleeping box that has none a place in the bucket.
-	BoxSetStore = "box.set_store" // hutchd only
-	BoxFiles    = "box.files"     // hutchd only
-	// BoxGuestVersion is the protocol version a running box's hutch-guest speaks.
+	BoxList         = "box.list"
+	BoxBoot         = "box.boot"
+	BoxFork         = "box.fork"
+	BoxNewBatch     = "box.batch"
+	BoxSleep        = "box.sleep"
+	BoxWake         = "box.wake"
+	BoxCreated      = "box.created" // hutchd only: a box's create has ended
+	BoxRm           = "box.rm"
+	BoxExec         = "box.exec"
+	BoxExecIn       = "box.exec_in" // a stream: exec with the caller's input
+	BoxGuest        = "box.guest"   // a stream to a box's hutch-guest, lead to worker
+	BoxRun          = "box.run"     // a stream: headless structured agent run
+	BoxPTY          = "box.pty"
+	BoxAttach       = "box.attach"    // a stream: attach to a native persistent thread PTY
+	BoxThreadOp     = "box.thread_op" // hutchd only: native persistent thread control
+	BoxConsole      = "box.console"
+	BoxSerial       = "box.serial"
+	BoxRename       = "box.rename"        // hutchd only
+	BoxSetStore     = "box.set_store"     // hutchd only
+	BoxFiles        = "box.files"         // hutchd only
 	BoxGuestVersion = "box.guest_version" // hutchd only
 	BoxRestore      = "box.restore"       // hutchd only
 	BoxResize       = "box.resize"
@@ -128,7 +125,6 @@ const (
 	OperationInterrupted OperationState = "interrupted"
 )
 
-// What a long operation does.
 const (
 	OpMove              = "move"
 	OpResize            = "resize"
@@ -175,7 +171,6 @@ type Check struct {
 	Fix    string `json:"fix,omitempty"`
 }
 
-// DoctorResult is the server's checks and its version.
 type DoctorResult struct {
 	Version    string  `json:"version"`
 	Checks     []Check `json:"checks"`
@@ -285,7 +280,6 @@ type BucketPutParams struct {
 	Data  []byte `json:"data"`
 }
 
-// LeadParams points a worker at a new lead's link address and term.
 type LeadParams struct {
 	Address string `json:"address"`
 	Term    int64  `json:"term"`
@@ -300,13 +294,11 @@ type MachineRmParams struct {
 	Down bool `json:"down,omitempty"`
 }
 
-// MachineTokenResult is a one-time enrollment token and the address to dial.
 type MachineTokenResult struct {
 	Token string `json:"token"`
 	Lead  string `json:"lead"` // host:port
 }
 
-// Handshake is the CLI's and hutchd's protocol and version, exchanged on connecting.
 type Handshake struct {
 	Protocol int    `json:"protocol"`
 	Version  string `json:"version"`
@@ -331,13 +323,11 @@ type BucketInfo struct {
 	Warning    string     `json:"warning,omitempty" doc:"Warning when unconfigured, unreachable, or protection is off"`
 }
 
-// BucketKeyParams gives the lead a new access key for the bucket it has.
 type BucketKeyParams struct {
 	AccessKey string `json:"access_key"`
 	SecretKey string `json:"secret_key"`
 }
 
-// MinPassphrase is the shortest recovery passphrase accepted.
 const MinPassphrase = 12
 
 // ServerInitParams connects the server to its bucket and backs up its master key
@@ -402,7 +392,6 @@ type ConfigExplainResult struct {
 	Settings    []ConfigSetting `json:"settings"`
 }
 
-// ConfigSettingOf converts a resolved config.Setting into its wire form.
 func ConfigSettingOf(s config.Setting) ConfigSetting {
 	return ConfigSetting{
 		Key:      s.Path,
@@ -414,7 +403,6 @@ func ConfigSettingOf(s config.Setting) ConfigSetting {
 	}
 }
 
-// ExplainConfig converts a resolved config.Config into its wire form.
 func ExplainConfig(c *config.Config, machine string) ConfigExplainResult {
 	all := c.All()
 	out := ConfigExplainResult{
@@ -495,7 +483,6 @@ func NewWorkerSettings(c *config.Config) WorkerSettingsParams {
 		LeadCheck: c.Duration("machines.lead_check"), RegistryMirrors: c.List("machine.registry_mirrors")}
 }
 
-// Store places a box's backups in the bucket (see worker.Store).
 type Store struct {
 	Environment string `json:"project"` // the name saved boxes have it under
 	Prefix      string `json:"prefix"`
@@ -505,7 +492,6 @@ type Store struct {
 	Shared string `json:"shared,omitempty"`
 }
 
-// RestoreParams creates box ID on a worker from generation Generation in the bucket.
 type RestoreParams struct {
 	ID         string `json:"id"`
 	Store      Store  `json:"store"`
@@ -603,13 +589,11 @@ type Snapshot struct {
 	InBucket    bool      `json:"in_bucket" doc:"Whether it outlives its machine"`
 }
 
-// SnapshotParams saves Box as the snapshot Name.
 type SnapshotParams struct {
 	Box  string `json:"box" doc:"The box to save. A running one is saved first and runs on"`
 	Name string `json:"name" doc:"The snapshot's name, which no box or other snapshot has: up to 63 lowercase letters, digits and hyphens"`
 }
 
-// BoxUsage is one login's proxied requests and tokens from one box.
 type BoxUsage struct {
 	Login        string    `json:"login"`
 	Requests     int64     `json:"requests"`
@@ -619,7 +603,6 @@ type BoxUsage struct {
 	LastUsed     time.Time `json:"last_used"`
 }
 
-// InboundMode is who may reach a box's ports.
 type InboundMode string
 
 const (
@@ -695,7 +678,6 @@ func (k BoxKind) Yours() bool { return k == BoxWork || k == BoxSnapshot }
 // RootPath is the path of the repository checked out at /workspace itself.
 const RootPath = "."
 
-// EnvironmentRepo is one repository an environment checks out.
 type EnvironmentRepo struct {
 	Repo string `json:"repo"`           // host/owner/name
 	Path string `json:"path,omitempty"` // under /workspace; "." is /workspace itself
@@ -737,7 +719,6 @@ func (e Environment) RootRepo() string {
 	return ""
 }
 
-// ProfileSource is where an environment's credential profile comes from.
 type ProfileSource string
 
 const (
@@ -754,7 +735,6 @@ type Peaks struct {
 	At      time.Time `json:"at"`
 }
 
-// Template is one frozen template version of an environment.
 type Template struct {
 	Environment string `json:"environment"`
 	Version     int    `json:"version"`
@@ -778,7 +758,6 @@ type Template struct {
 	InUse  bool   `json:"in_use,omitempty"` // new boxes start from it
 }
 
-// RootCommit is the commit of the repository at /workspace.
 func (t Template) RootCommit() string { return t.Commits[RootPath] }
 
 // MaxSecretsSize bounds an environment's secret files together: they travel to
@@ -793,7 +772,6 @@ type Secrets struct {
 	Warning     string            `json:"warning,omitempty"` // set when storing them needs the user's attention
 }
 
-// PlanParams asks what a ForkParams would make, without making it.
 type PlanParams struct {
 	ForkParams
 	// Terminal says an agent's terminal would be started in the box: Agent's,
@@ -843,7 +821,6 @@ type TemplateParams struct {
 	Agents []string `json:"agents,omitempty"`
 }
 
-// RootCommit is the commit to build of the repository at /workspace.
 func (p TemplateParams) RootCommit() string { return p.Commits[RootPath] }
 
 type EnvironmentParams struct {
@@ -872,7 +849,6 @@ type TemplateRmParams struct {
 	Force       bool   `json:"force,omitempty"`
 }
 
-// TemplateUseParams names the template version new boxes are to start from.
 type TemplateUseParams struct {
 	Environment   string `json:"environment"`
 	Version       int    `json:"version"`
@@ -922,7 +898,6 @@ type UserPutConfigParams struct {
 	KeepSecrets bool `json:"keep_secrets,omitempty"`
 }
 
-// ProviderAddParams adds a custom provider and seals its key on hutchd.
 type ProviderAddParams struct {
 	Name     string `json:"name"`
 	Profile  string `json:"profile,omitempty"` // credential profile; "" is the default profile
@@ -1035,7 +1010,6 @@ type AuthUsageResult struct {
 	Usage []keys.Usage `json:"usage"`
 }
 
-// MCPOAuthSignIn is the non-secret status of one host-side MCP server OAuth sign-in.
 type MCPOAuthSignIn struct {
 	Name        string    `json:"name"`
 	Profile     string    `json:"profile"`
@@ -1073,7 +1047,6 @@ type MCPOAuthStartResult struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
-// MCPServer is the non-secret view of one shared MCP server in a profile.
 type MCPServer struct {
 	Name        string          `json:"name"`
 	Profile     string          `json:"profile"`
@@ -1234,7 +1207,6 @@ type ProviderAgent struct {
 	Credentials []string `json:"credentials,omitempty"`
 }
 
-// AgentCredential describes an agent's default route in the profile.
 type AgentCredential struct {
 	Name       string `json:"name"`
 	Provider   string `json:"provider,omitempty"`
@@ -1256,7 +1228,6 @@ type ProviderKey struct {
 	Active bool   `json:"active"`
 }
 
-// ProviderKeyUseParams selects which of a provider's keys is in use.
 type ProviderKeyUseParams struct {
 	Hint    string `json:"hint"`
 	Profile string `json:"profile,omitempty"`
@@ -1275,14 +1246,12 @@ type ProviderOAuthParams struct {
 	Profile string `json:"profile,omitempty"`
 }
 
-// ProviderSignInParams selects an account for a provider's agent.
 type ProviderSignInParams struct {
 	Agent   string `json:"agent,omitempty"`
 	Account string `json:"account,omitempty"`
 	Profile string `json:"profile,omitempty"`
 }
 
-// AgentProviderParams sets an agent's default provider in a profile.
 type AgentProviderParams struct {
 	Credential string `json:"credential,omitempty"`
 	Provider   string `json:"provider"`
@@ -1330,7 +1299,6 @@ func (p RenameParams) Means(created time.Time, generation int) bool {
 	return p.Generation == 0 || p.Generation == generation && p.Created.Equal(created)
 }
 
-// SetStoreParams gives box ID, asleep and without one, its place in the bucket.
 type SetStoreParams struct {
 	ID    string `json:"id"`
 	Store Store  `json:"store"`
@@ -1351,7 +1319,6 @@ type Thread struct {
 	Unread bool `json:"unread,omitempty"`
 }
 
-// ThreadTarget names one thread, with a new name for rename.
 type ThreadTarget struct {
 	Box string `json:"box"`
 	N   int    `json:"n"`
@@ -1371,7 +1338,6 @@ type BoxProfileResult struct {
 	Restart []Thread `json:"restart"`
 }
 
-// ThreadStatus is what a thread is doing.
 type ThreadStatus string
 
 const (
@@ -1461,7 +1427,6 @@ type ThreadState struct {
 	Dir      string          `json:"dir,omitempty"`
 }
 
-// WorkerThreadsParams reports a box's thread states when they change.
 type WorkerThreadsParams struct {
 	Box     string        `json:"box"`
 	Threads []ThreadState `json:"threads"`
@@ -1488,7 +1453,6 @@ type Event struct {
 	Usage []BoxUsage `json:"usage,omitempty"`
 }
 
-// EventType says what an Event carries.
 type EventType string
 
 const (
@@ -1518,7 +1482,6 @@ const (
 	EventMachineThreshold EventType = "machine_threshold"
 )
 
-// MachineThresholdEvent describes a machine crossing or recovering from a pressure or disk threshold.
 type MachineThresholdEvent struct {
 	WorkerID  string  `json:"worker_id"`
 	Machine   string  `json:"machine"`
@@ -1529,7 +1492,6 @@ type MachineThresholdEvent struct {
 	Detail    string  `json:"detail"`
 }
 
-// UpgradeEvent describes one step of a fleet upgrade on /v1/events.
 type UpgradeEvent struct {
 	Operation string `json:"operation,omitempty"`
 	Version   string `json:"version"`
@@ -1555,14 +1517,12 @@ type WorkerUpgradeResult struct {
 	Error        string `json:"error,omitempty"`
 }
 
-// UpgradeSkipped names an unreachable or un-upgraded worker and why.
 type UpgradeSkipped struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 }
 
-// UpgradeResult is the outcome of POST /v1/upgrade.
 type UpgradeResult struct {
 	Version        string           `json:"version"`
 	Upgraded       []string         `json:"upgraded"`
@@ -1578,7 +1538,6 @@ type Finished struct {
 	Attempts int    `json:"attempts"`
 }
 
-// A finished event's Verify.
 const (
 	VerifyPassed  = "passed"
 	VerifyFailed  = "failed"
@@ -1586,7 +1545,6 @@ const (
 	VerifyNone    = "none"
 )
 
-// UsageEvery is how often a busy box's usage events come at most.
 const UsageEvery = 10 * time.Second
 
 type ThreadParams struct {
@@ -1660,7 +1618,6 @@ type MemoryPressure struct {
 	FullAvg10 float64 `json:"full_avg10"`
 }
 
-// WorkerMetricsParams carries a periodic host metric sample from worker to lead.
 type WorkerMetricsParams struct {
 	At           time.Time       `json:"at"`
 	Disk         Disk            `json:"disk"`
@@ -1670,7 +1627,6 @@ type WorkerMetricsParams struct {
 	MemPressure  *MemoryPressure `json:"mem_pressure,omitempty"`
 }
 
-// WorkerMetricSample is one historical telemetry reading for a machine.
 type WorkerMetricSample struct {
 	At          time.Time       `json:"at"`
 	Load        *LoadAvg        `json:"load,omitempty"`
@@ -1698,7 +1654,6 @@ type Disk struct {
 // take memory as they use it, their size a cap.
 func GVisorClass(class string) bool { return strings.Contains(class, "/gvisor-") }
 
-// FirecrackerClass reports whether class is a Firecracker machine class.
 func FirecrackerClass(class string) bool { return strings.Contains(class, "/fc-") }
 
 // DefaultImage is the image environments without a Dockerfile use.
@@ -1860,7 +1815,6 @@ func (p RemoveParams) Means(b Box) bool {
 	return !durable.OwnerLess(p.Owner, b.Owner)
 }
 
-// DeletePlan describes the effects and current blockers of a deletion.
 type DeletePlan struct {
 	Goes    []string `json:"goes"`
 	Lost    []string `json:"lost"`
@@ -1891,7 +1845,6 @@ type ExecParams struct {
 	Timeout int `json:"timeout,omitempty"`
 }
 
-// DetachParams starts a command that keeps running after the call returns.
 type DetachParams struct {
 	ExecParams
 	Stdin      []byte `json:"stdin,omitempty"`
@@ -1952,7 +1905,6 @@ type MachineLogsParams struct {
 	Follow bool   `json:"follow,omitempty"`
 }
 
-// RunParams describes a headless structured agent run inside a box.
 type RunParams struct {
 	ID        string          `json:"id"`
 	Agent     string          `json:"agent,omitempty"`
@@ -2105,7 +2057,6 @@ type WebLoginResult struct {
 	TailnetURL string `json:"tailnet_url,omitempty"`
 }
 
-// Tailnet states.
 const (
 	TailnetOff          = "off"
 	TailnetStarting     = "starting"
@@ -2156,7 +2107,6 @@ type NotifyTestResult struct {
 	Push     NotifyPushResult `json:"push"`
 }
 
-// NotifyPushResult is how a notification's Web Push went.
 type NotifyPushResult struct {
 	Devices int      `json:"devices" doc:"Subscribed devices it was sent to"`
 	Sent    int      `json:"sent" doc:"Pushes the push service accepted"`
@@ -2218,7 +2168,6 @@ func SecretsDigest(files []guestproto.File) string {
 	return hex.EncodeToString(h.Sum(sum[:0]))
 }
 
-// MaxBoxBatch is how many boxes one call makes at most.
 const MaxBoxBatch = 20
 
 // BoxBatch is what became of each box of a call that made several, in order.

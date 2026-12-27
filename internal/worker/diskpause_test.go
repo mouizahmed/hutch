@@ -12,7 +12,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// diskRuntime counts pauses and resumes.
 type diskRuntime struct {
 	boxRuntime
 	pauses, resumes int
@@ -71,7 +70,6 @@ func TestSaveFrozenByDaemon(t *testing.T) {
 	}
 }
 
-// A pause that fails leaves the box unfrozen and says so.
 func TestPauseForDiskFails(t *testing.T) {
 	w := &Worker{Root: t.TempDir()}
 	w.fake = &diskRuntime{pauseErr: errors.New("api down")}

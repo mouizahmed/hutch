@@ -18,7 +18,6 @@ import (
 // does that with its export and import commands; OpenCode 2 only through its
 // server's API, so the script starts a private one. Neither imports the other's
 // export.
-//
 // OpenCodeScript runs one operation, under sh as the user whose sessions they
 // are, on the laptop and in a box alike:
 //
@@ -71,14 +70,12 @@ import)
 esac
 `
 
-// ErrNoOpenCode: OpenCode isn't installed where the script ran.
 var ErrNoOpenCode = errors.New("opencode is not installed")
 
 // ErrOpenCodeVersions: a session from one OpenCode major version can't go into
 // the other.
 var ErrOpenCodeVersions = errors.New("OpenCode 1 and OpenCode 2 can't import each other's sessions")
 
-// OpenCodeSession is a top-level session a list operation printed.
 type OpenCodeSession struct {
 	ID       string
 	Dir      string
@@ -130,8 +127,6 @@ func ParseOpenCodeSessions(out []byte) ([]OpenCodeSession, error) {
 	return ss, nil
 }
 
-// SplitOpenCodeExports splits what an export operation printed into each
-// session's export.
 func SplitOpenCodeExports(out []byte) ([][]byte, error) {
 	var exports [][]byte
 	dec := json.NewDecoder(bytes.NewReader(out))
@@ -190,8 +185,6 @@ func OpenCodeImport(export []byte, from, to string, dest int) (id, dir string, b
 	return info.ID, dir, body, err
 }
 
-// RunOpenCode runs OpenCodeScript here, as this user with home as HOME, with in
-// as its input.
 func RunOpenCode(home string, in io.Reader, args ...string) ([]byte, error) {
 	cmd := exec.Command("sh", append([]string{"-c", OpenCodeScript, "sh"}, args...)...)
 	cmd.Env = append(os.Environ(), "HOME="+home)
@@ -209,7 +202,6 @@ func RunOpenCode(home string, in io.Reader, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// OpenCodeVersion is the major version the version operation printed.
 func OpenCodeVersion(out []byte) int {
 	if strings.TrimSpace(string(out)) == "1" {
 		return 1
@@ -217,7 +209,6 @@ func OpenCodeVersion(out []byte) int {
 	return 2
 }
 
-// openCodeData is where OpenCode keeps its database under home.
 func openCodeData(home string) string {
 	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
 		return filepath.Join(d, "opencode")
@@ -225,8 +216,6 @@ func openCodeData(home string) string {
 	return filepath.Join(home, ".local/share/opencode")
 }
 
-// latestOpenCode is LatestSession for OpenCode: the newest top-level session in
-// dir, found by asking OpenCode, or nil when OpenCode hasn't run here.
 func latestOpenCode(a *Adapter, home, dir string) (*Session, error) {
 	if _, err := os.Stat(openCodeData(home)); err != nil {
 		return nil, nil

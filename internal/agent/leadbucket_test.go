@@ -21,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/durable"
 )
 
-// fakeLead presigns with the bucket's key, as the lead does, and counts calls.
 type fakeLead struct {
 	s3      *bucket.S3
 	creates bool // whether it signs creates, or has chunks sent to it
@@ -63,9 +62,6 @@ func (f *fakeLead) call(ctx context.Context, method string, params, out any) err
 	return fmt.Errorf("unexpected %s", method)
 }
 
-// A worker without the bucket's key uploads and restores a box's files through
-// the lead: chunks on presigned creates (or through the lead), manifests
-// through the lead, and reads presigned in batches.
 func TestLeadBucket(t *testing.T) {
 	for _, creates := range []bool{true, false} {
 		t.Run(fmt.Sprintf("creates=%v", creates), func(t *testing.T) {
@@ -103,7 +99,6 @@ func TestLeadBucket(t *testing.T) {
 				t.Fatalf("through the lead: %v", lead.puts)
 			}
 
-			// Uploading the same chunks again writes nothing: they're there.
 			if _, st, err := up.PutFile(ctx, k, bytes.NewReader(data), int64(len(data)), nil, nil); err != nil || st.Uploaded != 0 {
 				t.Fatalf("again: %+v %v", st, err)
 			}
@@ -114,7 +109,6 @@ func TestLeadBucket(t *testing.T) {
 				t.Fatal("a worker deleted an object")
 			}
 
-			// A restore signs its reads in one call.
 			lead.calls = map[string]int{}
 			down := &durable.Store{Bucket: newLeadBucket(lead.call, "web", nil)}
 			m, err := down.GetManifest(ctx, k, name)

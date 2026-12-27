@@ -88,9 +88,6 @@ func TestParseOpenCodeSessions(t *testing.T) {
 	}
 }
 
-// With OpenCode installed, a session goes in under a new directory and comes
-// back out: found as the directory's latest, exported, and imported again over
-// itself (as hutch local does to a session hutch cloud took).
 func TestOpenCodeScriptRoundTrip(t *testing.T) {
 	if bin, err := exec.LookPath("opencode"); err == nil {
 		t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -133,7 +130,6 @@ func TestOpenCodeScriptRoundTrip(t *testing.T) {
 	if !strings.Contains(string(out), dir+"/") {
 		t.Fatalf("export lost the moved paths: %s", out)
 	}
-	// Again over itself: the import replaces the session of that id.
 	if _, _, body, err = OpenCodeImport(exports[0], dir, dir, OpenCodeVersion(v)); err != nil {
 		t.Fatal(err)
 	}

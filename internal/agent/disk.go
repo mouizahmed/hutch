@@ -127,7 +127,6 @@ func (m *monitor) guardDisk(ctx context.Context, d api.Disk) {
 	}
 }
 
-// takeDisk hands the report the boxes frozen and thawed since the last one.
 func (m *monitor) takeDisk(r *api.Report) {
 	m.diskMu.Lock()
 	defer m.diskMu.Unlock()

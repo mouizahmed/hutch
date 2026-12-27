@@ -47,11 +47,10 @@ func TestGrantedProfileIsolation(t *testing.T) {
 func TestUsageTapReaderJSONAndSSE(t *testing.T) {
 	var tr usageTracker
 	tr.recordRequest("box-a", "claude", false)
-	// Anthropic SSE stream with cumulative output_tokens across chunks.
 	sse := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":120,\"output_tokens\":1}}}\n\n" +
 		"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":45}}\n\n"
 	tap := &usageTapReader{rc: io.NopCloser(strings.NewReader(sse)), box: "box-a", login: "claude", track: &tr}
-	buf := make([]byte, 17) // tiny chunks to force boundary overlaps
+	buf := make([]byte, 17)
 	for {
 		_, err := tap.Read(buf)
 		if errors.Is(err, io.EOF) {
@@ -63,7 +62,6 @@ func TestUsageTapReaderJSONAndSSE(t *testing.T) {
 	}
 	tap.Close()
 
-	// OpenAI JSON response.
 	tr.recordRequest("box-b", "provider/openrouter", false)
 	oai := `{"id":"chatcmpl-1","usage":{"prompt_tokens":200,"completion_tokens":80,"total_tokens":280}}`
 	tap2 := &usageTapReader{rc: io.NopCloser(strings.NewReader(oai)), box: "box-b", login: "provider/openrouter", track: &tr}
@@ -164,7 +162,6 @@ func TestProactiveRefreshAndRevocation(t *testing.T) {
 		t.Fatalf("expected 2 stored changes, got %+v", stored)
 	}
 
-	// Revocation path triggers p.Revoked.
 	mu.Lock()
 	mode = "revoked"
 	mu.Unlock()

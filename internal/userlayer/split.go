@@ -19,8 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
-// SplitMCPSecrets moves the secret fields of MCP servers under key out of a config
-// file, into a separate file merged into the same path from the credentials part.
 func SplitMCPSecrets(f guestproto.File, key string, fields []string) (guestproto.File, *guestproto.File, error) {
 	doc, err := DecodeConfig(f)
 	if err != nil {

@@ -21,7 +21,6 @@ func (s *Server) secretsKey(environment string) (durable.Key, string) {
 	return s.master.EnvironmentKey(environment), "secrets/" + environment
 }
 
-// environmentSecretFiles returns the stored secrets of an environment and their digest.
 func (s *Server) environmentSecretFiles(environment string) ([]guestproto.File, string, error) {
 	digest, sealed, err := s.store.environmentSecrets(environment)
 	if err != nil || sealed == nil {
@@ -205,8 +204,6 @@ func (s *Server) currentSecrets(ctx context.Context, w *workerConn, n *newBox, b
 	return s.store.putMeta(box, n.meta)
 }
 
-// restartServicesScript stops the recipe's services, which init runs as dev,
-// waits for them to end, and has init start them again.
 const restartServicesScript = `f=` + guestproto.ServicesPath + `
 [ -f "$f" ] || exit 0
 pids=$(` + servicePIDs + `)

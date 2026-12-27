@@ -59,7 +59,6 @@ var (
 	envRef  = prop("string", "Environment slug, ID or repository.")
 )
 
-// RouteTools are the tools that are /v1 routes.
 func RouteTools() []RouteTool {
 	const git = "/v1/boxes/{box}/git/"
 	gitRoutes := map[string]string{
@@ -87,7 +86,6 @@ func RouteTools() []RouteTool {
 		{Name: "hutch_list_boxes", Routes: one("GET /v1/boxes"), answer: as[[]BoxInfo], list: "boxes"},
 		{Name: "hutch_get_box", Routes: one("GET " + box), answer: as[BoxInfo]},
 		{Name: "hutch_create_box", Routes: one("POST /v1/boxes"), answer: func(status int, reply []byte) (any, error) {
-			// A dry run answers 200, with the plan.
 			if status == http.StatusOK {
 				return json.RawMessage(reply), nil
 			}
@@ -266,12 +264,10 @@ func RouteTools() []RouteTool {
 	}
 }
 
-// byOperation is whether the operation argument names t's route.
 func (t RouteTool) byOperation() bool { return t.pick == nil && len(t.Routes) > 1 }
 
 func (t RouteTool) definition() toolDefinition {
 	properties := maps.Clone(t.properties)
-	// Every {name} of every route has to be given.
 	var required []string
 	for i, route := range slices.Sorted(maps.Values(t.Routes)) {
 		names := pathArgs(route)
@@ -363,7 +359,6 @@ func rawContent(args map[string]any, header http.Header) ([]byte, error) {
 	return data, nil
 }
 
-// request is the HTTP request args ask of t, whose arguments are schema's.
 func (t RouteTool) request(schema map[string]any, raw json.RawMessage) (method, target string, header http.Header, body []byte, err error) {
 	fail := func(err error) (string, string, http.Header, []byte, error) { return "", "", nil, nil, err }
 	var args map[string]any
@@ -478,7 +473,6 @@ func (s *Server) toolRoute(ctx context.Context, t RouteTool, raw json.RawMessage
 		}
 		object = map[string]any{key: v}
 	}
-	// An agent's run that failed says so.
 	return toolJSONResult(json.RawMessage(reply), object, object["is_error"] == true), nil
 }
 

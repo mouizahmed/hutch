@@ -20,14 +20,12 @@ var ErrInvalidGrant = errors.New("invalid_grant")
 // the redirect URI (RFC 7591 "invalid_redirect_uri").
 var ErrInvalidRedirectURI = errors.New("invalid_redirect_uri")
 
-// ProtectedResourceMetadata is the subset of RFC 9728 metadata Hutch uses.
 type ProtectedResourceMetadata struct {
 	Resource             string   `json:"resource"`
 	AuthorizationServers []string `json:"authorization_servers"`
 	ScopesSupported      []string `json:"scopes_supported"`
 }
 
-// AuthServerMetadata is the subset of RFC 8414 / OIDC discovery metadata Hutch uses.
 type AuthServerMetadata struct {
 	Issuer                        string   `json:"issuer"`
 	AuthorizationEndpoint         string   `json:"authorization_endpoint"`
@@ -39,7 +37,6 @@ type AuthServerMetadata struct {
 	CodeChallengeMethodsSupported []string `json:"code_challenge_methods_supported"`
 }
 
-// RegisteredClient is the result of RFC 7591 dynamic client registration.
 type RegisteredClient struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret,omitempty"`
@@ -79,8 +76,6 @@ func fetchMetadata[T any](ctx context.Context, client *http.Client, candidates [
 	return nil, lastErr
 }
 
-// DiscoverMCPMetadata resolves RFC 9728 protected-resource metadata and RFC 8414
-// authorization-server metadata for an MCP server URL.
 func DiscoverMCPMetadata(ctx context.Context, client *http.Client, endpointURL string) (*ProtectedResourceMetadata, *AuthServerMetadata, error) {
 	u, err := checkMCPURL(endpointURL, "MCP server URL")
 	if err != nil {
@@ -111,7 +106,6 @@ func DiscoverMCPMetadata(ctx context.Context, client *http.Client, endpointURL s
 	return prm, asm, nil
 }
 
-// RegisterOAuthClient performs RFC 7591 dynamic client registration.
 func RegisterOAuthClient(ctx context.Context, client *http.Client, registrationURL, redirectURI string) (*RegisteredClient, error) {
 	if registrationURL == "" {
 		return nil, errors.New("authorization server does not advertise a registration_endpoint; pass --client-id")
@@ -162,8 +156,6 @@ func RegisterOAuthClient(ctx context.Context, client *http.Client, registrationU
 	return &reg, nil
 }
 
-// RefreshMCPToken refreshes an OAuth access token with the RFC 8707 resource
-// parameter and optional client_secret_basic / client_secret_post auth.
 func RefreshMCPToken(ctx context.Context, client *http.Client, tokenURL, refreshToken, clientID, clientSecret, authMethod, resource string) (*Token, error) {
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
 	if resource != "" {
@@ -176,7 +168,6 @@ func RefreshMCPToken(ctx context.Context, client *http.Client, tokenURL, refresh
 	return parseTokenResponse(status, body, "token refresh")
 }
 
-// RevokeOAuthToken performs a best-effort RFC 7009 token revocation.
 func RevokeOAuthToken(ctx context.Context, client *http.Client, revocationURL, token, tokenTypeHint, clientID, clientSecret, authMethod string) error {
 	if revocationURL == "" || token == "" {
 		return nil

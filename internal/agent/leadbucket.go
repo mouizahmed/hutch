@@ -39,7 +39,6 @@ type signed struct {
 // signMargin is how long before it expires a presigned URL is no longer used.
 const signMargin = time.Minute
 
-// signBatch is the most requests asked for in one call.
 const signBatch = 1024
 
 func newLeadBucket(call func(ctx context.Context, method string, params, out any) error, box string, store *api.Store) *leadBucket {
@@ -84,7 +83,6 @@ func (l *leadBucket) sign(ctx context.Context, gets, puts []string) (bool, error
 	return len(u.Puts) > 0, nil
 }
 
-// Prepare presigns reads of keys in batches, ahead of reading them.
 func (l *leadBucket) Prepare(ctx context.Context, keys []string) error {
 	var need []string
 	seen := map[string]bool{}

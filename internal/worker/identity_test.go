@@ -18,8 +18,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// anyGuest stands in for whatever now answers at an address or socket. It takes
-// every handshake, as a copy does its source's, and counts the requests sent to it.
 func anyGuest(t *testing.T, network, addr string) (at string, requests *atomic.Int32) {
 	t.Helper()
 	ln, err := net.Listen(network, addr)
@@ -134,7 +132,6 @@ func TestLateRequestsAreRefused(t *testing.T) {
 	}
 }
 
-// A dialer that connects again stays with the box it first found.
 func TestDialerKeepsToItsBox(t *testing.T) {
 	w := &Worker{Root: t.TempDir()}
 	a := Box{ID: "a", Slot: 1, State: Running, Created: time.Now(), Started: 1}
@@ -142,7 +139,7 @@ func TestDialerKeepsToItsBox(t *testing.T) {
 	dial := w.DialGuest("a")
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	dial(ctx) // nothing answers; the box is found
+	dial(ctx)
 	a.Created = a.Created.Add(time.Second)
 	record(t, w, &a)
 	if _, err := dial(t.Context()); rpc.KindOf(err) != rpc.NotFound {

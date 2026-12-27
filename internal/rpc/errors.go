@@ -35,12 +35,10 @@ type Error struct {
 func (e *Error) Error() string { return e.err.Error() }
 func (e *Error) Unwrap() error { return e.err }
 
-// Errorf is fmt.Errorf (wrapping included) with a Kind.
 func Errorf(kind Kind, format string, a ...any) error {
 	return &Error{Kind: kind, err: fmt.Errorf(format, a...)}
 }
 
-// KindOf is err's Kind, or empty.
 func KindOf(err error) Kind {
 	var e *Error
 	if errors.As(err, &e) {
@@ -49,12 +47,10 @@ func KindOf(err error) Kind {
 	return ""
 }
 
-// errorFrame is the frame that carries err.
 func errorFrame(err error) Frame {
 	return Frame{Type: FrameError, Error: err.Error(), Code: KindOf(err)}
 }
 
-// Err is the error a received error frame carries.
 func (f Frame) Err() error {
 	err := errors.New(f.Error)
 	if f.Code != "" {
@@ -63,7 +59,6 @@ func (f Frame) Err() error {
 	return answer{err}
 }
 
-// answer is an error the other side sent.
 type answer struct{ error }
 
 func (a answer) Unwrap() error { return a.error }

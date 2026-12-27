@@ -1,5 +1,3 @@
-// Package pki is the worker link's CA: it signs the lead's server certificate and
-// each worker's client certificate.
 package pki
 
 import (
@@ -24,7 +22,6 @@ type CA struct {
 	PEM  []byte
 }
 
-// Fingerprint identifies a CA in enrollment tokens: sha256 of its DER certificate.
 func Fingerprint(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.Raw)
 	return hex.EncodeToString(sum[:])
@@ -35,7 +32,6 @@ func serial() *big.Int {
 	return n.Add(n, big.NewInt(1))
 }
 
-// NewCA makes a CA, returning it with its key in PEM.
 func NewCA() (*CA, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -120,7 +116,6 @@ func (ca *CA) ServerCert(names []string) (tls.Certificate, error) {
 	return tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key, Leaf: leaf}, nil
 }
 
-// SignWorker issues a client certificate for a worker from its CSR.
 func (ca *CA) SignWorker(csrPEM []byte, workerID string) ([]byte, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
@@ -148,7 +143,6 @@ func (ca *CA) SignWorker(csrPEM []byte, workerID string) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
-// NewWorkerKey makes a worker key, returning it and a CSR for it in PEM.
 func NewWorkerKey(name string) (keyPEM, csrPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

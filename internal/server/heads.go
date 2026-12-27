@@ -21,7 +21,6 @@ const headsPrefix = "heads/"
 
 func headDir(boxPrefix string) string { return headsPrefix + boxPrefix }
 
-// locker is the vault's bucket when it has Object Lock on, checked once.
 func (v *vault) locker(ctx context.Context) bucket.Locker {
 	v.lockMu.Lock()
 	defer v.lockMu.Unlock()
@@ -44,8 +43,6 @@ func (v *vault) locker(ctx context.Context) bucket.Locker {
 	return l
 }
 
-// recordBackup notes that the bucket has (owner, gen) of a box store: in the
-// lead's database, and in a locked head when the bucket has Object Lock.
 func (s *Server) recordBackup(ctx context.Context, st *api.Store, owner string, gen int) error {
 	raised, err := s.store.raiseAnchor(st.Prefix, owner, gen)
 	if err != nil || !raised {
@@ -77,8 +74,7 @@ func (s *Server) recordBackup(ctx context.Context, st *api.Store, owner string, 
 	return nil
 }
 
-// lockedHead is the newest backup a box store's locked heads name, hidden
-// ones included, counting only heads sealed with its environment's key.
+// Hidden ones included, counting only heads sealed with the environment's key.
 func (s *Server) lockedHead(ctx context.Context, st *api.Store) (owner string, gen int, ok bool, err error) {
 	v := s.vault.Load()
 	if v == nil || st.Environment == "" {
@@ -114,7 +110,7 @@ func (s *Server) lockedHead(ctx context.Context, st *api.Store) (owner string, g
 	return owner, gen, ok, nil
 }
 
-// pruneHeads deletes the heads no restore needs, once their retention has
+// Deletes the heads no restore needs, once their retention has passed:
 // passed: a box's older than the lead's record of its newest, any not sealed with
 // its environment's key, and all of a removed box's. Those still locked are left for
 // a later collection.

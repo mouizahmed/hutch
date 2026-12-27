@@ -29,7 +29,6 @@ import (
 // the adapter's models, when neither is there, and for the agent's own aliases.
 
 const (
-	// agentModelsPrefix holds each agent's own list, by agent name.
 	agentModelsPrefix = "models/"
 	// A provider's list is reused this long, so a page asking for it doesn't
 	// wait on the provider each time; a failure, for less.
@@ -68,7 +67,6 @@ type cachedModels struct {
 	err error
 }
 
-// modelSource is a login or provider whose list the machine can fetch.
 type modelSource struct {
 	cacheKey string
 	protocol string // anthropic, openai or gemini
@@ -524,8 +522,6 @@ func (s *Server) recordBoxSignInModels(w *workerConn, box string) {
 	}()
 }
 
-// recordProfileSignInModels finds one running proxied box on prof that is
-// granted agent's login and starts recordSignInModels on it.
 func (s *Server) recordProfileSignInModels(ctx context.Context, prof, agent string) {
 	set := s.adapters()
 	if set[agent] == nil || set[agent].SignInListModels == "" {

@@ -13,8 +13,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/link"
 )
 
-// A worker restarted while cut off from its lead still writes its heartbeat,
-// with what the lead last sent: the URLs, or an older lead's bucket settings.
 func TestHeartbeatBucket(t *testing.T) {
 	dir := link.Dir(t.TempDir())
 	if cfg, b, _ := heartbeatBucket(nil, dir); cfg != nil || b != nil {

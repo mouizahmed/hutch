@@ -27,7 +27,6 @@ import (
 // secrets, settings and removals never are.
 const powerLoss = 35 * time.Second
 
-// crashBox is what is known of one box.
 type crashBox struct {
 	made    time.Time // when its create was answered; zero if it never was
 	env     string
@@ -669,7 +668,6 @@ func (c *crashes) copy(from, to string) step {
 		}}
 }
 
-// save makes a snapshot of a box.
 func (c *crashes) save(from, to string) step {
 	src := c.boxes[from]
 	b := &crashBox{env: src.env, mem: src.mem, egress: src.egress, from: src, snapshot: true}

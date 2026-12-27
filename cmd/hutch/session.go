@@ -43,7 +43,6 @@ func sessionCommands() []*cobra.Command {
 				boxInfo, hasInfo = b, true
 				target := n
 				if target == 0 && len(b.Threads) > 0 {
-					// Pick the first live thread, or the lowest-numbered exited one.
 					for _, t := range b.Threads {
 						if t.State != api.ThreadExited {
 							target = t.N
@@ -84,8 +83,6 @@ func sessionCommands() []*cobra.Command {
 	return []*cobra.Command{attach, shell}
 }
 
-// openShell starts a thread running bash in a box and attaches to it; the thread
-// closes when bash exits.
 func openShell(ctx context.Context, sess *yamux.Session, box string) error {
 	if leadDown {
 		// Terminals are the lead's to number; this one lasts as long as the connection.
@@ -157,9 +154,6 @@ func (s attachStatus) renderBar(cols int) string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
-// attachThread connects this terminal directly to a native hutch-guest PTY
-// thread (protocol v4+), with a pinned 1-line box/worker bar, window title,
-// Ctrl-] detach, and clean exit handling.
 func attachThread(ctx context.Context, sess *yamux.Session, box string, n int, isAgent bool, meta attachStatus) error {
 	detached, err := connectTerminalOpts(box, "", true, &meta, func(rows, cols int) (net.Conn, error) {
 		return rpc.OpenStream(ctx, sess, api.BoxAttach, api.AttachParams{ID: box, N: n, Rows: rows, Cols: cols})
@@ -174,7 +168,6 @@ func attachThread(ctx context.Context, sess *yamux.Session, box string, n int, i
 	return err
 }
 
-// terminal runs argv on a pseudo-terminal in the box, connected to this terminal.
 func terminal(ctx context.Context, sess *yamux.Session, box string, argv []string) error {
 	return connectTerminal(box, "", func(rows, cols int) (net.Conn, error) {
 		return rpc.OpenStream(ctx, sess, api.BoxPTY, api.PTYParams{ID: box, Argv: argv, User: "dev",
@@ -182,7 +175,6 @@ func terminal(ctx context.Context, sess *yamux.Session, box string, argv []strin
 	})
 }
 
-// serialConsole connects this terminal to a running box's serial console.
 func serialConsole(ctx context.Context, sess *yamux.Session, box string) error {
 	banner := fmt.Sprintf("Connected to %s's serial console. Press Enter for a prompt; Enter ~ . quits.", box)
 	return connectTerminal(box, banner, func(int, int) (net.Conn, error) {
@@ -219,17 +211,13 @@ func (e *escape) filter(in []byte) (out []byte, quit bool) {
 	return out, false
 }
 
-// connectTerminal relays a terminal stream that speaks guestproto Input and Response
-// frames. A banner means a serial console: it is printed on connect and "~." quits.
+// A banner means a serial console: it is printed on connect and "~." quits.
 func connectTerminal(box, banner string, open func(rows, cols int) (net.Conn, error)) error {
 	_, err := connectTerminalOpts(box, banner, false, nil, open)
 	return err
 }
 
-// connectTerminalOpts relays a terminal stream. When ctrlBracketDetach is true
-// (native thread attach), Ctrl-] (0x1d) detaches cleanly without ending the
-// remote process; when status is non-nil, the bottom row shows box/worker info
-// and the remote PTY gets rows-1 so apps never collide with the bar.
+// The remote PTY gets rows-1 so apps never collide with the bar.
 func connectTerminalOpts(box, banner string, ctrlBracketDetach bool, status *attachStatus, open func(rows, cols int) (net.Conn, error)) (detached bool, err error) {
 	in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
 	if !term.IsTerminal(in) || !term.IsTerminal(out) {
@@ -277,7 +265,6 @@ func connectTerminalOpts(box, banner string, ctrlBracketDetach bool, status *att
 			return
 		}
 		bar := status.renderBar(c)
-		// Save cursor, set scroll region to rows 1..(r-1), paint muted bottom bar on row r, restore cursor.
 		fmt.Fprintf(os.Stdout, "\x1b7\x1b[1;%dr\x1b[%d;1H\x1b[48;5;235;38;5;250m%s\x1b[0m\x1b8\x1b]0;%s\x07",
 			r-1, r, bar, status.title())
 	}
@@ -306,7 +293,6 @@ func connectTerminalOpts(box, banner string, ctrlBracketDetach bool, status *att
 
 	if status != nil && rows > 3 {
 		outMu.Lock()
-		// Ensure cursor is above the reserved bottom row (handles prompt on last row).
 		fmt.Fprint(os.Stdout, "\n\x1b[A")
 		drawBar(rows, cols)
 		outMu.Unlock()

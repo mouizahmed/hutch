@@ -61,7 +61,6 @@ func (m *monitor) armPressure(ctx context.Context, stall time.Duration) error {
 	return nil
 }
 
-// pressureEvents reports whether the kernel can signal memory pressure.
 func pressureEvents() error {
 	f, err := os.OpenFile("/proc/pressure/memory", os.O_RDWR, 0)
 	if err != nil {

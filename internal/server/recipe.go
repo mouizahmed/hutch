@@ -60,7 +60,7 @@ func recipeDigest(files map[string][]byte) string {
 
 func contentDigest(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
 
-// loadRecipe reads a revision of an environment's recipe, the newest for 0.
+// Revision 0 is the newest.
 func loadRecipe(q querier, environment string, revision int) (recipe, error) {
 	r := recipe{files: map[string][]byte{}}
 	var names string
@@ -152,7 +152,6 @@ type recipeRevision struct {
 	Created  time.Time `json:"created"`
 }
 
-// recipeRevisions lists the revisions of an environment's recipe, newest first.
 func (s *store) recipeRevisions(environment string) ([]recipeRevision, error) {
 	return queryAll(s.readDB, `SELECT revision, note, files, created FROM recipe_revisions WHERE environment_id = ? ORDER BY revision DESC`,
 		func(rows *sql.Rows) (recipeRevision, error) {
@@ -169,7 +168,6 @@ func (s *store) recipeRevisions(environment string) ([]recipeRevision, error) {
 		}, environment)
 }
 
-// checkRecipe checks the files of a recipe about to be kept.
 func checkRecipe(files map[string][]byte) error {
 	total := 0
 	for name, content := range files {
@@ -238,7 +236,7 @@ func (s *Server) httpRecipeFile(w http.ResponseWriter, r *http.Request, tok *api
 	writeResult(w, http.StatusOK, out, err)
 }
 
-// recipeFile reads a file of an environment's recipe at a revision, 0 for the newest.
+// Revision 0 is the newest.
 func (s *Server) recipeFile(id, name string, revision int) (recipeFileHTTPResponse, error) {
 	out := recipeFileHTTPResponse{Path: name}
 	if err := checkRecipePath(name); err != nil {
@@ -400,8 +398,6 @@ func (s *Server) httpRecipeImport(w http.ResponseWriter, r *http.Request, tok *a
 	writeResult(w, http.StatusOK, out, err)
 }
 
-// importRecipe copies files into an environment's recipe, whole: one it has
-// already is replaced, and those the import lacks stay.
 func (s *Server) importRecipe(ctx context.Context, e api.Environment, req recipeImportHTTPRequest) (recipeImportHTTPResponse, error) {
 	out := recipeImportHTTPResponse{Files: []recipeImportFile{}}
 	files, note, err := s.importSource(ctx, e, req)
@@ -466,7 +462,6 @@ func (s *Server) importSource(ctx context.Context, e api.Environment, req recipe
 	return files, note, err
 }
 
-// recipeInBox reads the recipe folder of a box.
 func (s *Server) recipeInBox(ctx context.Context, box string) (map[string][]byte, error) {
 	if _, err := s.store.box(box); err != nil {
 		return nil, rpc.Errorf(rpc.NotFound, "there is no template box %s", box)
@@ -478,8 +473,7 @@ func (s *Server) recipeInBox(ctx context.Context, box string) (map[string][]byte
 	return s.readBoxRecipe(ctx, w, box)
 }
 
-// readBoxRecipe is the recipe folder of a running box, empty in one whose build
-// hasn't put it there.
+// Empty when the box's build hasn't put it there.
 func (s *Server) readBoxRecipe(ctx context.Context, w *workerConn, box string) (map[string][]byte, error) {
 	// The box's code can write anything there, so no more is read than a recipe holds.
 	read := "[ -e " + recipeDir + " ] || exit 0; exec tar -C " + recipeDir + " -cf - ."
@@ -564,5 +558,4 @@ func (s *Server) recipeOnGitHub(ctx context.Context, repo, ref, login string) (m
 	return files, nil
 }
 
-// escapePath escapes a path for a URL, keeping its slashes.
 func escapePath(p string) string { return strings.ReplaceAll(url.PathEscape(p), "%2F", "/") }

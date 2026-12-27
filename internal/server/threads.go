@@ -21,7 +21,6 @@ func (s *Server) threadOp(ctx context.Context, w *workerConn, box string, op gue
 	return ts, err
 }
 
-// startThread opens a thread, on the agent's conversation picker with pick.
 func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool) (api.Thread, error) {
 	cfg, err := s.boxSettings(p.Box)
 	if err != nil {
@@ -149,9 +148,7 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 	return th, nil
 }
 
-// withLogin readies a box's login for agent, "" for a command, and returns argv
-// with the environment that gives the agent its own API keys, not another
-// agent's, and then env.
+// "" for a command; argv carries the agent's own API keys, not another agent's, and then env.
 func (s *Server) withLogin(ctx context.Context, w *workerConn, box, agent string, set agents.Set, env, argv []string) ([]string, error) {
 	s.readyAgent(ctx, w, box, agent)
 	var unset []string
@@ -178,7 +175,6 @@ func (s *Server) withLogin(ctx context.Context, w *workerConn, box, agent string
 	return slices.Concat(pre, env, argv), nil
 }
 
-// thread is a box's thread as it last reported it.
 func (s *Server) thread(box string, n int) (api.Box, api.Thread, error) {
 	b, err := s.store.box(box)
 	if err != nil {

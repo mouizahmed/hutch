@@ -49,7 +49,7 @@ func preOlder(x, y string) bool {
 		}
 		xn, yn := numeric(xp[i]), numeric(yp[i])
 		if xn != yn {
-			return xn // Numeric identifiers precede nonnumeric identifiers.
+			return xn
 		}
 		if xn && len(xp[i]) != len(yp[i]) {
 			return len(xp[i]) < len(yp[i])

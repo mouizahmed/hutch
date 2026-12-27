@@ -117,9 +117,6 @@ func TestWriteFilesChecksSaveGeneration(t *testing.T) {
 	}
 }
 
-// TestLockStabilityAcrossConcurrentRemove verifies that lock() re-acquires the
-// current path inode when another goroutine unlinks the lock file (as Remove or
-// Rename does), maintaining strict mutual exclusion.
 func TestLockStabilityAcrossConcurrentRemove(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "boxes"), 0o755); err != nil {
@@ -157,7 +154,6 @@ func TestLockStabilityAcrossConcurrentRemove(t *testing.T) {
 		}()
 	}
 
-	// Also run concurrent Remove calls on the same box ID.
 	for range 2 {
 		wg.Add(1)
 		go func() {
@@ -214,10 +210,8 @@ func TestForceStopNoSnapshotMarksFailed(t *testing.T) {
 // later point leaves it that way (HUTCH-325).
 func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 	t.Run("restored", func(t *testing.T) {
-		// A missing base makes cloning it fail after m.snapshot succeeds.
 		testFailedSnapshot(t, Box{BaseMem: "/nonexistent/base.mem"})
 	})
-	// Here it's cloning the disk, which isn't there either.
 	t.Run("freshly booted", func(t *testing.T) { testFailedSnapshot(t, Box{Fresh: true}) })
 }
 
@@ -302,7 +296,6 @@ func testFailedSnapshot(t *testing.T, start Box) {
 		t.Fatalf("saved box.json BaseMem = %q, Fresh = %v, want neither", saved.BaseMem, saved.Fresh)
 	}
 
-	// Next m.snapshot must request a Full snapshot because neither is set now.
 	if _, _, err := m.snapshot(ctx); err != nil {
 		t.Fatalf("second m.snapshot: %v", err)
 	}
@@ -461,7 +454,6 @@ func TestInstallGuest(t *testing.T) {
 	}
 }
 
-// guestRuntime counts how a fork starts.
 type guestRuntime struct {
 	boxRuntime
 	w             *Worker

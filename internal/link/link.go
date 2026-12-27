@@ -1,5 +1,3 @@
-// Package link is the worker's side of the worker link: enrolling with the lead
-// and dialing it with the certificate it signed.
 package link
 
 import (
@@ -36,13 +34,10 @@ type EnrollResponse struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// Dir is a worker's enrollment: its key and certificate, the CA, the lead's
-// address, and the highest term it has seen.
 type Dir string
 
 func (d Dir) path(name string) string { return filepath.Join(string(d), name) }
 
-// Enrolled reports whether this machine is a worker of another machine's lead.
 func (d Dir) Enrolled() bool {
 	_, err := os.Stat(d.path("lead"))
 	return err == nil
@@ -132,12 +127,10 @@ func Write(d Dir, keyPEM, cert, ca []byte, name, lead string) error {
 	return nil
 }
 
-// SetLead points the worker at another lead's address.
 func (d Dir) SetLead(addr string) error {
 	return disk.Write(d.path("lead"), []byte(addr+"\n"), 0o600)
 }
 
-// Dial connects to the lead with the worker's certificate.
 func Dial(ctx context.Context, d Dir) (net.Conn, error) {
 	cert, err := tls.LoadX509KeyPair(d.path("cert.pem"), d.path("key.pem"))
 	if err != nil {
@@ -165,8 +158,6 @@ func Dial(ctx context.Context, d Dir) (net.Conn, error) {
 	return dialer.DialContext(ctx, "tcp", lead)
 }
 
-// CheckTerm refuses a lead whose term is below the highest this worker has
-// seen, and records a higher one.
 func CheckTerm(d Dir, term int64) error {
 	termMu.Lock()
 	defer termMu.Unlock()

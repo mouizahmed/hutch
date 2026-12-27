@@ -13,9 +13,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// resolveEnvironmentRef is the ID of the environment raw names: its ID, its
-// slug, or the root repository of the only environment with it. Anything else
-// comes back as it is, to be reported as not there.
 func (s *Server) resolveEnvironmentRef(raw string) (string, error) {
 	ref := strings.TrimSpace(raw)
 	if ref == "" {
@@ -47,7 +44,6 @@ func (s *Server) resolveEnvironmentRef(raw string) (string, error) {
 	return ref, nil
 }
 
-// lookupEnvironment is the environment ref names.
 func (s *Server) lookupEnvironment(ref string) (api.Environment, error) {
 	id, err := s.resolveEnvironmentRef(ref)
 	if err != nil {
@@ -56,7 +52,6 @@ func (s *Server) lookupEnvironment(ref string) (api.Environment, error) {
 	return s.store.environment(id)
 }
 
-// environmentSlug is how messages name environment id.
 func (s *Server) environmentSlug(id string) string {
 	if e, err := s.store.environment(id); err == nil {
 		return e.Slug
@@ -83,8 +78,6 @@ func checkSlug(slug string) error {
 	return nil
 }
 
-// normalizeRepos validates an environment's repositories and puts
-// the one at /workspace first. A single one without a path is checked out there.
 func normalizeRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo, error) {
 	out := make([]api.EnvironmentRepo, len(in))
 	seen := map[string]bool{}
@@ -150,8 +143,7 @@ func validRepoPath(p string) bool {
 	return true
 }
 
-// cloneOrder is repos as they are cloned: the root one, then by path, so a
-// directory is there before anything goes in it.
+// The root one, then by path, so a directory is there before anything goes in it.
 func cloneOrder(repos []api.EnvironmentRepo) []api.EnvironmentRepo {
 	out := slices.Clone(repos)
 	slices.SortFunc(out, func(a, b api.EnvironmentRepo) int {
@@ -168,10 +160,9 @@ func cloneOrder(repos []api.EnvironmentRepo) []api.EnvironmentRepo {
 	return out
 }
 
-// repoDir is where the repository at p is checked out.
 func repoDir(p string) string { return path.Join(workspace, p) }
 
-// rootRef is the ref the root repository is built from, "" for its default branch.
+// "" is the default branch.
 func rootRef(e api.Environment) string {
 	for _, r := range e.Repos {
 		if r.Path == api.RootPath {
@@ -181,9 +172,7 @@ func rootRef(e api.Environment) string {
 	return ""
 }
 
-// checkoutRepos is e's repositories that a box with commits has checked out, the
-// root one first: without a record, all of them. skipped are those added after its
-// template was built.
+// Without a record, all of them. Skipped are those added after its template was built.
 func checkoutRepos(e api.Environment, commits map[string]string) (repos, skipped []api.EnvironmentRepo) {
 	for _, r := range cloneOrder(e.Repos) {
 		if r.Path == api.RootPath || len(commits) == 0 || commits[r.Path] != "" {
@@ -195,7 +184,6 @@ func checkoutRepos(e api.Environment, commits map[string]string) (repos, skipped
 	return repos, skipped
 }
 
-// commitsLabel names what was built from commits in messages.
 func commitsLabel(commits map[string]string) string {
 	if c := commits[api.RootPath]; c != "" {
 		return fmt.Sprintf("%.12s", c)
@@ -210,7 +198,6 @@ func commitsLabel(commits map[string]string) string {
 	return strings.Join(out, ", ")
 }
 
-// newEnvironment checks what an environment would be made with.
 func (s *Server) newEnvironment(p api.EnvironmentParams) (api.Environment, error) {
 	repos, err := normalizeRepos(p.Repos)
 	if err != nil {

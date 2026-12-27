@@ -148,8 +148,6 @@ func TestContract(t *testing.T) {
 	j.finish(t)
 }
 
-// changedAsleep blocks a sleeping box's network, and opens it again, and wakes
-// it both times.
 func (w *world) changedAsleep(t *testing.T, j *judge, m made) {
 	for _, change := range []struct{ name, egress, want string }{{"blocked-asleep", "deny", netDeny}, {"opened-asleep", "open", netOpen}} {
 		err := func() error {

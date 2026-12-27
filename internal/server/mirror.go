@@ -29,7 +29,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// remoteURL is where a repository is fetched from outside a box.
 var remoteURL = func(repo string) string { return "https://" + repo + ".git" }
 
 // How the lead reaches a repository and watches it, which tests change.
@@ -73,7 +72,6 @@ func CloseRoot(root string) error {
 // mirrorRoot is beside the state directory, which only root can enter.
 func (s *Server) mirrorRoot() string { return filepath.Join(filepath.Dir(s.cfg.Dir), "mirrors") }
 
-// mirrorDir holds the mirrors of an environment's repositories.
 func (s *Server) mirrorDir(environment string) string {
 	return filepath.Join(s.mirrorRoot(), environment)
 }
@@ -82,8 +80,6 @@ func (s *Server) mirrorPath(environment, repo string) string {
 	return filepath.Join(s.mirrorDir(environment), fmt.Sprintf("%x.git", sha256.Sum256([]byte(repo))))
 }
 
-// removeMirrors removes the mirrors of the repositories in gone that aren't in
-// kept: those that left the environment.
 func (s *Server) removeMirrors(environment string, gone, kept []api.EnvironmentRepo) error {
 	for _, r := range gone {
 		if slices.ContainsFunc(kept, func(k api.EnvironmentRepo) bool { return k.Repo == r.Repo }) {
@@ -143,7 +139,6 @@ func (s *Server) mirrorGit(ctx context.Context, mirror string, args ...string) (
 	return cmd, said
 }
 
-// readMirror is what git on a mirror writes, given input.
 func (s *Server) readMirror(ctx context.Context, mirror, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -255,7 +250,6 @@ func (s *Server) fetchMirror(ctx context.Context, mirror, repo string) (refs, he
 	return refs, head, err
 }
 
-// removeUnfinished removes what a fetch that was stopped left half written.
 func removeUnfinished(mirror string) {
 	filepath.WalkDir(filepath.Join(mirror, "objects"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "tmp_") {

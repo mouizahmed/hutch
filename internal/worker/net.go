@@ -34,7 +34,6 @@ var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.
 
 type slot int
 
-// netnsDir is where ip names network namespaces.
 const netnsDir = "/var/run/netns"
 
 func (s slot) netns() string    { return fmt.Sprintf("hutch%d", s) }
@@ -83,7 +82,6 @@ func uplink() (string, error) {
 	return "", fmt.Errorf("no default route")
 }
 
-// hostNAT enables forwarding and masquerades all box traffic leaving the worker.
 func hostNAT() error {
 	up, err := uplink()
 	if err != nil {

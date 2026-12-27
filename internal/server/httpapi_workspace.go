@@ -34,14 +34,11 @@ const (
 // maxUploadBytes caps a raw upload, as maxDownloadBytes caps a download.
 const maxUploadBytes = maxDownloadBytes
 
-// isRawUpload is a PUT whose body is the file's bytes, not JSON.
 func isRawUpload(r *http.Request) bool {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return mt == "application/octet-stream"
 }
 
-// readRawUpload reads a raw upload's body. It answers 413 itself when the body
-// passes maxUploadBytes, and returns false.
 func readRawUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	defer r.Body.Close()
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUploadBytes))
@@ -70,10 +67,6 @@ const (
 	wsExitNoTool      = 54
 )
 
-// wsPrelude finds the workspace's real path and defines the confinement checks.
-// anc resolves the nearest existing ancestor of a path (for paths about to be
-// created, renamed or removed); real resolves an existing path, every component
-// and the final symlink included.
 const wsPrelude = `root=$(cd /workspace 2>/dev/null && pwd -P) || { echo "this box has no /workspace" >&2; exit 44; }
 inside() { case "$1" in "$root"|"$root"/*) return 0;; esac; return 1; }
 anc() { d=$1; while [ ! -e "$d" ] && [ ! -L "$d" ]; do d=$(dirname -- "$d"); done
@@ -187,9 +180,6 @@ func (s *Server) registerWorkspaceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/workspace/rename", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWorkspaceRename)))
 }
 
-// workspacePath turns a path relative to /workspace into the absolute path in the
-// box and its clean relative form ("" for the root). Absolute paths and ".."
-// escapes are refused; symlinks are checked in the box.
 func workspacePath(rel string) (abs, clean string, err error) {
 	if strings.ContainsRune(rel, 0) {
 		return "", "", errors.New("invalid path")
@@ -210,7 +200,6 @@ func workspacePath(rel string) (abs, clean string, err error) {
 	return workspace + "/" + c, c, nil
 }
 
-// wsError is a workspace operation's failure with its HTTP status.
 type wsError struct {
 	status  int
 	code    string
@@ -236,7 +225,6 @@ func writeWSError(w http.ResponseWriter, err error) {
 	writeErr(w, err)
 }
 
-// wsResult maps a script's exit to a wsError, or nil on success.
 func wsResult(res execHTTPResponse) error {
 	if res.ExitCode == 0 {
 		return nil
@@ -383,7 +371,6 @@ func revision(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// looksBinary is true for content the editor shouldn't open as text.
 func looksBinary(b []byte) bool {
 	head := b
 	if len(head) > 8192 {
@@ -392,7 +379,6 @@ func looksBinary(b []byte) bool {
 	return bytes.IndexByte(head, 0) >= 0 || !utf8.Valid(b)
 }
 
-// readWorkspaceFile reads a file up to limit; above it, only its size and mode.
 func (s *Server) readWorkspaceFile(ctx context.Context, id, abs, rel string, limit int) (workspaceFile, []byte, error) {
 	res, err := s.wsExec(ctx, id, wsReadScript, abs, strconv.Itoa(limit))
 	if err != nil {
@@ -519,7 +505,6 @@ type workspaceWriteRequest struct {
 	Overwrite bool `json:"overwrite"`
 }
 
-// execWithStdin runs argv in a box as dev with data on its stdin.
 func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, data []byte) (execHTTPResponse, error) {
 	wk, err := s.awake(ctx, id)
 	if err != nil {

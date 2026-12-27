@@ -538,7 +538,6 @@ func (s *Server) sourceLogins(n *newBox) error {
 	return nil
 }
 
-// checkoutRepos is the repositories a box of n's environment checks out.
 func (n *newBox) checkoutRepos(stderr io.Writer) ([]api.EnvironmentRepo, error) {
 	repos, skipped := checkoutRepos(n.env, n.version.Commits)
 	if len(repos) == 0 || repos[0].Path != api.RootPath {
@@ -780,7 +779,6 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 	return nil
 }
 
-// setUpCode puts the box's repositories where its row says.
 func (s *Server) setUpCode(ctx context.Context, w *workerConn, n *newBox, b *api.Box, repos []api.EnvironmentRepo, work *os.File, stdout, stderr io.Writer) error {
 	switch n.row.code {
 	case codeNone:

@@ -20,7 +20,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// pushOpts is hutch run --push: the folder to copy in and the box to make.
 type pushOpts struct {
 	dir     string // local folder copied into /workspace
 	workdir string // the command's folder under /workspace
@@ -33,12 +32,8 @@ type pushOpts struct {
 	profile string
 }
 
-// pushCleanupTimeout bounds removing the box once the run is over or cancelled.
 const pushCleanupTimeout = 2 * time.Minute
 
-// runPushed creates a box, copies o.dir into its /workspace, runs argv there with
-// its output streamed to stdout and stderr, and removes the box unless o.keep,
-// on Ctrl-C too. A command that exits non-zero is an exitError with its code.
 func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []string, stdout, stderr io.Writer) (err error) {
 	root, err := filepath.Abs(o.dir)
 	if err != nil {
@@ -71,7 +66,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 			return // the name is another box's
 		}
 		if name == "" {
-			return // nothing was made
+			return
 		}
 		if o.keep && created {
 			fmt.Fprintf(stderr, "hutch: kept %s\n", name)
@@ -129,7 +124,6 @@ func interrupted(ctx context.Context, err error) error {
 	return err
 }
 
-// pushFiles streams a tar of files under root into the box's /workspace.
 func pushFiles(ctx context.Context, sess *yamux.Session, box, root string, files []string) error {
 	pr, pw := io.Pipe()
 	tarErr := make(chan error, 1)

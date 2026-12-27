@@ -24,7 +24,7 @@ func TestLayerCannotFollowImageLinkOutsideTree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(layer, "hutch-guest"), []byte("guest fixture"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	applyLayer(tree, layer) // An incomplete layer may fail, but must stay in tree.
+	applyLayer(tree, layer)
 	data, err := os.ReadFile(filepath.Join(outside, "hutch-guest"))
 	if err != nil || string(data) != "outside sentinel" {
 		t.Fatalf("image link changed a file outside the tree: %q, %v", data, err)

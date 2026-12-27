@@ -14,7 +14,6 @@ import (
 	"testing"
 )
 
-// Each route, tool and command that makes a box, with the ways that cover it.
 var (
 	boxRoutes = map[string][]string{
 		"/v1/boxes":           {"template/v1", "image/v1", "image-default/v1", "work/v1", "from-running/v1", "from-asleep/v1", "from-snapshot/v1"},
@@ -28,11 +27,11 @@ var (
 	boxOptions = []string{"id", "name", "branch", "worker", "vcpus", "mem_mib", "disk_bytes", "egress", "domains", "credentials", "profile", "ttl", "thread", "dry_run",
 		"command", "argv", "dir", "env", "timeout", "files", "archive", "keep", "count"}
 	boxTools = map[string][]string{
-		"hutch_create_box":  {"template/mcp", "image/mcp", "image-default/mcp", "work/mcp", "from-running/mcp", "from-asleep/mcp", "from-snapshot/mcp"},
+		"hutch_create_box":   {"template/mcp", "image/mcp", "image-default/mcp", "work/mcp", "from-running/mcp", "from-asleep/mcp", "from-snapshot/mcp"},
 		"hutch_create_boxes": {"batch/mcp"},
-		"hutch_fork_box":    {"fork-running/mcp", "fork-asleep/mcp", "fork-snapshot/mcp"},
-		"hutch_run_once":    {"image-run/mcp", "run-from-asleep/mcp", "run-from-snapshot/mcp"},
-		"hutch_move_to_box": {"cloud/mcp"},
+		"hutch_fork_box":     {"fork-running/mcp", "fork-asleep/mcp", "fork-snapshot/mcp"},
+		"hutch_run_once":     {"image-run/mcp", "run-from-asleep/mcp", "run-from-snapshot/mcp"},
+		"hutch_move_to_box":  {"cloud/mcp"},
 	}
 	boxCommands = map[string][]string{
 		"new":   {"template/cli", "image/cli", "image-default/cli", "work/cli", "from-running/cli", "from-asleep/cli", "from-snapshot/cli", "batch/cli"},
@@ -142,7 +141,6 @@ func TestEveryWayIsCovered(t *testing.T) {
 		classified("MCP tool", tool.Name, boxTools, otherTools)
 	}
 
-	// Cobra's own listing of every command, and of a command's flags.
 	complete := func(args ...string) []string {
 		out, err := exec.CommandContext(t.Context(), filepath.Join(envList("HUTCH_TEST_FILES")[0], "hutch"), append([]string{"__complete"}, args...)...).Output()
 		if err != nil {

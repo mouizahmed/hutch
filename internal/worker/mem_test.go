@@ -42,7 +42,6 @@ func TestApplyDiff(t *testing.T) {
 	}
 	base, diff := filepath.Join(dir, "base"), filepath.Join(dir, "diff")
 	writePages(t, base, 8, map[int][]byte{0: page(1), 1: page(2), 2: page(3), 5: page(4)})
-	// Pages 1-3 changed (2 to zero), page 6 written for the first time; 0 and 5 untouched.
 	writePages(t, diff, 8, map[int][]byte{1: page(9), 2: page(0), 3: page(8), 6: page(7)})
 
 	if err := applyDiff(base, diff); err != nil {
@@ -72,7 +71,6 @@ func TestApplyDiff(t *testing.T) {
 // extent per block, so no save ever has to copy all of it to defragment it.
 func TestApplyDiffBoundsExtents(t *testing.T) {
 	const blocks, perBlock = 64, memBlock / pageSize
-	// The last block is short of memBlock, as any memory file's may be.
 	const pages = blocks*perBlock - 3
 	dir := t.TempDir()
 	full := map[int][]byte{}

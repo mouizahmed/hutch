@@ -19,7 +19,6 @@ import (
 // stored, moved, restored and removed as a sleeping box is. It's made by a create
 // of its own row (asSnapshot), and a box made from it is a copy (fromSnapshot).
 
-// saveSnapshot saves box as the snapshot name. The box isn't woken or stopped.
 func (s *Server) saveSnapshot(ctx context.Context, box, name string) (api.Snapshot, error) {
 	var none api.Snapshot
 	if !names.Valid(name) {
@@ -80,8 +79,7 @@ func (s *Server) saveSnapshot(ctx context.Context, box, name string) (api.Snapsh
 	return s.snapshot(name)
 }
 
-// recordSnapshot records what the snapshot name keeps of box src, with its logins,
-// besides what every new box records. src may be deleted by now.
+// src may be deleted by now.
 func (s *store) recordSnapshot(name string, src api.Box, logins []string, size int64) error {
 	err := s.inTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO snapshots (box_id, source, size_bytes) VALUES (?, ?, ?)`, name, src.ID, size); err != nil {
@@ -148,7 +146,6 @@ func (s *Server) snapshot(name string) (api.Snapshot, error) {
 	return api.Snapshot{}, rpc.Errorf(rpc.NotFound, "no snapshot %q", name)
 }
 
-// listSnapshots is the snapshots tok may see, of box and environment if named.
 func (s *Server) listSnapshots(tok *api.APIToken, box, environment string) ([]api.Snapshot, error) {
 	environment, err := s.resolveEnvironmentRef(environment)
 	if err != nil {
@@ -175,7 +172,6 @@ func (s *Server) snapshotRemovalTarget(name string) (api.Box, error) {
 	return b, err
 }
 
-// removeSnapshot deletes a snapshot, on its machine and in the bucket.
 func (s *Server) removeSnapshot(ctx context.Context, name string) (pending string, err error) {
 	if _, err := s.snapshotRemovalTarget(name); err != nil {
 		return "", err

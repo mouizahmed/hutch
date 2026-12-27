@@ -68,7 +68,6 @@ func detach(t *testing.T, id, script string, args ...string) api.Command {
 	return c
 }
 
-// ended waits for a detached command to stop running.
 func ended(t *testing.T, c api.Command) api.Command {
 	t.Helper()
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {

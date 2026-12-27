@@ -19,7 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// v1Error is err worded as the machine's other errors are.
 func v1Error(err error) error {
 	var refused *apiclient.APIError
 	if errors.As(err, &refused) {
@@ -113,8 +112,7 @@ func printDeletePlan(plan api.DeletePlan) {
 	}
 }
 
-// v1Operation runs what a route does as an operation: it prints the operation's output
-// and reads its result into out. Ctrl-C stops following; the operation goes on.
+// Ctrl-C stops following; the operation goes on.
 func v1Operation(ctx context.Context, sess *yamux.Session, path string, in, out any, stdout *os.File) error {
 	var id string
 	done, err := client.V1(sess).Operation(ctx, path, in, func(op string) { id = op }, printOutput(stdout))
@@ -127,7 +125,6 @@ func v1Operation(ctx context.Context, sess *yamux.Session, path string, in, out 
 	return json.Unmarshal(done, out)
 }
 
-// printOutput prints an operation's output as it had it: on stdout or stderr.
 func printOutput(stdout *os.File) func(stream, text string) {
 	return func(stream, text string) {
 		w := stdout
@@ -138,7 +135,6 @@ func printOutput(stdout *os.File) func(stream, text string) {
 	}
 }
 
-// v1Path is a /v1 path of parts that may hold anything.
 func v1Path(parts ...string) string {
 	path := "/v1"
 	for _, p := range parts {
@@ -147,7 +143,6 @@ func v1Path(parts ...string) string {
 	return path
 }
 
-// environmentPath is the /v1 path of environment id, or of something of it.
 func environmentPath(id string, parts ...string) string {
 	return v1Path(append([]string{"environments", id}, parts...)...)
 }

@@ -17,24 +17,20 @@ func TestListeningPortsReallocAndDedup(t *testing.T) {
 
 	var b4 strings.Builder
 	b4.WriteString("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n")
-	// Add 35 distinct loopback ports so the ports slice reallocates multiple times.
 	for i := 0; i < 35; i++ {
 		port := 8000 + i
 		fmt.Fprintf(&b4, "%4d: 0100007F:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 1 1 0 0 0 0 -1\n", i, port)
 	}
-	// Non-listening socket should be ignored.
 	fmt.Fprintf(&b4, "  99: 00000000:%04X 00000000:0000 01 00000000:00000000 00:00000000 00000000 0 0 1 1 0 0 0 0 -1\n", 9999)
 	if err := os.WriteFile(tcp4, []byte(b4.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Now add wildcard IPv6 entries for early ports (8000, 8001, 8002) after slice reallocation.
 	var b6 strings.Builder
 	b6.WriteString("  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n")
 	for _, port := range []int{8000, 8001, 8002} {
 		fmt.Fprintf(&b6, "   0: 00000000000000000000000000000000:%04X 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 1 1 0 0 0 0 -1\n", port)
 	}
-	// Also add an IPv6 loopback-only duplicate for 8003 (should remain Loopback=true).
 	fmt.Fprintf(&b6, "   1: 00000000000000000000000001000000:%04X 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 1 1 0 0 0 0 -1\n", 8003)
 	if err := os.WriteFile(tcp6, []byte(b6.String()), 0o644); err != nil {
 		t.Fatal(err)

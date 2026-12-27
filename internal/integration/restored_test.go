@@ -34,7 +34,6 @@ older.commit()
 	return err
 }
 
-// goBack has the lead killed, and started again on that copy.
 func (s *suite) goBack() error {
 	_, err := onHost(s.hosts()[0], killHutchd+"; systemctl stop hutchd; rm -f /var/lib/hutch/state/hutch.db*; install -m 600 "+olderDB+" /var/lib/hutch/state/hutch.db; sync; systemctl start hutchd")
 	return err

@@ -49,7 +49,6 @@ export function OAuthLoginModal({
   /** The credential profile the login goes in; none for a GitHub account. */
   profile?: string | undefined;
   onClose: () => void;
-  /** The login saved. */
   onDone: (entry: AuthEntry) => void;
 }) {
   const adapter = initialAdapter ?? "";

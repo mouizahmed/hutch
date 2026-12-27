@@ -66,13 +66,13 @@ var (
 type want struct {
 	disk, image, svc, src, ram, head, branch, wip, secret, oncreate string
 	// The template's service, where newer secrets must have restarted it.
-	oldSvc string
-	def                                                        string // the memory of the default image's template
-	network, inbound                                           string
-	logins                                                     bool
-	vcpus, mem                                                 int
-	config                                                     int // recorded config version
-	oldConfig                                                  int // and what it is if the box has the version's secrets
+	oldSvc           string
+	def              string // the memory of the default image's template
+	network, inbound string
+	logins           bool
+	vcpus, mem       int
+	config           int // recorded config version
+	oldConfig        int // and what it is if the box has the version's secrets
 }
 
 type made struct {
@@ -100,7 +100,7 @@ type world struct {
 	configThen int // the published version's
 	sources    map[string]string
 	saved      map[string]api.Box // by source, the box a snapshot was saved from, as it was
-	defaultRef map[string]string // a box of the default image, made first
+	defaultRef map[string]string  // a box of the default image, made first
 	sourceHead string
 	image      string // the suite's image on the machine, for boxes without an environment
 	ran        string // the box /v1/run made, which names it itself
@@ -311,7 +311,6 @@ func atoi(s string) int {
 	return n
 }
 
-// check returns what is wrong with each row of the box, nil where nothing is.
 func (w *world) check(m made, phase string) map[string]error {
 	got := map[string]error{}
 	fail := func(err error) map[string]error {
@@ -430,8 +429,6 @@ func (w *world) check(m made, phase string) map[string]error {
 	return got
 }
 
-// ── the ways ─────────────────────────────────────────────────────────────────
-
 func post(path string, body func(id, source string) map[string]any) func(*world, string, string) error {
 	return func(w *world, id, source string) error {
 		p := strings.ReplaceAll(path, "SOURCE", source)
@@ -454,7 +451,6 @@ func tool(name string, args func(w *world, id, source string) map[string]any) fu
 	return func(w *world, id, source string) error { return w.tool(name, args(w, id, source)) }
 }
 
-// runOnce is POST /v1/run keeping its box, which the answer names.
 func runOnce(body func(w *world, source string) map[string]any) func(*world, string, string) error {
 	return func(w *world, _, source string) error {
 		p := body(w, source)
@@ -468,7 +464,6 @@ func runOnce(body func(w *world, source string) map[string]any) func(*world, str
 	}
 }
 
-// runOnceTool is hutch_run_once keeping its box.
 func runOnceTool(body func(w *world, source string) map[string]any) func(*world, string, string) error {
 	return func(w *world, _, source string) error {
 		p := body(w, source)
@@ -497,7 +492,6 @@ func runOnceTool(body func(w *world, source string) map[string]any) func(*world,
 	}
 }
 
-// runPush is hutch run --push, which copies a folder into the new box.
 func runPush(args ...string) func(*world, string, string) error {
 	return func(w *world, id, source string) error {
 		dir := filepath.Join(w.home, "push-"+id)
@@ -521,7 +515,6 @@ func cloud(w *world, id, _ string) error {
 	return err
 }
 
-// scheduled lets the lead make the box itself, at the next minute.
 func scheduled(w *world, _, _ string) error {
 	name := "sched" + w.nonce
 	var before api.Configs
@@ -553,13 +546,10 @@ func scheduled(w *world, _, _ string) error {
 	return fmt.Errorf("the schedule made no box in 3 minutes")
 }
 
-// cloudTool is hutch_move_to_box, which the MCP server over stdio has.
 func cloudTool(w *world, id, _ string) error {
 	return w.tool("hutch_move_to_box", map[string]any{"dir": w.laptop, "name": id, "no_session": true})
 }
 
-// checkout is a new clone of suiteRepo with a commit and a file nobody else has:
-// hutch cloud stashes what it took, so each box gets its own.
 func (w *world) checkout(id string) {
 	w.t.Helper()
 	w.laptop = filepath.Join(w.home, "laptop-"+id)
@@ -639,8 +629,6 @@ func ways() []way {
 		work("work/cli", "", hutch("new", "--work-from", "SOURCE", "--name", "ID", "--cmd", "sleep 600")),
 		work("work/mcp", "", tool("hutch_create_box", func(_ *world, id, s string) map[string]any { return map[string]any{"id": id, "work_from": s} })),
 	)
-	// Each way of copying a box, of a running and of a sleeping source, and of a
-	// snapshot.
 	copies := []way{
 		{"fork/v1", "", post("/v1/boxes/SOURCE/fork", func(id, _ string) map[string]any { return map[string]any{"name": id} })},
 		{"fork/cli", "", hutch("fork", "SOURCE", "--name", "ID")},
@@ -694,7 +682,6 @@ func networkOnly() []way {
 	return out
 }
 
-// makeBox runs way y. A box that could not be made fails every row.
 func (w *world) makeBox(y way, n int) (made, error) {
 	w.t.Helper()
 	source := w.sourceFor(y.from)
@@ -720,7 +707,6 @@ func (w *world) makeBox(y way, n int) (made, error) {
 	return m, err
 }
 
-// batchSize is how many boxes the machine checks at once, beside the sources.
 func batchSize(t *testing.T) int {
 	t.Helper()
 	var workers []api.Worker

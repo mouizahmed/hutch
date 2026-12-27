@@ -75,7 +75,6 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 	return b, nil
 }
 
-// imageNames lists the images on this machine, for an error that names them.
 func (w *Worker) imageNames() string {
 	var names []string
 	ents, _ := os.ReadDir(filepath.Join(w.Root, "images"))
@@ -146,7 +145,6 @@ func (w *Worker) Rename(id, newID string, store *Store, archived bool, meant fun
 	if err := w.free(newID); err != nil {
 		return nil, err
 	}
-	// Boxes are made from it from now on.
 	if err := settleIn(w.snapshots(id), b.Generation); err != nil {
 		return nil, err
 	}
@@ -195,7 +193,6 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 	if b.Store != nil {
 		return nil, fmt.Errorf("box %q is already stored at %s", id, b.Store.Prefix)
 	}
-	// A default template is ready once it has a store.
 	if err := settleIn(w.snapshots(id), b.Generation); err != nil {
 		return nil, err
 	}
@@ -424,7 +421,6 @@ func (w *Worker) copyReference(src, b *Box, store *Store) {
 	b.RefFrom = from
 }
 
-// Wake restores a sleeping box from its latest snapshot.
 func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
@@ -441,7 +437,6 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 	if b.State == Archived {
 		return w.coldWake(ctx, b)
 	}
-	// Awake already: whoever asked has what they wanted.
 	if w.Alive(b) {
 		return b, nil
 	}
@@ -490,8 +485,6 @@ func (w *Worker) TakeColdWakes() []api.ColdWake {
 	return events
 }
 
-// start sets up the box's network, has launch start its VM or sandbox in it, then
-// sends hutch-guest the restore message. On failure everything it created is undone.
 func (w *Worker) start(ctx context.Context, b *Box, guestTimeout time.Duration, launch func(slot) error) error {
 	s, err := w.newNetwork(b.ID, b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains})
 	if err != nil {
@@ -549,7 +542,6 @@ func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration
 	return c.Restore(ctx, guestproto.Restore{UnixNano: time.Now().UnixNano(), BoxID: b.ID, Hostname: b.ID, Seed: seed, PortToken: b.Token})
 }
 
-// SetCreating records whether a box is being created (Box.Creating).
 func (w *Worker) SetCreating(id string, creating bool) (*Box, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
@@ -564,8 +556,6 @@ func (w *Worker) SetCreating(id string, creating bool) (*Box, error) {
 	return b, w.save(b)
 }
 
-// Sleep snapshots a running box and stops its VM. A box asleep already, as one
-// this machine just put to sleep for being idle, is as asked.
 func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
@@ -609,7 +599,6 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	return b, nil
 }
 
-// Checkpoint snapshots a running box and lets it run on: a brief pause.
 func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
@@ -623,8 +612,6 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 	return b, err
 }
 
-// CheckpointRunning checkpoints every alive running box on this worker,
-// skipping any that sleeps or is being removed by then.
 func (w *Worker) CheckpointRunning(ctx context.Context) error {
 	boxes, err := w.List()
 	if err != nil {
@@ -661,7 +648,6 @@ func (w *Worker) TryCheckpoint(ctx context.Context, id string) (*Box, error) {
 
 func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) {
 	b, err := w.loadSavable(ctx, id)
-	// A sleeping box's snapshot is as new as one can be.
 	if asleep(err) {
 		return w.load(id)
 	} else if err != nil {
@@ -760,7 +746,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 		os.RemoveAll(gen)
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
-		b.BaseMem, b.Fresh = "", false // as the record already says
+		b.BaseMem, b.Fresh = "", false
 		// Called off or not, the VM runs on, as after a hutchd killed here.
 		if rerr := m.resume(ctx); rerr != nil {
 			return fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
@@ -804,8 +790,6 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 	return nil
 }
 
-// ForceStop unconditionally stops a box's VM or sandbox. The monitor then records
-// it like any that died.
 func (w *Worker) ForceStop(id string) error {
 	release, err := w.end(id)
 	if err != nil {
@@ -826,7 +810,6 @@ func (w *Worker) Remove(id string) error {
 	return w.RemoveIf(id, func(*Box) bool { return true })
 }
 
-// RemoveIf removes box id if meant says so of what is there under that name.
 func (w *Worker) RemoveIf(id string, meant func(*Box) bool) error {
 	// Before anything of it is ended, and again once nothing changes it.
 	if b, err := w.load(id); err == nil && !meant(b) {
@@ -956,13 +939,11 @@ func (w *Worker) ResumeFromDisk(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
-// asleep reports whether err is loadRunning's for a box that sleeps.
 func asleep(err error) bool {
 	var not NotRunningError
 	return errors.As(err, &not) && not.State.Sleeping()
 }
 
-// NotRunningError: a box that had to be running wasn't.
 type NotRunningError struct {
 	ID    string
 	State State
@@ -979,8 +960,6 @@ func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout,
 	return c.Exec(ctx, e, stdout, stderr)
 }
 
-// WriteFiles writes files into a running box and adds watch to the files its
-// status reports hashes of.
 func (w *Worker) WriteFiles(ctx context.Context, id string, f guestproto.Files, generation int) error {
 	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {
@@ -1000,7 +979,6 @@ func (w *Worker) WriteFiles(ctx context.Context, id string, f guestproto.Files, 
 	return w.guest(b).Files(ctx, f)
 }
 
-// DialPort opens a byte stream to a TCP port on a running box's loopback.
 func (w *Worker) DialPort(ctx context.Context, id string, port int) (net.Conn, error) {
 	b, err := w.loadRunning(id)
 	if err != nil {
@@ -1009,7 +987,6 @@ func (w *Worker) DialPort(ctx context.Context, id string, port int) (net.Conn, e
 	return w.portGuest(b).DialPort(ctx, port)
 }
 
-// GuestVersion returns the protocol version a running box's hutch-guest speaks.
 func (w *Worker) GuestVersion(ctx context.Context, id string) (int, error) {
 	b, err := w.loadRunning(id)
 	if err != nil {
@@ -1055,7 +1032,6 @@ func (w *Worker) GuestThreads(ctx context.Context, id string) (guestproto.Status
 	return w.guest(b).Status(ctx, guestproto.StatusParams{})
 }
 
-// ThreadOp performs a native persistent PTY thread operation inside a running box.
 func (w *Worker) ThreadOp(ctx context.Context, id string, op guestproto.ThreadOp) (*guestproto.ThreadStatus, error) {
 	b, err := w.loadRunning(id)
 	if err != nil {
@@ -1064,7 +1040,6 @@ func (w *Worker) ThreadOp(ctx context.Context, id string, op guestproto.ThreadOp
 	return w.guest(b).Thread(ctx, op)
 }
 
-// Alive reports whether a running box's Firecracker or sandbox process still exists.
 func (w *Worker) Alive(b *Box) bool {
 	return b.State == Running && b.PID > 0 && w.runtime(b).owns(b)
 }
@@ -1076,7 +1051,6 @@ func (b *Box) ReachIP() string {
 	return slot(b.Slot).ReachIP()
 }
 
-// clone makes a copy-on-write copy (reflink) of src at dst.
 func clone(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -1119,7 +1093,7 @@ func (w *Worker) installGuest(disk string) error {
 	guest := filepath.Join(w.Root, "layer", "hutch-guest")
 	fi, err := os.Stat(guest)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil // a worker in tests, with no layer
+		return nil
 	} else if err != nil {
 		return err
 	}

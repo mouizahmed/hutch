@@ -182,8 +182,6 @@ func setConfig(t *testing.T, name, lines string) {
 	})
 }
 
-// listenAPI turns the lead's HTTP API on for the length of t and returns a
-// token for it.
 func listenAPI(t *testing.T) string {
 	t.Helper()
 	// Registered first, so it runs once the settings are back.
@@ -200,7 +198,6 @@ func listenAPI(t *testing.T) string {
 	return token.Secret
 }
 
-// request calls /v1 on the machine itself and returns the status and body.
 func (s *suite) request(method, path string, body any) (int, []byte, error) {
 	return s.send(10*time.Minute, method, path, body)
 }
@@ -237,7 +234,6 @@ func (s *suite) send(limit time.Duration, method, path string, body any, headers
 	return status, out.Bytes()[:i], nil
 }
 
-// v1 is request that wants success.
 func (s *suite) v1(method, path string, body, out any) error {
 	status, reply, err := s.request(method, path, body)
 	if err != nil {
@@ -261,7 +257,6 @@ func (s *suite) must(method, path string, body, out any) {
 	}
 }
 
-// cli runs the hutch CLI as a user with nothing configured on their computer.
 func (s *suite) cli(args ...string) (string, error) {
 	files := os.Getenv("HUTCH_TEST_FILES")
 	if !filepath.IsAbs(files) {
@@ -431,12 +426,10 @@ func traffic(id, want string) (string, error) {
 	return got, nil
 }
 
-// serveScript listens on port 19555 in a box, for the inbound check.
 const serveScript = `perl -MIO::Socket::INET -e 'IO::Socket::INET->new(PeerAddr=>"127.0.0.1:19555") and exit 0; exit 1' 2>/dev/null && exit 0
 nohup perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(Listen=>9,LocalAddr=>"0.0.0.0",LocalPort=>19555,ReuseAddr=>1) or die; while(1){$c=$s->accept or next; sysread($c,$b,4096); print $c "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"; close $c}' >/tmp/serve.log 2>&1 </dev/null &
 for i in $(seq 50); do perl -MIO::Socket::INET -e 'IO::Socket::INET->new(PeerAddr=>"127.0.0.1:19555") and exit 0; exit 1' 2>/dev/null && exit 0; sleep 0.1; done; exit 1`
 
-// inbound is whether /v1 lets a request through to a port of the box.
 func (s *suite) inbound(id string) (string, error) {
 	if _, err := sh(id, serveScript); err != nil {
 		return "", err
@@ -453,12 +446,10 @@ func (s *suite) inbound(id string) (string, error) {
 	return fmt.Sprintf("%d %s", status, body), nil
 }
 
-// cleanupBox removes a box when t ends, if it is there.
 func cleanupBox(t *testing.T, id string) {
 	t.Cleanup(func() { removeBox(t, id) })
 }
 
-// cleanupSnapshot is cleanupBox for a snapshot.
 func cleanupSnapshot(t *testing.T, s *suite, name string) {
 	t.Cleanup(func() {
 		if status, body, err := s.request("DELETE", "/v1/snapshots/"+name, nil); err != nil || status != 200 && status != 404 {
@@ -487,7 +478,6 @@ type testEnv struct {
 	Slug string
 }
 
-// environment makes an environment of suiteRepo, removed when the test ends.
 func (s *suite) environment(name string, recipe map[string]string) *testEnv {
 	s.t.Helper()
 	return s.environmentOf(suiteRepo, name, recipe)
@@ -538,7 +528,6 @@ func (e *testEnv) secret(path, text string) {
 	e.s.must("POST", "/v1/environments/"+e.ID+"/secrets/file", map[string]any{"path": path, "text": text}, nil)
 }
 
-// recipe saves one recipe file over what is there.
 func (e *testEnv) recipe(path, text string) {
 	e.s.t.Helper()
 	var have struct {
@@ -549,8 +538,6 @@ func (e *testEnv) recipe(path, text string) {
 	e.s.must("PUT", "/v1/environments/"+e.ID+"/recipe/file", map[string]any{"path": path, "text": text, "sha": have.SHA}, nil)
 }
 
-// publish builds the environment at ref with the CLI and freezes it as a new
-// template version.
 func (e *testEnv) publish(ref string) (string, error) {
 	args := []string{"template", "build", "--env", e.Slug}
 	if ref != "" {
@@ -580,7 +567,6 @@ func (s *suite) box(id string) (api.Box, error) {
 	return b, err
 }
 
-// userSetup gives the user layer a user-setup.sh for the length of t.
 func userSetup(t *testing.T, script string) {
 	t.Helper()
 	var before api.UserState

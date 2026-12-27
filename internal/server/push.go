@@ -45,8 +45,7 @@ const (
 	pushVAPIDSubject = "https://usehutch.dev"
 	// pushTTL is how long a push service holds a notification for a device
 	// that's offline.
-	pushTTL = 12 * time.Hour
-	// pushMaxDevices bounds the subscriptions one machine keeps.
+	pushTTL        = 12 * time.Hour
 	pushMaxDevices = 100
 	// pushRecordSize is the aes128gcm record size: one record holds a payload.
 	pushRecordSize = 4096
@@ -92,7 +91,6 @@ func pushDeviceID(endpoint string) string {
 	return "push_" + hex.EncodeToString(sum[:8])
 }
 
-// vapidKey is the machine's VAPID key, made on first use.
 func (s *store) vapidKey() (*ecdsa.PrivateKey, error) {
 	read := func() (*ecdsa.PrivateKey, error) {
 		var sealed []byte
@@ -194,8 +192,6 @@ func validPushEndpoint(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// pushSubscribe stores a device's subscription; the same endpoint again
-// replaces its keys and name.
 func (s *Server) pushSubscribe(p api.PushSubscribeParams) (api.PushDevice, error) {
 	u, err := validPushEndpoint(strings.TrimSpace(p.Endpoint))
 	if err != nil {
@@ -266,8 +262,6 @@ func (s *Server) pushInfo() (api.PushInfo, error) {
 	return info, nil
 }
 
-// pushAll sends msg to every subscribed device, at once, and drops the ones
-// whose subscription the push service says is gone.
 func (s *Server) pushAll(ctx context.Context, msg pushMessage) api.NotifyPushResult {
 	var res api.NotifyPushResult
 	devs, err := s.store.pushDevices()
@@ -324,7 +318,6 @@ func (s *Server) pushAll(ctx context.Context, msg pushMessage) api.NotifyPushRes
 	return res
 }
 
-// pushAlert pushes an alert to every device, in the background.
 func (s *Server) pushAlert(msg pushMessage) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -335,8 +328,7 @@ func (s *Server) pushAlert(msg pushMessage) {
 	}()
 }
 
-// sendPush posts one encrypted notification and returns the push service's
-// status; err is set for anything but a 2xx.
+// Err is set for anything but a 2xx.
 func sendPush(ctx context.Context, client *http.Client, k *ecdsa.PrivateKey, sub pushSub, payload []byte) (int, error) {
 	u, err := validPushEndpoint(sub.Endpoint)
 	if err != nil {
@@ -371,8 +363,6 @@ func sendPush(ctx context.Context, client *http.Client, k *ecdsa.PrivateKey, sub
 	return resp.StatusCode, fmt.Errorf("push service answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 }
 
-// vapidAuth is the Authorization header of RFC 8292: a JWT for the push
-// service's origin, signed with ES256, and the public key.
 func vapidAuth(k *ecdsa.PrivateKey, aud string, now time.Time) (string, error) {
 	enc := base64.RawURLEncoding
 	header := enc.EncodeToString([]byte(`{"typ":"JWT","alg":"ES256"}`))
@@ -393,7 +383,6 @@ func vapidAuth(k *ecdsa.PrivateKey, aud string, now time.Time) (string, error) {
 	return "vapid t=" + signing + "." + enc.EncodeToString(sig) + ", k=" + enc.EncodeToString(pub), nil
 }
 
-// encryptPush encrypts payload for a browser's subscription keys (RFC 8291).
 func encryptPush(uaPublic, authSecret, payload []byte) ([]byte, error) {
 	as, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {

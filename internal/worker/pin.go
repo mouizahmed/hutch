@@ -27,10 +27,8 @@ var losesMovedVCPUs = sync.OnceValue(func() bool {
 	return strings.HasPrefix(string(vendor), "Amazon EC2") && bytes.Contains(cpuinfo, []byte(" hypervisor "))
 })
 
-// lastCPU spreads pinned vCPUs over the machine.
 var lastCPU atomic.Uint32
 
-// pin pins the vCPUs of a VM that just started, on a machine that needs it.
 func (m *vm) pin() error {
 	if !losesMovedVCPUs() {
 		return nil

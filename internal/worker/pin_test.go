@@ -11,7 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Only vCPU threads are pinned, each to one CPU.
 func TestPinVCPUs(t *testing.T) {
 	ready, done := make(chan int), make(chan struct{})
 	defer close(done)

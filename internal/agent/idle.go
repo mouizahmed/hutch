@@ -43,8 +43,7 @@ type boxActivity struct {
 	// The activity last saved, and until when a box a restart found running
 	// stays awake: whether it's busy takes a few checks to tell.
 	saved, sleepAfter time.Time
-	// The thread states the server has.
-	reported []api.ThreadState
+	reported          []api.ThreadState
 	// Terminals attached at the last check, and until when output is a redraw:
 	// attaching resizes a window and its app repaints.
 	clients     int
@@ -77,7 +76,6 @@ type monitor struct {
 	diskPaused, diskResumed []string
 }
 
-// dial records a forwarded connection to box opening (+1) or closing (-1).
 func (m *monitor) dial(box string, delta int) {
 	m.dialMu.Lock()
 	defer m.dialMu.Unlock()
@@ -105,7 +103,6 @@ func newMonitor(w *worker.Worker, u *uploader) *monitor {
 	return m
 }
 
-// kick asks for a check and report now.
 func (m *monitor) kick() {
 	select {
 	case m.kicks <- struct{}{}:
@@ -373,8 +370,6 @@ func unixTime(sec int64) time.Time {
 	return time.Unix(sec, 0)
 }
 
-// checkThreads reads awake boxes' thread states between full checks, and tells
-// the server about the boxes whose threads changed.
 func (m *monitor) checkThreads(ctx context.Context, server *atomic.Pointer[yamux.Session]) {
 	boxes, err := m.w.List()
 	if err != nil {

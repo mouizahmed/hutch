@@ -1,6 +1,3 @@
-// Package headless normalizes structured JSONL output from headless agent runs
-// (Claude Code, Codex, OpenCode, pi, or plain-text fallback) into a uniform stream
-// of typed events.
 package headless
 
 import (
@@ -45,10 +42,6 @@ type Event struct {
 	Raw        json.RawMessage `json:"raw,omitempty"`
 }
 
-// ParseLine parses a single line of agent output according to format
-// ("claude-stream-json", "codex-jsonl", "opencode-json", "pi-json", or "" for
-// plain text).
-// Blank lines return nil.
 func ParseLine(format string, line []byte) []Event {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 {
@@ -70,20 +63,15 @@ func ParseLine(format string, line []byte) []Event {
 	}
 }
 
-// LineScanner buffers arbitrary stdout chunks across frame boundaries, splits
-// on '\n', and parses each complete line using ParseLine.
 type LineScanner struct {
 	format string
 	buf    []byte
 }
 
-// NewLineScanner creates a LineScanner for the given headless output format.
 func NewLineScanner(format string) *LineScanner {
 	return &LineScanner{format: format}
 }
 
-// Write appends chunk to the internal buffer and returns all events parsed from
-// complete newline-terminated lines.
 func (s *LineScanner) Write(chunk []byte) []Event {
 	if len(chunk) == 0 {
 		return nil
@@ -109,7 +97,6 @@ func (s *LineScanner) Write(chunk []byte) []Event {
 	return events
 }
 
-// Flush parses any remaining buffered partial line and resets the buffer.
 func (s *LineScanner) Flush() []Event {
 	if len(s.buf) == 0 {
 		return nil
@@ -164,7 +151,6 @@ func stringifyContent(raw json.RawMessage) string {
 	return string(trimmed)
 }
 
-// Print mode emits one JSON result for the turn, including on a timeout.
 func parseAgyResult(line []byte) []Event {
 	var result struct {
 		ID       string `json:"conversation_id"`
@@ -185,8 +171,6 @@ func parseAgyResult(line []byte) []Event {
 	}
 	return append(events, Event{Type: EventResult, SessionID: result.ID, Text: result.Response, Usage: result.Usage, IsError: result.Status != "SUCCESS", Raw: cloneRaw(line)})
 }
-
-// --- claude-stream-json ---
 
 type claudeLine struct {
 	Type         string         `json:"type"`
@@ -316,8 +300,6 @@ func parseClaudeLine(trimmed []byte) []Event {
 		return []Event{{Type: EventText, SessionID: msg.SessionID, Raw: raw}}
 	}
 }
-
-// --- codex-jsonl ---
 
 type codexLine struct {
 	Type     string          `json:"type"`
@@ -547,8 +529,6 @@ func parseCodexLine(trimmed []byte) []Event {
 	}
 }
 
-// --- opencode-json ---
-
 type openCodeLine struct {
 	Type      string          `json:"type"`
 	SessionID string          `json:"sessionID"`
@@ -716,8 +696,6 @@ func parseOpenCodeLine(trimmed []byte) []Event {
 		}}
 	}
 }
-
-// --- pi-json ---
 
 type piLine struct {
 	Type       string        `json:"type"`

@@ -7,7 +7,6 @@ import { RepoInput, useGitHubRepos } from "./RepoPicker";
 
 type Found = { from: RecipeImportSource; files: RecipeImport["files"]; error: string };
 
-/** Picks recipe files to copy, from a GitHub repository's .hutch/ or the template box. */
 export function ImportRecipeModal({
   environment,
   fromBox,

@@ -12,13 +12,11 @@ func TestGatewaySecret(t *testing.T) {
 		field, value string
 		want         bool
 	}{
-		// Token and key fields are secrets however short or odd the value.
 		{"env.ANTHROPIC_AUTH_TOKEN", "sk-short", true},
 		{"env.ANTHROPIC_API_KEY", "abc", true},
 		{"env.ANTHROPIC_AUTH_TOKEN", "", false},
 		{"env.ANTHROPIC_BASE_URL", "https://gw.example.com", false},
 		{"env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1", false},
-		// Custom headers: by the header's name, or a key-like value.
 		{"env.ANTHROPIC_CUSTOM_HEADERS", "X-Feature: on", false},
 		{"env.ANTHROPIC_CUSTOM_HEADERS", "X-Feature: on\nAuthorization: Bearer abc", true},
 		{"env.ANTHROPIC_CUSTOM_HEADERS", "X-Org-Key: k1", true},
@@ -40,7 +38,6 @@ func TestSecret(t *testing.T) {
 			t.Errorf("Secret(%q) = %v", name, !want)
 		}
 	}
-	// Numbers, booleans and blanks are settings whatever the name.
 	for _, v := range []string{"3600000", "true", "  "} {
 		if Secret("CLAUDE_CODE_API_KEY_HELPER_TTL_MS", v) {
 			t.Errorf("Secret(_, %q) = true", v)
@@ -75,7 +72,6 @@ func TestDropEnvSecrets(t *testing.T) {
 	if strings.Contains(body, "bedrock-real") || strings.Contains(body, "ghp_real") {
 		t.Fatalf("env secret kept: %s", body)
 	}
-	// Gateway fields are left for SplitGatewaySecrets to seal; settings stay.
 	if !strings.Contains(body, "gw-tok") || !strings.Contains(body, "8000") || !strings.Contains(body, "opus") {
 		t.Fatalf("too much dropped: %s", body)
 	}

@@ -28,7 +28,6 @@ function single(name: string, rows: number): Piece {
 const DOTS = single("dots", 2);
 const LINE = single("line", 3);
 
-/** Spinner is ascii.rest's dots spinner, sized to sit in a line of text. */
 export function Spinner({ className = "text-ink-3" }: { className?: string | undefined }) {
   const ref = useRef<HTMLPreElement>(null);
   useEffect(() => (ref.current ? mount(ref.current, DOTS) : undefined), []);

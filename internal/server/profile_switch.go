@@ -76,7 +76,6 @@ func (s *Server) setBoxProfile(ctx context.Context, id, profile string) (api.Box
 	return res, nil
 }
 
-// moveGrants puts a box's grants in profile, keeping which logins they are.
 func (s *Server) moveGrants(box, profile string) (from, to string, err error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
@@ -265,8 +264,7 @@ for d in /proc/[0-9]*; do
 done 2>/dev/null
 :`
 
-// readyAgent readies a box's login for an agent about to start there. A failure
-// is logged and the agent starts anyway, and says itself what's wrong.
+// A failure is logged and the agent starts anyway, and says itself what's wrong.
 func (s *Server) readyAgent(ctx context.Context, w *workerConn, box, agent string) {
 	// After the old servers stop, which would take the listing with them.
 	defer s.recordSignInModels(w, box, agent)
@@ -281,8 +279,6 @@ func (s *Server) readyAgent(ctx context.Context, w *workerConn, box, agent strin
 	}
 }
 
-// loginSources splits the adapters' login files into those that hold only a
-// login, and the JSON files whose named keys do, next to other settings.
 func loginSources(set agents.Set) (whole []string, shared []agents.Source) {
 	for _, a := range set.Sorted() {
 		for _, src := range a.Credentials {
@@ -296,7 +292,6 @@ func loginSources(set agents.Set) (whole []string, shared []agents.Source) {
 	return whole, shared
 }
 
-// withoutKeys is a JSON object without some top-level keys, and whether it had any.
 func withoutKeys(data []byte, names []string) ([]byte, bool) {
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(data, &doc) != nil {

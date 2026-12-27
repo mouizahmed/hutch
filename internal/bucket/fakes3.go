@@ -19,18 +19,15 @@ import (
 type FakeS3 struct {
 	*Mem
 	Config Config
-	// Keys are more access keys it accepts, to their secrets.
-	Keys map[string]string
+	Keys   map[string]string
 	// Versioning is the status it reports, "" for never enabled.
 	Versioning string
-	// ObjectLock reports ObjectLockEnabled when true.
 	ObjectLock bool
 	// NoCreates makes it ignore If-None-Match on presigned PUTs, as a provider
 	// that doesn't enforce presigned creates does.
 	NoCreates bool
 }
 
-// secret is the secret of access key ak, if the bucket accepts it.
 func (f *FakeS3) secret(ak string) (string, bool) {
 	if ak == f.Config.AccessKey {
 		return f.Config.SecretKey, true
@@ -39,7 +36,6 @@ func (f *FakeS3) secret(ak string) (string, bool) {
 	return s, ok
 }
 
-// NewFakeS3 serves an empty bucket; give Config's endpoint once it's listening.
 func NewFakeS3() *FakeS3 {
 	return &FakeS3{Mem: NewMem(), Config: Config{Region: "test", Name: "fake", AccessKey: "fake-access", SecretKey: "fake-secret"}}
 }

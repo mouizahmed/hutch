@@ -29,7 +29,6 @@ type Client struct {
 
 // errUnanswered is a connect that got no answer. A restored gVisor box can have
 // a source port it never answers again, so only another connection gets through
-// (HUTCH-350).
 var errUnanswered = errors.New("the box didn't answer")
 
 // Dial opens a raw connection to hutch-guest, retrying failed handshakes for up
@@ -252,7 +251,6 @@ func (c *Client) Files(ctx context.Context, f Files) error {
 	})
 }
 
-// DialPort opens a byte stream to a TCP port on the guest's loopback.
 func (c *Client) DialPort(ctx context.Context, port int) (net.Conn, error) {
 	conn, err := c.Dial(ctx)
 	if err != nil {

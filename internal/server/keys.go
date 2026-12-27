@@ -35,7 +35,6 @@ type caPart struct {
 	Key  []byte `json:"key"`
 }
 
-// keyCA returns the machine's CA, made on first use.
 func (s *Server) keyCA() (cert, key []byte, err error) {
 	p, err := s.store.layerPart(keysPrefix + "ca")
 	if err != nil {
@@ -153,7 +152,6 @@ func placeholdered(files []guestproto.File, secrets []keys.Secret) ([]guestproto
 	return placeholderedBy(files, swaps)
 }
 
-// placeholderedBy is files with each real value in swaps replaced by its placeholder.
 func placeholderedBy(files []guestproto.File, swaps map[string]string) ([]guestproto.File, error) {
 	out := make([]guestproto.File, len(files))
 	for i, f := range files {
@@ -179,8 +177,6 @@ func (s *Server) proxied(ctx context.Context, w *workerConn, box string) bool {
 	return true
 }
 
-// boxFiles returns the stored credential files a box granted creds gets, with
-// logins and MCP keys as placeholders.
 func (s *Server) boxFiles(creds []string) ([]guestproto.File, error) {
 	files, changed, err := s.storedBoxFiles(creds)
 	if err != nil {
@@ -239,7 +235,6 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 			files = append(files, part...)
 		}
 	}
-	// The logins of the box's profile.
 	prof := keys.GrantProfile(creds)
 	if prof == "" {
 		return files, changed, nil
@@ -306,8 +301,7 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 	return append(files, keyFiles...), changed, err
 }
 
-// keyModeFiles produces Claude's approval and Codex's key-mode login from the
-// same provider placeholders used in the environment. Called with keysMu held.
+// Called with keysMu held.
 func (s *Server) keyModeFiles(creds []string, set agents.Set) ([]guestproto.File, error) {
 	prof := keys.GrantProfile(creds)
 	var files []guestproto.File
@@ -342,8 +336,7 @@ func (s *Server) keyModeFiles(creds []string, set agents.Set) ([]guestproto.File
 	return files, nil
 }
 
-// activeKeyPlaceholder is the placeholder of agent's API key in creds' profile
-// when the key is the active credential, and "" otherwise.
+// The placeholder when the key is the active credential, and "" otherwise.
 func (s *Server) activeKeyPlaceholder(creds []string, agent string) (string, error) {
 	profile := keys.GrantProfile(creds)
 	set := s.adapters()
@@ -479,9 +472,7 @@ func (s *Server) keysTable() (keys.Table, error) {
 	return t, nil
 }
 
-// pushKeys sends each worker, or with only just that one, its part of the keys
-// table, and keeps the whole table in the lead's own proxy, which signs and
-// refreshes for theirs. Table builds are serialized under keysMu; RPCs fan out
+// Table builds are serialized under keysMu; RPCs fan out
 // concurrently so one slow worker never stalls the rest.
 func (s *Server) pushKeys(ctx context.Context, only *workerConn) {
 	s.keysMu.Lock()
@@ -556,8 +547,6 @@ func workerTable(t keys.Table, boxes []api.Box, w *workerConn) keys.Table {
 	return out
 }
 
-// keysRefreshed stores a login's new real values after the lead's proxy
-// refreshed it.
 func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) error {
 	if prof, _ := splitProfLogin(p.Adapter); prof == "" || (strings.Contains(p.Adapter, "/") && !isMCPGrantLogin(p.Adapter)) {
 		return fmt.Errorf("%s doesn't refresh", p.Adapter)
@@ -579,7 +568,6 @@ func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) e
 	return nil
 }
 
-// storeRefresh stores a refresh, under the name its login goes by now.
 func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
@@ -676,8 +664,6 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	})
 }
 
-// boxKeys points a box at its keys proxy: the machine's CA in its trust store,
-// and the proxy in every process's environment (guestproto.EnvPath).
 func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 	defer s.envWrites.lock(box)()
 	ctx = withoutWake(ctx, box)
@@ -724,7 +710,7 @@ printf '%s' "$2" > "$4"; chmod 644 "$4"`
 	return s.run(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-c", script, "sh", strings.TrimSpace(string(cert)), env, keys.CAPath, guestproto.EnvPath}}, io.Discard, io.Discard)
 }
 
-// loginRevoked tells you, once until it works again, that a login's provider
+// Tells you once, until it works again, that a login's provider refused its refresh:
 // refused its refresh: a lead restored from a backup taken before a rotation
 // has a dead refresh token, and so does a login revoked elsewhere.
 func (s *Server) loginRevoked(login string) {
@@ -749,7 +735,6 @@ func (s *Server) loginRevoked(login string) {
 	s.notify("login", "", "Login needs signing in again", msg)
 }
 
-// loginWorks forgets that a login was refused, once it's refreshed or captured.
 func (s *Server) loginWorks(login string) {
 	s.mu.Lock()
 	delete(s.revoked, login)

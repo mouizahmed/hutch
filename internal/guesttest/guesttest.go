@@ -1,4 +1,3 @@
-// Package guesttest stands in for a box's hutch-guest behind a fake machine.
 package guesttest
 
 import (

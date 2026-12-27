@@ -160,7 +160,6 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 // runner busy restoring a snapshot has taken over 10 seconds (HUTCH-165).
 const socketTimeout = 30 * time.Second
 
-// fileTail is up to the last n bytes of a file, trimmed, or "".
 func fileTail(path string, n int64) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -355,13 +354,11 @@ func (w *Worker) fcCgroup(id string) string {
 	return filepath.Join("/sys/fs/cgroup/firecracker", JailID(id))
 }
 
-// cmdline is the arguments of the process pid; none once it has exited.
 func cmdline(pid int) []string {
 	data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	return strings.Split(string(data), "\x00")
 }
 
-// isVM reports whether pid is box id's jailer, or the Firecracker it became.
 func isVM(pid int, id string) bool {
 	args := cmdline(pid)
 	i := slices.Index(args, "--id")
@@ -384,7 +381,6 @@ func (w *Worker) saveFCLog(id string) {
 	io.Copy(dst, src)
 }
 
-// ConsoleInput opens a running box's serial console input.
 func (w *Worker) ConsoleInput(id string) (*os.File, error) {
 	b, err := w.load(id)
 	if err != nil {

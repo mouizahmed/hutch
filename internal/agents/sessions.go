@@ -20,8 +20,6 @@ type Session struct {
 	Modified time.Time
 }
 
-// SessionsRoot is the directory, relative to home, that the adapter's sessions glob
-// searches.
 func (a *Adapter) SessionsRoot() string {
 	root := strings.TrimPrefix(a.Sessions, "~/")
 	if i := strings.IndexAny(root, "*?["); i >= 0 {
@@ -115,8 +113,6 @@ func newestFile(files []string) (string, time.Time) {
 	return best, at
 }
 
-// codexMeta reads a Codex session's first line: its id, working directory, and
-// whether it is a subagent's.
 func codexMeta(path string) (id, cwd string, subagent bool) {
 	f, err := os.Open(path)
 	if err != nil {

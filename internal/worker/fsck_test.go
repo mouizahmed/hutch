@@ -15,7 +15,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// makeDisk makes an ext4 disk with hutch-guest, a folder sub and a file work.
 func makeDisk(t *testing.T, path, work string) { t.Helper(); makeDiskOf(t, path, work, "1024", "4M") }
 
 func makeDiskOf(t *testing.T, path, work, block, size string) {
@@ -70,7 +69,6 @@ func fillDeadBox(t *testing.T, w *Worker, gen int) (live string) {
 	return live
 }
 
-// expect is that the box is as said, and its newest snapshot holds work.
 func expect(t *testing.T, w *Worker, state State, gen int, work string) {
 	t.Helper()
 	b, err := w.load("b")
@@ -93,7 +91,6 @@ func ruin(t *testing.T, disk string) {
 	}
 }
 
-// fakeFsck puts a script in e2fsck's place until the test ends.
 func fakeFsck(t *testing.T, script string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -159,7 +156,6 @@ func TestDeadBoxKeepsItsDisk(t *testing.T) {
 	}
 }
 
-// overwrite puts noise where folder's entries are.
 func overwrite(t *testing.T, disk, folder string) {
 	t.Helper()
 	out, err := exec.Command("debugfs", "-R", "blocks "+folder, disk).Output()
@@ -272,7 +268,6 @@ func TestDeadBoxCanBeSetAside(t *testing.T) {
 	if crashes := w.Crashes(); len(crashes) != 1 || !crashes[0].Slept {
 		t.Fatalf("reported %+v", crashes)
 	}
-	// Nothing could be made from it as a template version.
 	if _, err := w.Rename("b", "env-v1", nil, false, nil); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatal(err)
 	}

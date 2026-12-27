@@ -1,5 +1,3 @@
-// Conflict markers in a file, as text segments and conflict blocks, and the
-// file put back together from a choice per block.
 
 interface TextSegment {
   kind: "text";

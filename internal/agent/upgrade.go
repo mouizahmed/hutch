@@ -20,7 +20,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
-// DefaultDaemonPath is where hutchd is installed on a machine.
 const DefaultDaemonPath = "/usr/local/bin/hutchd"
 
 // UpgradeHooks lets tests override the host binary path, KVM check, and

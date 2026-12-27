@@ -15,7 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// changedSince is which of categories (all without any) changed after version.
+// No categories means all of them.
 func changedSince(changed map[string]int, version int, categories ...string) []string {
 	if len(categories) == 0 {
 		categories = slices.Collect(maps.Keys(changed))
@@ -29,13 +29,11 @@ func changedSince(changed map[string]int, version int, categories ...string) []s
 	return out
 }
 
-// workBox reports whether b is one of e's boxes to work in. A doctor's isn't: it's
-// recorded as one, but has no place in the bucket.
+// A doctor's box is recorded as one, but has no place in the bucket.
 func workBox(e api.Environment, b api.Box) bool {
 	return b.Environment == e.ID && b.Kind == api.BoxWork && (b.UID != "" || !strings.HasPrefix(b.ID, doctorBox))
 }
 
-// outdatedBox reports whether work box b was set up with older config than e's.
 func outdatedBox(e api.Environment, b api.Box) bool {
 	return b.ConfigVersion > 0 && b.ConfigVersion < e.ConfigVersion
 }
@@ -70,8 +68,6 @@ func (s *Server) httpEnvironmentApplyConfig(w http.ResponseWriter, r *http.Reque
 	writeResult(w, http.StatusOK, out, err)
 }
 
-// applyEnvironmentConfig applies environment id's config to the named boxes of
-// it, else to every one with older config that tok may reach.
 func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, id string, boxes []string) (applyConfigHTTPResponse, error) {
 	var none applyConfigHTTPResponse
 	e, err := s.environment(id)
@@ -122,8 +118,6 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 	return out, nil
 }
 
-// applyConfig brings a running box up to e's secrets, logins and network, and
-// records that it has e's config. What is on its disk from the template stays.
 func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map[string]int, b api.Box) (changes []string, err error) {
 	if b.Creating != "" {
 		return nil, stillCreating(b.ID)
@@ -194,7 +188,6 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 			}
 		}
 	}
-	// A box's own network policy stays unless isolation decides it.
 	if e.Isolated || m.isolated && settings {
 		want, _, err := s.newNetwork(ctx, e, "", nil)
 		mode, domains := want.Mode, want.Domains

@@ -17,8 +17,6 @@ func (s *Server) registerOperationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/operations/{id}/give-up", s.withAuth("boxes:write", s.httpOperationCancel(true)))
 }
 
-// opVisible reports whether the token may see the operation: one on a box needs
-// the box; one without a box (an environment's) needs a token that isn't limited to boxes.
 func opVisible(tok *api.APIToken, o api.Operation) bool {
 	if o.Box != "" {
 		return tok.AllowsBox(o.Box)
@@ -67,8 +65,6 @@ func (s *Server) httpOperations(w http.ResponseWriter, r *http.Request, tok *api
 	writeJSON(w, http.StatusOK, out)
 }
 
-// httpOperation reads an operation, or with Accept: text/event-stream follows
-// it: the output it kept, then what it prints, then its result or error.
 func (s *Server) httpOperation(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	op, info, err := s.visibleOp(tok, r.PathValue("id"))
 	if err != nil {

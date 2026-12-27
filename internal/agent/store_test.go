@@ -11,7 +11,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
-// A default template is uploaded only when a box made from it is, and first.
 func TestTemplateIsUploadedForTheBoxesThatShareIt(t *testing.T) {
 	const ns = durable.SharedPrefix + "b-t"
 	box := func(id, environment, shared string, generation int) *worker.Box {

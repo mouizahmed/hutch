@@ -110,7 +110,6 @@ func servePorts(ctx context.Context, ln net.Listener) {
 	}
 }
 
-// checkToken reads the client's "TOKEN <t>" line and answers "OK" when it matches.
 func checkToken(conn net.Conn, token string) bool {
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	line, err := guestproto.ReadLine(conn)
@@ -127,7 +126,6 @@ func checkToken(conn net.Conn, token string) bool {
 	return true
 }
 
-// responder serializes frames written by concurrent output streams.
 type responder struct {
 	mu   sync.Mutex
 	conn net.Conn
@@ -168,7 +166,6 @@ func closeOthers(keep net.Conn) {
 	}
 }
 
-// handle answers the request on conn, which must be of type only when that's set.
 func handle(ctx context.Context, conn net.Conn, only guestproto.RequestType) {
 	defer conn.Close()
 	var req guestproto.Request
@@ -186,8 +183,6 @@ func handle(ctx context.Context, conn net.Conn, only guestproto.RequestType) {
 	}
 }
 
-// session counts conn as an open session, and tracks it for closeOthers,
-// until the func it returns.
 func session(conn net.Conn) func() {
 	sessions.Add(1)
 	track(conn, true)

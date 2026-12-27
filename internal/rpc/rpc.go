@@ -36,17 +36,15 @@ const (
 )
 
 type Frame struct {
-	Type     string          `json:"type"`
-	Result   json.RawMessage `json:"result,omitempty"`
-	Error    string          `json:"error,omitempty"`
-	Code     Kind            `json:"code,omitempty"` // an error frame's Kind
-	Data     []byte          `json:"data,omitempty"`
-	ExitCode int             `json:"exit_code,omitempty"`
-	// Operation is an operation frame's operation ID.
-	Operation string `json:"operation,omitempty"`
+	Type      string          `json:"type"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Code      Kind            `json:"code,omitempty"` // an error frame's Kind
+	Data      []byte          `json:"data,omitempty"`
+	ExitCode  int             `json:"exit_code,omitempty"`
+	Operation string          `json:"operation,omitempty"`
 }
 
-// Out sends intermediate frames (output streams) from a handler.
 type Out struct {
 	mu     sync.Mutex
 	conn   net.Conn
@@ -89,7 +87,6 @@ func (o *Out) send(f Frame) error {
 func (o *Out) Stdout(b []byte) error { return o.send(Frame{Type: FrameStdout, Data: b}) }
 func (o *Out) Stderr(b []byte) error { return o.send(Frame{Type: FrameStderr, Data: b}) }
 
-// Operation tells the caller which operation its call follows.
 func (o *Out) Operation(id string) error {
 	if o == nil {
 		return nil
@@ -115,7 +112,6 @@ func (f writerFunc) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// ExitCode is returned by a handler to end the call with an exit frame.
 type ExitCode int
 
 type Handler func(ctx context.Context, params json.RawMessage, out *Out) (any, error)
@@ -223,13 +219,10 @@ func Plain(err error) string {
 		"it took too long to answer: the machine may be busy or its disk slow; try again, or run hutch doctor")
 }
 
-// Call calls method and decodes its result into result (which may be nil),
-// dropping any output it streams first.
 func Call(ctx context.Context, sess *yamux.Session, method string, params, result any) error {
 	return CallOutput(ctx, sess, method, params, result, io.Discard, io.Discard)
 }
 
-// CallOutput calls a method that streams output before its result.
 func CallOutput(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
 	return CallFollow(ctx, sess, method, params, result, stdout, stderr, nil)
 }
@@ -261,7 +254,6 @@ func CallFollow(ctx context.Context, sess *yamux.Session, method string, params,
 	})
 }
 
-// Exec calls a method that streams output and ends with an exit code.
 func Exec(ctx context.Context, sess *yamux.Session, method string, params any, stdout, stderr io.Writer) (int, error) {
 	code := -1
 	err := Stream(ctx, sess, method, params, func(f Frame) error {
@@ -290,7 +282,6 @@ func Decode(params json.RawMessage, v any) error {
 	return json.Unmarshal(params, v)
 }
 
-// Typed adapts a handler with decoded params into a Handler.
 func Typed[P any](fn func(context.Context, P, *Out) (any, error)) Handler {
 	return func(ctx context.Context, params json.RawMessage, out *Out) (any, error) {
 		var p P
@@ -327,12 +318,10 @@ func Relay(ctx context.Context, to *yamux.Session, method string, params json.Ra
 	return result, nil
 }
 
-// WriteError ends a stream with an error frame.
 func WriteError(conn net.Conn, err error) error {
 	return wire.WriteMax(conn, errorFrame(err), wire.MaxRPCFrame)
 }
 
-// OpenStream sends a request for a StreamHandler and returns the stream.
 func OpenStream(ctx context.Context, sess *yamux.Session, method string, params any) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

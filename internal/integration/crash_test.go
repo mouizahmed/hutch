@@ -39,7 +39,6 @@ func killAt(t *testing.T, path string, op func() error) error {
 	if now := remote(t, "systemctl", "show", "--property=MainPID", "--value", "hutchd"); now == pid {
 		return errorf("the crash point %s was never reached (the operation ended with %v)", path, err)
 	}
-	// The restarted lead takes in what its machine reports.
 	time.Sleep(8 * time.Second)
 	return nil
 }
@@ -109,7 +108,6 @@ func TestCrashPoints(t *testing.T) {
 			return s.v1("POST", path, body, nil)
 		}
 	}
-	// killWhen runs op and kills hutchd as soon as reached says so.
 	killWhen := func(reached func(), op func() error) {
 		done := goDo(op)
 		reached()
@@ -118,7 +116,6 @@ func TestCrashPoints(t *testing.T) {
 		waitForDaemon(t)
 		time.Sleep(8 * time.Second)
 	}
-	// boxAt waits for box to be listed with this much of its create left.
 	boxAt := func(box string, creating ...string) {
 		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(20 * time.Millisecond) {
 			if b, err := s.box(box); err == nil && slices.Contains(creating, b.Creating) {
@@ -180,7 +177,6 @@ func TestCrashPoints(t *testing.T) {
 		}
 	}
 
-	// Saving a snapshot and deleting it: there's the whole of it, or nothing.
 	for _, p := range []struct{ step, file string }{
 		{"dir-made", "/rootfs.ext4"},
 		{"copied", "/snapshots/1/rootfs.ext4"},
@@ -286,8 +282,6 @@ func TestCrashPoints(t *testing.T) {
 		}())
 	}
 
-	// Resizing a sleeping box: killed as its new size is about to be recorded,
-	// then done again.
 	s.must("POST", "/v1/boxes/"+sleeper+"/sleep", nil, nil)
 	resize := func() error { _, err := s.cli("resize", sleeper, "--cpu", "2"); return err }
 	if err := killAt(t, boxesDir+sleeper+"/box.json.tmp", resize); err != nil {
@@ -343,7 +337,6 @@ func TestCrashPoints(t *testing.T) {
 			j.report(t, "publish/"+p.step, err)
 		})
 	}
-	// A version whose save is damaged as it's written: no box can start from it.
 	t.Run("publish-broken", func(t *testing.T) {
 		defer s.under(t)()
 		env := s.environment("broken", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
@@ -373,7 +366,6 @@ func TestCrashPoints(t *testing.T) {
 			return nil
 		}())
 	})
-	// Deleting: killed once its VM is stopped, as its folder is about to go.
 	box := "crash-delete-" + s.nonce
 	cleanupBox(t, box)
 	create := making(box, map[string]any{"environment": e.ID}, "/v1/boxes")

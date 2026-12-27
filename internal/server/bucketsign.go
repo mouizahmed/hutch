@@ -35,8 +35,7 @@ const (
 	// leadTermsAhead is how many terms above the lead's a worker can read the
 	// record of without the lead.
 	leadTermsAhead = 16
-	// maxSign bounds the requests one sign call asks for.
-	maxSign = 2048
+	maxSign        = 2048
 )
 
 // presigner is a bucket that can presign requests: the real one, not a test's
@@ -46,8 +45,6 @@ type presigner interface {
 	PresignList(prefix string, expires time.Duration) string
 }
 
-// creates reports whether the vault's bucket enforces presigned creates, probing
-// it the first time it's asked.
 func (v *vault) creates(ctx context.Context) bool {
 	v.createsMu.Lock()
 	defer v.createsMu.Unlock()
@@ -69,8 +66,7 @@ func (v *vault) creates(ctx context.Context) bool {
 	return v.createsOK
 }
 
-// bucketURLs are a linked worker's heartbeat and lead record URLs, or nil when
-// the bucket can't presign.
+// nil when the bucket can't presign.
 func (s *Server) bucketURLs(v *vault, workerID string) *bucket.URLs {
 	ps, ok := v.bucket.(presigner)
 	if !ok {
@@ -92,8 +88,6 @@ func (s *Server) bucketURLs(v *vault, workerID string) *bucket.URLs {
 	return u
 }
 
-// renewBucketURLs sends linked workers new heartbeat and lead record URLs before
-// theirs expire.
 func (s *Server) renewBucketURLs(ctx context.Context) {
 	for {
 		select {
@@ -112,8 +106,6 @@ func (s *Server) renewBucketURLs(ctx context.Context) {
 	}
 }
 
-// ownedStore checks that box is on the worker and stored at store, at the box's
-// current ownership number, and returns that store.
 func (s *Server) ownedStore(workerID, box string, store *api.Store) (*api.Store, error) {
 	if store == nil {
 		return nil, errors.New("no store given")
@@ -135,8 +127,7 @@ func (s *Server) ownedStore(workerID, box string, store *api.Store) (*api.Store,
 	return want, nil
 }
 
-// readable reports whether a worker hosting environments may read key: any chunk
-// (useless without its environment's key), and the backups of those environments.
+// A chunk is useless without its environment's key, so any chunk may be read.
 func (s *Server) readable(key string, environments map[string]bool) bool {
 	if id, ok := strings.CutPrefix(key, "chunks/"); ok {
 		return durable.ValidChunkID(id)
@@ -202,7 +193,6 @@ func (s *Server) bucketSign(ctx context.Context, workerID string, p api.BucketSi
 	return out, nil
 }
 
-// bucketPut writes a chunk or manifest of a box a worker owns.
 func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPutParams) error {
 	v := s.vault.Load()
 	if v == nil {
@@ -276,9 +266,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	return s.recordBackup(ctx, st, owner, gen)
 }
 
-// writeGate counts the lead's writes of boxes' manifests in flight, by the box's
-// prefix. A write begins before its box is looked up, so once a deleted box's have
-// ended, nothing more is written there.
+// A write begins before its box is looked up, so once a deleted box's have ended, nothing more is written there.
 type writeGate struct {
 	mu      sync.Mutex
 	left    chan struct{} // closed and replaced as each write ends
@@ -303,7 +291,6 @@ func (g *writeGate) enter(prefix string) (leave func()) {
 	}
 }
 
-// wait returns once no write that has begun at or under prefix is left.
 func (g *writeGate) wait(ctx context.Context, prefix string) error {
 	for {
 		g.mu.Lock()
@@ -349,8 +336,6 @@ func (g *chunkGuard) start() {
 	g.sweeping, g.recent, g.condemned = true, map[string]bool{}, nil
 }
 
-// condemn returns the chunks of ids the sweep may delete, and holds them as
-// being deleted until stop.
 func (g *chunkGuard) condemn(ids []string) []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -373,8 +358,6 @@ func (g *chunkGuard) stop() {
 	g.checked = nil
 }
 
-// use claims ids for a manifest about to be written, until release: it fails
-// when a sweep is deleting one, and otherwise keeps a sweep from starting to.
 func (g *chunkGuard) use(ids []string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -410,7 +393,6 @@ func (g *chunkGuard) release(ids []string) {
 	}
 }
 
-// check fails unless every chunk in ids is in the bucket.
 func (g *chunkGuard) check(ctx context.Context, b bucket.Bucket, prefix string, ids []string) error {
 	g.mu.Lock()
 	known := g.checked[prefix]
@@ -433,7 +415,6 @@ func (g *chunkGuard) check(ctx context.Context, b bucket.Bucket, prefix string, 
 	return eg.Wait()
 }
 
-// written records the chunks of a manifest the lead wrote under prefix.
 func (g *chunkGuard) written(prefix string, ids []string) {
 	set := make(map[string]bool, len(ids))
 	for _, id := range ids {

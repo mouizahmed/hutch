@@ -40,7 +40,6 @@ const (
 	tailnetWait = 15 * time.Second
 )
 
-// tailnetNode is the running node and its listeners.
 type tailnetNode struct {
 	srv      *tsnet.Server
 	hostname string
@@ -65,7 +64,6 @@ func (n *tailnetNode) setErr(err error) {
 	n.mu.Unlock()
 }
 
-// tailnetConfig is the stored row: a node to run.
 type tailnetConfig struct {
 	hostname, controlURL string
 	authKey              []byte // sealed; nil when none was given
@@ -87,7 +85,6 @@ func (s *store) putTailnet(c tailnetConfig) error {
 	return err
 }
 
-// deleteTailnet forgets the node: its row and its state.
 func (s *store) deleteTailnet() error {
 	err := s.onDisk(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM tailnet`); err != nil {
@@ -180,7 +177,6 @@ func validControlURL(raw string) error {
 	return nil
 }
 
-// startTailnet starts the stored node, if there is one, unless one runs.
 func (s *Server) startTailnet(ctx context.Context) error {
 	c, err := s.store.tailnet()
 	if err != nil || c == nil {
@@ -263,7 +259,6 @@ func (s *Server) newTailnetNode(ctx context.Context, c *tailnetConfig) (*tailnet
 	return n, nil
 }
 
-// serveTailnet serves h on a listener of the node until ctx ends.
 func serveTailnet(ctx context.Context, ln net.Listener, h http.Handler) error {
 	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		BaseContext: func(net.Listener) context.Context {
@@ -421,7 +416,6 @@ func (s *Server) stopTailnet() {
 	}
 }
 
-// isTailnetHost reports whether host is the node's MagicDNS name or its short form.
 func (s *Server) isTailnetHost(host string) bool {
 	s.tailnetMu.Lock()
 	n := s.tailnetNode
@@ -439,7 +433,6 @@ func (s *Server) isTailnetHost(host string) bool {
 	return false
 }
 
-// tailnetStatusNow is the node's state as it is.
 func (s *Server) tailnetStatusNow(ctx context.Context) (api.TailnetStatus, error) {
 	c, err := s.store.tailnet()
 	if err != nil {
@@ -520,8 +513,6 @@ func (s *Server) tailnetPreviewPort() string {
 	return s.tailnetNode.previewPort
 }
 
-// tailnetUp joins the lead to a tailnet: stores the node's settings, starts it,
-// and waits a little for it to run or to have an approval link.
 func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams) (api.TailnetStatus, error) {
 	p.AuthKey = strings.TrimSpace(p.AuthKey)
 	p.ControlURL = strings.TrimRight(strings.TrimSpace(p.ControlURL), "/")
@@ -598,8 +589,6 @@ func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams) (api.Tail
 	}
 }
 
-// tailnetDown leaves the tailnet: the node logs out, its listeners close, and
-// its state and auth key are deleted.
 func (s *Server) tailnetDown() error {
 	s.tailnetMu.Lock()
 	n := s.tailnetNode
@@ -617,7 +606,6 @@ func (s *Server) tailnetDown() error {
 	return nil
 }
 
-// viaTailnetKey marks a request that came in over the tailnet node.
 type viaTailnetKey struct{}
 
 func viaTailnet(r *http.Request) bool {
@@ -664,7 +652,6 @@ func (s *Server) httpTailnetDown(w http.ResponseWriter, r *http.Request, _ *api.
 	writeResult(w, http.StatusOK, api.TailnetStatus{State: api.TailnetOff}, s.tailnetDown())
 }
 
-// doctorTailnet is doctor's check of the tailnet node.
 func (s *Server) doctorTailnet(ctx context.Context) api.Check {
 	c := api.Check{Area: "machine", Name: "tailnet", Status: "ok"}
 	st, err := s.tailnetStatusNow(ctx)

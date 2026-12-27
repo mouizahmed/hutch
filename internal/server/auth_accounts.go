@@ -15,13 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// An agent keeps one sign-in per account in a profile, told apart by the
-// account its provider names (an email, login or account ID). The active one
-// is primaryAccount, the one boxes, the keys proxy and refreshes use. Each
-// other is kept under accountSlot with its files, keys and meta, and isn't
-// refreshed. Making one active swaps them, and the newly active sign-in takes
-// over the active one's placeholders: the copies boxes hold then stand for its
-// tokens, so running agents use it on their next request.
+// Switching sign-ins hands the active one's placeholders to the newly active sign-in: the copies boxes hold then stand for its tokens, so running agents use it on their next request.
 const accountSlotPrefix = "account:"
 
 func accountSlot(label string) string { return accountSlotPrefix + url.PathEscape(label) }
@@ -75,7 +69,6 @@ func (s *Server) loadSignInAt(prof, agent, slot, prefix string) (*storedLogin, e
 	return in, nil
 }
 
-// otherSignIns is an agent's sign-ins besides the active one, by label.
 func (s *Server) otherSignIns(prof, agent string) ([]*storedLogin, error) {
 	prefix := loginPrefix(prof, agent)
 	parts, err := s.store.layerParts(prefix + accountSlotPrefix)
@@ -116,7 +109,6 @@ func signInPartNames(prof, agent, slot string) []string {
 	return []string{loginPart(prof, agent, slot, "files"), loginPart(prof, agent, slot, "keys"), accountMetaPart(prof, agent, slot), loginPart(prof, agent, slot, "account")}
 }
 
-// storedSignIn is the stored sign-in to label besides the active one.
 func (s *Server) storedSignIn(prof, agent, label string) (*storedLogin, error) {
 	others, err := s.otherSignIns(prof, agent)
 	if err != nil {

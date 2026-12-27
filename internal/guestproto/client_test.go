@@ -30,7 +30,6 @@ func TestDialClearsDeadline(t *testing.T) {
 			return
 		}
 		io.WriteString(conn, "OK 1\n")
-		// Wait past the caller's dial deadline before echoing.
 		buf := make([]byte, 4)
 		if _, err := io.ReadFull(conn, buf); err != nil {
 			return
@@ -47,7 +46,6 @@ func TestDialClearsDeadline(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// Wait until the dial context's deadline has expired.
 	time.Sleep(80 * time.Millisecond)
 
 	if _, err := io.WriteString(conn, "ping"); err != nil {
@@ -195,7 +193,6 @@ func FuzzClientResponses(f *testing.F) {
 		f.Fatal(err)
 	}
 	defer ln.Close()
-	// The same reply to every connection: a command takes a dropped one up again.
 	var current atomic.Pointer[[]byte]
 	go func() {
 		for {
@@ -258,7 +255,6 @@ func FuzzClientResponses(f *testing.F) {
 	})
 }
 
-// FuzzReadLine checks the handshake reader never reads past its bound.
 func FuzzReadLine(f *testing.F) {
 	f.Add([]byte("OK 1\n"))
 	f.Add(bytes.Repeat([]byte("a"), 300))

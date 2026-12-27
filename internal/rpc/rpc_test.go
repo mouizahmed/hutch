@@ -168,7 +168,6 @@ func TestTerminalFrameValidationAndTyped(t *testing.T) {
 	}
 }
 
-// An error's Kind crosses the call; an error without one arrives without one.
 func TestErrorKindCrossesCall(t *testing.T) {
 	a, b := net.Pipe()
 	cfg := yamux.DefaultConfig()
@@ -205,8 +204,6 @@ func TestErrorKindCrossesCall(t *testing.T) {
 	}
 }
 
-// A call that follows an operation learns its ID before any output, and a
-// plain CallOutput ignores the frame.
 func TestOperationFrameReachesTheCaller(t *testing.T) {
 	a, b := net.Pipe()
 	cfg := yamux.DefaultConfig()
@@ -243,7 +240,6 @@ func TestOperationFrameReachesTheCaller(t *testing.T) {
 	if err := CallOutput(t.Context(), client, "op", struct{}{}, &got, &out, &out); err != nil || out.String() != "hello" {
 		t.Fatalf("CallOutput: %v, output %q", err, out.String())
 	}
-	// A handler called directly, without a connection, ignores it.
 	var direct bytes.Buffer
 	if err := NewOutWriters(&direct, &direct).Operation("op-2"); err != nil || direct.Len() != 0 {
 		t.Fatalf("direct: %v, wrote %q", err, direct.String())

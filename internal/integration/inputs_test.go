@@ -17,8 +17,7 @@ import (
 
 const (
 	oneRepoSize = "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n"
-	// maxName is the longest name a box may have.
-	maxName = 63
+	maxName     = 63
 )
 
 // outcome is what a request that may be refused did: nil when it succeeded, or
@@ -125,7 +124,6 @@ hostname >> "$HOME/oncreate.log"
 	e.mustPublish("")
 	in := func() map[string]any { return map[string]any{"environment": e.ID} }
 
-	// ── names ──
 	cell("name/longest", func(t *testing.T) error {
 		_, err := s.create(box(t, long("long", maxName)), in())
 		return err
@@ -255,7 +253,6 @@ hostname >> "$HOME/oncreate.log"
 	repo("lfs", "github.com/cbeams/lfs-test", suiteDockerfile+"RUN apt-get update && apt-get install -y git-lfs && git lfs install --system\n",
 		`head -c 5 sample.pdf | grep -q '%PDF' || echo "sample.pdf is not the file: $(head -c 60 sample.pdf)"`, "lfs")
 
-	// A repository inside the checkout goes where its box's work goes.
 	cell("git/nested", func(t *testing.T) error {
 		source := box(t, "nest-src-"+s.nonce)
 		if _, err := s.create(source, in()); err != nil {
@@ -462,7 +459,7 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 			b, err := s.box(id)
 			return running != "" && err == nil && b.State == api.BoxRunning
 		})
-		time.Sleep(20 * time.Second) // into the script
+		time.Sleep(20 * time.Second)
 		s.must("POST", "/v1/operations/"+running+"/cancel", nil, nil)
 		select {
 		case err := <-making:
@@ -479,7 +476,6 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		return s.used(id)
 	})
 
-	// ── sizes ──
 	for _, c := range []struct {
 		name  string
 		body  map[string]any

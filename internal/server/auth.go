@@ -47,7 +47,6 @@ type authRecord struct {
 	Updated  time.Time `json:"updated"`
 }
 
-// grantLogin is the login a box is granted to get the record.
 func (r authRecord) grantLogin() string { return profLogin(r.Profile, r.ID) }
 
 type authMeta struct {
@@ -128,7 +127,6 @@ func hostTargetFromHTTPS(raw string) (string, error) {
 	return strings.ToLower(u.Hostname()), nil
 }
 
-// authRecords is every record in a profile.
 func (s *Server) authRecords(profile string) ([]authRecord, error) {
 	parts, err := s.store.layerParts(profileParts(profile) + "auth/")
 	if err != nil {
@@ -150,7 +148,6 @@ func (s *Server) authRecords(profile string) ([]authRecord, error) {
 	return out, nil
 }
 
-// allAuthRecords is every profile's records.
 func (s *Server) allAuthRecords() ([]authRecord, error) {
 	names, err := s.profileNames()
 	if err != nil {
@@ -285,8 +282,7 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 	return rec, nil
 }
 
-// httpProviderEnv returns KEY=VALUE lines (placeholders and base URLs) for the
-// protocol "http" custom providers granted by creds. Caller holds keysMu.
+// The caller holds keysMu.
 func (s *Server) httpProviderEnv(creds []string) ([]string, error) {
 	profile := keys.GrantProfile(creds)
 	if profile == "" {
@@ -314,8 +310,7 @@ func (s *Server) httpProviderEnv(creds []string) ([]string, error) {
 	return lines, nil
 }
 
-// storeProvider seals the key for rec, a custom provider, in its profile, and
-// pushes it to the proxies and boxes. Sealing again keeps the key's placeholders.
+// Sealing again keeps the key's placeholders.
 func (s *Server) storeProvider(ctx context.Context, rec authRecord, apiKey string) error {
 	id := rec.ID
 	s.keysMu.Lock()
@@ -356,7 +351,6 @@ func (s *Server) storeProvider(ctx context.Context, rec authRecord, apiKey strin
 	return nil
 }
 
-// removeProvider removes a custom provider and its key.
 func (s *Server) removeProvider(ctx context.Context, prof, name string) error {
 	id := "provider/" + name
 	s.keysMu.Lock()
@@ -371,8 +365,6 @@ func (s *Server) removeProvider(ctx context.Context, prof, name string) error {
 	return nil
 }
 
-// removeSignIn removes agent's sign-in to account, or the active one without an
-// account; removing the active one makes another active.
 func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) error {
 	set := s.adapters()
 	keeps := keepsSignIns(set[agent])
@@ -412,8 +404,6 @@ func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) 
 	return nil
 }
 
-// authLogins builds keys.Login entries for every profile's custom providers and
-// built-in provider keys.
 func (s *Server) authLogins() ([]keys.Login, error) {
 	recs, err := s.allAuthRecords()
 	if err != nil {
@@ -444,8 +434,6 @@ func (s *Server) authLogins() ([]keys.Login, error) {
 	return append(out, providers...), err
 }
 
-// pushAuthEnv updates /etc/hutch/env on running boxes granted authID, a
-// login in a profile ("work:claude").
 func (s *Server) pushAuthEnv(ctx context.Context, authID string) {
 	boxes, err := s.store.boxes()
 	if err != nil {
@@ -513,9 +501,6 @@ type providerLaunch struct {
 	claudeAgent bool
 }
 
-// threadProvider resolves where the thread sends its requests (see
-// resolveProvider), grants the box that provider, and prepares the launch
-// with the placeholder as its only provider credential.
 func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, model string, set agents.Set) (providerLaunch, error) {
 	a := set[agentName]
 	if a == nil {
@@ -608,8 +593,6 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 	return launch, nil
 }
 
-// --- Zero-leak remote gateway secret sealing ---
-
 type gatewayState struct {
 	Hosts   []string      `json:"hosts"`
 	Headers []string      `json:"headers,omitempty"`
@@ -628,10 +611,6 @@ func (s *Server) gatewayState(adapter string) (*gatewayState, error) {
 	return &st, nil
 }
 
-// syncGateway seals remote gateway secrets split out of an adapter's config
-// (such as Claude's ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY / custom headers),
-// preserving existing placeholders across rotations and scoping them strictly to
-// the gateway URL's HTTPS host.
 func (s *Server) syncGateway(a *agents.Adapter, layer api.UserLayer, secretFiles []guestproto.File) error {
 	old, err := s.gatewayState(a.Name)
 	if err != nil {
@@ -774,10 +753,7 @@ func (s *Server) gatewayLogins(set agents.Set) ([]keys.Login, error) {
 	return out, nil
 }
 
-// expiringLead is how long before its expiry a's sign-in is reported
-// expiring: never for one hutchd refreshes itself, which holds a refresh token
-// and the URL to use it at, since its expiry asks nothing of the user. Such a
-// sign-in shows expired only once a refresh failed to renew it in time.
+// Never for a sign-in hutchd refreshes itself, since its expiry asks nothing of the user.
 func expiringLead(a *agents.Adapter, secs []keys.Secret) time.Duration {
 	if a != nil && a.TokenURL != "" && slices.ContainsFunc(secs, func(s keys.Secret) bool { return keys.Norm(s.Key) == keys.Norm("refresh_token") }) {
 		return 0
@@ -785,10 +761,6 @@ func expiringLead(a *agents.Adapter, secs []keys.Secret) time.Duration {
 	return authExpiringLead
 }
 
-// --- Native Host-Side OAuth Broker (Device Flow + PKCE) ---
-
-// startOAuth checks an OAuth request and starts it with the provider. The
-// caller registers the session.
 func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*oauthSession, api.AuthOAuthStartResult, error) {
 	var res api.AuthOAuthStartResult
 	set := s.adapters()
@@ -883,7 +855,6 @@ func (sess *oauthSession) clientSecret() string {
 
 var errTooManyOAuth = errors.New("too many in-flight OAuth sessions; try again shortly")
 
-// addOAuthSession registers sess after dropping expired sessions.
 func (s *Server) addOAuthSession(sess *oauthSession) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1060,10 +1031,6 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	}, nil
 }
 
-// --- Auth Status, Health & Usage ---
-
-// filesAccount is who a login kept as files is for: what its files say, or
-// what hutchd looked up when it signed in.
 func (s *Server) filesAccount(profile, name string, files []guestproto.File) string {
 	if account := loginAccount(files); account != "" {
 		return account
@@ -1072,7 +1039,6 @@ func (s *Server) filesAccount(profile, name string, files []guestproto.File) str
 	return m.Account
 }
 
-// profileLogins is a profile's OAuth logins kept as files, by adapter.
 func (s *Server) profileLogins(profile string) (map[string]api.Credentials, error) {
 	prefix := profileParts(profile)
 	parts, err := s.store.layerParts(prefix)
@@ -1175,7 +1141,6 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		}
 	}
 
-	// Custom providers.
 	for _, r := range recs {
 		entries = append(entries, api.AuthEntry{
 			Name:     r.ID,
@@ -1190,7 +1155,6 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		})
 	}
 
-	// Synced remote gateway logins, from the user layer: every profile has them.
 	for _, a := range set.Sorted() {
 		gw, _ := s.gatewayState(a.Name)
 		if gw != nil && len(gw.Secrets) > 0 {
@@ -1224,8 +1188,6 @@ func (s *Server) inferExpiry(profile, name string, secs []keys.Secret) time.Time
 	return time.Time{}
 }
 
-// usage is what every keys proxy counted: the lead's own, and each connected
-// worker's, which proxies its boxes' requests.
 func (s *Server) usage() []keys.Usage {
 	all := s.keyProxy.Usage()
 	s.mu.Lock()
@@ -1255,8 +1217,6 @@ func (s *Server) usage() []keys.Usage {
 	}
 	return out
 }
-
-// --- Proactive Background OAuth Refresh ---
 
 func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 	if err := s.saveMCPRefreshes(ctx); err != nil {

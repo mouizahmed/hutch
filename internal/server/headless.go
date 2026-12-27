@@ -35,8 +35,6 @@ func (s *Server) defaultModel(box, agent, provider, model string) string {
 	return s.profileModel(prof, agent)
 }
 
-// defaultAgent is the agent a box runs when none is named: its environment's
-// default_agent in cfg, else its credential profile's.
 func (s *Server) defaultAgent(box string, cfg *config.Config) string {
 	if a := cfg.String("default_agent"); a != "" {
 		return a

@@ -122,12 +122,10 @@ func TestPKCEFlowAndStateValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPKCE: %v", err)
 	}
-	// Verify S256 challenge matches verifier.
 	sum := sha256.Sum256([]byte(sess.Verifier))
 	if want := base64.RawURLEncoding.EncodeToString(sum[:]); sess.Challenge != want {
 		t.Fatalf("challenge mismatch: got %q want %q", sess.Challenge, want)
 	}
-	// Verify authorize URL contains challenge and state.
 	au, err := url.Parse(sess.AuthorizeURL)
 	if err != nil {
 		t.Fatal(err)
@@ -135,16 +133,13 @@ func TestPKCEFlowAndStateValidation(t *testing.T) {
 	if au.Query().Get("state") != sess.State || au.Query().Get("code_challenge") != sess.Challenge {
 		t.Fatalf("bad authorize URL: %s", sess.AuthorizeURL)
 	}
-	// Reject wrong state.
 	if _, err := ParseCallbackURL("http://127.0.0.1:8888/callback?code=abc&state=wrong", sess.State); err == nil {
 		t.Fatal("expected state mismatch error")
 	}
-	// Accept valid callback URL.
 	code, err := ParseCallbackURL("http://127.0.0.1:8888/callback?code=authcode123&state="+sess.State, sess.State)
 	if err != nil || code != "authcode123" {
 		t.Fatalf("ParseCallbackURL: %q, %v", code, err)
 	}
-	// Accept bare code#state form.
 	code2, err := ParseCallbackURL("authcode456#"+sess.State, sess.State)
 	if err != nil || code2 != "authcode456" {
 		t.Fatalf("ParseCallbackURL bare: %q, %v", code2, err)

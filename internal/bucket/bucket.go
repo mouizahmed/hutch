@@ -1,4 +1,3 @@
-// Package bucket talks to the one S3-compatible bucket that holds all durable state.
 package bucket
 
 import (
@@ -29,8 +28,7 @@ type Config struct {
 var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists is returned by a conditional Put when the key is already there.
-	ErrExists = errors.New("already exists")
-	// ErrChanged is returned when a conditional delete no longer matches.
+	ErrExists  = errors.New("already exists")
 	ErrChanged = errors.New("object changed")
 )
 
@@ -41,13 +39,10 @@ type Object struct {
 	ETag     string
 }
 
-// Bucket is the operations Hutch needs: whole-object reads and writes, conditional
-// creates, listing, and deletes.
 type Bucket interface {
 	// Put writes an object; with ifAbsent it fails with ErrExists instead of replacing one.
 	Put(ctx context.Context, key string, data []byte, ifAbsent bool) error
 	Get(ctx context.Context, key string) ([]byte, error)
-	// Fetch is Get with the object's details, in one request.
 	Fetch(ctx context.Context, key string) ([]byte, Object, error)
 	Head(ctx context.Context, key string) (Object, error)
 	Delete(ctx context.Context, key string) error
@@ -115,7 +110,6 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, body 
 	return send(s.client, req, key)
 }
 
-// send sends req, for key, mapping S3's errors to this package's.
 func send(client *http.Client, req *http.Request, key string) (*http.Response, error) {
 	resp, err := client.Do(req)
 	if err != nil {
@@ -245,7 +239,6 @@ func (s *S3) DeleteIfMatch(ctx context.Context, key, etag string) error {
 }
 
 // CheckConditionalDelete refuses endpoints that silently ignore If-Match.
-// Probe before sweeping any chunks, including for buckets configured by older builds.
 func CheckConditionalDelete(ctx context.Context, b Bucket) error {
 	probe := "probe/gc-" + rand.Text()
 	if err := b.Put(ctx, probe, []byte("probe"), true); err != nil {
@@ -305,8 +298,6 @@ func (s *S3) Presign(method, key string, header http.Header, expires time.Durati
 	return s.presign(method, key, nil, header, expires)
 }
 
-// PresignList returns a URL that lists the first page of objects under prefix,
-// up to a thousand.
 func (s *S3) PresignList(prefix string, expires time.Duration) string {
 	return s.presign(http.MethodGet, "", url.Values{"list-type": {"2"}, "prefix": {prefix}}, nil, expires)
 }
@@ -377,7 +368,6 @@ type listPage struct {
 	next      string
 }
 
-// readList reads a page of a ListObjectsV2 response, and closes body.
 func readList(body io.ReadCloser) (listPage, error) {
 	defer drainAndClose(body)
 	var page struct {

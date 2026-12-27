@@ -601,7 +601,6 @@ func hashSecret(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ensureWorker records the worker on this machine, keeping its boxes if it is known.
 func (s *store) ensureWorker(id, name string) error {
 	now := time.Now().UTC()
 	_, err := s.exec(`INSERT INTO workers (id, name, created, last_seen) VALUES (?, ?, ?, ?)
@@ -666,7 +665,6 @@ func (s *store) setWorkersGone(condition string, args ...any) (bool, error) {
 	return false, err
 }
 
-// workerSeen records a worker's capacity as of its connection, and when it was last seen.
 func (s *store) workerSeen(id string, w api.Worker) error {
 	_, err := s.exec(`UPDATE workers SET class = ?, version = ?, cpus = ?, mem_mib = ?, arch = ?, disk_bytes = ?, last_seen = ?, lost_notified = 0 WHERE id = ?`,
 		w.Class, w.Version, w.CPUs, w.MemMiB, w.Arch, w.Disk.Total, time.Now().UTC(), id)
@@ -759,7 +757,6 @@ func putBoxArgs(report bool, b api.Box, worker string, now time.Time) []any {
 	return []any{report, b.ID, worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, b.Rev}
 }
 
-// putBox records a box as a call's answer or a hello has it.
 func (s *store) putBox(b api.Box) error {
 	_, err := s.exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...)
 	return err
@@ -844,7 +841,6 @@ func putReportedBox(tx *sql.Tx, b api.Box) (bool, error) {
 	return n > 0, err
 }
 
-// setBoxAsleep marks asleep a box whose machine is lost, on the lead's word.
 func (s *store) setBoxAsleep(id string) error {
 	now := time.Now().UTC()
 	_, err := s.exec(`UPDATE boxes SET state = ?1, updated = ?2,
@@ -885,7 +881,6 @@ func (w warningsJSON) Scan(v any) error {
 	return json.Unmarshal([]byte(s), w.to)
 }
 
-// addWarning records one of box id's warnings (api.Box.Warnings).
 func (s *store) addWarning(id, warning string) error {
 	_, err := s.exec(`INSERT OR IGNORE INTO box_warnings (box_id, warning) VALUES (?, ?)`, id, warning)
 	return err
@@ -901,7 +896,6 @@ func (s *store) copyWarnings(from, to string) error {
 	return err
 }
 
-// versionWorkers lists the workers holding a template version.
 func (s *store) versionWorkers(box string) ([]string, error) {
 	return queryAll(s.readDB, `SELECT worker_id FROM boxes WHERE id = ? UNION SELECT worker_id FROM version_copies WHERE box_id = ?`,
 		func(rows *sql.Rows) (string, error) {
@@ -943,7 +937,6 @@ func (s *store) copied(in intent) error {
 	return err
 }
 
-// statesSince returns when each box entered its current state.
 func (s *store) statesSince() (map[string]time.Time, error) {
 	rows, err := s.readDB.Query(`SELECT id, state_since, updated FROM boxes`)
 	if err != nil {
@@ -1145,7 +1138,6 @@ func (s *store) maybePruneEvents() {
 	s.pruneEvents(maxEvents)
 }
 
-// pruneEvents drops old events beyond the newest keep rows.
 func (s *store) pruneEvents(keep int) {
 	var cutoff int64
 	if err := s.readDB.QueryRow(`SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?`, keep).Scan(&cutoff); err != nil {
@@ -1154,7 +1146,6 @@ func (s *store) pruneEvents(keep int) {
 	_, _ = s.writeDB.Exec(`DELETE FROM events WHERE id <= ?`, cutoff)
 }
 
-// setThreads caches a box's threads as it reported them.
 func (s *store) setThreads(box string, threads []api.Thread) error {
 	data, err := json.Marshal(threads)
 	if err != nil {
@@ -1164,7 +1155,6 @@ func (s *store) setThreads(box string, threads []api.Thread) error {
 	return err
 }
 
-// threadsJSON scans a box's cached threads.
 type threadsJSON struct{ t *[]api.Thread }
 
 func (j threadsJSON) Scan(v any) error {
@@ -1305,7 +1295,6 @@ func (s *store) setBoxSecrets(box string, r secretState, requireRunning bool) er
 	return nil
 }
 
-// nextOwner hands out a new ownership number at term.
 func (s *store) nextOwner(term int64) (string, error) {
 	var n int64
 	err := s.writeDB.QueryRow(`INSERT INTO owners (term, n) VALUES (?, 1)
@@ -1317,7 +1306,6 @@ func (s *store) nextOwner(term int64) (string, error) {
 	return durable.Owner(term, n), nil
 }
 
-// setOwner records a box's ownership number.
 func (s *store) setOwner(box, owner string) error {
 	_, err := s.exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, box)
 	return err
@@ -1330,13 +1318,11 @@ func (s *store) term() int64 {
 	return t
 }
 
-// setImage records what a template box's image was built from.
 func (s *store) setImage(box, image string) error {
 	_, err := s.exec(`UPDATE box_meta SET image = ? WHERE box_id = ?`, image, box)
 	return err
 }
 
-// setAgents records the agent set a template box was installed with.
 func (s *store) setAgents(box, key string) error {
 	_, err := s.exec(`UPDATE box_meta SET agents = ? WHERE box_id = ?`, key, box)
 	return err
@@ -1410,7 +1396,6 @@ func (s *store) environmentWhere(where, value string) (api.Environment, error) {
 	return e, err
 }
 
-// environmentsWithRoot lists the environments whose /workspace is repo.
 func (s *store) environmentsWithRoot(repo string) ([]string, error) {
 	return queryAll(s.readDB, `SELECT environment_id FROM environment_repos WHERE path = ? AND repo = ? COLLATE NOCASE ORDER BY environment_id`,
 		func(rows *sql.Rows) (string, error) {
@@ -1428,7 +1413,6 @@ const (
 	changedSettings = "settings"
 )
 
-// bumpConfig counts one change to environment's config in each of categories.
 func bumpConfig(tx *sql.Tx, environment string, categories ...string) error {
 	set, args := "config_changed", []any{}
 	for _, c := range categories {
@@ -1488,7 +1472,6 @@ func (s *store) editEnvironmentIn(in func(func(*sql.Tx) error) error, environmen
 	return err
 }
 
-// setEnvironmentRepos replaces an environment's repositories and counts the change.
 func (s *store) setEnvironmentRepos(id string, repos []api.EnvironmentRepo) error {
 	return s.editEnvironment(id, func(tx *sql.Tx) ([]string, error) {
 		if _, err := tx.Exec(`DELETE FROM environment_repos WHERE environment_id = ?`, id); err != nil {
@@ -1540,7 +1523,6 @@ func (s *store) setEnvironmentGitHub(id, login string) error {
 	return s.setEnvironment(id, "github", login)
 }
 
-// setEnvironment sets column and counts the change, if it is one.
 func (s *store) setEnvironment(id, column, value string) error {
 	return s.editEnvironmentIn(s.onDisk, id, func(tx *sql.Tx) ([]string, error) {
 		res, err := tx.Exec(`UPDATE environments SET `+column+` = ? WHERE id = ? AND `+column+` != ?`, value, id, value)
@@ -1611,7 +1593,6 @@ func (s *store) removeProfile(name string, catalog []byte, del []string) error {
 	})
 }
 
-// environmentsWithProfile lists the environments that take profile.
 func (s *store) environmentsWithProfile(profile string) ([]string, error) {
 	return queryAll(s.readDB, `SELECT id FROM environments WHERE profile = ?`, func(rows *sql.Rows) (string, error) {
 		var id string
@@ -1851,7 +1832,6 @@ func prefixUpperBound(prefix string) (string, bool) {
 	return "", false
 }
 
-// layerParts lists the parts whose names start with prefix.
 func (s *store) layerParts(prefix string) (map[string]layerPart, error) {
 	var (
 		rows *sql.Rows
@@ -1936,7 +1916,6 @@ func (s *store) loginChanged(parts ...string) {
 	}
 }
 
-// deleteLayerParts deletes parts together.
 func (s *store) deleteLayerParts(parts []string) error {
 	return s.moveLayerParts(nil, parts, nil)
 }
@@ -2031,7 +2010,6 @@ func (s *store) boxCredentials(box string) ([]string, error) {
 	return creds, json.Unmarshal([]byte(data), &creds)
 }
 
-// allBoxCredentials returns every box's credential grants.
 func (s *store) allBoxCredentials() (map[string][]string, error) {
 	rows, err := s.readDB.Query(`SELECT box_id, credentials FROM box_credentials`)
 	if err != nil {
@@ -2085,7 +2063,6 @@ func setGitStatus(x execer, box string, g guestproto.GitStatus) error {
 	return err
 }
 
-// gitStatuses are every box's last git report.
 func (s *store) gitStatuses() (map[string]guestproto.GitStatus, error) {
 	rows, err := s.readDB.Query(`SELECT box_id, status FROM box_git WHERE status != ''`)
 	if err != nil {
@@ -2132,8 +2109,6 @@ func (s *store) putEnvironmentSecrets(environment, digest string, content []byte
 	})
 }
 
-// versionsInUse returns the boxes forked from each of an environment's
-// template versions.
 func (s *store) versionsInUse(environment string) (map[int][]string, error) {
 	rows, err := s.readDB.Query(`SELECT box_id, version FROM box_meta WHERE environment_id = ? AND kind != ? AND version > 0 ORDER BY box_id`, environment, api.BoxVersion)
 	if err != nil {
@@ -2210,7 +2185,6 @@ func (s *store) environments() ([]string, error) {
 // errBoxesChanged: a delete's list of an environment's boxes is out of date.
 var errBoxesChanged = errors.New("its boxes changed meanwhile")
 
-// deleteEnvironmentIn forgets an environment and its templates and secrets.
 func deleteEnvironmentIn(tx *sql.Tx, id string) error {
 	var boxes bool
 	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM box_meta WHERE environment_id = ?)`, id).Scan(&boxes); err != nil {
@@ -2270,7 +2244,6 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 	return err
 }
 
-// boxAllow is a box's network.allow.
 func (s *store) boxAllow(id string) (allow []string) {
 	var raw string
 	if s.readDB.QueryRow(`SELECT allow FROM box_network WHERE box_id = ?`, id).Scan(&raw) == nil {
@@ -2364,7 +2337,6 @@ func (s *store) dropAnchors(prefix string) error {
 	return err
 }
 
-// threadFinishes restores the last finish of each thread for late waits.
 func (s *store) threadFinishes() (map[string]map[int]api.Finished, error) {
 	rows, err := s.readDB.Query(`SELECT box_id, n, verdict, attempts FROM thread_finishes`)
 	if err != nil {

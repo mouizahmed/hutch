@@ -68,7 +68,6 @@ func TestDirInAGitCheckoutKeepsWhatGitignoreKeeps(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 
-	// A subfolder of the checkout gives its own files, relative to it.
 	if got := names(t, filepath.Join(dir, "src")); !slices.Equal(got, []string{"main.go"}) {
 		t.Fatalf("subfolder: got %v", got)
 	}

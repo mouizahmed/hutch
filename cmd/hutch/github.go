@@ -136,7 +136,6 @@ Environments without an account are linked to this one if it can push to them.`,
 	return cmd
 }
 
-// addGitHubToken signs in to the account a token belongs to.
 func addGitHubToken(ctx context.Context, sess *yamux.Session, token string) error {
 	var in api.GitHubSignIn
 	if err := v1Do(ctx, sess, http.MethodPost, "/v1/github/accounts", map[string]string{"token": token}, &in); err != nil {
@@ -153,8 +152,6 @@ func printGitHubSignIn(login string, linked []string) {
 	}
 }
 
-// environmentGitHubCommand shows, sets or clears the GitHub account an environment's
-// boxes use.
 func environmentGitHubCommand() *cobra.Command {
 	var ref string
 	var unset bool

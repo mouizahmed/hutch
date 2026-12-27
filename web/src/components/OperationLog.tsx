@@ -26,13 +26,11 @@ export interface ActiveOperation {
   boxNote?: string | null | undefined;
   /** It was running already; its log so far is on its way. */
   reopened?: boolean | undefined;
-  /** Cancels the operation on hutchd. */
   onCancel?: (() => void) | undefined;
   /** It was asked to stop, which can take a while. */
   canceling?: boolean | undefined;
   /** Stops following it; the operation goes on. */
   onDetach?: (() => void) | undefined;
-  /** Runs the same request again. */
   onRetry?: (() => void) | undefined;
 }
 

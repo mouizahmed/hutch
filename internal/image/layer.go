@@ -16,12 +16,8 @@ import (
 	"syscall"
 )
 
-// devUID is the dev user's uid and gid in every box.
 const devUID = 1000
 
-// applyLayer adds Hutch's layer to an image's tree: hutch-guest (the box's init),
-// terminfo it lacks, the dev user, and the files a
-// box's identity and network need.
 func applyLayer(tree, layer string) error {
 	root, err := os.OpenRoot(tree)
 	if err != nil {
@@ -105,7 +101,6 @@ func gitSaves(root *os.Root) error {
 	return writeFile(root, p, append(have, "[core]\n\tfsync = all\n\tfsyncMethod = batch\n"...), 0o644)
 }
 
-// addTerminfo installs the layer's terminfo entries the image doesn't have.
 func addTerminfo(root *os.Root, archive string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -194,7 +189,6 @@ func devUser(root *os.Root) error {
 		}
 	}
 
-	// The group with gid 1000 becomes dev's; memberships follow the rename.
 	group, err := readLines(root, in("etc/group"))
 	if err != nil {
 		return err
@@ -286,7 +280,6 @@ func devUser(root *os.Root) error {
 	return writeFile(root, in("etc/sudoers.d/dev"), []byte("dev ALL=(ALL) NOPASSWD:ALL\n"), 0o440)
 }
 
-// imagePath addresses absolute guest paths relative to the opened image root.
 func imagePath(p string) string { return strings.TrimPrefix(p, "/") }
 
 // Absolute image links refer to the guest root, never the machine's root. Turn

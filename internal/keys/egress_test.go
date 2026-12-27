@@ -100,7 +100,6 @@ func TestProxyAllowlistBlocksDisallowedConnect(t *testing.T) {
 		egress: EgressPolicy{Mode: EgressAllowlist, Domains: []string{"proxy.golang.org"}},
 	}
 
-	// Disallowed host -> 403 Forbidden
 	req := httptest.NewRequest(http.MethodConnect, "https://evil.example:443", nil)
 	req.Host = "evil.example:443"
 	rec := httptest.NewRecorder()
@@ -112,7 +111,6 @@ func TestProxyAllowlistBlocksDisallowedConnect(t *testing.T) {
 		t.Fatalf("expected allowlist error message, got %q", rec.Body.String())
 	}
 
-	// Raw IP -> 403 Forbidden
 	reqIP := httptest.NewRequest(http.MethodConnect, "https://8.8.8.8:443", nil)
 	reqIP.Host = "8.8.8.8:443"
 	recIP := httptest.NewRecorder()

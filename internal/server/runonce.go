@@ -19,29 +19,24 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// runOnceHTTPRequest is POST /v1/run: a command to run in a new box with files
-// copied in first, after which the box is removed unless Keep.
 type runOnceHTTPRequest struct {
 	Command string            `json:"command" doc:"Shell command, run with sh -lc when argv is empty"`
 	Argv    []string          `json:"argv"`
 	Dir     string            `json:"dir" doc:"Folder under /workspace to run in"`
 	Env     map[string]string `json:"env" doc:"Environment variables for the command only; never stored or logged"`
 	Timeout int               `json:"timeout" doc:"Seconds before the command is killed: 300 by default, at most 3600"`
-	// Files are text files to write, by path under /workspace.
-	Files map[string]string `json:"files" doc:"Text files to write, by path under /workspace"`
-	// Archive is a tar, or a gzipped tar, unpacked into /workspace before Files.
-	Archive []byte `json:"archive" doc:"A tar or gzipped tar unpacked into /workspace before files"`
-	Keep    bool   `json:"keep" doc:"Leave the box when the command ends"`
+	Files   map[string]string `json:"files" doc:"Text files to write, by path under /workspace"`
+	Archive []byte            `json:"archive" doc:"A tar or gzipped tar unpacked into /workspace before files"`
+	Keep    bool              `json:"keep" doc:"Leave the box when the command ends"`
 
-	From      string   `json:"from" doc:"Sleeping box to fork instead of the base image"`
-	Image     string   `json:"image"`
-	VCPUs     int      `json:"vcpus"`
-	MemMiB    int      `json:"mem_mib"`
-	DiskBytes int64    `json:"disk_bytes"`
-	Worker    string   `json:"worker"`
-	Egress    string   `json:"egress"`
-	Domains   []string `json:"domains"`
-	// Credentials are the logins the box is granted; [] grants none.
+	From        string   `json:"from" doc:"Sleeping box to fork instead of the base image"`
+	Image       string   `json:"image"`
+	VCPUs       int      `json:"vcpus"`
+	MemMiB      int      `json:"mem_mib"`
+	DiskBytes   int64    `json:"disk_bytes"`
+	Worker      string   `json:"worker"`
+	Egress      string   `json:"egress"`
+	Domains     []string `json:"domains"`
 	Credentials []string `json:"credentials" doc:"Logins the box is granted. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing."`
 	Profile     string   `json:"profile,omitempty" doc:"Credential profile the box's logins come from; empty keeps a fork source's, else the default profile"`
 }
@@ -64,10 +59,8 @@ type runOnceHTTPResponse struct {
 // the lead removes it then even if hutchd lost track of it mid-run.
 const runOnceGrace = 15 * time.Minute
 
-// runOnceRemoveTimeout bounds removing the box after the run.
 const runOnceRemoveTimeout = 2 * time.Minute
 
-// runOnceTar is req's Archive and Files as one plain tar.
 func runOnceTar(req runOnceHTTPRequest) ([]byte, error) {
 	if len(req.Archive) == 0 && len(req.Files) == 0 {
 		return nil, nil
@@ -124,9 +117,6 @@ func runOnceTar(req runOnceHTTPRequest) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// runOnce creates a box, copies req's files into /workspace, runs the command
-// there and removes the box unless req.Keep: when the command ends, times out,
-// or the caller goes away.
 func (s *Server) runOnce(ctx context.Context, tok *api.APIToken, req runOnceHTTPRequest) (runOnceHTTPResponse, int, error) {
 	if !tok.HasScope("exec") {
 		return runOnceHTTPResponse{}, http.StatusForbidden, errors.New("forbidden: token lacks exec scope")

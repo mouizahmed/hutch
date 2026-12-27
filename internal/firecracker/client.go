@@ -28,7 +28,6 @@ func NewClient(socketPath string) *Client {
 	}}}
 }
 
-// WaitForSocket waits until Firecracker's API socket accepts connections.
 func WaitForSocket(ctx context.Context, socketPath string) error {
 	for {
 		if _, err := os.Stat(socketPath); err == nil {
@@ -71,7 +70,6 @@ func (c *Client) do(ctx context.Context, method, path string, body any) error {
 	return nil
 }
 
-// APIError is a request Firecracker answered with an error status.
 type APIError struct {
 	Method, Path string
 	Status       int
@@ -149,8 +147,6 @@ func (c *Client) PutBalloon(ctx context.Context, b Balloon) error {
 	return c.do(ctx, http.MethodPut, "/balloon", b)
 }
 
-// SetBalloon inflates or deflates the balloon to amount MiB: memory taken from the
-// guest and given back to the host.
 func (c *Client) SetBalloon(ctx context.Context, amountMiB int) error {
 	return c.do(ctx, http.MethodPatch, "/balloon", map[string]int{"amount_mib": amountMiB})
 }
@@ -167,7 +163,6 @@ func (c *Client) BalloonStats(ctx context.Context) (st BalloonStats, err error) 
 	return st, c.get(ctx, "/balloon/statistics", &st)
 }
 
-// Paused reports whether the VM is paused.
 func (c *Client) Paused(ctx context.Context) (bool, error) {
 	var vm struct{ State string }
 	err := c.get(ctx, "/", &vm)

@@ -16,8 +16,6 @@ import (
 	"time"
 )
 
-// viaLink has a lead's proxy sign and refresh for a worker's, through JSON as
-// over the link.
 type viaLink struct{ lead *Proxy }
 
 func relay[T any](v T, err error) (T, error) {
@@ -89,7 +87,6 @@ func TestRefreshThroughLead(t *testing.T) {
 		wa.Set(Table{CACert: cert, Grants: map[string][]string{"box-a": {"agent"}}, Logins: l})
 		wb.Set(Table{CACert: cert, Grants: map[string][]string{"box-b": {"agent"}}, Logins: l})
 	}
-	// The server stores a refresh and pushes the new table to every machine.
 	storedExpiries := make(chan time.Time, 4)
 	lead.Refreshed = func(_ context.Context, _ string, changes []Change, expiresAt time.Time) error {
 		storedExpiries <- expiresAt
@@ -227,7 +224,6 @@ func TestDrainAndRevoked(t *testing.T) {
 		t.Fatalf("the drain ended before the refresh was stored: %v", err)
 	default:
 	}
-	// One that waited for the first is refused too.
 	late := make(chan int)
 	go func() { late <- refresh() }()
 	time.Sleep(50 * time.Millisecond)

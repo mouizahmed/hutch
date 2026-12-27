@@ -25,42 +25,33 @@ func TestParseClaudeStreamJSON(t *testing.T) {
 		t.Fatalf("got %d events, want 9: %+v", len(got), got)
 	}
 
-	// 0: session
 	if got[0].Type != EventSession || got[0].SessionID != "sess-claude-1" {
 		t.Errorf("event 0 = %+v, want EventSession sess-claude-1", got[0])
 	}
-	// 1: thinking
 	if got[1].Type != EventThinking || got[1].Text != "Inspecting repo" {
 		t.Errorf("event 1 = %+v, want EventThinking", got[1])
 	}
-	// 2: text
 	if got[2].Type != EventText || got[2].Text != "Let me check the files." {
 		t.Errorf("event 2 = %+v, want EventText", got[2])
 	}
-	// 3: tool_use
 	if got[3].Type != EventToolUse || got[3].ToolID != "toolu_1" || got[3].ToolName != "Bash" || string(got[3].ToolInput) != `{"command":"ls -la"}` {
 		t.Errorf("event 3 = %+v, want EventToolUse Bash", got[3])
 	}
-	// 4: tool_result (string content)
 	if got[4].Type != EventToolResult || got[4].ToolID != "toolu_1" || got[4].ToolOutput != "go.mod\nmain.go" || got[4].IsError {
 		t.Errorf("event 4 = %+v, want EventToolResult toolu_1", got[4])
 	}
-	// 5: tool_result (array content, error)
 	if got[5].Type != EventToolResult || got[5].ToolID != "toolu_2" || got[5].ToolOutput != "permission denied" || !got[5].IsError {
 		t.Errorf("event 5 = %+v, want EventToolResult toolu_2 error", got[5])
 	}
-	// 6: result
 	if got[6].Type != EventResult || got[6].SessionID != "sess-claude-1" || got[6].Text != "All done." || got[6].IsError {
 		t.Errorf("event 6 = %+v, want EventResult", got[6])
 	}
 	if got[6].Usage == nil || got[6].Usage.InputTokens != 1200 || got[6].Usage.OutputTokens != 300 || got[6].Usage.CacheRead != 800 || got[6].Usage.CostUSD != 0.042 {
 		t.Errorf("event 6 usage = %+v, want 1200/300/800/0.042", got[6].Usage)
 	}
-	// 7: unrecognized valid JSON preserves Raw
 	if got[7].Type != EventText || len(got[7].Raw) == 0 || got[7].Text != "" {
 		t.Errorf("event 7 = %+v, want EventText with Raw only", got[7])
 	}
-	// 8: non-JSON fallback
 	if got[8].Type != EventText || got[8].Text != "not valid json at all" {
 		t.Errorf("event 8 = %+v, want plain-text fallback", got[8])
 	}
@@ -86,21 +77,6 @@ func TestParseCodexJSONL(t *testing.T) {
 		got = append(got, ParseLine("codex-jsonl", []byte(line))...)
 	}
 
-	// Expected sequence:
-	// 0: session
-	// 1: thinking
-	// 2: tool_use (item.started command_execution)
-	// 3: tool_use (item.completed command_execution)
-	// 4: tool_result (item.completed command_execution, exit 128, is_error=true)
-	// 5: tool_use (mcp_tool_call)
-	// 6: tool_result (mcp_tool_call)
-	// 7: tool_use (file_change)
-	// 8: tool_result (file_change)
-	// 9: text (agent_message)
-	// 10: result (turn.completed)
-	// 11: error (turn.failed)
-	// 12: error (error)
-	// 13: text (plain fallback)
 	if len(got) != 14 {
 		t.Fatalf("got %d events, want 14: %+v", len(got), got)
 	}
@@ -209,11 +185,10 @@ func TestLineScannerChunkedAndFlush(t *testing.T) {
 	stream := "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}\n" +
 		"   \n" +
 		"{\"type\":\"assistant\",\"session_id\":\"s1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n" +
-		"{\"type\":\"result\",\"session_id\":\"s1\",\"result\":\"done\"}" // no trailing newline
+		"{\"type\":\"result\",\"session_id\":\"s1\",\"result\":\"done\"}"
 
 	scanner := NewLineScanner("claude-stream-json")
 
-	// Feed arbitrary small chunks that split right in the middle of JSON lines.
 	var got []Event
 	chunkSizes := []int{7, 13, 19, 5, 31, 11, 23, 17, 100}
 	pos := 0
@@ -227,7 +202,6 @@ func TestLineScannerChunkedAndFlush(t *testing.T) {
 		pos = end
 	}
 
-	// Before Flush, only the 2 newline-terminated JSON lines should have been parsed.
 	if len(got) != 2 {
 		t.Fatalf("before Flush: got %d events, want 2: %+v", len(got), got)
 	}
@@ -238,7 +212,6 @@ func TestLineScannerChunkedAndFlush(t *testing.T) {
 	}
 	got = append(got, flushed...)
 
-	// Second Flush should be a no-op.
 	if extra := scanner.Flush(); extra != nil {
 		t.Fatalf("second Flush = %+v, want nil", extra)
 	}
@@ -250,7 +223,6 @@ func TestLineScannerChunkedAndFlush(t *testing.T) {
 		t.Errorf("event 1 = %+v", got[1])
 	}
 
-	// Verify Event JSON round-trip serialization.
 	b, err := json.Marshal(got[2])
 	if err != nil {
 		t.Fatalf("json.Marshal: %v", err)

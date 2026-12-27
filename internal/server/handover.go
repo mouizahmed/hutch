@@ -29,7 +29,6 @@ import (
 // sleep and wake, which workers' reports carry over) go on.
 var changing = []string{api.BoxBoot, api.BoxFork, api.BoxNewBatch, api.UserPutConfig, api.ServerInit, api.ServerGC, api.WorkerRm}
 
-// gate counts the changing calls under way; once closed it refuses new ones.
 type gate struct {
 	mu          sync.Mutex
 	n           int
@@ -81,7 +80,6 @@ func (g *gate) state() (closed bool, n int) {
 	return g.closed, g.n
 }
 
-// gated wraps the changing calls so a handover can stop them.
 func (s *Server) gated(mux rpc.Mux) {
 	for _, m := range changing {
 		h := mux[m]
@@ -95,8 +93,6 @@ func (s *Server) gated(mux rpc.Mux) {
 	}
 }
 
-// pause stops changes: new ones are refused, and those under way get timeout to
-// finish, or the pause is called off and changes go on.
 func (s *Server) pause(timeout time.Duration) error {
 	s.gate.setClosed(true)
 	deadline := time.Now().Add(timeout)
@@ -111,9 +107,6 @@ func (s *Server) pause(timeout time.Duration) error {
 	}
 }
 
-// machineLead hands the lead to a connected worker: changes and login refreshes
-// stop, a consistent copy of the database goes to it with the master key, and
-// this machine becomes its worker. Boxes keep running throughout.
 func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.MachineLeadParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -153,7 +146,6 @@ func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout i
 	if w.info.Version != version.String() {
 		return rpc.Errorf(rpc.Conflict, "%s runs hutchd %s and this lead %s: upgrade it first", w.info.Name, w.info.Version, version.String())
 	}
-	// The new lead's own machine.address, else the host the CLI reaches it at.
 	if own := s.ownAddress(p.ID); own != "" {
 		p.Address = own
 	}
@@ -251,8 +243,6 @@ func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout i
 	return nil
 }
 
-// handoverCopy is a consistent copy of the database for the new lead at
-// address and term: this machine is one of its linked workers there.
 func (s *Server) handoverCopy(ctx context.Context, local, address string, term int64) ([]byte, error) {
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
@@ -281,8 +271,6 @@ func prepareHandover(path, local, address string, term int64) error {
 	return err
 }
 
-// becomeWorker enrolls this machine with the lead at addr, with a certificate
-// for its own worker ID, and keeps its database and master key aside.
 func (s *Server) becomeWorker(l *linkState, local, addr string, b bucket.Config) error {
 	ws, err := s.store.workers()
 	if err != nil {
@@ -320,8 +308,7 @@ func (s *Server) becomeWorker(l *linkState, local, addr string, b bucket.Config)
 	return disk.Rename(string(dir), filepath.Join(root, "link"))
 }
 
-// setAside moves a machine's lead state (database, master key, bucket) into a
-// directory of dir, so it never leads with it again; nothing is deleted. The
+// Lead state is moved aside, not deleted, so the machine never leads with it again.
 // link CA's certificate goes beside it, as ca.pem: hutch machine add knows the
 // machine by it as one of this setup's, so its boxes are taken back.
 func setAside(dir, name string) error {
@@ -348,7 +335,6 @@ func setAside(dir, name string) error {
 	return nil
 }
 
-// SetAside is setAside for hutchd: a fenced lead's state goes aside on start.
 func SetAside(dir string) error {
 	if _, err := os.Stat(filepath.Join(dir, "hutch.db")); err != nil {
 		return nil
@@ -356,8 +342,7 @@ func SetAside(dir string) error {
 	return setAside(dir, "stale-lead-"+strconv.FormatInt(time.Now().Unix(), 10))
 }
 
-// linkCACert is the link CA's certificate in a lead's database, or nothing for
-// one that never had workers.
+// Nil for a lead that never had workers.
 func linkCACert(path string) ([]byte, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, nil

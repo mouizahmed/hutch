@@ -49,7 +49,6 @@ export function ModalFrame({
 }: {
   title: string;
   footerHint?: string | undefined;
-  /** A wide frame for file-sized content. */
   wide?: boolean;
   /** False keeps a click outside from closing it: for a secret shown once. */
   dismissable?: boolean;
@@ -912,8 +911,6 @@ export function ForkModal({
   );
 }
 
-/** Deletes something for good, once its name is typed. */
-/** Says what of something deleted is still to be freed. */
 function DeletedModal({ title, pending, onClose }: { title: string; pending: string; onClose: () => void }) {
   return (
     <ModalFrame title={title} onClose={onClose}>

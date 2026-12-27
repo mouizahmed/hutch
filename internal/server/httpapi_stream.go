@@ -179,7 +179,6 @@ func bridgeTerminalWS(wsc *ws.Conn, wc net.Conn, rows, cols int) {
 		}
 	}()
 
-	// Goroutine 1: WebSocket -> guest PTY stream.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -238,7 +237,6 @@ func bridgeTerminalWS(wsc *ws.Conn, wc net.Conn, rows, cols int) {
 		}
 	}()
 
-	// Main loop: guest PTY stream -> WebSocket.
 	for {
 		var resp guestproto.Response
 		if err := wire.Read(wc, &resp); err != nil {
@@ -355,7 +353,6 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = pr.Out.URL.Host
 
-			// Strip Hutch's ?token= query parameter before forwarding to the box.
 			if pr.Out.URL.RawQuery != "" {
 				q, qerr := url.ParseQuery(pr.Out.URL.RawQuery)
 				if qerr == nil && q.Has("token") {
@@ -519,8 +516,6 @@ type boxConsoleHTTPResponse struct {
 	Console string `json:"console"`
 }
 
-// asleepBoxStatus is a box's status while it isn't running: no ports, and the
-// threads it last reported.
 type asleepBoxStatus struct {
 	ID      string                  `json:"id"`
 	State   api.BoxState            `json:"state"`

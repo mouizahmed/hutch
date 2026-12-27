@@ -27,10 +27,8 @@ var snapshotFiles = append([]string{"rootfs.ext4", "mem", "vmstate"}, checkpoint
 
 func (w *Worker) refDir(id string) string { return filepath.Join(w.boxDir(id), "ref") }
 
-// ManifestName is where generation gen of a box with store s is in the bucket.
 func ManifestName(s *Store, gen int) string { return durable.ManifestName(s.Prefix, s.Owner, gen) }
 
-// cloneDir reflinks every regular file of src into a new dst.
 func cloneDir(src, dst string) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -166,7 +164,6 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	return st, w.finishUpload(id, work, b)
 }
 
-// reference is what the box's next upload compares with, if it's on this machine.
 func (w *Worker) reference(id string) *durable.Manifest {
 	data, err := os.ReadFile(filepath.Join(w.refDir(id), "manifest.json"))
 	if err != nil {
@@ -606,7 +603,6 @@ func (w *Worker) keepDisk(ctx context.Context, b *Box, d *Death) error {
 	return nil
 }
 
-// Death is what is known of how a box's VM ended.
 type Death struct {
 	OutOfMemory bool   // the kernel killed it when memory ran out
 	How         string // in a few words

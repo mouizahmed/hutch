@@ -52,7 +52,6 @@ type opChunk struct {
 	At     time.Time
 }
 
-// setProgress records how far the operation ctx is of has got, in memory.
 func (s *Server) setProgress(ctx context.Context, progress string) {
 	o, _ := ctx.Value(opKey{}).(*operation)
 	if o == nil {
@@ -87,14 +86,12 @@ type operation struct {
 
 type opKey struct{}
 
-// setWaiting records what the operation ctx is of waits for, "" once it goes
-// on. It's kept in memory: a restart ends the wait with the operation.
+// The wait is kept in memory: a restart ends it with the operation.
 func (s *Server) setWaiting(ctx context.Context, what string) {
 	o, _ := ctx.Value(opKey{}).(*operation)
 	s.setOpWaiting(o, what, false)
 }
 
-// setOpBox records the name a create chose on the operation it runs in.
 func (s *Server) setOpBox(ctx context.Context, box string) {
 	o, _ := ctx.Value(opKey{}).(*operation)
 	if o == nil {
@@ -142,8 +139,6 @@ func newOpID() string {
 	return "op-" + hex.EncodeToString(b)
 }
 
-// startOp runs fn as an operation of kind (on box, if it has one) and returns
-// at once. It is refused while hutchd is stopping.
 func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 	r := s.ops
 	// A stop doesn't wait for what is started again later by itself.
@@ -198,8 +193,6 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 	return o, nil
 }
 
-// templateWork is the operations that set up a template box, which only one at a
-// time can.
 var templateWork = map[string]string{
 	api.OpEnvironmentCreate: "setup",
 	api.OpTemplateBox:       "boot",
@@ -207,7 +200,7 @@ var templateWork = map[string]string{
 	api.OpTemplatePublish:   "publish",
 }
 
-// templateWorkOf is the environment whose template an operation works on, "" for other work.
+// "" for other work.
 func (s *Server) templateWorkOf(kind, box string) string {
 	if templateWork[kind] == "" && kind != api.OpTemplateDoctor {
 		return ""
@@ -219,8 +212,7 @@ func (s *Server) templateWorkOf(kind, box string) string {
 	return e.ID
 }
 
-// templateBusy refuses template work on a box that has some running. Opening a
-// box that's up is fine: it's how to look into a build. s.ops.mu is held.
+// Opening a box that's up is fine: it's how to look into a build. s.ops.mu is held.
 func (s *Server) templateBusy(kind, box string) error {
 	if templateWork[kind] == "" {
 		return nil
@@ -247,7 +239,6 @@ func (w opWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// append keeps b as output, dropping the oldest output beyond opOutputMax.
 func (o *operation) append(stderr bool, b []byte) {
 	if len(b) == 0 {
 		return
@@ -272,8 +263,6 @@ func (o *operation) wakeLocked() {
 	o.changed = make(chan struct{})
 }
 
-// finishOp records how an operation ended: canceled if its context ended, else
-// done or failed.
 func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error) {
 	now := time.Now().UTC()
 	o.mu.Lock()
@@ -317,7 +306,6 @@ func (s *Server) publishOp(info api.Operation) {
 	s.events.send(api.Event{Type: api.EventOperation, Operation: &info})
 }
 
-// snapshot is the operation as clients see it.
 func (o *operation) snapshot() api.Operation {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -355,8 +343,6 @@ func (o *operation) follow(ctx context.Context, emit func(opChunk) error) error 
 	}
 }
 
-// outcome is what an ended operation returned: its result, or its error with
-// the kind it had.
 func (o *operation) outcome() (any, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -384,8 +370,6 @@ func (o *operation) await(ctx context.Context, out *rpc.Out) (any, error) {
 	return o.outcome()
 }
 
-// asOp runs a handler as an operation of kind, on the box boxOf names in its
-// params, and follows it for the RPC caller.
 func (s *Server) asOp(kind string, boxOf func(json.RawMessage) string, h rpc.Handler) rpc.Handler {
 	return func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 		box := ""
@@ -438,8 +422,6 @@ func idempotentOp[T any](ctx context.Context, s *Server, kind, box string, do fu
 	return o.res, o.status, o.replayed, nil
 }
 
-// statusError carries an error's HTTP status, when it isn't its kind's, out of
-// an operation.
 type statusError struct {
 	status int
 	err    error
@@ -448,14 +430,12 @@ type statusError struct {
 func (e statusError) Error() string { return e.err.Error() }
 func (e statusError) Unwrap() error { return e.err }
 
-// boxIDParam is the "id" in a call's params.
 func boxIDParam(params json.RawMessage) string {
 	var p api.IDParams
 	_ = json.Unmarshal(params, &p)
 	return p.ID
 }
 
-// findOp is the operation id, from memory with its output, or else as recorded.
 func (s *Server) findOp(id string) (*operation, api.Operation, error) {
 	s.ops.mu.Lock()
 	o := s.ops.ops[id]
@@ -494,8 +474,6 @@ func (s *Server) listOps(all bool, environment string) ([]api.Operation, error) 
 	return ops, nil
 }
 
-// cancelOp stops a running operation through its context, as its own cancel
-// path does, and waits briefly for it to end.
 func (s *Server) cancelOp(ctx context.Context, id string, waitingOnly bool) (api.Operation, error) {
 	o, info, err := s.findOp(id)
 	if err != nil {
@@ -526,8 +504,7 @@ func (s *Server) cancelOp(ctx context.Context, id string, waitingOnly bool) (api
 	return o.snapshot(), nil
 }
 
-// pruneOps forgets operations that ended more than a day ago, but for each
-// environment's newest.
+// Keeps each environment's newest, however old.
 func (s *Server) pruneOps() {
 	cutoff := time.Now().Add(-opKeep)
 	s.ops.mu.Lock()
@@ -542,9 +519,6 @@ func (s *Server) pruneOps() {
 	}
 }
 
-// Drain is hutchd's stop: new operations are refused, those running get grace
-// to finish, and the rest are canceled and get opUnwind to stop. It returns when
-// none is running; the caller stops hutchd's other work after.
 func (s *Server) Drain(grace time.Duration) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), opUnwind)
@@ -584,8 +558,6 @@ func (s *Server) Drain(grace time.Duration) {
 	}
 }
 
-// --- store
-
 func (s *store) putOp(o api.Operation) error {
 	var ended any
 	if o.Ended != nil {
@@ -624,8 +596,6 @@ func (s *store) op(id string) (api.Operation, error) {
 	return o, err
 }
 
-// ops lists operations, newest first: the running ones, or with all, every one
-// kept; of one environment, or "" for any.
 func (s *store) ops(all bool, environment string) ([]api.Operation, error) {
 	return queryAll(s.readDB, `SELECT `+opColumns+` FROM operations WHERE (? OR state = ?) AND (? = '' OR environment_id = ?)
 		AND id NOT IN (SELECT id FROM operations WHERE `+forgottenOps+`) ORDER BY started DESC, id`,
@@ -669,12 +639,8 @@ func (s *store) pruneOps(before time.Time) error {
 	return err
 }
 
-// interruptOps marks every operation still running, which no hutchd is running,
-// interrupted.
 func (s *store) interruptOps(now time.Time) error {
 	_, err := s.writeDB.Exec(`UPDATE operations SET state = ?, ended = ?, error = ? WHERE state = ?`,
 		api.OperationInterrupted, now, opInterrupted, api.OperationRunning)
 	return err
 }
-
-// --- RPC

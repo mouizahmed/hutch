@@ -12,8 +12,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// The TCP listener for a box's ports takes port dials with the token of the
-// box's last start, and nothing else (HUTCH-341).
 func TestPortListener(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -41,7 +39,7 @@ func TestPortListener(t *testing.T) {
 			t.Errorf("token %q got in", token)
 		}
 	}
-	refused("") // before the box's first start
+	refused("")
 	first, second := "first", "second"
 	portToken.Store(&first)
 	refused("")

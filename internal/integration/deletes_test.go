@@ -74,7 +74,6 @@ func TestDeletesFinish(t *testing.T) {
 			})
 		})
 	}
-	// publish makes a version that both machines have, in the bucket too.
 	version := 0
 	publish := func() {
 		t.Helper()
@@ -168,7 +167,6 @@ func TestDeletesFinish(t *testing.T) {
 		j.report(t, away.name+"/freed", err)
 	}
 
-	// An environment that's busy, with a version on the second machine, which is off.
 	_, before, _ := state()
 	busy := s.environment("away", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
 	busy.mustPublish("")

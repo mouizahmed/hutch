@@ -43,7 +43,6 @@ func (s *Server) leadTick(ctx context.Context) time.Duration {
 
 var errNotLead = errors.New("this machine no longer leads")
 
-// notLead is the error for a machine whose lead record a higher term replaced.
 func notLead(r *link.Record) error {
 	return fmt.Errorf("%w: the machine at %s does (term %d)", errNotLead, r.Address, r.Term)
 }
@@ -125,8 +124,6 @@ func (s *Server) checkLead(ctx context.Context) error {
 	return err
 }
 
-// stepDown stops this machine leading: it takes no new boxes, backs up and
-// collects nothing, and drops its linked workers, which follow the record.
 func (s *Server) stepDown(r *link.Record) {
 	if !s.superseded.CompareAndSwap(nil, r) {
 		return
@@ -159,7 +156,6 @@ func backupName(term int64, at time.Time) string {
 	return fmt.Sprintf("server/backups/%010d-%016d", term, at.UnixMilli())
 }
 
-// parseBackup reads a backup's term and time.
 func parseBackup(key string) (term int64, at time.Time, ok bool) {
 	t, ms, found := strings.Cut(key[len("server/backups/"):], "-")
 	if !found {
@@ -170,7 +166,6 @@ func parseBackup(key string) (term int64, at time.Time, ok bool) {
 	return term, time.UnixMilli(n).UTC(), err1 == nil && err2 == nil
 }
 
-// newerBackup orders backups: the higher term, then the later time.
 func newerBackup(a, b string) bool {
 	at, att, _ := parseBackup(a)
 	bt, btt, _ := parseBackup(b)

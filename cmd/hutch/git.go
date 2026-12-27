@@ -20,7 +20,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// findBox returns a box by name, with its threads, branch, and base.
 func findBox(ctx context.Context, sess *yamux.Session, id string) (api.Box, error) {
 	boxes, err := listBoxes(ctx, sess)
 	if err != nil {
@@ -34,7 +33,6 @@ func findBox(ctx context.Context, sess *yamux.Session, id string) (api.Box, erro
 	return api.Box{}, rpc.Errorf(rpc.NotFound, "no box %q", id)
 }
 
-// boxBranch returns a box with a git repository: one created in an environment.
 func boxBranch(ctx context.Context, sess *yamux.Session, id string) (api.Box, error) {
 	b, err := findBox(ctx, sess, id)
 	if err == nil && b.Base == "" {
@@ -94,7 +92,6 @@ func gitCommands() []*cobra.Command {
 			}
 			// Uncommitted work would be left out of the PR without a word, so it's
 			// the agent's or your call what to commit.
-			// Without a base of its own, a repository's pull request goes to its default branch.
 			argv := append([]string{"bash", "-c", boxPRScript, "bash", base}, args[1:]...)
 			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: dir, Argv: argv}, os.Stdout, os.Stderr)
 			if err == nil && code != 0 {
@@ -107,14 +104,11 @@ func gitCommands() []*cobra.Command {
 	return []*cobra.Command{diff, pr}
 }
 
-// diffScript is hutch diff's: the changes since the merge base with origin/$1,
-// then the untracked files.
 func diffScript(flags string) string {
 	return boxgit.ReadOnlyShell + `base=$(git merge-base HEAD "origin/$1") && git diff` + flags + ` "$base" && git ls-files --others --exclude-standard | sed 's/^/untracked: /'`
 }
 
-// boxPRScript is hutch pr's. $1 is the base branch, empty for origin's default
-// one; the rest are gh pr create flags.
+// $1 is the base branch, empty for origin's default one; the rest are gh pr create flags.
 const boxPRScript = boxgit.ReadOnlyShell + `[ -n "$1" ] || set -- "$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')" "${@:2}"
 branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
 if [ "$branch" = "$1" ]; then echo "the box is on $1, the default branch; a pull request needs a branch of its own (git switch -c <name> in the box)" >&2; exit 3; fi
@@ -125,8 +119,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" --fill "${@:2}"`
 
-// prRepository is the box id, the directory of its repository at path, and the
-// branch a pull request from it goes to ("" for its default one).
+// The branch a pull request goes to; "" for its default one.
 func prRepository(ctx context.Context, sess *yamux.Session, id, path string) (b api.Box, dir, base string, err error) {
 	if path = filepath.ToSlash(filepath.Clean(path)); path == api.RootPath {
 		b, err = boxBranch(ctx, sess, id)
@@ -152,7 +145,7 @@ func prRepository(ctx context.Context, sess *yamux.Session, id, path string) (b 
 	return b, "", "", fmt.Errorf("%s has no repository at %q: it has %s", e.Slug, path, cmp.Or(strings.Join(paths, ", "), "none"))
 }
 
-// diffFile is one changed file in hutch diff --json; Binary files count no lines.
+// Binary files count no lines.
 type diffFile struct {
 	Path    string `json:"path"`
 	Added   int    `json:"added"`
@@ -162,14 +155,12 @@ type diffFile struct {
 
 type diffJSON struct {
 	Box       string     `json:"box"`
-	Base      string     `json:"base"` // the branch it's compared with, from its merge base
+	Base      string     `json:"base"`
 	Files     []diffFile `json:"files"`
 	Untracked []string   `json:"untracked"`
 	Patch     string     `json:"patch,omitempty"`
 }
 
-// boxDiff is hutch diff as data: the box's changes since its merge base with
-// origin's base branch, committed or not, and its untracked files.
 func boxDiff(ctx context.Context, sess *yamux.Session, b api.Box, patch bool) (diffJSON, error) {
 	d := diffJSON{Box: b.ID, Base: b.Base, Files: []diffFile{}, Untracked: []string{}}
 	run := func(script string) (string, error) {
@@ -205,8 +196,8 @@ func boxDiff(ctx context.Context, sess *yamux.Session, b api.Box, patch bool) (d
 	return d, nil
 }
 
-// parseNumstat reads git diff --numstat -z without renames: "added\tremoved\tpath\0"
-// per file, with "-" for both counts of a binary file.
+// Input is git diff --numstat -z without renames: "added\tremoved\tpath\0"
+// "-" for both counts of a binary file.
 func parseNumstat(out string) ([]diffFile, error) {
 	files := []diffFile{}
 	for _, rec := range strings.Split(out, "\x00") {

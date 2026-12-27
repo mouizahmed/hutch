@@ -22,7 +22,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/version"
 )
 
-// exitError carries a remote command's exit code back to main.
 type exitError int
 
 func (e exitError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
@@ -43,7 +42,6 @@ func main() {
 	}
 }
 
-// newRoot is every command.
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "hutch",
@@ -72,8 +70,7 @@ func newRoot() *cobra.Command {
 	return root
 }
 
-// machineTarget uses the explicit environment or saved SSH target, otherwise
-// this computer's daemon (empty). The machine key stays local and is never synced.
+// Empty means this computer's daemon. The machine key stays local and is never synced.
 func machineTarget() string {
 	if t := os.Getenv("HUTCH_MACHINE"); t != "" {
 		return t
@@ -123,9 +120,6 @@ func dialTargetWith(target string, fresh bool) (*yamux.Session, error) {
 	return sess, nil
 }
 
-// checkVersion refuses a machine whose hutchd is older than this CLI speaks;
-// hutchd refuses a CLI that is too old for it. When target is non-empty (an SSH
-// connection), the lead records it as its own SSH target if it has none yet.
 func checkVersion(ctx context.Context, sess *yamux.Session, target string) error {
 	var h api.Handshake
 	err := rpc.Call(ctx, sess, api.Hello, api.Handshake{Protocol: api.Protocol, Version: version.String(), SSH: target}, &h)
@@ -151,7 +145,6 @@ func checkVersion(ctx context.Context, sess *yamux.Session, target string) error
 // serves only its own boxes.
 var leadDown bool
 
-// connect opens a session to the machine and syncs the user config with it.
 func connect() (*yamux.Session, error) {
 	return connectContext(context.Background())
 }
@@ -167,8 +160,7 @@ func connectTarget(target string) (*yamux.Session, error) {
 	return connectTargetWith(context.Background(), target, false)
 }
 
-// connectTargetFresh is like connectTarget, but dials without SSH ControlMaster
-// reuse so newly added hutch group membership takes effect immediately.
+// Dials without SSH ControlMaster reuse, so new hutch group membership applies at once.
 func connectTargetFresh(target string) (*yamux.Session, error) {
 	return connectTargetWith(context.Background(), target, true)
 }

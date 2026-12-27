@@ -94,8 +94,7 @@ func (s *Server) importOpenCodeLogin(ctx context.Context, w *workerConn, box str
 // variable, and with its own server: the box's shared one keeps the
 // environment it started with.
 
-// borrowedSignIn is the agent whose sign-in a uses for provider when it's
-// another agent's: OpenCode's Anthropic sign-in is Claude Code's.
+// OpenCode's Anthropic sign-in is Claude Code's.
 func borrowedSignIn(a *agents.Adapter, provider string) string {
 	if a != nil && a.Name == "opencode" && provider == "anthropic" {
 		return "claude"
@@ -103,8 +102,6 @@ func borrowedSignIn(a *agents.Adapter, provider string) string {
 	return ""
 }
 
-// borrowedSignInHeld is whether profile has the sign-in a borrows for
-// provider, whichever credential the lender itself uses.
 func (s *Server) borrowedSignInHeld(profile string, a *agents.Adapter, provider string) (bool, error) {
 	from := borrowedSignIn(a, provider)
 	if from == "" {
@@ -115,8 +112,6 @@ func (s *Server) borrowedSignInHeld(profile string, a *agents.Adapter, provider 
 	return slices.Contains(held, agents.CredentialSignIn), err
 }
 
-// signInInUse is whether a's sign-in in profile reaches boxes and the keys
-// proxy: a uses it, or an agent borrows it.
 func (s *Server) signInInUse(profile string, set agents.Set, a *agents.Adapter) (bool, error) {
 	if _, active, err := s.heldCredentials(profile, a); err != nil || active != agents.CredentialKey {
 		return err == nil, err
@@ -134,9 +129,6 @@ func (s *Server) signInInUse(profile string, set agents.Set, a *agents.Adapter) 
 	return false, nil
 }
 
-// usesBorrowedSignIn is whether a's threads in profile use the sign-in they
-// borrow for provider: it's held, and the provider has no key or a's default
-// names the sign-in.
 func (s *Server) usesBorrowedSignIn(profile string, a *agents.Adapter, provider string) (bool, error) {
 	if held, err := s.borrowedSignInHeld(profile, a, provider); err != nil || !held {
 		return false, err
@@ -149,8 +141,6 @@ func (s *Server) usesBorrowedSignIn(profile string, a *agents.Adapter, provider 
 	return sel.Provider == provider && sel.Credential == agents.CredentialSignIn, err
 }
 
-// boxBorrowsSignIn is whether a's threads in a box granted creds use a
-// borrowed sign-in: the box has the lender's login and the profile uses it.
 func (s *Server) boxBorrowsSignIn(creds []string, a *agents.Adapter) (bool, error) {
 	prof := keys.GrantProfile(creds)
 	for provider := range a.Providers {
@@ -161,8 +151,6 @@ func (s *Server) boxBorrowsSignIn(creds []string, a *agents.Adapter) (bool, erro
 	return false, nil
 }
 
-// standaloneOpenCode gives OpenCode in a box that borrows Claude Code's
-// sign-in its own server, one without ANTHROPIC_API_KEY.
 func (s *Server) standaloneOpenCode(creds []string, a *agents.Adapter, argv []string) ([]string, error) {
 	if a == nil || a.Name != "opencode" || slices.Contains(argv, "--standalone") {
 		return argv, nil
@@ -210,9 +198,7 @@ until timeout -k 2 15 opencode models --standalone </dev/null >"$t" 2>&1; grep -
 done
 `
 
-// loginClaudeAgent readies OpenCode's claude-agent in box before a thread on
-// the Claude sign-in starts, and refuses the thread when OpenCode has no
-// claude-agent rather than letting it fall back to an API key.
+// Refuses the thread when OpenCode has no claude-agent, rather than letting it fall back to an API key.
 func (s *Server) loginClaudeAgent(ctx context.Context, w *workerConn, box, profile string) error {
 	var stderr bytes.Buffer
 	err := s.run(ctx, w, box, api.ExecParams{User: "dev", Argv: []string{"sh", "-c", claudeAgentLoginScript}}, io.Discard, &stderr)

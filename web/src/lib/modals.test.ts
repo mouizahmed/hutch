@@ -19,7 +19,7 @@ test("Escape closes the newest open modal, then the one under it", () => {
   modalKeyDown(e);
   assert.deepEqual(closed, ["b"]);
   assert.ok(e.stopped, "Escape stops at the modal");
-  closeB(); // the modal unmounts
+  closeB();
 
   modalKeyDown(key("Escape"));
   assert.deepEqual(closed, ["b", "a"]);

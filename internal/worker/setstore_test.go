@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// A sleeping box without a place in the bucket is given one once: its newest
-// generation is then pending upload, and a second call is refused.
 func TestSetStore(t *testing.T) {
 	w := &Worker{Root: t.TempDir()}
 	for _, id := range []string{"plain", "awake", "stored"} {

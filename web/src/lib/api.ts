@@ -1,18 +1,15 @@
 import { createEnvironmentBody, environmentRepoURL, environmentURL, gitURL, recipeFileURL } from "./environments";
-/** A thread's state as hutchd reports it (internal/api ThreadWorking…). */
 export type ThreadState = "working" | "waiting" | "exited" | "verifying";
 
 /** A box's state as hutchd reports it (internal/api BoxState). Crashed: its VM
  * died, and the next report says what became of it. */
 export type BoxState = "running" | "asleep" | "archived" | "failed" | "crashed";
 
-/** How far a box may reach outward (internal/keys EgressMode). */
 export type EgressMode = "open" | "deny" | "allowlist";
 
 /** How far an agent acts before asking you (internal/agents Autonomy). */
 export type Autonomy = "full" | "ask";
 
-/** Who may reach a box's ports (internal/api InboundMode). */
 export type InboundMode = "proxy" | "locked";
 
 /** What a delete answers: pending says what is still to be freed, and when. */
@@ -26,7 +23,6 @@ export interface DeletePlan {
   blocked: string;
 }
 
-/** A copy of a box kept under a name (api.Snapshot). */
 export interface Snapshot {
   name: string;
   /** The box it was saved from, which may be gone by now. */
@@ -55,7 +51,6 @@ export interface Thread {
 export interface Box {
   id: string;
   uid?: string;
-  /** The credential profile its logins come from. */
   profile?: string;
   /** The GitHub account it uses: its environment's, or the main one without an environment. */
   github?: string;
@@ -88,7 +83,6 @@ export interface Box {
   domains?: string[];
   inbound?: InboundMode;
   threads?: Thread[];
-  /** The environment configuration it has. */
   config_version?: number;
 }
 
@@ -192,12 +186,10 @@ export function rootRepo(e: { repos: EnvironmentRepo[] }): string {
   return e.repos.find((r) => r.path === ".")?.repo ?? "";
 }
 
-/** The body of POST /v1/environments. */
 export interface CreateEnvironment {
   name?: string | undefined;
   slug?: string | undefined;
   repos?: EnvironmentRepo[] | undefined;
-  /** Recipe files by path. */
   recipe?: Record<string, string> | undefined;
   isolated?: boolean | undefined;
   profile?: string | undefined;
@@ -253,7 +245,6 @@ export interface EnvironmentTemplate {
   secrets?: string;
   image?: string;
   recipe_digest?: string;
-  /** The recipe revision it was built from. */
   recipe_revision?: number;
   config_version?: number;
   /** New boxes start from it. */
@@ -268,7 +259,6 @@ export interface EnvironmentSecretFile {
 export interface EnvironmentDetail {
   environment: Environment;
   templates: EnvironmentTemplate[];
-  /** Of the current recipe. */
   recipe_digest?: string;
   version_in_use?: number;
   template_box?: Box;
@@ -363,7 +353,6 @@ export interface GitHubRepo {
   language?: string;
   pushed_at?: string;
   registered: boolean;
-  /** The slugs of the environments that use it. */
   used_by?: string[];
   /** The GitHub account that lists it; a repository two can see is there twice. */
   account: string;
@@ -448,11 +437,9 @@ export interface OperationInfo {
   id: string;
   kind: string;
   box?: string;
-  /** The environment whose template it works on. */
   environment?: string;
   state: OperationState;
   waiting?: string;
-  /** How many boxes of a batch are made. */
   progress?: string;
   started: string;
   ended?: string;
@@ -486,7 +473,6 @@ export interface CreateBoxRequest {
   egress?: EgressMode | undefined;
   domains?: string[] | undefined;
   ttl?: string | undefined;
-  /** The credential profile the box's logins come from. */
   profile?: string | undefined;
   /** The logins it's granted; unset takes what it gets on its own. */
   credentials?: string[] | undefined;
@@ -507,7 +493,6 @@ export interface RunOnceResult {
   warnings?: string[];
 }
 
-/** What became of one box of a batch. */
 export interface BatchedBox {
   name: string;
   box?: Box;
@@ -533,7 +518,6 @@ export interface BoxPlan {
   autonomy?: Autonomy;
   logins: string[];
   inbound?: InboundMode | undefined;
-  /** The credential profile the logins are in. */
   profile?: string;
   github?: string;
   egress: EgressMode;
@@ -632,7 +616,6 @@ export interface GitStatus {
   base?: string;
   files: GitFile[];
   truncated?: boolean;
-  /** The mount paths of the box's repositories. */
   repos?: string[];
 }
 
@@ -656,7 +639,6 @@ export interface GitWorktree {
   head?: string;
   detached?: boolean;
   locked?: boolean;
-  /** Its folder is gone. */
   prunable?: boolean;
   /** Changed and untracked files; -1 when the folder is missing. */
   changes: number;
@@ -848,9 +830,7 @@ export interface AuthEntry {
   expires_at?: string;
   updated?: string;
   detail?: string;
-  /** The sign-in's account label. */
   account?: string;
-  /** The environments a GitHub sign-in linked to its account. */
   linked?: string[];
 }
 
@@ -1008,7 +988,6 @@ interface CredentialProfileUpdate {
   models?: Record<string, string> | undefined;
 }
 
-/** The models one login or provider offers (GET /v1/models). */
 export interface ModelList {
   name: string;
   kind: "oauth" | "api_key" | "provider" | "agent";
@@ -1058,7 +1037,6 @@ export interface APIToken {
   last_used?: string;
 }
 
-/** A revocable link to one box port on the preview origin (api.PortShare). */
 export interface PortShare {
   id: string;
   box: string;
@@ -1068,7 +1046,6 @@ export interface PortShare {
   last_used?: string;
 }
 
-/** A webhook endpoint and its last delivery attempt (api.Webhook). */
 export interface Webhook {
   id: string;
   url: string;
@@ -1083,7 +1060,6 @@ export const WEBHOOK_EVENTS = ["created", "asleep", "awake", "removed", "failed"
 
 export interface NotifyTestResult {
   ok: boolean;
-  /** Whether notify.command is set and ran. */
   command: boolean;
   exit_code: number;
   stdout: string;
@@ -1104,7 +1080,6 @@ interface NotifyPushResult {
 export interface PushDevice {
   id: string;
   name: string;
-  /** The push service's host. */
   service: string;
   created: string;
   last_at?: string;
@@ -1134,7 +1109,6 @@ export interface SessionInfo {
   tailscale?: TailscaleIdentity;
 }
 
-/** An event on /v1/events, one per kind hutchd sends (api.EventType). */
 export type SSEEvent =
   | { type: "box"; box: Box }
   | { type: "box_removed"; id: string }
@@ -1834,7 +1808,6 @@ class HutchAPI {
       { method: "POST", body: JSON.stringify({ name, content, on }) },
     );
   }
-  /** Sets one key of your config, as hutch config set does. */
   setUserConfig(key: string, value: string) {
     return this.request<ConfigDoc>(`/v1/config/user/${encodeURIComponent(key)}`, {
       method: "PUT",

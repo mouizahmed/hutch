@@ -4,7 +4,6 @@ import { RemoveButton } from "./Buttons";
 import { ModalFrame } from "./Modals";
 import { PixelPlus as Plus } from "./PixelIcons";
 
-/** Shown where a secret is added to an isolated environment. */
 export function IsolatedSecretWarning() {
   return <p className="text-ui-meta text-warn">This environment is isolated, but the code in its boxes can read this file. Don&apos;t add anything you wouldn&apos;t give that code.</p>;
 }

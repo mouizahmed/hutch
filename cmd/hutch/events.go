@@ -74,7 +74,6 @@ for tools that mirror its state.`,
 	return cmd
 }
 
-// eventLine is the event for a person to read.
 func eventLine(e api.StableEvent) string {
 	t := e.Time
 	if ts, err := time.Parse(time.RFC3339, e.Time); err == nil {
@@ -121,7 +120,6 @@ func eventLine(e api.StableEvent) string {
 	return fmt.Sprintf("%s  %s %s %s", t, what, who, e.Type)
 }
 
-// watchEvents calls f with each event from the machine until the stream ends.
 func watchEvents(ctx context.Context, sess *yamux.Session, f func(api.Event) error) error {
 	conn, err := rpc.OpenStream(ctx, sess, api.Events, struct{}{})
 	if err != nil {

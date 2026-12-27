@@ -18,9 +18,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/ws"
 )
 
-// Box operations the CLI has and the browser console needs: typing into a
-// terminal, resize, move, a dry-run plan, opening a pull request, and the
-// interactive serial console.
 func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/send", s.withBoxAuth("exec", s.httpThreadSend))
 	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/resume", s.withBoxAuth("exec", s.httpThreadResume))
@@ -73,8 +70,6 @@ type threadResumeHTTPResponse struct {
 	N       int    `json:"n"`
 }
 
-// httpThreadResume starts an exited agent thread again in its own session, as
-// hutch attach does before attaching to one, or with ?restart=1 one still running.
 func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	n, err := strconv.Atoi(r.PathValue("n"))
@@ -187,7 +182,6 @@ type prHTTPResponse struct {
 	Stderr   string `json:"stderr"`
 }
 
-// prArgs builds gh pr create flags: an explicit title (and body) or --fill.
 func prArgs(req prHTTPRequest) []string {
 	var args []string
 	if title := strings.TrimSpace(req.Title); title != "" {
@@ -201,7 +195,6 @@ func prArgs(req prHTTPRequest) []string {
 	return args
 }
 
-// prURL is the last line of gh's output that looks like a URL.
 func prURL(stdout string) string {
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -326,8 +319,6 @@ func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	bridgeTerminalWS(wsc, wc, rows, cols)
 }
 
-// createThreadOpts starts a terminal in a box right after creating it, like
-// hutch new's --agent, --cmd, --model and --provider flags and its prompt.
 type createThreadOpts struct {
 	Agent    string `json:"agent"`
 	Cmd      string `json:"cmd"`
@@ -352,7 +343,6 @@ func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, 
 	if o.Provider == "" {
 		return 0, nil
 	}
-	// The box is granted the provider, from this profile.
 	if err := s.allowGrant(ctx, profile); err != nil {
 		return http.StatusForbidden, err
 	}
@@ -370,8 +360,6 @@ func (s *Server) startCreatedThread(ctx context.Context, box string, o createThr
 	return s.startThread(ctx, createThreadParams(box, o), false)
 }
 
-// boxPlanHTTPResponse is hutch new --dry-run: where an environment box would start
-// and with what, without starting anything.
 type boxPlanHTTPResponse struct {
 	api.Plan
 	Environment string `json:"environment"`

@@ -96,7 +96,6 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	return w, nb, nil
 }
 
-// storeOf is where a box's backups are in the bucket.
 func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	// A version that a lead restored from before it was published took back is a box
 	// like others, but for its place: nobody else gives a box such a name.
@@ -344,8 +343,6 @@ func (s *Server) putReturned(b api.Box, of string, m boxMeta) error {
 	return err
 }
 
-// archiveLoop archives boxes asleep for longer than archive_after: their memory is
-// dropped and their disk kept.
 func (s *Server) archiveLoop(ctx context.Context) {
 	s.recur(ctx, nil, time.Hour, func() time.Duration {
 		s.archiveIdle(ctx)
@@ -438,8 +435,6 @@ func (s *Server) sleepOverdue(ctx context.Context) {
 	}
 }
 
-// removeExpired removes boxes whose ttl has passed, as hutch rm --force does:
-// running or asleep, with their backups.
 func (s *Server) removeExpired(ctx context.Context) {
 	boxes, err := s.store.boxes()
 	if err != nil {
@@ -552,8 +547,6 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 	return s.store.box(b.ID)
 }
 
-// recoverCrash tells you a box's VM died and wakes it, with its files as they
-// were or, if its disk couldn't be used, from its last save.
 func (s *Server) recoverCrash(workerID string, c api.Crash) {
 	// Of a copy left on a machine that was away, which isn't the box.
 	if b, err := s.store.box(c.Box); err != nil || b.Worker != workerID {

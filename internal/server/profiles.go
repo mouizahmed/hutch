@@ -41,7 +41,6 @@ func (c profileCatalog) find(name string) int {
 	return slices.IndexFunc(c.Profiles, func(p api.CredentialProfile) bool { return p.Name == name })
 }
 
-// Where a profile's parts are kept in the user layer.
 func profileParts(p string) string { return profilePrefix + p + "/" }
 
 // loginFilesPart is an OAuth login's files, as the agent's own login leaves them.
@@ -103,7 +102,6 @@ func qualifyGrants(creds []string, profile string) ([]string, error) {
 	return out, nil
 }
 
-// unqualifiedGrants is grants without their profile.
 func unqualifiedGrants(creds []string) []string {
 	if creds == nil {
 		return nil
@@ -187,7 +185,6 @@ func (s *Server) resolveProfile(name string) (string, error) {
 	return name, nil
 }
 
-// profileNames is every profile's name.
 func (s *Server) profileNames() ([]string, error) {
 	c, err := s.profileCatalog()
 	if err != nil {
@@ -307,14 +304,12 @@ func limitLogins(ctx context.Context, tok *api.APIToken) context.Context {
 	return context.WithValue(ctx, profileLimitKey{}, tok.ID)
 }
 
-// keepLoginLimit gives an operation's ctx the limits of the request it's for.
 func keepLoginLimit(ctx, request context.Context) context.Context {
 	ctx = context.WithValue(ctx, noLoginsKey{}, request.Value(noLoginsKey{}))
 	ctx = context.WithValue(ctx, noAdminKey{}, request.Value(noAdminKey{}))
 	return context.WithValue(ctx, profileLimitKey{}, request.Value(profileLimitKey{}))
 }
 
-// needLogins refuses a request whose token lacks the logins scope.
 func needLogins(ctx context.Context) error {
 	if lacks, _ := ctx.Value(noLoginsKey{}).(bool); lacks {
 		return errNoLoginsScope
@@ -361,7 +356,6 @@ func (s *Server) credentialProfiles() (api.CredentialProfilesResult, error) {
 	return out, nil
 }
 
-// applyProfileFields sets what p changes of prof: its default agent and models.
 func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfileParams) error {
 	if p.DefaultAgent == nil && len(p.Models) == 0 {
 		return nil
@@ -401,7 +395,6 @@ func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfilePa
 	return nil
 }
 
-// profileDefaultAgent is the agent a profile's boxes run when none is named.
 func (s *Server) profileDefaultAgent(profile string) string {
 	if c, err := s.profileCatalog(); err == nil {
 		if i := c.find(profile); i >= 0 && c.Profiles[i].DefaultAgent != "" {
@@ -516,9 +509,6 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	return prof, nil
 }
 
-// updateProfile renames a profile, moving its logins, the boxes and environments
-// that take it and the API tokens limited to it, and sets its
-// defaults.
 func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
 	name := strings.TrimSpace(p.Name)
 	to := strings.TrimSpace(p.Rename)
@@ -747,7 +737,6 @@ func (s *Server) setDefaultProfile(name string) (api.CredentialProfilesResult, e
 	return s.credentialProfiles()
 }
 
-// unqualified is a grant without its profile.
 func unqualified(g string) string {
 	_, l := splitProfLogin(g)
 	return l

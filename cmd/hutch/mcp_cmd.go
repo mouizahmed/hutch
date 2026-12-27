@@ -80,9 +80,7 @@ to serve MCP over Streamable HTTP.`,
 	return cmd
 }
 
-// mcpForward sends each MCP message to hutchd's own MCP server: through the
-// HTTP API's /mcp when apiURL is set, and otherwise over a Hutch connection,
-// dialed again when it drops (hutchd restarted, or the link went idle).
+// Dialed again when it drops (hutchd restarted, or the link went idle).
 func mcpForward(apiURL, apiToken string) mcpserver.Forward {
 	if u := strings.TrimRight(strings.TrimSpace(apiURL), "/"); u != "" {
 		return func(ctx context.Context, msg []byte) ([]byte, error) {
@@ -113,8 +111,6 @@ func mcpForward(apiURL, apiToken string) mcpserver.Forward {
 	return (&mcpConn{}).forward
 }
 
-// mcpConn is hutch mcp's connection to the server, dialed again when it drops
-// (hutchd restarted, or the link went idle).
 type mcpConn struct {
 	mu   sync.Mutex
 	sess *yamux.Session
@@ -151,8 +147,7 @@ func (c *mcpConn) forward(ctx context.Context, msg []byte) ([]byte, error) {
 	}
 }
 
-// handoffTools are hutch cloud and hutch local as MCP tools. They work on this
-// computer's checkout, so hutch mcp serves them itself; hutchd's own MCP
+// They work on this computer's checkout, so hutch mcp serves them itself; hutchd's own MCP
 // server, and hutch mcp --url, don't have them. One runs at a time.
 func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 	var mu sync.Mutex
@@ -164,7 +159,6 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 		}
 		return nil
 	}
-	// withLog adds what the command printed to its result.
 	withLog := func(v any, log *bytes.Buffer) any {
 		b, _ := json.Marshal(v)
 		var m map[string]any
@@ -304,8 +298,7 @@ func serveMCPHTTP(ctx context.Context, srv *mcpserver.Server, addr string) error
 	return nil
 }
 
-// mcpAuth admits requests with the bearer token and without an Origin header:
-// MCP clients don't send one, browsers always do on cross-origin requests.
+// MCP clients don't send an Origin header, but browsers always do on cross-origin requests.
 func mcpAuth(token string, next http.Handler) http.Handler {
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

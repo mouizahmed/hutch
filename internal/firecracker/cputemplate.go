@@ -18,7 +18,6 @@ var templates embed.FS
 
 const TemplateName = "t2"
 
-// CPUVendor returns "amd" or "intel" for this host.
 func CPUVendor() (string, error) {
 	if runtime.GOARCH != "amd64" {
 		return "", fmt.Errorf("unsupported architecture %s", runtime.GOARCH)

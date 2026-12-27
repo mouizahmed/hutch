@@ -1,5 +1,3 @@
-// Package config resolves settings from four layers (machine, user, environment, flags)
-// over built-in defaults, all checked against one schema.
 package config
 
 import (
@@ -30,7 +28,6 @@ func UserPath() string {
 	return filepath.Join(dir, "hutch", "config.toml")
 }
 
-// Doc is one layer's file, checked against the schema.
 type Doc struct {
 	Layer  Layer
 	Source string
@@ -42,11 +39,9 @@ type value struct {
 	key    *Key
 	raw    any
 	parsed any
-	source string // set when it came from another doc than the one holding it
+	source string
 }
 
-// Parse checks a layer's file: unknown keys, keys that belong to another layer, and
-// wrong types or ranges are all errors.
 func Parse(layer Layer, source string, text []byte) (*Doc, error) {
 	d := &Doc{Layer: layer, Source: source, values: map[string]value{}}
 	var m map[string]any
@@ -97,12 +92,10 @@ func Overlay(base, over *Doc) *Doc {
 	return d
 }
 
-// Keys lists the keys a doc sets.
 func (d *Doc) Keys() []string {
 	return slices.Sorted(maps.Keys(d.values))
 }
 
-// ReadFile parses a layer's file; a missing file is an empty layer.
 func ReadFile(layer Layer, path string) (*Doc, error) {
 	text, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -137,7 +130,6 @@ func layerList(ls []Layer) string {
 
 var bare = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// FormatPath writes a path as a TOML dotted key, quoting segments that need it.
 func FormatPath(path []string) string {
 	s := make([]string, len(path))
 	for i, p := range path {
@@ -150,7 +142,6 @@ func FormatPath(path []string) string {
 	return strings.Join(s, ".")
 }
 
-// SplitPath reads a dotted key, with "..." quoting for segments that contain dots.
 func SplitPath(s string) ([]string, error) {
 	var path []string
 	for {
@@ -183,7 +174,6 @@ func SplitPath(s string) ([]string, error) {
 	}
 }
 
-// Config is the effective configuration for one environment (or none).
 type Config struct {
 	docs [Flag + 1]*Doc
 	// EnvironmentID names the environment in grants, like "github.com/me/my-app".
@@ -202,7 +192,6 @@ func New(docs ...*Doc) *Config {
 
 func (c *Config) Doc(l Layer) *Doc { return c.docs[l] }
 
-// SetFlag sets a value from a command-line flag.
 func (c *Config) SetFlag(path string, raw any) error {
 	p, err := SplitPath(path)
 	if err != nil {
@@ -223,7 +212,6 @@ func (c *Config) SetFlag(path string, raw any) error {
 	return nil
 }
 
-// Setting is a key's effective value and where it came from.
 type Setting struct {
 	Path   string
 	Key    *Key
@@ -238,7 +226,6 @@ type Setting struct {
 
 func (s Setting) String() string { return Display(s.Raw) }
 
-// Get resolves one key.
 func (c *Config) Get(path string) (Setting, error) {
 	var k *Key
 	var name string
@@ -261,7 +248,6 @@ func (c *Config) Get(path string) (Setting, error) {
 	return c.plain(name, k, Flag), nil
 }
 
-// plain is the highest layer at or below top that sets the key, else its default.
 func (c *Config) plain(name string, k *Key, top Layer) Setting {
 	for l := top; l > Default; l-- {
 		if d := c.docs[l]; d != nil {
@@ -289,8 +275,6 @@ func (c *Config) plain(name string, k *Key, top Layer) Setting {
 	return s
 }
 
-// names lists the paths a key has values at: the key itself, or for a wildcard
-// key each name some layer sets, sorted.
 func (c *Config) names(k *Key) []string {
 	if !strings.Contains(k.Path, "*") {
 		return []string{k.Path}
@@ -366,7 +350,6 @@ func (c *Config) Bool(path string) bool { return c.must(path).(bool) }
 
 func (c *Config) Duration(path string) time.Duration { return c.must(path).(time.Duration) }
 
-// Size returns bytes.
 func (c *Config) Size(path string) int64 { return c.must(path).(int64) }
 
 func (c *Config) Percent(path string) float64 { return c.must(path).(float64) }

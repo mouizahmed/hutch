@@ -35,7 +35,6 @@ import (
 // Firecracker box boots), in its own netns behind its slot's. Sleep is a gVisor
 // checkpoint; hutch-guest is the sandbox's init and serves hutchd over TCP.
 
-// The files of a gVisor checkpoint, as runsc writes them.
 var checkpointFiles = []string{"checkpoint.img", "pages.img", "pages_meta.img"}
 
 const runscRoot = "/run/hutch/runsc"
@@ -109,7 +108,6 @@ func (w *Worker) restoresWarm(info *durable.BoxInfo) bool {
 	return supportsFeatures(available, info.GVisorFeatures)
 }
 
-// gvisorVersions lists the installed gVisor versions, oldest first.
 func (w *Worker) gvisorVersions() []string {
 	entries, _ := os.ReadDir(filepath.Join(w.Root, "gvisor"))
 	var out []string
@@ -493,7 +491,6 @@ func (w *Worker) snapshotSandbox(ctx context.Context, b *Box, leaveRunning bool)
 	return nil
 }
 
-// ensureCgroup lets boxes' cgroups use the CPU and memory controllers.
 func ensureCgroup() error {
 	if err := os.MkdirAll("/sys/fs/cgroup/hutch", 0o755); err != nil {
 		return err
@@ -504,8 +501,6 @@ func ensureCgroup() error {
 	return nil
 }
 
-// cgroupStat reads one field of a box cgroup's stat file, or the whole file's
-// number when field is "".
 func (w *Worker) cgroupStat(b *Box, file, field string) (int64, error) {
 	data, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", w.cgroupPath(b.ID), file))
 	if err != nil {

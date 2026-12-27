@@ -76,7 +76,6 @@ type resourceContents struct {
 	Text     string `json:"text"`
 }
 
-// Server is a transport-agnostic MCP JSON-RPC 2.0 server for Hutch.
 type Server struct {
 	backend       Backend
 	serverVersion string
@@ -94,8 +93,6 @@ type LocalTool struct {
 	Call        func(ctx context.Context, args json.RawMessage) (any, error)
 }
 
-// Forward sends one MCP message to another Hutch MCP server and returns its
-// reply, which is empty for a notification.
 type Forward func(ctx context.Context, msg []byte) ([]byte, error)
 
 // NewProxy is a Server that answers each message by forwarding it, so a
@@ -105,7 +102,6 @@ func NewProxy(f Forward, local ...LocalTool) *Server {
 	return &Server{forward: f, local: local}
 }
 
-// New constructs a new MCP Server backed by backend.
 func New(backend Backend, serverVersion string) *Server {
 	if strings.TrimSpace(serverVersion) == "" {
 		serverVersion = "dev"
@@ -246,8 +242,6 @@ func (s *Server) HandleMessage(ctx context.Context, raw []byte) ([]byte, bool) {
 	}
 }
 
-// callLocal answers a tools/call for one of the local tools; ok is false for
-// any other tool.
 func (s *Server) callLocal(ctx context.Context, req rpcRequest) (resp []byte, ok bool) {
 	var params toolCallParams
 	if json.Unmarshal(req.Params, &params) != nil {
@@ -270,7 +264,6 @@ func (s *Server) callLocal(ctx context.Context, req rpcRequest) (resp []byte, ok
 	return nil, false
 }
 
-// withLocalTools adds the local tools to a forwarded tools/list reply.
 func (s *Server) withLocalTools(resp []byte) []byte {
 	if len(s.local) == 0 {
 		return resp
@@ -322,7 +315,6 @@ func (s *Server) handleResourceRead(ctx context.Context, rawParams json.RawMessa
 	if uri == "" {
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: "uri is required"}
 	}
-	// Each resource is what a tool says.
 	tool, args := "hutch_list_boxes", map[string]string{}
 	if id, ok := strings.CutPrefix(uri, "hutch://boxes/"); ok {
 		if id == "" || strings.Contains(id, "/") {

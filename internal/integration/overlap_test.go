@@ -241,8 +241,6 @@ func (s *suite) across(script string) ([]string, error) {
 	return found, nil
 }
 
-// traces is what a box of that name has on the machines: folders, cgroup and
-// processes.
 func (s *suite) traces(name string) (string, error) {
 	found, err := s.across(`ls -d /var/lib/hutch/boxes/` + name + ` /var/lib/hutch/jail/*/` + worker.JailID(name) + ` /sys/fs/cgroup/hutch/` + name + ` 2>/dev/null
 ps -eo pid,args | grep -E 'firecracker|runsc' | grep -v grep | grep -wE -- '` + name + `|` + worker.JailID(name) + `' | cut -c1-200
@@ -250,7 +248,6 @@ true`)
 	return strings.Join(found, "\n"), err
 }
 
-// vmsOf is the processes running the box, an entry per machine that has one.
 func (s *suite) vmsOf(name string) ([]string, error) {
 	return s.across(`ps -eo pid,args | grep -E '[f]irecracker --id|[r]unsc-sandbox' | grep -wE -- '` + name + `|` + worker.JailID(name) + `' | cut -c1-200; true`)
 }
@@ -274,7 +271,6 @@ func (s *suite) idle(names ...string) error {
 	}
 }
 
-// reported is the box as /v1 has it, nil when there is none.
 func (s *suite) reported(id string) (*boxModel, error) {
 	status, body, err := s.request("GET", "/v1/boxes/"+id, nil)
 	switch {
@@ -363,7 +359,6 @@ grep -c ran "$HOME/exec.log" 2>/dev/null || echo 0; awk '/MemTotal/{print int($2
 	return err
 }
 
-// overlap is the pairs of one environment.
 type overlap struct {
 	*suite
 	env    string // its ID
@@ -382,7 +377,6 @@ func (s *suite) overlapping(name string) *overlap {
 	return &overlap{suite: s, env: e.ID, slug: e.Slug}
 }
 
-// boxOf is the request that makes a box of the environment on the lead.
 func (o *overlap) boxOf(id string) map[string]any {
 	body := map[string]any{"id": id, "environment": o.env}
 	if o.home != "" {
@@ -393,7 +387,6 @@ func (o *overlap) boxOf(id string) map[string]any {
 
 func (o *overlap) template() string { return o.slug + "-template" }
 
-// build makes the environment's template box, which a publish takes.
 func (o *overlap) build() error {
 	status, _, err := o.request("GET", "/v1/boxes/"+o.template(), nil)
 	if err != nil || status == 200 {
@@ -621,7 +614,6 @@ type pairing struct {
 	asleep bool
 }
 
-// pairings are every ordered pair of the operations.
 func pairings(ops []overlapOp) []pairing {
 	var out []pairing
 	for _, a := range ops {
@@ -698,7 +690,6 @@ func TestOverlaps(t *testing.T) {
 			all = append(all, p)
 		}
 	}
-	// A caller that goes away part way, for each operation.
 	for _, op := range overlapOps {
 		all = append(all, pairing{name: "disconnect-" + op.name, ops: []overlapOp{op}, cut: 700 * time.Millisecond})
 	}

@@ -4,7 +4,6 @@ import { PixelCheck as Check, PixelChevronDown as ChevronDown } from "./PixelIco
 export interface PixelSelectOption<T extends string = string> {
   value: T;
   label: string;
-  /** A second line under the label in the open list. */
   desc?: string | undefined;
   disabled?: boolean | undefined;
 }

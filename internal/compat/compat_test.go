@@ -3,7 +3,6 @@
 // Package compat tests the current host client against every hutch-guest build
 // listed in compat/guests.txt, plus the current one: a box asleep for months wakes
 // with its old guest still running and must keep working with a new hutchd.
-//
 // It runs as root in a throwaway container (make compat, or the CI compat job):
 // the guest sets the hostname and runs commands as user dev.
 package compat
@@ -52,7 +51,6 @@ func guestRefs(t *testing.T, root string) []string {
 	return refs
 }
 
-// buildGuest builds hutch-guest from the working tree ("current") or a git ref.
 func buildGuest(t *testing.T, root, ref, dir string) string {
 	src := root
 	if ref != "current" {
@@ -71,8 +69,6 @@ func buildGuest(t *testing.T, root, ref, dir string) string {
 	return bin
 }
 
-// fakeFirecracker accepts host connections on hostPath, answers Firecracker's
-// "CONNECT <port>" handshake, and splices them to the guest's Unix socket.
 func fakeFirecracker(t *testing.T, hostPath, guestPath string) {
 	ln, err := net.Listen("unix", hostPath)
 	if err != nil {
@@ -177,7 +173,6 @@ func checkGuest(t *testing.T, c *guestproto.Client, ref string) {
 		checkFilesAndDial(t, ctx, c)
 	}
 
-	// A command that leaves a background process holding its output must still return.
 	if ref == "current" {
 		start := time.Now()
 		out.Reset()
@@ -191,7 +186,6 @@ func checkGuest(t *testing.T, c *guestproto.Client, ref string) {
 		t.Fatalf("pty: %v", err)
 	}
 
-	// Requests added after a guest was built must fail cleanly, never hang.
 	if _, err := c.Status(ctx, guestproto.StatusParams{}); err != nil && !strings.Contains(err.Error(), "unsupported request type") {
 		t.Fatalf("status: %v", err)
 	}

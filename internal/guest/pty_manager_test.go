@@ -31,7 +31,6 @@ func TestRingBufferWrap(t *testing.T) {
 }
 
 func TestTermScanner(t *testing.T) {
-	// What an idle Codex sends each minute.
 	idle := "\x1b[?2026h\x1b[39m\x1b[49m\x1b[0m\x1b[37;3H\x1b[?25h\x1b[?2026l"
 	for _, c := range []struct {
 		name, out string
@@ -52,7 +51,6 @@ func TestTermScanner(t *testing.T) {
 		if got := whole.feed([]byte(c.out)); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
-		// Reads may split it anywhere.
 		var split termScanner
 		var got shown
 		for i := range len(c.out) {
@@ -88,7 +86,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "threads.json")
 	m := newPTYManager(statePath)
 
-	// 1. Start a persistent agent-style thread that echoes input and exits when input contains "bye".
 	ts, err := m.handleOp(guestproto.ThreadOp{
 		Op:       "new",
 		Argv:     []string{"sh", "-c", `printf '\033]0;Test Agent\007READY\n'; while IFS= read -r line; do echo "GOT:$line"; case "$line" in *bye*) exit 0;; esac; done`},
@@ -106,7 +103,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("unexpected thread status: %+v", ts)
 	}
 
-	// Wait briefly for READY output to enter scrollback.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		list, _ := m.snapshot()
@@ -116,7 +112,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// 2. Attach a client: must receive RespOK, scrollback replay ("READY"), and live output.
 	c1, c2 := net.Pipe()
 	attachDone := make(chan error, 1)
 	go func() {
@@ -129,12 +124,10 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("expected RespOK, got %+v, %v", first, err)
 	}
 
-	// Verify visibility tracking: initially viewed by its 1 client.
 	list, clients := m.snapshot()
 	if clients != 1 || len(list) != 1 || !list[0].Viewed {
 		t.Fatalf("unexpected viewer state: clients=%d list=%+v", clients, list)
 	}
-	// A client in an unfocused window still counts, but doesn't view it.
 	if err := wire.Write(c1, guestproto.Input{Type: guestproto.InputVisibility, Visibility: guestproto.HiddenAway}); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +142,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("expected an unviewed thread with 1 client after HiddenAway, got viewed=%v clients=%d", l[0].Viewed, c)
 	}
 
-	// 3. Send input via thread send op ("bye") -> should echo and exit cleanly with RespExit.
 	if _, err := m.handleOp(guestproto.ThreadOp{Op: "send", N: 1, Message: "bye"}); err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -178,7 +170,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("missing expected output/exit: gotExit=%v out=%q", gotExit, out.String())
 	}
 
-	// 4. Thread stays kept as dead (agent thread), can be renamed and resumed!
 	renamed, err := m.handleOp(guestproto.ThreadOp{Op: "rename", N: 1, Name: "custom title"})
 	if err != nil || renamed.Name != "custom title" || !renamed.Dead {
 		t.Fatalf("rename: %+v, %v", renamed, err)
@@ -188,7 +179,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("resume: %+v, %v", resumed, err)
 	}
 
-	// 5. Cold-boot restore recovers persisted agent thread as dead with preserved last index.
 	m2 := newPTYManager(statePath)
 	m2.restoreFromDisk()
 	restored, _ := m2.snapshot()
@@ -196,7 +186,6 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("restoreFromDisk: %+v", restored)
 	}
 
-	// Cleanup running thread.
 	if _, err := m.handleOp(guestproto.ThreadOp{Op: "rm", N: 1}); err != nil {
 		t.Fatalf("rm: %v", err)
 	}

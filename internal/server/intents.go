@@ -124,9 +124,6 @@ func (in intent) begin(tx *sql.Tx) error {
 	return err
 }
 
-// putCreate records that a box is about to be made, and takes its name: it fails
-// when a box or another create has it, or, for a box someone names (own), when
-// an environment's templates do.
 func (s *store) putCreate(in intent, own bool) error {
 	err := s.onDisk(func(tx *sql.Tx) error { return putCreateIn(tx, in, own) })
 	if err == nil {
@@ -174,8 +171,6 @@ func (s *store) dropIntentOnDisk(id string) error {
 	return err
 }
 
-// takenSlugs maps each slug whose environment would name a box there is, or one
-// being made, to that box.
 func takenSlugs(q querier) (map[string]string, error) {
 	rows, err := q.Query(`SELECT id FROM boxes UNION ALL SELECT target FROM intents WHERE kind = ?`, intentCreate)
 	if err != nil {
@@ -195,8 +190,7 @@ func takenSlugs(q querier) (map[string]string, error) {
 	return taken, rows.Err()
 }
 
-// recordMove records that box b is where in moved it, and leaves its old copy to
-// be removed. One on a lost machine is kept if it returns, as it may hold newer work,
+// One on a lost machine is kept if it returns, as it may hold newer work,
 // unless it's of a snapshot, which never changes.
 func (s *store) recordMove(in intent, b api.Box) error {
 	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) {
@@ -222,13 +216,11 @@ func (s *store) recordMove(in intent, b api.Box) error {
 	return err
 }
 
-// moved is the removal of the copy that a move left on worker, unused since.
 func (in intent) moved(worker, owner string) intent {
 	return intent{kind: intentRemove, target: in.target, worker: worker,
 		intentData: intentData{Environment: in.Environment, UID: path.Base(in.Prefix), Owner: owner, Gen: in.Gen}}
 }
 
-// publishOf is the publish of box build under way.
 func publishOf(q querier, build string) (intent, bool, error) {
 	in, err := scanIntent(q.QueryRow(intentSelect+` WHERE kind = ? AND target = ?`, intentPublish, build))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -283,8 +275,6 @@ type work struct {
 
 var errEnvironmentGoing = rpc.Errorf(rpc.Conflict, "its environment is being deleted")
 
-// begin records work until end. The context it returns also ends when a delete of
-// environment ("" for none) stops the work, which stopped says.
 func (u *underWay) begin(ctx context.Context, id, what, environment string) (context.Context, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -313,7 +303,6 @@ func (u *underWay) has(id string) bool {
 	return u.work[id] != nil
 }
 
-// keep has work go on to its end, unless it was stopped.
 func (u *underWay) keep(id string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -326,8 +315,6 @@ func (u *underWay) keep(id string) error {
 	return nil
 }
 
-// stop refuses new work in environment until release, stops what there is, and
-// waits for its end.
 func (u *underWay) stop(ctx context.Context, environment string) (release func(), err error) {
 	u.mu.Lock()
 	if u.deleting[environment] {
@@ -388,9 +375,6 @@ func (s *Server) warnCutOff() {
 	}
 }
 
-// settleLost settles what was cut off or lost and couldn't be settled as a machine
-// connected: it waited for another machine, or for the bucket. It runs after each
-// connection, as a machine is lost, and every minute.
 func (s *Server) settleLost(ctx context.Context) {
 	left, err := s.store.intents(intentPublish, intentCreate, intentMove, intentBuild, intentMissing)
 	if err != nil {
@@ -566,8 +550,6 @@ func (s *Server) settleMissing(ctx context.Context, in intent) (bool, error) {
 // unknownMachine stands for the lost one that has a box the lead can't place.
 const unknownMachine = "unknown"
 
-// loseBoxIn records that box id was lost with worker, or if that isn't lost, with
-// another machine.
 func loseBoxIn(tx *sql.Tx, id, worker string) error {
 	now := time.Now().UTC()
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO workers (id, name, created, last_seen, gone) VALUES (?1, ?1, ?2, ?2, 1)`, unknownMachine, now); err != nil {
@@ -578,9 +560,7 @@ func loseBoxIn(tx *sql.Tx, id, worker string) error {
 	return err
 }
 
-// settlePublishes finishes the publishes that were cut off on machine w, which has
-// just connected with boxes, and returns what it has now. It asks w rather than go
-// by boxes: a rename asked for over its last connection may still be running. That
+// It asks w rather than go by boxes: a rename asked for over its last connection may still be running.
 // operation may be too, and records the version once with this.
 func (s *Server) settlePublishes(ctx context.Context, w *workerConn, boxes []api.Box) []api.Box {
 	left, err := s.store.intents(intentPublish)
@@ -608,10 +588,6 @@ func (s *Server) settlePublishes(ctx context.Context, w *workerConn, boxes []api
 	return boxes
 }
 
-// settleConnected settles what waits on machine w, which has just connected with
-// boxes and isn't yet taken in: what was cut off is decided, and what's to be
-// removed is. It returns the boxes to leave out of what w has, and keeps in w
-// the creates that only the bucket can settle.
 func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api.Box) map[string]bool {
 	out := map[string]bool{}
 	here := func(box string) bool {
@@ -674,8 +650,6 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 	return out
 }
 
-// settleLater settles what settleConnected couldn't, once w takes calls. It waits for
-// what holds the box of a move to it.
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
 	moves, err := s.store.intents(intentMove)
 	if err != nil {
@@ -764,7 +738,6 @@ func (s *Server) settleMove(ctx context.Context, in intent, w *workerConn, boxes
 	return true
 }
 
-// giveUp undoes what in began and carries out what that leaves to do.
 func (s *Server) giveUp(ctx context.Context, in intent) {
 	s.carryOut(ctx, s.undo(in), nil)
 	s.live.end(in.id)
@@ -780,13 +753,11 @@ func (s *Server) undo(in intent) []intent {
 	return left
 }
 
-// beingMade is the creates begun in environment and not ended.
 func beingMade(q querier, environment string) ([]intent, error) {
 	return queryAll(q, intentSelect+` WHERE kind = ? AND json_extract(payload, '$.Environment') = ?`,
 		func(rows *sql.Rows) (intent, error) { return scanIntent(rows) }, intentCreate, environment)
 }
 
-// undoBuilds undoes the builds in an environment being deleted that were cut off.
 func (s *Server) undoBuilds(tx *sql.Tx, environment string) (left []intent, err error) {
 	begun, err := beingMade(tx, environment)
 	for _, in := range begun {

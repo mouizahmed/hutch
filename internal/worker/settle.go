@@ -69,7 +69,6 @@ func (w *Worker) settle(b *Box) {
 	})
 }
 
-// Settle puts every box's snapshot on disk now.
 func (w *Worker) Settle() {
 	boxes, err := w.List()
 	if err != nil {
@@ -107,7 +106,6 @@ func settleIn(snapshots string, gen int) error {
 	return nil
 }
 
-// generations is the snapshots in a box's folder of them, oldest first.
 func generations(snapshots string) []int {
 	entries, _ := os.ReadDir(snapshots)
 	var out []int
@@ -198,7 +196,6 @@ func (w *Worker) fallBack(b *Box) error {
 	return nil
 }
 
-// savedAt is when snapshot gen of box id was taken.
 func (w *Worker) savedAt(id string, gen int) time.Time {
 	fi, err := os.Stat(filepath.Join(w.genDir(id, gen), "rootfs.ext4"))
 	if err != nil {

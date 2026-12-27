@@ -178,8 +178,7 @@ func (s *Server) mcpOAuthSignIns(profile string) ([]api.MCPOAuthSignIn, error) {
 	return out, nil
 }
 
-// mcpOAuthLogins builds keys.Login entries for every non-revoked MCP OAuth
-// sign-in across all profiles. Caller holds keysMu.
+// Caller holds keysMu.
 func (s *Server) mcpOAuthLogins() ([]keys.Login, error) {
 	names, err := s.profileNames()
 	if err != nil {
@@ -429,7 +428,6 @@ func (s *Server) logoutMCPOAuth(ctx context.Context, profile, name string) error
 	return nil
 }
 
-// revokeMCPTokens ends tokens at the authorization server, as best it can.
 func (s *Server) revokeMCPTokens(ctx context.Context, rec mcpOAuthRecord, secs []keys.Secret) {
 	if rec.RevocationURL == "" {
 		return
@@ -453,7 +451,6 @@ func (r mcpOAuthRecord) grantKey(secs []keys.Secret) string {
 	return strings.Join([]string{secretReal(secs, "refresh_token"), r.TokenURL, r.ClientID, r.ResourceURL}, "\n")
 }
 
-// mcpRefresh is a refreshed MCP sign-in.
 type mcpRefresh struct {
 	rec         mcpOAuthRecord
 	secrets     []keys.Secret
@@ -465,7 +462,6 @@ type mcpRefresh struct {
 // refused.
 func (r *mcpRefresh) expired() bool { return !time.Now().Before(r.expires) }
 
-// refreshMCPOAuth refreshes an MCP OAuth sign-in on the lead.
 func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, error) {
 	done, err := s.keyProxy.Refreshing()
 	if err != nil {
@@ -526,7 +522,6 @@ func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, err
 	return r.access, nil
 }
 
-// mcpSignIn is the MCP sign-in that login names now, and its secrets.
 func (s *Server) mcpSignIn(login string) (mcpOAuthRecord, []keys.Secret, error) {
 	prof, name := splitProfLogin(login)
 	name = strings.TrimPrefix(name, mcpGrantPrefix)
@@ -544,7 +539,7 @@ func (s *Server) mcpSignIn(login string) (mcpOAuthRecord, []keys.Secret, error) 
 	return *rec, secs, err
 }
 
-// mcpHolding are the sign-ins stored with grant key. Called with keysMu.
+// Called with keysMu.
 func (s *Server) mcpHolding(key string) (held []mcpOAuthRecord, err error) {
 	return s.mcpSignInsWhere(func(rec mcpOAuthRecord, secs []keys.Secret) bool { return rec.grantKey(secs) == key })
 }
@@ -613,8 +608,6 @@ func (s *Server) saveMCPRefresh(ctx context.Context, key string, r *mcpRefresh) 
 	return nil
 }
 
-// mcpRefused marks the sign-ins that hold key, if any still does, as ended by
-// their provider, and takes them from the boxes.
 func (s *Server) mcpRefused(ctx context.Context, key string) {
 	s.keysMu.Lock()
 	held, _ := s.mcpHolding(key)
@@ -626,7 +619,6 @@ func (s *Server) mcpRefused(ctx context.Context, key string) {
 	s.pushKeys(context.WithoutCancel(ctx), nil)
 }
 
-// saveMCPRefreshes stores the refreshes that couldn't be before.
 func (s *Server) saveMCPRefreshes(ctx context.Context) error {
 	s.keysMu.Lock()
 	waiting := slices.Collect(maps.Keys(s.mcpUnsaved))

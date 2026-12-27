@@ -29,7 +29,6 @@ providers = { unknown = ["key"] }
 	}
 }
 
-// autonomy = "ask" must start an agent without its permission-skipping flags.
 func TestArgvAutonomy(t *testing.T) {
 	s := Builtin()
 	full, _ := s.Argv("codex", "", "fix the bug", "full", "")

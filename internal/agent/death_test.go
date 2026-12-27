@@ -21,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
-// A dead box whose disk takes long to check holds up nothing else.
 func TestDeathHoldsUpNoCheck(t *testing.T) {
 	w, bin := &worker.Worker{Root: t.TempDir()}, t.TempDir()
 	begun := filepath.Join(bin, "begun")
@@ -61,7 +60,6 @@ func TestDeathHoldsUpNoCheck(t *testing.T) {
 	}
 }
 
-// A crash is said again until the lead has taken a report with it.
 func TestCrashIsToldOnce(t *testing.T) {
 	w := &worker.Worker{Root: t.TempDir()}
 	dir := filepath.Join(w.Root, "boxes", "b")

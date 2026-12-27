@@ -91,8 +91,7 @@ func claudePluginInstalls(data []byte) ([]string, error) {
 	return plugins, nil
 }
 
-// Recreate plugin files and records with Claude's CLI and the box's own home
-// paths. Failed downloads never prevent a template from being built.
+// Failed downloads never prevent a template from being built.
 func (s *Server) restoreClaudePlugins(ctx context.Context, w *workerConn, box string, files []guestproto.File, stdout, stderr io.Writer) {
 	warn := func(message string) {
 		log.Printf("warning: %s: %s", box, message)

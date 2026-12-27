@@ -14,8 +14,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/firecracker"
 )
 
-// A save its caller gives up on, as when the link to the lead drops, resumes
-// the VM.
 func TestSaveGivenUpOnResumesTheVM(t *testing.T) {
 	dir, err := os.MkdirTemp("", "hs-*")
 	if err != nil {

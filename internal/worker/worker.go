@@ -78,8 +78,6 @@ type Worker struct {
 	removing map[string]int
 }
 
-// upload is one box's upload in flight: cancel stops it, and done is closed
-// once it has returned.
 type upload struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -172,7 +170,6 @@ type Store struct {
 	Shared string `json:"shared,omitempty"`
 }
 
-// Idle is a box's idle policy; zero values mean the defaults.
 type Idle struct {
 	Timeout      time.Duration `json:"timeout,omitempty"`
 	CPUThreshold float64       `json:"cpu_threshold,omitempty"`
@@ -210,7 +207,6 @@ func New(root, fcVersion string) (*Worker, error) {
 	return w, os.MkdirAll(filepath.Join(root, "boxes"), 0o755)
 }
 
-// Class is the snapshot class new boxes get: the newest Firecracker's or gVisor's.
 func (w *Worker) Class() string {
 	if w.GVisor != "" {
 		return gvisorClass(w.vendor, w.GVisor)
@@ -234,7 +230,6 @@ func (w *Worker) Classes() []string {
 	return out
 }
 
-// versions lists the installed Firecracker versions.
 func (w *Worker) versions() []string {
 	entries, _ := os.ReadDir(filepath.Join(w.Root, "firecracker"))
 	var out []string
@@ -246,10 +241,8 @@ func (w *Worker) versions() []string {
 	return out
 }
 
-// warm checks the runtime family. Imports also check the manifest's CPU features.
 func (w *Worker) warm(c string) bool { return slices.Contains(w.Classes(), c) }
 
-// fcBin is a Firecracker binary of a version ("" for the newest).
 func (w *Worker) fcBin(version, name string) string {
 	if version == "" {
 		version = w.FCVersion
@@ -452,7 +445,6 @@ func (w *Worker) heldSlots() (map[int]bool, error) {
 	return held, nil
 }
 
-// teardown removes a slot's network and the box's proxy in it.
 func (w *Worker) teardown(s slot) {
 	if w.Keys != nil {
 		w.Keys.Close(s.netnsPath())

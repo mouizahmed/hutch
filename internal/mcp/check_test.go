@@ -217,7 +217,6 @@ func TestHTTPSessionCleanupAfterTimeout(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Mcp-Session-Id", "s1")
 		if req.Method == "tools/list" {
-			// Stall until the client's check context expires.
 			<-r.Context().Done()
 			return
 		}

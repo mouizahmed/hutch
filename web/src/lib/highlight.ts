@@ -16,7 +16,6 @@ interface Lang {
   line?: string[];
   block?: [string, string];
   strings: string[];
-  /** String openers that may run over several lines (and their closers). */
   multi?: string[];
   /** Strings whose backslashes are literal (Go's raw `...`). */
   raw?: string[];

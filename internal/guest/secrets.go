@@ -115,7 +115,6 @@ func writeOne(root int, f guestproto.File, keep bool, uid, gid int) error {
 		}
 		if keep && !slices.Contains(f.Was, have) {
 			switch {
-			// Nothing new to put there.
 			case !f.Remove && slices.Equal(f.Was, []string{fmt.Sprintf("%x", sha256.Sum256(f.Data))}):
 				return nil
 			case st.Mode&unix.S_IFMT == unix.S_IFLNK:

@@ -8,7 +8,6 @@ import { DataTable } from "./DataTable";
 import { useFilter } from "./Filter";
 import { DeleteModal, ModalFrame } from "./Modals";
 
-/** The saved snapshots, of one environment if named. */
 export function useSnapshots(environment?: string, refreshSeq?: number) {
   return useLoad(() => api.listSnapshots(environment), [environment, refreshSeq], "Failed to load snapshots");
 }

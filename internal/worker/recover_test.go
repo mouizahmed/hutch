@@ -34,7 +34,6 @@ func (r *cutRuntime) resume(context.Context, *Box) { r.resumed++ }
 func (r *cutRuntime) stop(*Box)                    {}
 func (r *cutRuntime) kill(*Box)                    {}
 
-// closedKeys records the networks whose proxy was closed: those torn down.
 type closedKeys struct{ closed []string }
 
 func (*closedKeys) Open(string, string, []string, ...keys.EgressPolicy) error { return nil }
@@ -230,7 +229,6 @@ func TestRecoverCutSteps(t *testing.T) {
 	}
 }
 
-// stuckRuntime is of VMs one of which doesn't answer.
 type stuckRuntime struct {
 	cutRuntime
 	stuck string
@@ -380,7 +378,6 @@ func TestRecoverNetworks(t *testing.T) {
 	}
 }
 
-// A box's process is told from another that was given its number.
 func TestProcessIdentity(t *testing.T) {
 	start := func(args ...string) int {
 		cmd := exec.Command("sh", append([]string{"-c", "sleep 30; :", "sh"}, args...)...)

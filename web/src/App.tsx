@@ -147,7 +147,6 @@ function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | unde
 
 const TEMPLATE_WORK = new Set(["environment_create", "template_box", "template_build", "template_publish"]);
 
-/** What the log says when an operation is done. */
 function doneMessage(ev: OpStreamEvent): string {
   if (ev.template) return `Published template v${ev.template.version} (${ev.template.box})`;
   if (ev.checks) {
@@ -215,7 +214,6 @@ export function App() {
   const [boxFilter, setBoxFilter] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Overlays
   const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box | undefined; thread?: number | undefined }>({ open: false });
   const [promptOpen, setPromptOpen] = useState(false);
   const [activeOp, setActiveOp] = useState<ActiveOperation | null>(null);
@@ -693,7 +691,6 @@ export function App() {
     try {
       await api.logout();
     } catch {
-      // Ignore error.
     }
     // On the tailnet with api.tailscale_allow, Tailscale still signs this browser in.
     const after = await api.getSession().catch(() => null);

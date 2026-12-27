@@ -10,7 +10,6 @@ import (
 // coreCommands are all hutch --help shows; changing them needs a decisions.md entry.
 var coreCommands = []string{"new", "cloud", "local", "ls", "attach", "pr", "rm", "web"}
 
-// setHelp makes hutch --help show the core commands, and hutch help more the rest.
 func setHelp(root *cobra.Command) {
 	full := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {

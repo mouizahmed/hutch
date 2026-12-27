@@ -3,9 +3,7 @@ import type { BoxNetwork } from "./api.ts";
 export type NetworkDraft = Pick<BoxNetwork, "egress" | "domains" | "inbound">;
 
 export interface NetworkForm {
-  /** What the box has. */
   saved: BoxNetwork;
-  /** What the card shows. */
   draft: NetworkDraft;
   /** It was changed elsewhere while there were unsaved edits. */
   changedElsewhere: boolean;

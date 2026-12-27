@@ -9,7 +9,6 @@ import (
 
 const maxHTTPBodyBytes = 16 << 20 // 16 MiB
 
-// HTTPHandler returns an http.Handler implementing stateless MCP Streamable HTTP transport.
 func (s *Server) HTTPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {

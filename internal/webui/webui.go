@@ -38,7 +38,6 @@ func Handler() http.Handler {
 			return
 		}
 
-		// Security headers for the Console UI.
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -62,7 +61,6 @@ func Handler() http.Handler {
 			return
 		}
 
-		// SPA fallback to index.html.
 		data, readErr := fs.ReadFile(sub, "index.html")
 		if readErr != nil {
 			http.NotFound(w, r)

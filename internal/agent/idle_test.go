@@ -40,8 +40,6 @@ func TestTypingIsNotWorking(t *testing.T) {
 	}
 }
 
-// runningBox is a worker with one running box, as hutchd finds it at a start:
-// last active, as far as was saved, that long ago. Its guest says nothing runs.
 func runningBox(t *testing.T, pid int, active time.Duration) (*worker.Worker, *worker.Box) {
 	t.Helper()
 	// Short: a socket's path has a limit.

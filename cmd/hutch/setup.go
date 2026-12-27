@@ -238,9 +238,6 @@ func until(t *time.Time) string {
 	}
 }
 
-// replaceBucketKey gives the machine a new access key for the bucket it has,
-// checked here with the recovery passphrase, and saves it in this computer's
-// recovery file.
 func replaceBucketKey(ctx context.Context, sess *yamux.Session, info api.BucketInfo) error {
 	if info.Name == "" {
 		return errors.New("the machine has no bucket: hutch machine bucket")
@@ -272,8 +269,7 @@ func replaceBucketKey(ctx context.Context, sess *yamux.Session, info api.BucketI
 	return nil
 }
 
-// bucketForm asks for the bucket and the recovery passphrase; at init the passphrase
-// is new, so it is asked twice and its safekeeping confirmed.
+// At init the passphrase is new, so it is asked twice and its safekeeping confirmed.
 func bucketForm(init bool) (bucket.Config, string, error) {
 	cfg := bucket.Config{Region: "us-east-1"}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {

@@ -58,7 +58,7 @@ func (w *Worker) Recover(ctx context.Context) {
 		}
 		return
 	}
-	folders := map[string][]string{} // by box
+	folders := map[string][]string{}
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() {
@@ -126,7 +126,6 @@ func (w *Worker) Recover(ctx context.Context) {
 	}
 }
 
-// recoverFolder is Recover for one of box id's folders, under its lock.
 func (w *Worker) recoverFolder(ctx context.Context, id, name string) error {
 	dir := filepath.Join(w.Root, "boxes", name)
 	switch {
@@ -144,7 +143,6 @@ func (w *Worker) recoverFolder(ctx context.Context, id, name string) error {
 	return w.recoverBox(ctx, id)
 }
 
-// recoverBox is Recover for the folder boxes/<id>, under its lock.
 func (w *Worker) recoverBox(ctx context.Context, id string) error {
 	if err := w.finishRename(id); err != nil {
 		return err
@@ -245,7 +243,6 @@ func (w *Worker) tidy(b *Box) error {
 	return nil
 }
 
-// newest is the highest generation of box id that was completely written.
 func (w *Worker) newest(id string) int {
 	if gens := generations(w.snapshots(id)); len(gens) > 0 {
 		return gens[len(gens)-1]
@@ -282,7 +279,6 @@ func (w *Worker) stage(id string, gen int) (dir string, commit func() error, err
 		return "", nil, err
 	}
 	return dir, func() error {
-		// One a failed save wrote and didn't record.
 		if err := os.RemoveAll(w.genDir(id, gen)); err != nil {
 			return err
 		}

@@ -1,5 +1,3 @@
-// Package cron reads standard five-field cron expressions (minute, hour, day of
-// month, month, day of week) and finds the times they match.
 package cron
 
 import (
@@ -10,7 +8,6 @@ import (
 	"time"
 )
 
-// Schedule is a parsed expression: the values each field allows.
 type Schedule struct {
 	minute, hour, dom, month, dow uint64
 	// domStar and dowStar: the field was "*" (or "*/n"). Cron matches a day when

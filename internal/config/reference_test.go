@@ -32,7 +32,6 @@ func TestSettingsReference(t *testing.T) {
 var kindNames = map[Kind]string{String: "text", Bool: "true or false", Int: "whole number", Duration: "duration", Size: "size",
 	Percent: "percentage", Enum: "one of", List: "list", Float: "number", Cron: "cron expression"}
 
-// referenceGroups orders the keys under headings by their first path segment.
 var referenceGroups = []struct {
 	title, intro string
 	prefixes     []string

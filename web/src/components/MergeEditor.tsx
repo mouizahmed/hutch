@@ -11,11 +11,6 @@ const OPTIONS: Array<{ take: Exclude<Choice["take"], "edit">; label: (o: string,
 ];
 
 
-/**
- * A conflicted file, conflict by conflict: the two versions side by side and
- * a choice for each (one side, both, or an edit). Saving writes the file with
- * a revision check and marks it resolved.
- */
 export function MergeEditor({
   boxId,
   root,

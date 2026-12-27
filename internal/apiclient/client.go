@@ -1,4 +1,3 @@
-// Package apiclient sends HTTP requests to the Hutch /v1 API.
 package apiclient
 
 import (
@@ -13,10 +12,8 @@ import (
 	"strings"
 )
 
-// Option configures a Client.
 type Option func(*Client)
 
-// WithHTTPClient sets a custom *http.Client for API requests.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *Client) {
 		if hc != nil {
@@ -25,14 +22,12 @@ func WithHTTPClient(hc *http.Client) Option {
 	}
 }
 
-// Client is an HTTP client for Hutch's /v1 HTTP API.
 type Client struct {
 	baseURL    string
 	token      string
 	httpClient *http.Client
 }
 
-// New constructs a new Client targeting baseURL with the given bearer token.
 func New(baseURL, token string, opts ...Option) *Client {
 	c := &Client{
 		baseURL:    strings.TrimRight(baseURL, "/"),
@@ -47,7 +42,6 @@ func New(baseURL, token string, opts ...Option) *Client {
 	return c
 }
 
-// APIError represents a non-2xx HTTP response from the Hutch API.
 type APIError struct {
 	StatusCode int
 	Message    string
@@ -159,7 +153,6 @@ func readSSE(r io.Reader, handle func(event string, data []byte) error) error {
 			return err
 		}
 
-		// Strip trailing CR/LF.
 		line = strings.TrimSuffix(line, "\n")
 		line = strings.TrimSuffix(line, "\r")
 
@@ -169,14 +162,12 @@ func readSSE(r io.Reader, handle func(event string, data []byte) error) error {
 				return err
 			}
 		case strings.HasPrefix(line, ":"):
-			// Comment / keepalive line; ignore.
 		case strings.HasPrefix(line, "event:"):
 			eventName = strings.TrimPrefix(strings.TrimPrefix(line, "event:"), " ")
 		case strings.HasPrefix(line, "data:"):
 			val := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
 			dataLines = append(dataLines, val)
 		default:
-			// Ignore other SSE fields (id, retry, etc.).
 		}
 
 		if errors.Is(err, io.EOF) {
