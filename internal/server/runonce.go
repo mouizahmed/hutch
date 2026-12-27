@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -208,20 +207,4 @@ func (s *Server) httpRunOnce(w http.ResponseWriter, r *http.Request, tok *api.AP
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-// RunOnce is hutch_run_once: POST /v1/run for MCP.
-func (b *tokenMCPBackend) RunOnce(ctx context.Context, req mcpserver.RunOnceRequest) (mcpserver.RunOnceResult, error) {
-	if err := b.checkScope("boxes:write"); err != nil {
-		return mcpserver.RunOnceResult{}, err
-	}
-	res, _, err := b.s.runOnce(ctx, b.tok, runOnceHTTPRequest{
-		Command: req.Command, Argv: req.Argv, Dir: req.Dir, Env: req.Env, Timeout: req.Timeout,
-		Files: req.Files, Keep: req.Keep, From: req.From, Image: req.Image,
-		Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile,
-	})
-	if err != nil {
-		return mcpserver.RunOnceResult{}, err
-	}
-	return mcpserver.RunOnceResult{Box: res.Box, Kept: res.Kept, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, TimedOut: res.TimedOut, Withheld: res.Withheld, Warnings: res.Warnings}, nil
 }

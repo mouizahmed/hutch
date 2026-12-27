@@ -664,9 +664,8 @@ func TestQueuedCreateOperation(t *testing.T) {
 				if first := s.runningOpEvents(); len(first) != 1 || first[0].Operation.Waiting != info.Waiting {
 					t.Errorf("a new event stream starts with %s, want what it waits for", mustJSON(first))
 				}
-				mcp, err := (&tokenMCPBackend{s: s, tok: tok}).GetOperation(ctx, info.ID)
-				data := mustJSON(mcp)
-				if err != nil || !strings.Contains(string(data), `"waiting":`) {
+				data, err := mcpTool(t, s, tok, "hutch_get_operation", map[string]any{"id": info.ID})
+				if err != nil || !strings.Contains(data, `"waiting":`) {
 					t.Errorf("MCP operation lacks waiting: %s (%v)", data, err)
 				}
 			case "cancel":

@@ -3,10 +3,12 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 )
 
 // RouteTool is a tool that calls a /v1 route, which does the checks and the work.
+// Without a Description, toolDefinitions writes its schema out.
 type RouteTool struct {
 	Name, Description string
 	// Routes are its calls, each "METHOD /v1/path" with arguments as {names}. With
@@ -22,6 +25,22 @@ type RouteTool struct {
 	Routes     map[string]string
 	properties map[string]any
 	pick       func(args map[string]any) string
+	// body, when set, takes the arguments that are the request's raw body.
+	body func(args map[string]any, header http.Header) ([]byte, error)
+	// answer is what of the route's reply the tool says; nil is all of it.
+	answer func(status int, reply []byte) (any, error)
+	// list is what a reply that is a list goes under in structuredContent.
+	list string
+}
+
+// one is the Routes of a tool that is a single route.
+func one(route string) map[string]string { return map[string]string{"": route} }
+
+// as is a reply cut to the fields of a T, which keeps an agent's context small.
+func as[T any](_ int, reply []byte) (any, error) {
+	var v T
+	err := json.Unmarshal(reply, &v)
+	return v, err
 }
 
 func prop(kind string, description ...string) map[string]any {
@@ -55,7 +74,87 @@ func RouteTools() []RouteTool {
 	}
 	const env = "/v1/environments/{environment}"
 	const thread = "/v1/boxes/{box}/threads"
+	const box = "/v1/boxes/{box}"
 	return []RouteTool{
+		{Name: "hutch_list_machines", Routes: one("GET /v1/workers"), answer: machines, list: "machines"},
+		{Name: "hutch_drain_machine", Routes: one("POST /v1/workers/{id}/drain")},
+		{Name: "hutch_undrain_machine", Routes: one("POST /v1/workers/{id}/undrain")},
+		{Name: "hutch_list_models", Routes: one("GET /v1/models")},
+		{Name: "hutch_list_providers", Routes: one("GET /v1/providers")},
+		{Name: "hutch_list_mcp_sign_ins", Routes: one("GET /v1/mcp/oauth")},
+		{Name: "hutch_list_mcp_servers", Routes: one("GET /v1/mcp")},
+
+		{Name: "hutch_list_boxes", Routes: one("GET /v1/boxes"), answer: as[[]BoxInfo], list: "boxes"},
+		{Name: "hutch_get_box", Routes: one("GET " + box), answer: as[BoxInfo]},
+		{Name: "hutch_create_box", Routes: one("POST /v1/boxes"), answer: func(status int, reply []byte) (any, error) {
+			// A dry run answers 200, with the plan.
+			if status == http.StatusOK {
+				return json.RawMessage(reply), nil
+			}
+			return as[CreateBoxResult](status, reply)
+		}},
+		{Name: "hutch_create_boxes", Routes: one("POST /v1/boxes/batch"), answer: as[CreateBoxesResult]},
+		{Name: "hutch_fork_box", Routes: one("POST " + box + "/fork"), answer: as[BoxInfo]},
+		{Name: "hutch_wake_box", Routes: one("POST " + box + "/wake"), answer: as[BoxInfo]},
+		{Name: "hutch_sleep_box", Routes: one("POST " + box + "/sleep"), answer: as[BoxInfo]},
+		{Name: "hutch_remove_box", Routes: one("DELETE " + box)},
+
+		{Name: "hutch_exec", Routes: one("POST " + box + "/exec")},
+		{Name: "hutch_get_command", Routes: one("GET " + box + "/commands/{id}")},
+		{Name: "hutch_run_once", Routes: one("POST /v1/run")},
+		// Without the events, which hold every step of the run.
+		{Name: "hutch_run_agent", Routes: one("POST " + box + "/run"), answer: as[RunAgentResult]},
+		{Name: "hutch_read_file", Routes: one("GET " + box + "/files")},
+		{Name: "hutch_write_file", Routes: one("PUT " + box + "/files"), body: rawContent},
+
+		{Name: "hutch_save_snapshot", Routes: one("POST /v1/snapshots")},
+		{Name: "hutch_list_snapshots", Routes: one("GET /v1/snapshots"), list: "snapshots"},
+		{Name: "hutch_remove_snapshot", Routes: one("DELETE /v1/snapshots/{name}")},
+		{Name: "hutch_list_operations", Routes: one("GET /v1/operations"), list: "operations"},
+		{Name: "hutch_get_operation", Routes: one("GET /v1/operations/{id}")},
+
+		{Name: "hutch_list_environments", Routes: one("GET /v1/environments"), list: "environments"},
+		{Name: "hutch_get_environment", Routes: one("GET " + env)},
+		{Name: "hutch_create_environment", Routes: one("POST /v1/environments")},
+		{
+			Name:   "hutch_update_environment_repos",
+			Routes: map[string]string{"set": "PUT " + env + "/repos", "add": "POST " + env + "/repos", "remove": "DELETE " + env + "/repos"},
+			// An argument left over is one the route refuses.
+			pick: func(args map[string]any) string {
+				if add, ok := args["add"].(map[string]any); ok && args["repos"] == nil {
+					environment := args["environment"]
+					delete(args, "add")
+					maps.Copy(args, add)
+					args["environment"] = environment
+					return "add"
+				}
+				if args["repos"] == nil && args["remove"] != nil {
+					args["path"] = args["remove"]
+					delete(args, "remove")
+					return "remove"
+				}
+				return "set"
+			},
+		},
+		{Name: "hutch_apply_environment_config", Routes: one("POST " + env + "/apply-config")},
+		{Name: "hutch_use_template_version", Routes: one("POST " + env + "/templates/{version}/use")},
+		{Name: "hutch_remove_template_version", Routes: one("DELETE " + env + "/templates/{version}")},
+		{Name: "hutch_read_recipe_file", Routes: one("GET " + env + "/recipe/file")},
+		{Name: "hutch_write_recipe_file", Routes: one("PUT " + env + "/recipe/file")},
+		{Name: "hutch_import_recipe", Routes: one("POST " + env + "/recipe/import")},
+		{
+			Name:   "hutch_restore_recipe",
+			Routes: map[string]string{"list": "GET " + env + "/recipe/revisions", "restore": "POST " + env + "/recipe/restore"},
+			list:   "revisions",
+			pick: func(args map[string]any) string {
+				if r := args["revision"]; r != nil && fmt.Sprint(r) != "0" {
+					return "restore"
+				}
+				delete(args, "revision")
+				return "list"
+			},
+		},
+
 		{
 			Name:        "hutch_update_environment",
 			Description: "Change an environment's settings; only the fields passed change. Requires admin scope.",
@@ -200,22 +299,87 @@ func pathArgs(route string) []string {
 	return names
 }
 
-// request is the HTTP request args ask of t.
-func (t RouteTool) request(raw json.RawMessage) (method, target string, body []byte, err error) {
+// machines is GET /v1/workers as an agent places boxes by it: what each machine
+// runs them on and what it has free.
+func machines(_ int, reply []byte) (any, error) {
+	var workers []api.Worker
+	if err := json.Unmarshal(reply, &workers); err != nil {
+		return nil, err
+	}
+	out := make([]MachineInfo, 0, len(workers))
+	for _, w := range workers {
+		if w.Gone {
+			continue
+		}
+		runtime := "unknown"
+		used := w.ReservedMiB
+		switch {
+		case w.NoBoxes:
+			runtime = "none"
+		case api.GVisorClass(w.Class):
+			runtime = "gvisor"
+			if w.UsedMiB > 0 {
+				used = w.UsedMiB
+			}
+		case api.FirecrackerClass(w.Class):
+			runtime = "firecracker"
+		}
+		mi := MachineInfo{
+			ID: w.ID, Name: w.Name, Online: w.Online, Lead: w.Lead, Draining: w.Draining,
+			Runtime: runtime, CPUs: w.CPUs, MemFreeMiB: max(0, w.MemMiB-used), DiskFreeBytes: w.Disk.Free,
+		}
+		if w.Load != nil {
+			mi.Load1 = &w.Load.Load1
+		}
+		if w.MemPressure != nil {
+			mi.MemPressureSome10 = &w.MemPressure.SomeAvg10
+		}
+		out = append(out, mi)
+	}
+	return out, nil
+}
+
+// rawContent is hutch_write_file's content as the route's raw upload, which
+// takes any bytes.
+func rawContent(args map[string]any, header http.Header) ([]byte, error) {
+	content, ok := args["content"].(string)
+	if !ok {
+		return nil, errors.New("content is a string")
+	}
+	data := []byte(content)
+	switch args["encoding"] {
+	case nil, "", "utf8":
+	case "base64":
+		var err error
+		if data, err = base64.StdEncoding.DecodeString(content); err != nil {
+			return nil, fmt.Errorf("content is not valid base64: %w", err)
+		}
+	default:
+		return nil, errors.New(`encoding must be "utf8" or "base64"`)
+	}
+	delete(args, "content")
+	delete(args, "encoding")
+	header.Set("Content-Type", "application/octet-stream")
+	return data, nil
+}
+
+// request is the HTTP request args ask of t, whose arguments are schema's.
+func (t RouteTool) request(schema map[string]any, raw json.RawMessage) (method, target string, header http.Header, body []byte, err error) {
+	fail := func(err error) (string, string, http.Header, []byte, error) { return "", "", nil, nil, err }
 	var args map[string]any
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if err := d.Decode(&args); err != nil {
-		return "", "", nil, err
+		return fail(err)
 	}
-	known := slices.Collect(maps.Keys(t.properties))
-	if t.byOperation() {
-		known = append(known, "operation")
-	}
-	slices.Sort(known)
+	properties, _ := schema["properties"].(map[string]any)
+	known := slices.Sorted(maps.Keys(properties))
 	for _, name := range slices.Sorted(maps.Keys(args)) {
 		if !slices.Contains(known, name) {
-			return "", "", nil, api.UnknownField("", name, known)
+			return fail(api.UnknownField("", name, known))
+		}
+		if args[name] == nil {
+			delete(args, name)
 		}
 	}
 	op := ""
@@ -223,8 +387,21 @@ func (t RouteTool) request(raw json.RawMessage) (method, target string, body []b
 		op, _ = args["operation"].(string)
 		delete(args, "operation")
 		if t.Routes[op] == "" {
-			return "", "", nil, fmt.Errorf("operation is one of %s", strings.Join(slices.Sorted(maps.Keys(t.Routes)), ", "))
+			return fail(fmt.Errorf("operation is one of %s", strings.Join(slices.Sorted(maps.Keys(t.Routes)), ", ")))
 		}
+	}
+	// A route takes a field left out as empty: a file written without its
+	// content would be emptied.
+	required, _ := schema["required"].([]string)
+	for _, name := range required {
+		if _, ok := args[name]; !ok && name != "operation" {
+			return fail(errors.New(name + " is required"))
+		}
+	}
+	header = http.Header{}
+	if key, ok := args["idempotency_key"]; ok {
+		header.Set("Idempotency-Key", fmt.Sprint(key))
+		delete(args, "idempotency_key")
 	}
 	if t.pick != nil {
 		op = t.pick(args)
@@ -233,57 +410,88 @@ func (t RouteTool) request(raw json.RawMessage) (method, target string, body []b
 	for _, name := range pathArgs(path) {
 		value := fmt.Sprint(args[name])
 		if args[name] == nil || value == "" {
-			return "", "", nil, errors.New(name + " is required")
+			return fail(errors.New(name + " is required"))
 		}
 		delete(args, name)
 		path = strings.Replace(path, "{"+name+"}", url.PathEscape(value), 1)
 	}
 	query := url.Values{}
-	for name, key := range map[string]string{"repo": "repo", "worktree": "wt"} {
-		if v, ok := args[name]; ok {
-			query.Set(key, fmt.Sprint(v))
-			delete(args, name)
+	if t.Name == "hutch_git" {
+		for name, key := range map[string]string{"repo": "repo", "worktree": "wt"} {
+			if v, ok := args[name]; ok {
+				query.Set(key, fmt.Sprint(v))
+				delete(args, name)
+			}
 		}
 	}
-	if method == "GET" || method == "DELETE" {
+	if t.body != nil {
+		if body, err = t.body(args, header); err != nil {
+			return fail(err)
+		}
+	}
+	if method == "GET" || method == "DELETE" || t.body != nil {
 		for name, v := range args {
 			query.Set(name, fmt.Sprint(v))
 		}
 	} else if body, err = json.Marshal(args); err != nil {
-		return "", "", nil, err
+		return fail(err)
 	}
 	if len(query) > 0 {
 		path += "?" + query.Encode()
 	}
-	return method, path, body, nil
+	return method, path, header, body, nil
 }
 
 func (s *Server) toolRoute(ctx context.Context, t RouteTool, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	method, target, body, err := t.request(raw)
+	definitions := toolDefinitions()
+	i := slices.IndexFunc(definitions, func(d toolDefinition) bool { return d.Name == t.Name })
+	method, target, header, body, err := t.request(definitions[i].InputSchema, raw)
 	if err != nil {
 		return nil, invalidParams("invalid tool arguments: " + err.Error())
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	status, reply, err := s.backend.Route(ctx, method, target, body)
+	status, reply, err := s.backend.Route(ctx, method, target, header, body)
 	if err != nil {
 		return toolErrorResult(err), nil
+	}
+	if status >= 300 {
+		return routeError(t.Name, status, reply), nil
+	}
+	if t.answer != nil {
+		v, err := t.answer(status, reply)
+		if err == nil {
+			reply, err = json.Marshal(v)
+		}
+		if err != nil {
+			return toolErrorResult(fmt.Errorf("%s: %w", t.Name, err)), nil
+		}
 	}
 	var v any
 	_ = json.Unmarshal(reply, &v)
 	object, isObject := v.(map[string]any)
-	if status >= 300 {
-		if object["lost"] != nil {
-			return toolJSONResult(json.RawMessage(reply), object, true), nil
-		}
-		if msg, ok := object["error"].(string); ok {
-			return toolErrorResult(errors.New(msg)), nil
-		}
-		return toolErrorResult(fmt.Errorf("%s: status %d", t.Name, status)), nil
-	}
 	if !isObject {
-		object = map[string]any{"result": v}
+		key := t.list
+		if key == "" {
+			key = "result"
+		}
+		object = map[string]any{key: v}
 	}
-	return toolJSONResult(json.RawMessage(reply), object, false), nil
+	// An agent's run that failed says so.
+	return toolJSONResult(json.RawMessage(reply), object, object["is_error"] == true), nil
+}
+
+// routeError is a route's refusal as a tool's: its words, or all of a refused
+// delete's plan.
+func routeError(name string, status int, reply []byte) *toolCallResult {
+	var object map[string]any
+	_ = json.Unmarshal(reply, &object)
+	if _, plan := object["lost"]; plan {
+		return toolJSONResult(json.RawMessage(reply), object, true)
+	}
+	if msg, ok := object["error"].(string); ok {
+		return toolErrorResult(errors.New(msg))
+	}
+	return toolErrorResult(fmt.Errorf("%s: status %d", name, status))
 }

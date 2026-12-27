@@ -3,11 +3,12 @@ package mcpserver
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -789,7 +790,9 @@ func toolDefinitions() []toolDefinition {
 		},
 	})
 	for _, t := range RouteTools() {
-		tools = append(tools, t.definition())
+		if t.Description != "" {
+			tools = append(tools, t.definition())
+		}
 	}
 	return tools
 }
@@ -812,82 +815,10 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 	}
 
 	switch params.Name {
-	case "hutch_list_machines":
-		return s.toolListMachines(ctx, args)
-	case "hutch_list_models":
-		return s.toolListModels(ctx, args)
-	case "hutch_list_providers":
-		return s.toolListProviders(ctx, args)
-	case "hutch_list_mcp_sign_ins":
-		return s.toolListMCPSignIns(ctx, args)
-	case "hutch_list_mcp_servers":
-		return s.toolListMCPServers(ctx, args)
 	case "hutch_list_profiles":
 		return s.toolListProfiles(ctx, args)
-	case "hutch_drain_machine", "hutch_undrain_machine":
-		return s.toolSetMachineDraining(ctx, args, params.Name == "hutch_drain_machine")
-	case "hutch_list_boxes":
-		return s.toolListBoxes(ctx, args)
-	case "hutch_get_box":
-		return s.toolGetBox(ctx, args)
-	case "hutch_list_operations":
-		return s.toolListOperations(ctx, args)
-	case "hutch_get_operation":
-		return s.toolGetOperation(ctx, args)
-	case "hutch_create_box":
-		return s.toolCreateBox(ctx, args)
-	case "hutch_create_boxes":
-		return s.toolCreateBoxes(ctx, args)
-	case "hutch_exec":
-		return s.toolExec(ctx, args)
-	case "hutch_run_once":
-		return s.toolRunOnce(ctx, args)
-	case "hutch_get_command":
-		return s.toolGetCommand(ctx, args)
-	case "hutch_run_agent":
-		return s.toolRunAgent(ctx, args)
-	case "hutch_read_file":
-		return s.toolReadFile(ctx, args)
-	case "hutch_write_file":
-		return s.toolWriteFile(ctx, args)
 	case "hutch_git_diff":
 		return s.toolGitDiff(ctx, args)
-	case "hutch_wake_box":
-		return s.toolWakeBox(ctx, args)
-	case "hutch_sleep_box":
-		return s.toolSleepBox(ctx, args)
-	case "hutch_remove_box":
-		return s.toolRemoveBox(ctx, args)
-	case "hutch_use_template_version":
-		return s.toolUseTemplateVersion(ctx, args)
-	case "hutch_save_snapshot":
-		return s.toolSaveSnapshot(ctx, args)
-	case "hutch_list_snapshots":
-		return s.toolListSnapshots(ctx, args)
-	case "hutch_remove_snapshot":
-		return s.toolRemoveSnapshot(ctx, args)
-	case "hutch_remove_template_version":
-		return s.toolRemoveTemplateVersion(ctx, args)
-	case "hutch_list_environments":
-		return s.toolListEnvironments(ctx, args)
-	case "hutch_get_environment":
-		return s.toolGetEnvironment(ctx, args)
-	case "hutch_create_environment":
-		return s.toolCreateEnvironment(ctx, args)
-	case "hutch_update_environment_repos":
-		return s.toolUpdateEnvironmentRepos(ctx, args)
-	case "hutch_apply_environment_config":
-		return s.toolApplyEnvironmentConfig(ctx, args)
-	case "hutch_read_recipe_file":
-		return s.toolReadRecipeFile(ctx, args)
-	case "hutch_write_recipe_file":
-		return s.toolWriteRecipeFile(ctx, args)
-	case "hutch_import_recipe":
-		return s.toolImportRecipe(ctx, args)
-	case "hutch_restore_recipe":
-		return s.toolRestoreRecipe(ctx, args)
-	case "hutch_fork_box":
-		return s.toolForkBox(ctx, args)
 	case "hutch_wait":
 		return s.toolWait(ctx, args)
 	default:
@@ -923,14 +854,6 @@ func toolJSONResult(textPayload any, structured any, isError bool) *toolCallResu
 
 var deleteDryRun = map[string]any{"type": "boolean", "description": "Preview deletion without deleting anything."}
 
-func deleteToolError(err error) *toolCallResult {
-	var plan *api.DeletePlan
-	if errors.As(err, &plan) {
-		return toolJSONResult(plan, plan, true)
-	}
-	return toolErrorResult(err)
-}
-
 func toolErrorResult(err error) *toolCallResult {
 	return &toolCallResult{
 		Content: []toolContent{
@@ -947,104 +870,6 @@ func (s *Server) ensureBackend() *toolCallResult {
 	return nil
 }
 
-func (s *Server) toolListMachines(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	machines, err := s.backend.ListMachines(ctx)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(machines, map[string]any{"machines": machines}, false), nil
-}
-
-func (s *Server) toolListModels(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Profile string `json:"profile"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.ListModels(ctx, args.Profile)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
-}
-
-func (s *Server) toolListProviders(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Profile string `json:"profile"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.ListProviders(ctx, args.Profile)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
-}
-
-func (s *Server) toolListMCPSignIns(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Profile string `json:"profile"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.ListProviders(ctx, args.Profile)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	rawJSON, err := json.Marshal(res)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	var parsed struct {
-		Profile    string `json:"profile"`
-		MCPSignIns []any  `json:"mcp_sign_ins"`
-	}
-	if err := json.Unmarshal(rawJSON, &parsed); err != nil {
-		return toolErrorResult(err), nil
-	}
-	if parsed.MCPSignIns == nil {
-		parsed.MCPSignIns = []any{}
-	}
-	out := map[string]any{"profile": parsed.Profile, "sign_ins": parsed.MCPSignIns}
-	return toolJSONResult(out, out, false), nil
-}
-
-func (s *Server) toolListMCPServers(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Profile     string `json:"profile"`
-		Environment string `json:"environment"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.ListMCPServers(ctx, args.Profile, args.Environment)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
-}
-
 func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
 		return nil, rpcErr
@@ -1057,144 +882,6 @@ func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*to
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(profiles, map[string]any{"profiles": profiles}, false), nil
-}
-
-func (s *Server) toolSetMachineDraining(ctx context.Context, raw json.RawMessage, draining bool) (*toolCallResult, *rpcError) {
-	var args struct {
-		ID string `json:"id"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	if err := s.backend.SetMachineDraining(ctx, args.ID, draining); err != nil {
-		return toolErrorResult(err), nil
-	}
-	result := map[string]any{"id": args.ID, "draining": draining}
-	return toolJSONResult(result, result, false), nil
-}
-
-func (s *Server) toolListBoxes(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct{}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	boxes, err := s.backend.ListBoxes(ctx)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	if boxes == nil {
-		boxes = []BoxInfo{}
-	}
-	return toolJSONResult(boxes, map[string]any{"boxes": boxes}, false), nil
-}
-
-func (s *Server) toolGetBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box string `json:"box"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	box, err := s.backend.GetBox(ctx, args.Box)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(box, box, false), nil
-}
-
-func (s *Server) toolListOperations(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		All         bool   `json:"all"`
-		Environment string `json:"environment"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	ops, err := s.backend.ListOperations(ctx, args.All, args.Environment)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	if ops == nil {
-		ops = []OperationInfo{}
-	}
-	return toolJSONResult(ops, map[string]any{"operations": ops}, false), nil
-}
-
-func (s *Server) toolGetOperation(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		ID string `json:"id"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	op, err := s.backend.GetOperation(ctx, args.ID)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(op, op, false), nil
-}
-
-func (s *Server) toolCreateBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req CreateBoxRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if req.VCPUs < 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "vcpus must be positive"}
-	}
-	if req.MemMiB < 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "mem_mib must be positive"}
-	}
-	if req.DiskBytes < 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "disk_bytes must be positive"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	box, err := s.backend.CreateBox(ctx, req)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(box, box, false), nil
-}
-
-func (s *Server) toolCreateBoxes(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req CreateBoxesRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.CreateBoxes(ctx, req)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
 }
 
 // withCreateBoxes adds hutch_create_boxes, which takes hutch_create_box's
@@ -1214,164 +901,6 @@ func withCreateBoxes(tools []toolDefinition) []toolDefinition {
 	})
 }
 
-func (s *Server) toolExec(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req ExecRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(req.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if strings.TrimSpace(req.Command) == "" && len(req.Argv) == 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "either command or argv is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	if req.Detach {
-		cmd, err := s.backend.StartCommand(ctx, req)
-		if err != nil {
-			return toolErrorResult(err), nil
-		}
-		return toolJSONResult(cmd, cmd, false), nil
-	}
-	res, err := s.backend.Exec(ctx, req)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
-}
-
-func (s *Server) toolRunOnce(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req RunOnceRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(req.Command) == "" && len(req.Argv) == 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "either command or argv is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.RunOnce(ctx, req)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
-}
-
-func (s *Server) toolGetCommand(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box string `json:"box"`
-		ID  string `json:"id"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" || strings.TrimSpace(args.ID) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box and id are required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	cmd, err := s.backend.GetCommand(ctx, args.Box, args.ID)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(cmd, cmd, false), nil
-}
-
-func (s *Server) toolRunAgent(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req RunAgentRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(req.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if strings.TrimSpace(req.Prompt) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "prompt is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.RunAgent(ctx, req)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, res.IsError), nil
-}
-
-func (s *Server) toolReadFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box  string `json:"box"`
-		Path string `json:"path"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if strings.TrimSpace(args.Path) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "path is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	fc, err := s.backend.ReadFile(ctx, args.Box, args.Path)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(fc, fc, false), nil
-}
-
-func (s *Server) toolWriteFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box      string  `json:"box"`
-		Path     string  `json:"path"`
-		Content  *string `json:"content"`
-		Encoding string  `json:"encoding"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if strings.TrimSpace(args.Path) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "path is required"}
-	}
-	if args.Content == nil {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "content is required"}
-	}
-	content := *args.Content
-	switch args.Encoding {
-	case "", "utf8":
-	case "base64":
-		data, err := base64.StdEncoding.DecodeString(content)
-		if err != nil {
-			return nil, &rpcError{Code: errCodeInvalidParams, Message: "content is not valid base64: " + err.Error()}
-		}
-		content = string(data)
-	default:
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: `encoding must be "utf8" or "base64"`}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	if err := s.backend.WriteFile(ctx, args.Box, args.Path, content); err != nil {
-		return toolErrorResult(err), nil
-	}
-	out := map[string]any{
-		"ok":    true,
-		"box":   args.Box,
-		"path":  args.Path,
-		"bytes": len(content),
-	}
-	return toolJSONResult(out, out, false), nil
-}
-
 func (s *Server) toolGitDiff(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
 		Box string `json:"box"`
@@ -1382,8 +911,8 @@ func (s *Server) toolGitDiff(ctx context.Context, raw json.RawMessage) (*toolCal
 	if strings.TrimSpace(args.Box) == "" {
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
 	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
+	if refused := s.reach(ctx, args.Box); refused != nil {
+		return refused, nil
 	}
 	diff, err := s.backend.GitDiff(ctx, args.Box)
 	if err != nil {
@@ -1392,349 +921,24 @@ func (s *Server) toolGitDiff(ctx context.Context, raw json.RawMessage) (*toolCal
 	return toolJSONResult(diff, diff, false), nil
 }
 
-func (s *Server) toolWakeBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box string `json:"box"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
+// reach refuses a tool with no route of its own what GET /v1/boxes/{box}
+// refuses the caller.
+func (s *Server) reach(ctx context.Context, box string) *toolCallResult {
 	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
+		return errRes
 	}
-	box, err := s.backend.WakeBox(ctx, args.Box)
+	status, reply, err := s.backend.Route(ctx, http.MethodGet, "/v1/boxes/"+url.PathEscape(box), nil, nil)
 	if err != nil {
-		return toolErrorResult(err), nil
+		return toolErrorResult(err)
 	}
-	return toolJSONResult(box, box, false), nil
-}
-
-func (s *Server) toolSleepBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box string `json:"box"`
+	if status >= 300 {
+		return routeError("box "+box, status, reply)
 	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	box, err := s.backend.SleepBox(ctx, args.Box)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(box, box, false), nil
-}
-
-func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box    string `json:"box"`
-		Force  bool   `json:"force"`
-		DryRun bool   `json:"dry_run"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	if args.DryRun {
-		return s.call(func() (any, error) {
-			return s.backend.PreviewDelete(ctx, "box", args.Box, 0)
-		})
-	}
-	pending, err := s.backend.RemoveBox(ctx, args.Box, args.Force)
-	if err != nil {
-		return deleteToolError(err), nil
-	}
-	out := map[string]any{
-		"ok": true,
-		"id": args.Box,
-	}
-	if pending != "" {
-		out["pending"] = pending
-	}
-	return toolJSONResult(out, out, false), nil
-}
-
-func (s *Server) toolUseTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Environment   string `json:"environment"`
-		Version       int    `json:"version"`
-		RestoreRecipe bool   `json:"restore_recipe"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	args.Environment = strings.TrimSpace(args.Environment)
-	if args.Environment == "" || args.Version <= 0 {
-		return nil, invalidParams("environment and a positive version number are required")
-	}
-	return s.call(func() (any, error) {
-		return s.backend.UseTemplateVersion(ctx, args.Environment, args.Version, args.RestoreRecipe)
-	})
-}
-
-func (s *Server) toolSaveSnapshot(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args SaveSnapshotRequest
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Box) == "" || strings.TrimSpace(args.Name) == "" {
-		return nil, invalidParams("box and name are required")
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.SaveSnapshot(ctx, args)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, res, false), nil
-}
-
-func (s *Server) toolListSnapshots(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Box         string `json:"box"`
-		Environment string `json:"environment"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	res, err := s.backend.ListSnapshots(ctx, args.Box, args.Environment)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(res, map[string]any{"snapshots": res}, false), nil
-}
-
-func (s *Server) toolRemoveSnapshot(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Name   string `json:"name"`
-		DryRun bool   `json:"dry_run"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(args.Name) == "" {
-		return nil, invalidParams("name is required")
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	if args.DryRun {
-		return s.call(func() (any, error) {
-			return s.backend.PreviewDelete(ctx, "snapshot", args.Name, 0)
-		})
-	}
-	pending, err := s.backend.RemoveSnapshot(ctx, args.Name)
-	if err != nil {
-		return deleteToolError(err), nil
-	}
-	out := map[string]any{"ok": true, "name": args.Name}
-	if pending != "" {
-		out["pending"] = pending
-	}
-	return toolJSONResult(out, out, false), nil
-}
-
-func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Environment string `json:"environment"`
-		Version     int    `json:"version"`
-		Force       bool   `json:"force"`
-		DryRun      bool   `json:"dry_run"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	args.Environment = strings.TrimSpace(args.Environment)
-	if args.Environment == "" || args.Version <= 0 {
-		return nil, invalidParams("environment and a positive version number are required")
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	if args.DryRun {
-		return s.call(func() (any, error) {
-			return s.backend.PreviewDelete(ctx, "template version", args.Environment, args.Version)
-		})
-	}
-	pending, err := s.backend.RemoveTemplateVersion(ctx, args.Environment, args.Version, args.Force)
-	if err != nil {
-		return deleteToolError(err), nil
-	}
-	out := map[string]any{"ok": true, "environment": args.Environment, "version": args.Version}
-	if pending != "" {
-		out["pending"] = pending
-	}
-	return toolJSONResult(out, out, false), nil
-}
-
-// call answers a tool with what the backend returns.
-func (s *Server) call(f func() (any, error)) (*toolCallResult, *rpcError) {
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	out, err := f()
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(out, out, false), nil
+	return nil
 }
 
 func invalidParams(message string) *rpcError {
 	return &rpcError{Code: errCodeInvalidParams, Message: message}
-}
-
-func (s *Server) toolListEnvironments(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
-		return nil, rpcErr
-	}
-	return s.call(func() (any, error) {
-		environments, err := s.backend.ListEnvironments(ctx)
-		return map[string]any{"environments": environments}, err
-	})
-}
-
-func (s *Server) toolGetEnvironment(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Environment string `json:"environment"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if args.Environment == "" {
-		return nil, invalidParams("environment is required")
-	}
-	return s.call(func() (any, error) { return s.backend.GetEnvironment(ctx, args.Environment) })
-}
-
-func (s *Server) toolCreateEnvironment(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req CreateEnvironmentRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	return s.call(func() (any, error) { return s.backend.CreateEnvironment(ctx, req) })
-}
-
-func (s *Server) toolUpdateEnvironmentRepos(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req UpdateEnvironmentReposRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	given := 0
-	for _, has := range []bool{req.Repos != nil, req.Add != nil, req.Remove != ""} {
-		if has {
-			given++
-		}
-	}
-	if req.Environment == "" || given != 1 {
-		return nil, invalidParams("environment and exactly one of repos, add or remove are required")
-	}
-	return s.call(func() (any, error) { return s.backend.UpdateEnvironmentRepos(ctx, req) })
-}
-
-func (s *Server) toolApplyEnvironmentConfig(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Environment string   `json:"environment"`
-		Boxes       []string `json:"boxes"`
-	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if args.Environment == "" {
-		return nil, invalidParams("environment is required")
-	}
-	return s.call(func() (any, error) { return s.backend.ApplyEnvironmentConfig(ctx, args.Environment, args.Boxes) })
-}
-
-func (s *Server) toolReadRecipeFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Environment string `json:"environment"`
-		Path        string `json:"path"`
-		Revision    int    `json:"revision"`
-	}
-	if err := decodeToolArgs(raw, &args); err != nil {
-		return nil, err
-	}
-	if args.Environment == "" || args.Path == "" {
-		return nil, invalidParams("environment and path are required")
-	}
-	return s.call(func() (any, error) { return s.backend.ReadRecipeFile(ctx, args.Environment, args.Path, args.Revision) })
-}
-
-func (s *Server) toolWriteRecipeFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req WriteRecipeFileRequest
-	if err := decodeToolArgs(raw, &req); err != nil {
-		return nil, err
-	}
-	if req.Environment == "" || req.Path == "" {
-		return nil, invalidParams("environment and path are required")
-	}
-	return s.call(func() (any, error) { return s.backend.WriteRecipeFile(ctx, req) })
-}
-
-func (s *Server) toolImportRecipe(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req ImportRecipeRequest
-	if err := decodeToolArgs(raw, &req); err != nil {
-		return nil, err
-	}
-	if req.Environment == "" || (req.Repo == "") != req.TemplateBox {
-		return nil, invalidParams("environment and exactly one of repo and template_box are required")
-	}
-	return s.call(func() (any, error) { return s.backend.ImportRecipe(ctx, req) })
-}
-
-// toolRestoreRecipe restores a revision, or lists them without one.
-func (s *Server) toolRestoreRecipe(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var args struct {
-		Environment string `json:"environment"`
-		Revision    int    `json:"revision"`
-	}
-	if err := decodeToolArgs(raw, &args); err != nil {
-		return nil, err
-	}
-	if args.Environment == "" {
-		return nil, invalidParams("environment is required")
-	}
-	return s.call(func() (any, error) {
-		if args.Revision == 0 {
-			revisions, err := s.backend.RecipeHistory(ctx, args.Environment)
-			return map[string]any{"revisions": revisions}, err
-		}
-		return s.backend.RestoreRecipe(ctx, args.Environment, args.Revision)
-	})
-}
-
-func (s *Server) toolForkBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	var req ForkBoxRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if strings.TrimSpace(req.Box) == "" {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
-	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
-	}
-	box, err := s.backend.ForkBox(ctx, req)
-	if err != nil {
-		return toolErrorResult(err), nil
-	}
-	return toolJSONResult(box, box, false), nil
 }
 
 const (
@@ -1766,8 +970,8 @@ func (s *Server) toolWait(ctx context.Context, raw json.RawMessage) (*toolCallRe
 	if req.TimeoutSeconds == 0 {
 		req.TimeoutSeconds = defaultWaitSeconds
 	}
-	if errRes := s.ensureBackend(); errRes != nil {
-		return errRes, nil
+	if refused := s.reach(ctx, req.Box); refused != nil {
+		return refused, nil
 	}
 	wctx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutSeconds)*time.Second)
 	defer cancel()

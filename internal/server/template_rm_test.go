@@ -256,7 +256,7 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 			t.Fatalf("MCP remove response = %+v, expected error %q", result, wantError)
 		}
 	}
-	mcpRemove(reader, true, "boxes:write")
+	mcpRemove(reader, true, "forbidden")
 	mcpRemove(restricted, true, "box allowlist")
 	mcpRemove(writer, false, "box-from-v3")
 	mcpRemove(writer, true, "")

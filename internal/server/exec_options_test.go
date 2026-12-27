@@ -19,7 +19,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -303,18 +302,25 @@ func TestDetachedCommandIsReadableAfterItEnds(t *testing.T) {
 	}
 
 	// MCP reaches the same commands.
-	b := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"exec"}, Boxes: []string{"b1"}}}
-	m, err := b.StartCommand(context.Background(), mcpserver.ExecRequest{Box: "b1", Command: "echo mcp", Env: map[string]string{"A": "b"}})
+	tok := &api.APIToken{Scopes: []string{"exec"}, Boxes: []string{"b1"}}
+	command := func(tool string, args map[string]any) (c api.Command, err error) {
+		text, err := mcpTool(t, s, tok, tool, args)
+		if err == nil {
+			err = json.Unmarshal([]byte(text), &c)
+		}
+		return c, err
+	}
+	m, err := command("hutch_exec", map[string]any{"box": "b1", "command": "echo mcp", "env": map[string]string{"A": "b"}, "detach": true})
 	if err != nil || m.Status != api.CommandRunning {
-		t.Fatalf("StartCommand = %+v, %v", m, err)
+		t.Fatalf("hutch_exec, detached = %+v, %v", m, err)
 	}
 	if got := pollCommand(t, url+"/v1/boxes/b1/commands/"+m.ID, token); got.Stdout != "mcp\n" {
 		t.Fatalf("MCP command = %+v", got)
 	}
-	if got, err := b.GetCommand(context.Background(), "b1", m.ID); err != nil || got.Status != api.CommandExited {
-		t.Fatalf("GetCommand = %+v, %v", got, err)
+	if got, err := command("hutch_get_command", map[string]any{"box": "b1", "id": m.ID}); err != nil || got.Status != api.CommandExited {
+		t.Fatalf("hutch_get_command = %+v, %v", got, err)
 	}
-	if _, err := b.GetCommand(context.Background(), "b2", m.ID); err == nil {
+	if _, err := command("hutch_get_command", map[string]any{"box": "b2", "id": m.ID}); err == nil {
 		t.Fatal("a token limited to b1 read a command of b2")
 	}
 }

@@ -275,7 +275,6 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mcp := &tokenMCPBackend{s: s, tok: &admin.Token}
 	ctx := t.Context()
 
 	post := func(path string, body any) (out struct {
@@ -310,14 +309,17 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 	boot := func(p api.BootParams) []api.ConfigSetting {
 		return rpcBox(func(ctx context.Context) (any, error) { return s.boxBoot(ctx, mustJSON(p), nil) })
 	}
-	mcpCreate := func(req mcpserver.CreateBoxRequest) []api.ConfigSetting {
+	mcpCreate := func(args map[string]any) []api.ConfigSetting {
 		t.Helper()
-		res, err := mcp.CreateBox(ctx, req)
+		text, err := mcpTool(t, s, &admin.Token, "hutch_create_box", args)
 		if err != nil {
 			t.Error(err)
 			return nil
 		}
-		out, _ := res.(mcpserver.CreateBoxResult)
+		var out mcpserver.CreateBoxResult
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Error(err)
+		}
 		return out.Withheld
 	}
 
@@ -329,7 +331,8 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 			t.Errorf("hutch terminal in %s: %v", box, err)
 		}
 		post("/v1/boxes/"+box+"/run", map[string]any{"prompt": "hi"})
-		if _, err := mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: box, Prompt: "hi"}); err != nil {
+		// A run that failed still answers with its result.
+		if _, err := mcpTool(t, s, &admin.Token, "hutch_run_agent", map[string]any{"box": box, "prompt": "hi"}); err != nil && !strings.HasPrefix(err.Error(), "{") {
 			t.Errorf("hutch_run_agent in %s: %v", box, err)
 		}
 		// hutch run's.
@@ -355,11 +358,11 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 			fork(api.ForkParams{ID: id, Environment: env.ID, Branch: "release", Commit: release, Delta: &api.Delta{}})
 		}},
 		"mcp": {wayTemplate, func(id string) {
-			withheld["hutch_create_box"] = mcpCreate(mcpserver.CreateBoxRequest{ID: id, Environment: env.Slug, Thread: &mcpserver.CreateBoxThread{}})
+			withheld["hutch_create_box"] = mcpCreate(map[string]any{"id": id, "environment": env.Slug, "thread": map[string]any{}})
 		}},
 		"work-v1":  {wayWork, func(id string) { post("/v1/boxes", map[string]any{"id": id, "work_from": source}) }},
 		"work-cli": {wayWork, func(id string) { fork(api.ForkParams{ID: id, WorkFrom: source}) }},
-		"work-mcp": {wayWork, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, WorkFrom: source}) }},
+		"work-mcp": {wayWork, func(id string) { mcpCreate(map[string]any{"id": id, "work_from": source}) }},
 
 		"fork-v1": {wayCopy, func(id string) { post("/v1/boxes/"+source+"/fork", map[string]any{"name": id}) }},
 		"fork-cli": {wayCopy, func(id string) {
@@ -368,20 +371,20 @@ func everyWay(t *testing.T, hutch, user string, without []string, yours bool) {
 			})
 		}},
 		"fork-mcp": {wayCopy, func(id string) {
-			if _, err := mcp.ForkBox(ctx, mcpserver.ForkBoxRequest{Box: source, Name: id}); err != nil {
+			if _, err := mcpTool(t, s, &admin.Token, "hutch_fork_box", map[string]any{"box": source, "name": id}); err != nil {
 				t.Error(err)
 			}
 		}},
 		"from-v1":  {wayCopy, func(id string) { post("/v1/boxes", map[string]any{"id": id, "from": source}) }},
 		"from-cli": {wayCopy, func(id string) { fork(api.ForkParams{ID: id, Source: source}) }},
-		"from-mcp": {wayCopy, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, From: source}) }},
+		"from-mcp": {wayCopy, func(id string) { mcpCreate(map[string]any{"id": id, "from": source}) }},
 
 		"image-v1":  {wayImage, func(id string) { post("/v1/boxes", map[string]any{"id": id, "image": "node"}) }},
 		"image-cli": {wayImage, func(id string) { boot(api.BootParams{ID: id, Image: "node", Agents: true}) }},
-		"image-mcp": {wayImage, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id, Image: "node"}) }},
+		"image-mcp": {wayImage, func(id string) { mcpCreate(map[string]any{"id": id, "image": "node"}) }},
 		"base-v1":   {wayImage, func(id string) { post("/v1/boxes", map[string]any{"id": id}) }},
 		"base-cli":  {wayImage, func(id string) { boot(api.BootParams{ID: id, Image: api.DefaultImage, Agents: true}) }},
-		"base-mcp":  {wayImage, func(id string) { mcpCreate(mcpserver.CreateBoxRequest{ID: id}) }},
+		"base-mcp":  {wayImage, func(id string) { mcpCreate(map[string]any{"id": id}) }},
 	}
 	check := func(id, kind string) {
 		t.Helper()

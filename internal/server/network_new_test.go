@@ -12,7 +12,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 )
 
 // template gives an environment a version to make boxes from.
@@ -52,7 +51,6 @@ func TestEveryNewBoxGetsItsEnvironmentsNetwork(t *testing.T) {
 	lists := e.template(t, "lists", "network.egress = \"allowlist\"\nnetwork.domains = [\"go.dev\"]\n", false)
 	isolated := e.template(t, "isolated", "", true)
 	e.settings(t, "[grants.\"env_denies\"]\nnetwork.allow = [\"10.0.0.5:5432\"]\n")
-	admin := &tokenMCPBackend{s: e.s, tok: &e.admin.Token}
 	n := 0
 	for env, want := range map[string]string{
 		denies:   "deny [] proxy [10.0.0.5:5432]",
@@ -72,7 +70,7 @@ func TestEveryNewBoxGetsItsEnvironmentsNetwork(t *testing.T) {
 		} else {
 			check("POST /v1/boxes", got)
 		}
-		if _, err := admin.CreateBox(t.Context(), mcpserver.CreateBoxRequest{ID: name("mcp"), Environment: env}); err != nil {
+		if _, err := mcpTool(t, e.s, &e.admin.Token, "hutch_create_box", map[string]any{"id": name("mcp"), "environment": env}); err != nil {
 			t.Errorf("hutch_create_box in %s: %v", env, err)
 		} else {
 			check("hutch_create_box", name("mcp"))

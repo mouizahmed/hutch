@@ -322,59 +322,25 @@ func (s *Server) handleResourceRead(ctx context.Context, rawParams json.RawMessa
 	if uri == "" {
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: "uri is required"}
 	}
-	if s.backend == nil {
-		return nil, &rpcError{Code: errCodeInternalError, Message: "mcp backend is not configured"}
-	}
-
-	if uri == "hutch://boxes" {
-		boxes, err := s.backend.ListBoxes(ctx)
-		if err != nil {
-			return nil, &rpcError{Code: errCodeInternalError, Message: err.Error()}
-		}
-		if boxes == nil {
-			boxes = []BoxInfo{}
-		}
-		b, err := json.Marshal(boxes)
-		if err != nil {
-			return nil, &rpcError{Code: errCodeInternalError, Message: err.Error()}
-		}
-		return map[string]any{
-			"contents": []resourceContents{
-				{
-					URI:      uri,
-					MimeType: "application/json",
-					Text:     string(b),
-				},
-			},
-		}, nil
-	}
-
-	const boxPrefix = "hutch://boxes/"
-	if strings.HasPrefix(uri, boxPrefix) {
-		id := strings.TrimPrefix(uri, boxPrefix)
+	// Each resource is what a tool says.
+	tool, args := "hutch_list_boxes", map[string]string{}
+	if id, ok := strings.CutPrefix(uri, "hutch://boxes/"); ok {
 		if id == "" || strings.Contains(id, "/") {
 			return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("invalid box resource URI: %s", uri)}
 		}
-		box, err := s.backend.GetBox(ctx, id)
-		if err != nil {
-			return nil, &rpcError{Code: errCodeInternalError, Message: err.Error()}
-		}
-		b, err := json.Marshal(box)
-		if err != nil {
-			return nil, &rpcError{Code: errCodeInternalError, Message: err.Error()}
-		}
-		return map[string]any{
-			"contents": []resourceContents{
-				{
-					URI:      uri,
-					MimeType: "application/json",
-					Text:     string(b),
-				},
-			},
-		}, nil
+		tool, args["box"] = "hutch_get_box", id
+	} else if uri != "hutch://boxes" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("unknown resource URI: %s", uri)}
 	}
-
-	return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("unknown resource URI: %s", uri)}
+	call, _ := json.Marshal(map[string]any{"name": tool, "arguments": args})
+	res, rpcErr := s.handleToolCall(ctx, call)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if res.IsError {
+		return nil, &rpcError{Code: errCodeInternalError, Message: res.Content[0].Text}
+	}
+	return map[string]any{"contents": []resourceContents{{URI: uri, MimeType: "application/json", Text: res.Content[0].Text}}}, nil
 }
 
 // ServeStdio serves newline-delimited JSON-RPC 2.0 messages over r and w.

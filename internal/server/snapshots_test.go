@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -226,13 +224,15 @@ func TestSaveSnapshotRefused(t *testing.T) {
 func TestSaveSnapshotIdempotent(t *testing.T) {
 	v := newRepoVM(t)
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "src", "image": "base"}, http.StatusCreated)
-	b := &tokenMCPBackend{s: v.s, tok: &api.APIToken{Scopes: []string{"admin"}}}
+	save := func(name string) (string, error) {
+		return mcpTool(t, v.s, &api.APIToken{Scopes: []string{"admin"}}, "hutch_save_snapshot", map[string]any{"box": "src", "name": name, "idempotency_key": "k"})
+	}
 	for range 2 {
-		if sn, err := b.SaveSnapshot(t.Context(), mcpserver.SaveSnapshotRequest{Box: "src", Name: "before", IdempotencyKey: "k"}); err != nil || sn.(api.Snapshot).Name != "before" {
-			t.Fatalf("save = %+v, %v", sn, err)
+		if sn, err := save("before"); err != nil || !strings.Contains(sn, `"name":"before"`) {
+			t.Fatalf("save = %s, %v", sn, err)
 		}
 	}
-	if _, err := b.SaveSnapshot(t.Context(), mcpserver.SaveSnapshotRequest{Box: "src", Name: "other", IdempotencyKey: "k"}); !errors.Is(err, errIdempotencyMismatch) {
+	if _, err := save("other"); err == nil || err.Error() != errIdempotencyMismatch.Error() {
 		t.Fatalf("the key for another: %v", err)
 	}
 }

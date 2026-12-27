@@ -2,13 +2,14 @@ package mcpserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mouizahmed/hutch/internal/api"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,420 +19,69 @@ import (
 	"time"
 )
 
+// sent is a request a tool made.
+type sent struct {
+	request, key, contentType, body string
+}
+
 type fakeBackend struct {
 	mu            sync.Mutex
 	boxes         map[string]BoxInfo
-	files         map[string]map[string]string // box -> path -> content
-	errByOp       map[string]error
-	execFn        func(req ExecRequest) (ExecResult, error)
-	agentFn       func(req RunAgentRequest) (RunAgentResult, error)
-	diffBy        map[string]GitDiffResult
+	files         map[string]string // request query -> content
+	sent          []sent
+	status        int    // what Route answers, when not 200
+	reply         string // and with what, when not the box asked for
 	threads       map[string][]ThreadInfo
-	forced        []bool        // RemoveBox's force, per call
 	watchCanceled chan struct{} // notified when Watch returns due to ctx cancellation
 }
 
 func newFakeBackend() *fakeBackend {
 	return &fakeBackend{
 		boxes: map[string]BoxInfo{
-			"box-1": {
-				ID:       "box-1",
-				State:    "running",
-				Machine:  "local",
-				Worker:   "w1",
-				Image:    "ubuntu-24.04",
-				Branch:   "main",
-				VCPUs:    4,
-				MemMiB:   4096,
-				Changes:  2,
-				Unpushed: 1,
-			},
-			"box-2": {
-				ID:     "box-2",
-				State:  "sleeping",
-				Image:  "ubuntu-24.04",
-				Branch: "feat/mcp",
-				VCPUs:  2,
-				MemMiB: 2048,
-			},
+			"box-1": {ID: "box-1", State: "running", Branch: "main", VCPUs: 4},
+			"box-2": {ID: "box-2", State: "sleeping", Branch: "feat/mcp", VCPUs: 2},
 		},
-		files: map[string]map[string]string{
-			"box-1": {
-				"/workspace/hello.txt": "hello world\n",
-			},
-		},
-		errByOp: map[string]error{},
-		diffBy: map[string]GitDiffResult{
-			"box-1": {
-				Branch: "main",
-				Status: " M hello.txt\n",
-				Diff:   "diff --git a/hello.txt b/hello.txt\n",
-			},
-		},
+		files: map[string]string{},
 	}
 }
 
-func (f *fakeBackend) setErr(op string, err error) {
+func (f *fakeBackend) Route(_ context.Context, method, target string, header http.Header, body []byte) (int, []byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err == nil {
-		delete(f.errByOp, op)
-		return
+	f.sent = append(f.sent, sent{method + " " + target, header.Get("Idempotency-Key"), header.Get("Content-Type"), string(body)})
+	if f.status != 0 || f.reply != "" {
+		return cmp.Or(f.status, 200), []byte(f.reply), nil
 	}
-	f.errByOp[op] = err
+	var v any = map[string]any{}
+	path, query, _ := strings.Cut(target, "?")
+	switch {
+	case strings.HasSuffix(path, "/files") && method == http.MethodPut:
+		f.files[query] = string(body)
+	case strings.HasSuffix(path, "/files"):
+		v = FileContent{Content: f.files[query]}
+	case path == "/v1/boxes" && method == http.MethodGet:
+		boxes := []BoxInfo{}
+		for _, id := range slices.Sorted(maps.Keys(f.boxes)) {
+			boxes = append(boxes, f.boxes[id])
+		}
+		v = boxes
+	case method == http.MethodGet && strings.HasPrefix(path, "/v1/boxes/"):
+		box, ok := f.boxes[strings.TrimPrefix(path, "/v1/boxes/")]
+		if !ok {
+			return 404, []byte(`{"error":"no such box"}`), nil
+		}
+		v = box
+	}
+	b, err := json.Marshal(v)
+	return 200, b, err
 }
 
-func (f *fakeBackend) checkErrLocked(op string) error {
-	return f.errByOp[op]
-}
-
-func (f *fakeBackend) ListMachines(context.Context) ([]MachineInfo, error) {
-	return []MachineInfo{}, nil
-}
 func (f *fakeBackend) ListProfiles(context.Context) ([]ProfileInfo, error) {
-	return []ProfileInfo{{Name: "default", Default: true, DefaultAgent: "claude"}, {Name: "work", DefaultAgent: "codex"}}, nil
+	return []ProfileInfo{{Name: "default", Default: true, DefaultAgent: "claude"}}, nil
 }
 
-func (f *fakeBackend) ListProviders(context.Context, string) (any, error) {
-	return map[string]any{"providers": []any{}}, nil
-}
-func (f *fakeBackend) ListMCPServers(context.Context, string, string) (any, error) {
-	return map[string]any{"profile": "default", "servers": []any{}}, nil
-}
-
-func (f *fakeBackend) ListModels(context.Context, string) (any, error) {
-	return map[string]any{"lists": []any{}}, nil
-}
-func (f *fakeBackend) SetMachineDraining(context.Context, string, bool) error { return nil }
-
-func (f *fakeBackend) ListBoxes(_ context.Context) ([]BoxInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("ListBoxes"); err != nil {
-		return nil, err
-	}
-	out := make([]BoxInfo, 0, len(f.boxes))
-	for _, b := range f.boxes {
-		out = append(out, b)
-	}
-	return out, nil
-}
-
-func (f *fakeBackend) GetBox(_ context.Context, id string) (BoxInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("GetBox"); err != nil {
-		return BoxInfo{}, err
-	}
-	b, ok := f.boxes[id]
-	if !ok {
-		return BoxInfo{}, fmt.Errorf("box %q not found", id)
-	}
-	return b, nil
-}
-
-func (f *fakeBackend) CreateBoxes(context.Context, CreateBoxesRequest) (any, error) {
-	return CreateBoxesResult{}, nil
-}
-
-func (f *fakeBackend) CreateBox(_ context.Context, req CreateBoxRequest) (any, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("CreateBox"); err != nil {
-		return nil, err
-	}
-	id := req.ID
-	if id == "" {
-		id = fmt.Sprintf("box-%d", len(f.boxes)+1)
-	}
-	b := BoxInfo{
-		ID:     id,
-		State:  "running",
-		Image:  req.Image,
-		Branch: req.Branch,
-		Worker: req.Worker,
-		VCPUs:  req.VCPUs,
-		MemMiB: req.MemMiB,
-	}
-	f.boxes[id] = b
-	return b, nil
-}
-
-func (f *fakeBackend) WakeBox(_ context.Context, id string) (BoxInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("WakeBox"); err != nil {
-		return BoxInfo{}, err
-	}
-	b, ok := f.boxes[id]
-	if !ok {
-		return BoxInfo{}, fmt.Errorf("box %q not found", id)
-	}
-	b.State = "running"
-	f.boxes[id] = b
-	return b, nil
-}
-
-func (f *fakeBackend) SleepBox(_ context.Context, id string) (BoxInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("SleepBox"); err != nil {
-		return BoxInfo{}, err
-	}
-	b, ok := f.boxes[id]
-	if !ok {
-		return BoxInfo{}, fmt.Errorf("box %q not found", id)
-	}
-	b.State = "sleeping"
-	f.boxes[id] = b
-	return b, nil
-}
-
-func (f *fakeBackend) PreviewDelete(context.Context, string, string, int) (api.DeletePlan, error) {
-	return api.DeletePlan{}, errors.New("unexpected delete preview")
-}
-
-func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.forced = append(f.forced, force)
-	if err := f.checkErrLocked("RemoveBox"); err != nil {
-		return "", err
-	}
-	if _, ok := f.boxes[id]; !ok {
-		return "", fmt.Errorf("box %q not found", id)
-	}
-	delete(f.boxes, id)
-	delete(f.files, id)
-	return "", nil
-}
-
-func (f *fakeBackend) UseTemplateVersion(context.Context, string, int, bool) (any, error) {
-	return nil, nil
-}
-
-func (f *fakeBackend) SaveSnapshot(_ context.Context, req SaveSnapshotRequest) (any, error) {
-	return req, f.checkErrLocked("SaveSnapshot")
-}
-
-func (f *fakeBackend) ListSnapshots(_ context.Context, box, environment string) (any, error) {
-	return []string{box, environment}, f.checkErrLocked("ListSnapshots")
-}
-
-func (f *fakeBackend) RemoveSnapshot(context.Context, string) (string, error) {
-	return "w2 is offline", f.checkErrLocked("RemoveSnapshot")
-}
-
-func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, _ bool) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return "", f.checkErrLocked("RemoveTemplateVersion")
-}
-
-func (f *fakeBackend) ListEnvironments(context.Context) (any, error) {
-	return []map[string]any{{"slug": "api"}}, nil
-}
-
-func (f *fakeBackend) GetEnvironment(_ context.Context, environment string) (any, error) {
-	return map[string]any{"slug": environment}, nil
-}
-
-func (f *fakeBackend) CreateEnvironment(_ context.Context, req CreateEnvironmentRequest) (any, error) {
-	return req, nil
-}
-
-func (f *fakeBackend) UpdateEnvironmentRepos(_ context.Context, req UpdateEnvironmentReposRequest) (any, error) {
-	return req, nil
-}
-
-func (f *fakeBackend) ApplyEnvironmentConfig(_ context.Context, environment string, boxes []string) (any, error) {
-	return map[string]any{"environment": environment, "boxes": boxes}, nil
-}
-
-func (f *fakeBackend) RecipeHistory(context.Context, string) (any, error) {
-	return "history", nil
-}
-
-func (f *fakeBackend) RestoreRecipe(_ context.Context, _ string, revision int) (any, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return map[string]int{"restored": revision}, f.checkErrLocked("RestoreRecipe")
-}
-
-func (f *fakeBackend) ImportRecipe(_ context.Context, req ImportRecipeRequest) (any, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return req, f.checkErrLocked("ImportRecipe")
-}
-
-func (f *fakeBackend) ReadRecipeFile(_ context.Context, environment, path string, _ int) (any, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return map[string]string{"environment": environment, "path": path, "sha": "s1"}, f.checkErrLocked("ReadRecipeFile")
-}
-
-func (f *fakeBackend) WriteRecipeFile(_ context.Context, req WriteRecipeFileRequest) (any, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return map[string]string{"branch": "from-" + req.SHA}, f.checkErrLocked("WriteRecipeFile")
-}
-
-func (f *fakeBackend) StartCommand(_ context.Context, req ExecRequest) (CommandInfo, error) {
-	return CommandInfo{ID: "cmd_1", Box: req.Box, Status: "running"}, nil
-}
-
-func (f *fakeBackend) GetCommand(_ context.Context, box, id string) (CommandInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("GetCommand"); err != nil {
-		return CommandInfo{}, err
-	}
-	return CommandInfo{ID: id, Box: box, Status: "exited", Stdout: "done"}, nil
-}
-
-func (f *fakeBackend) ListOperations(_ context.Context, all bool, _ string) ([]OperationInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("ListOperations"); err != nil {
-		return nil, err
-	}
-	ops := []OperationInfo{{ID: "op-1", Kind: "move", Box: "box-1", State: "running"}}
-	if all {
-		ops = append(ops, OperationInfo{ID: "op-2", Kind: "resize", Box: "box-2", State: "done"})
-	}
-	return ops, nil
-}
-
-func (f *fakeBackend) GetOperation(_ context.Context, id string) (OperationInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("GetOperation"); err != nil {
-		return OperationInfo{}, err
-	}
-	return OperationInfo{ID: id, Kind: "move", Box: "box-1", State: "interrupted", Error: "hutchd stopped before it finished"}, nil
-}
-
-func (f *fakeBackend) Exec(_ context.Context, req ExecRequest) (ExecResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("Exec"); err != nil {
-		return ExecResult{}, err
-	}
-	if _, ok := f.boxes[req.Box]; !ok {
-		return ExecResult{}, fmt.Errorf("box %q not found", req.Box)
-	}
-	if f.execFn != nil {
-		return f.execFn(req)
-	}
-	cmd := req.Command
-	if cmd == "" {
-		cmd = strings.Join(req.Argv, " ")
-	}
-	return ExecResult{
-		ExitCode: 0,
-		Stdout:   "ran: " + cmd,
-		Stderr:   "",
-	}, nil
-}
-
-func (f *fakeBackend) RunAgent(_ context.Context, req RunAgentRequest) (RunAgentResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("RunAgent"); err != nil {
-		return RunAgentResult{}, err
-	}
-	if _, ok := f.boxes[req.Box]; !ok {
-		return RunAgentResult{}, fmt.Errorf("box %q not found", req.Box)
-	}
-	if f.agentFn != nil {
-		return f.agentFn(req)
-	}
-	return RunAgentResult{
-		SessionID: "sess-123",
-		Text:      "completed: " + req.Prompt,
-		ToolsUsed: []string{"read", "edit"},
-		ExitCode:  0,
-	}, nil
-}
-
-func (f *fakeBackend) ReadFile(_ context.Context, box, path string) (FileContent, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("ReadFile"); err != nil {
-		return FileContent{}, err
-	}
-	boxFiles, ok := f.files[box]
-	if !ok {
-		return FileContent{}, fmt.Errorf("box %q not found", box)
-	}
-	content, ok := boxFiles[path]
-	if !ok {
-		return FileContent{}, fmt.Errorf("file %q not found", path)
-	}
-	return FileContent{
-		Path:    path,
-		Content: content,
-	}, nil
-}
-
-func (f *fakeBackend) WriteFile(_ context.Context, box, path, content string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("WriteFile"); err != nil {
-		return err
-	}
-	if _, ok := f.boxes[box]; !ok {
-		return fmt.Errorf("box %q not found", box)
-	}
-	if f.files[box] == nil {
-		f.files[box] = map[string]string{}
-	}
-	f.files[box][path] = content
-	return nil
-}
-
-func (f *fakeBackend) RunOnce(_ context.Context, req RunOnceRequest) (RunOnceResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("RunOnce"); err != nil {
-		return RunOnceResult{}, err
-	}
-	return RunOnceResult{Box: "box-tmp", ExitCode: 3, Stdout: fmt.Sprintf("%s %d files", req.Command, len(req.Files))}, nil
-}
-
-func (f *fakeBackend) GitDiff(_ context.Context, box string) (GitDiffResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("GitDiff"); err != nil {
-		return GitDiffResult{}, err
-	}
-	diff, ok := f.diffBy[box]
-	if !ok {
-		return GitDiffResult{}, fmt.Errorf("box %q not found", box)
-	}
-	return diff, nil
-}
-
-func (f *fakeBackend) ForkBox(_ context.Context, req ForkBoxRequest) (BoxInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.checkErrLocked("ForkBox"); err != nil {
-		return BoxInfo{}, err
-	}
-	src, ok := f.boxes[req.Box]
-	if !ok {
-		return BoxInfo{}, fmt.Errorf("box %q not found", req.Box)
-	}
-	b := src
-	b.ID = req.Name
-	if b.ID == "" {
-		b.ID = req.Box + "-fork"
-	}
-	if req.Branch != "" {
-		b.Branch = req.Branch
-	}
-	f.boxes[b.ID] = b
-	return b, nil
+func (f *fakeBackend) GitDiff(context.Context, string) (GitDiffResult, error) {
+	return GitDiffResult{Branch: "main"}, nil
 }
 
 func (f *fakeBackend) setState(box, state string, threads ...ThreadInfo) {
@@ -444,10 +94,6 @@ func (f *fakeBackend) setState(box, state string, threads ...ThreadInfo) {
 		f.threads = map[string][]ThreadInfo{}
 	}
 	f.threads[box] = threads
-}
-
-func (f *fakeBackend) Route(context.Context, string, string, []byte) (int, []byte, error) {
-	return 200, []byte(`{}`), nil
 }
 
 // Watch polls: what it reports is the same as an event stream's, only later.
@@ -672,395 +318,144 @@ func TestToolsListSchemas(t *testing.T) {
 }
 
 func TestToolsCallAllTools(t *testing.T) {
-	t.Run("unknown tool returns -32601", func(t *testing.T) {
-		srv := New(newFakeBackend(), "1.0.0")
-		resp, ok := callRPC(t, srv, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hutch_nonexistent","arguments":{}}}`)
-		if !ok || resp.Error == nil || resp.Error.Code != errCodeMethodNotFound {
-			t.Fatalf("expected -32601, got ok=%v resp=%+v", ok, resp)
+	srv := New(newFakeBackend(), "1.0.0")
+	if _, rpcErr := toolCall(t, srv, "hutch_nonexistent", `{}`); rpcErr == nil || rpcErr.Code != errCodeMethodNotFound {
+		t.Fatalf("unknown tool: %+v", rpcErr)
+	}
+	resp, ok := callRPC(t, srv, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":""}}`)
+	if !ok || resp.Error == nil || resp.Error.Code != errCodeInvalidParams {
+		t.Fatalf("no tool name: %+v", resp)
+	}
+	for _, name := range []string{"hutch_list_profiles", "hutch_git_diff"} {
+		args := `{}`
+		if name == "hutch_git_diff" {
+			args = `{"box":"box-1"}`
 		}
-	})
-
-	t.Run("malformed tools/call params returns -32602", func(t *testing.T) {
-		srv := New(newFakeBackend(), "1.0.0")
-		resp, ok := callRPC(t, srv, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":""}}`)
-		if !ok || resp.Error == nil || resp.Error.Code != errCodeInvalidParams {
-			t.Fatalf("expected -32602, got ok=%v resp=%+v", ok, resp)
+		if res := mustTool(t, srv, name, args); res.IsError {
+			t.Fatalf("%s: %+v", name, res)
 		}
-	})
+	}
+}
 
-	cases := []struct {
-		name        string
-		op          string
-		validArgs   string
-		invalidArgs string
-		check       func(t *testing.T, res toolCallResult)
-	}{
-		{
-			name:        "hutch_list_boxes",
-			op:          "ListBoxes",
-			validArgs:   `{}`,
-			invalidArgs: `{"unexpected":true}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var boxes []BoxInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &boxes); err != nil {
-					t.Fatalf("unmarshal boxes: %v", err)
-				}
-				if len(boxes) != 2 {
-					t.Fatalf("got %d boxes, want 2", len(boxes))
-				}
-			},
-		},
-		{
-			name:        "hutch_get_box",
-			op:          "GetBox",
-			validArgs:   `{"box":"box-1"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var box BoxInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &box); err != nil {
-					t.Fatalf("unmarshal box: %v", err)
-				}
-				if box.ID != "box-1" || box.State != "running" {
-					t.Fatalf("unexpected box: %+v", box)
-				}
-			},
-		},
-		{
-			name:        "hutch_create_box",
-			op:          "CreateBox",
-			validArgs:   `{"id":"box-new","image":"ubuntu","branch":"dev","vcpus":2,"mem_mib":1024,"disk_bytes":1073741824,"from":"box-1","egress":"allowlist","domains":["proxy.golang.org"],"thread":{"agent":"codex","prompt":"hi","model":"m","provider":"p","cmd":""},"dry_run":false}`,
-			invalidArgs: `{"vcpus":-1}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var box BoxInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &box); err != nil {
-					t.Fatalf("unmarshal box: %v", err)
-				}
-				if box.ID != "box-new" || box.VCPUs != 2 {
-					t.Fatalf("unexpected created box: %+v", box)
-				}
-			},
-		},
-		{
-			name:        "hutch_exec",
-			op:          "Exec",
-			validArgs:   `{"box":"box-1","command":"echo hi"}`,
-			invalidArgs: `{"box":"box-1"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var er ExecResult
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &er); err != nil {
-					t.Fatalf("unmarshal exec result: %v", err)
-				}
-				if er.ExitCode != 0 || er.Stdout != "ran: echo hi" {
-					t.Fatalf("unexpected exec result: %+v", er)
-				}
-			},
-		},
-		{
-			name:        "hutch_list_operations",
-			op:          "ListOperations",
-			validArgs:   `{"all":true}`,
-			invalidArgs: `{"all":"yes"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var ops []OperationInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &ops); err != nil {
-					t.Fatalf("unmarshal operations: %v", err)
-				}
-				if len(ops) != 2 || ops[0].ID != "op-1" || ops[1].State != "done" {
-					t.Fatalf("unexpected operations: %+v", ops)
-				}
-			},
-		},
-		{
-			name:        "hutch_get_operation",
-			op:          "GetOperation",
-			validArgs:   `{"id":"op-9"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var o OperationInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &o); err != nil {
-					t.Fatalf("unmarshal operation: %v", err)
-				}
-				if o.ID != "op-9" || o.State != "interrupted" {
-					t.Fatalf("unexpected operation: %+v", o)
-				}
-			},
-		},
-		{
-			name:        "hutch_get_command",
-			op:          "GetCommand",
-			validArgs:   `{"box":"box-1","id":"cmd_1"}`,
-			invalidArgs: `{"box":"box-1"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var c CommandInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &c); err != nil {
-					t.Fatalf("unmarshal command: %v", err)
-				}
-				if c.ID != "cmd_1" || c.Status != "exited" || c.Stdout != "done" {
-					t.Fatalf("unexpected command: %+v", c)
-				}
-			},
-		},
-		{
-			name:        "hutch_run_once",
-			op:          "RunOnce",
-			validArgs:   `{"command":"make test","files":{"Makefile":"test:\\n\\ttrue\\n"}}`,
-			invalidArgs: `{"files":{}}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var r RunOnceResult
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &r); err != nil {
-					t.Fatalf("unmarshal run-once result: %v", err)
-				}
-				if r.Box != "box-tmp" || r.ExitCode != 3 || r.Stdout != "make test 1 files" {
-					t.Fatalf("unexpected run-once result: %+v", r)
-				}
-			},
-		},
-		{
-			name:        "hutch_run_agent",
-			op:          "RunAgent",
-			validArgs:   `{"box":"box-1","prompt":"fix tests","agent":"codex"}`,
-			invalidArgs: `{"box":"box-1"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var ar RunAgentResult
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &ar); err != nil {
-					t.Fatalf("unmarshal agent result: %v", err)
-				}
-				if ar.SessionID != "sess-123" || ar.Text != "completed: fix tests" {
-					t.Fatalf("unexpected agent result: %+v", ar)
-				}
-			},
-		},
-		{
-			name:        "hutch_read_file",
-			op:          "ReadFile",
-			validArgs:   `{"box":"box-1","path":"/workspace/hello.txt"}`,
-			invalidArgs: `{"box":"box-1"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var fc FileContent
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &fc); err != nil {
-					t.Fatalf("unmarshal file content: %v", err)
-				}
-				if fc.Content != "hello world\n" {
-					t.Fatalf("unexpected file content: %+v", fc)
-				}
-			},
-		},
-		{
-			name:        "hutch_write_file",
-			op:          "WriteFile",
-			validArgs:   `{"box":"box-1","path":"/workspace/out.txt","content":"abc"}`,
-			invalidArgs: `{"box":"box-1","path":"/workspace/out.txt"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var out map[string]any
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
-					t.Fatalf("unmarshal write result: %v", err)
-				}
-				if out["ok"] != true || out["bytes"] != float64(3) {
-					t.Fatalf("unexpected write result: %+v", out)
-				}
-			},
-		},
-		{
-			name:        "hutch_git_diff",
-			op:          "GitDiff",
-			validArgs:   `{"box":"box-1"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var gd GitDiffResult
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &gd); err != nil {
-					t.Fatalf("unmarshal git diff: %v", err)
-				}
-				if gd.Branch != "main" || !strings.Contains(gd.Diff, "hello.txt") {
-					t.Fatalf("unexpected git diff: %+v", gd)
-				}
-			},
-		},
-		{
-			name:        "hutch_wake_box",
-			op:          "WakeBox",
-			validArgs:   `{"box":"box-2"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var box BoxInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &box); err != nil {
-					t.Fatalf("unmarshal wake box: %v", err)
-				}
-				if box.State != "running" {
-					t.Fatalf("expected state=running, got %q", box.State)
-				}
-			},
-		},
-		{
-			name:        "hutch_sleep_box",
-			op:          "SleepBox",
-			validArgs:   `{"box":"box-1"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var box BoxInfo
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &box); err != nil {
-					t.Fatalf("unmarshal sleep box: %v", err)
-				}
-				if box.State != "sleeping" {
-					t.Fatalf("expected state=sleeping, got %q", box.State)
-				}
-			},
-		},
-		{
-			name:        "hutch_remove_box",
-			op:          "RemoveBox",
-			validArgs:   `{"box":"box-2"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var out map[string]any
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
-					t.Fatalf("unmarshal remove result: %v", err)
-				}
-				if out["ok"] != true || out["id"] != "box-2" {
-					t.Fatalf("unexpected remove result: %+v", out)
-				}
-			},
-		},
-		{
-			name:        "hutch_save_snapshot",
-			op:          "SaveSnapshot",
-			validArgs:   `{"box":"box-1","name":"before"}`,
-			invalidArgs: `{"box":"box-1"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if res.Content[0].Text != `{"box":"box-1","name":"before"}` {
-					t.Fatalf("save = %+v", res)
-				}
-			},
-		},
-		{
-			name:        "hutch_list_snapshots",
-			op:          "ListSnapshots",
-			validArgs:   `{"box":"box-1","environment":"demo"}`,
-			invalidArgs: `{"name":"before"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if res.Content[0].Text != `["box-1","demo"]` {
-					t.Fatalf("list = %+v", res)
-				}
-			},
-		},
-		{
-			name:        "hutch_remove_snapshot",
-			op:          "RemoveSnapshot",
-			validArgs:   `{"name":"before"}`,
-			invalidArgs: `{}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if res.Content[0].Text != `{"name":"before","ok":true,"pending":"w2 is offline"}` {
-					t.Fatalf("remove = %+v", res)
-				}
-			},
-		},
-		{
-			name:        "hutch_remove_template_version",
-			op:          "RemoveTemplateVersion",
-			validArgs:   `{"environment":"github.com/acme/demo","version":2,"force":true}`,
-			invalidArgs: `{"environment":"github.com/acme/demo","version":0}`,
-			check: func(t *testing.T, res toolCallResult) {
-				var out map[string]any
-				if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
-					t.Fatalf("unmarshal remove version result: %v", err)
-				}
-				if out["ok"] != true || out["environment"] != "github.com/acme/demo" || out["version"] != float64(2) {
-					t.Fatalf("unexpected remove version result: %+v", out)
-				}
-			},
-		},
-		{
-			name:        "hutch_read_recipe_file",
-			op:          "ReadRecipeFile",
-			validArgs:   `{"environment":"demo","path":"on-create.sh"}`,
-			invalidArgs: `{"environment":"demo"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if !strings.Contains(res.Content[0].Text, "s1") {
-					t.Fatalf("unexpected read recipe result: %+v", res)
-				}
-			},
-		},
-		{
-			name:        "hutch_write_recipe_file",
-			op:          "WriteRecipeFile",
-			validArgs:   `{"environment":"demo","path":"on-create.sh","text":"npm ci","sha":"s1"}`,
-			invalidArgs: `{"path":"on-create.sh","text":"npm ci"}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if !strings.Contains(res.Content[0].Text, "from-s1") {
-					t.Fatalf("unexpected write recipe result: %+v", res)
-				}
-			},
-		},
-		{
-			name:        "hutch_import_recipe",
-			op:          "ImportRecipe",
-			validArgs:   `{"environment":"demo","repo":"github.com/acme/demo"}`,
-			invalidArgs: `{"environment":"demo","repo":"github.com/acme/demo","template_box":true}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if !strings.Contains(res.Content[0].Text, "github.com/acme/demo") {
-					t.Fatalf("unexpected import recipe result: %+v", res)
-				}
-			},
-		},
-		{
-			name:        "hutch_restore_recipe",
-			op:          "RestoreRecipe",
-			validArgs:   `{"environment":"demo","revision":2}`,
-			invalidArgs: `{"revision":2}`,
-			check: func(t *testing.T, res toolCallResult) {
-				if !strings.Contains(res.Content[0].Text, "restored") {
-					t.Fatalf("unexpected restore recipe result: %+v", res)
-				}
-			},
-		},
+// A tool that is a route sends it what its arguments say.
+func TestToolsSendTheirRoutes(t *testing.T) {
+	const env = "/v1/environments/github.com%2Facme%2Fdemo"
+	for _, c := range []struct{ tool, args, request, body string }{
+		{"hutch_list_machines", `{}`, "GET /v1/workers", ""},
+		{"hutch_drain_machine", `{"id":"w1"}`, "POST /v1/workers/w1/drain", `{}`},
+		{"hutch_list_models", `{"profile":"work"}`, "GET /v1/models?profile=work", ""},
+		{"hutch_list_providers", `{}`, "GET /v1/providers", ""},
+		{"hutch_list_mcp_sign_ins", `{}`, "GET /v1/mcp/oauth", ""},
+		{"hutch_list_mcp_servers", `{"environment":"demo"}`, "GET /v1/mcp?environment=demo", ""},
+		{"hutch_create_box", `{"id":"b","image":"node","vcpus":2,"credentials":[],"idempotency_key":"k","egress":null}`, "POST /v1/boxes", `{"credentials":[],"id":"b","image":"node","vcpus":2}`},
+		{"hutch_create_boxes", `{"count":2}`, "POST /v1/boxes/batch", `{"count":2}`},
+		{"hutch_fork_box", `{"box":"box-1","name":"b"}`, "POST /v1/boxes/box-1/fork", `{"name":"b"}`},
+		{"hutch_wake_box", `{"box":"box-1"}`, "POST /v1/boxes/box-1/wake", `{}`},
+		{"hutch_remove_box", `{"box":"box-1","force":true}`, "DELETE /v1/boxes/box-1?force=true", ""},
+		{"hutch_remove_box", `{"box":"box-1","dry_run":true}`, "DELETE /v1/boxes/box-1?dry_run=true", ""},
+		{"hutch_exec", `{"box":"box-1","command":"ls","detach":true}`, "POST /v1/boxes/box-1/exec", `{"command":"ls","detach":true}`},
+		{"hutch_get_command", `{"box":"box-1","id":"cmd_1"}`, "GET /v1/boxes/box-1/commands/cmd_1", ""},
+		{"hutch_run_once", `{"command":"make"}`, "POST /v1/run", `{"command":"make"}`},
+		{"hutch_run_agent", `{"box":"box-1","prompt":"hi"}`, "POST /v1/boxes/box-1/run", `{"prompt":"hi"}`},
+		{"hutch_write_file", `{"box":"box-1","path":"a","content":""}`, "PUT /v1/boxes/box-1/files?path=a", ""},
+		{"hutch_save_snapshot", `{"box":"box-1","name":"s"}`, "POST /v1/snapshots", `{"box":"box-1","name":"s"}`},
+		{"hutch_list_snapshots", `{"box":"box-1"}`, "GET /v1/snapshots?box=box-1", ""},
+		{"hutch_remove_snapshot", `{"name":"s"}`, "DELETE /v1/snapshots/s", ""},
+		{"hutch_list_operations", `{"all":true}`, "GET /v1/operations?all=true", ""},
+		{"hutch_get_operation", `{"id":"op-1"}`, "GET /v1/operations/op-1", ""},
+		{"hutch_update_environment_repos", `{"environment":"github.com/acme/demo","repos":[]}`, "PUT " + env + "/repos", `{"repos":[]}`},
+		{"hutch_update_environment_repos", `{"environment":"github.com/acme/demo","add":{"repo":"r","environment":"other"}}`, "POST " + env + "/repos", `{"repo":"r"}`},
+		{"hutch_update_environment_repos", `{"environment":"github.com/acme/demo","remove":"a b"}`, "DELETE " + env + "/repos?path=a+b", ""},
+		{"hutch_use_template_version", `{"environment":"github.com/acme/demo","version":2}`, "POST " + env + "/templates/2/use", `{}`},
+		{"hutch_remove_template_version", `{"environment":"github.com/acme/demo","version":2,"force":true}`, "DELETE " + env + "/templates/2?force=true", ""},
+		{"hutch_restore_recipe", `{"environment":"github.com/acme/demo"}`, "GET " + env + "/recipe/revisions", ""},
+		{"hutch_restore_recipe", `{"environment":"github.com/acme/demo","revision":2}`, "POST " + env + "/recipe/restore", `{"revision":2}`},
+		{"hutch_import_recipe", `{"environment":"github.com/acme/demo","repo":"r"}`, "POST " + env + "/recipe/import", `{"repo":"r"}`},
+		{"hutch_git", `{"box":"box-1","operation":"status","repo":"a","worktree":"b"}`, "GET /v1/boxes/box-1/git/status?repo=a&wt=b", ""},
+	} {
+		fb := newFakeBackend()
+		fb.reply = `{}`
+		if strings.HasPrefix(c.tool, "hutch_list_machines") {
+			fb.reply = `[]`
+		}
+		if res, rpcErr := toolCall(t, New(fb, "1"), c.tool, c.args); rpcErr != nil || res.IsError {
+			t.Errorf("%s %s: %+v %+v", c.tool, c.args, rpcErr, res)
+			continue
+		}
+		if len(fb.sent) != 1 || fb.sent[0].request != c.request || fb.sent[0].body != c.body {
+			t.Errorf("%s %s sent %+v, want %s %s", c.tool, c.args, fb.sent, c.request, c.body)
+		}
+		if c.tool == "hutch_create_box" && fb.sent[0].key != "k" {
+			t.Errorf("idempotency key %q", fb.sent[0].key)
+		}
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			fb := newFakeBackend()
-			srv := New(fb, "1.0.0")
+	// A route would read a field left out as empty.
+	for _, c := range []struct{ tool, args string }{
+		{"hutch_write_file", `{"box":"box-1","path":"a"}`},
+		{"hutch_write_file", `{"box":"box-1","path":"a","content":null}`},
+		{"hutch_write_file", `{"box":"box-1","path":"a","content":"x","encoding":"rot13"}`},
+		{"hutch_write_file", `{"box":"box-1","path":"a","content":"not base64!","encoding":"base64"}`},
+		{"hutch_write_recipe_file", `{"environment":"demo","path":"on-create.sh"}`},
+		{"hutch_get_box", `{}`},
+		{"hutch_fork_box", `{"name":"x"}`},
+		{"hutch_fork_box", `{"box":"box-1","from":"now"}`},
+		{"hutch_create_boxes", `{"count":1,"dry_run":true}`},
+	} {
+		fb := newFakeBackend()
+		if _, rpcErr := toolCall(t, New(fb, "1"), c.tool, c.args); rpcErr == nil || rpcErr.Code != errCodeInvalidParams || len(fb.sent) != 0 {
+			t.Errorf("%s %s: %+v, sent %+v", c.tool, c.args, rpcErr, fb.sent)
+		}
+	}
+}
 
-			// 1. Happy path
-			payload := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tc.name, tc.validArgs)
-			resp, ok := callRPC(t, srv, payload)
-			if !ok || resp.Error != nil {
-				t.Fatalf("happy path failed: ok=%v err=%+v", ok, resp.Error)
-			}
-			var res toolCallResult
-			if err := json.Unmarshal(resp.Result, &res); err != nil {
-				t.Fatalf("unmarshal toolCallResult: %v", err)
-			}
-			if res.IsError {
-				t.Fatalf("expected isError=false, got true: %+v", res)
-			}
-			if len(res.Content) != 1 || res.Content[0].Type != "text" {
-				t.Fatalf("unexpected content: %+v", res.Content)
-			}
-			tc.check(t, res)
+// Only these do what no route does; any other tool is a row of RouteTools.
+func TestOnlyThreeToolsHaveHandlers(t *testing.T) {
+	routed := map[string]bool{}
+	for _, r := range RouteTools() {
+		routed[r.Name] = true
+	}
+	var own []string
+	for _, d := range toolDefinitions() {
+		if !routed[d.Name] {
+			own = append(own, d.Name)
+		}
+	}
+	if want := []string{"hutch_list_profiles", "hutch_git_diff", "hutch_wait"}; !slices.Equal(own, want) {
+		t.Fatalf("tools with handlers of their own = %v, want %v", own, want)
+	}
+}
 
-			// 2. Validation error -> JSON-RPC -32602
-			badPayload := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tc.name, tc.invalidArgs)
-			resp, ok = callRPC(t, srv, badPayload)
-			if !ok || resp.Error == nil || resp.Error.Code != errCodeInvalidParams {
-				t.Fatalf("expected -32602 for invalid args, got ok=%v resp=%+v", ok, resp)
-			}
-
-			// 3. Backend error -> MCP tool result with isError=true
-			fb.setErr(tc.op, errors.New("boom: "+tc.op))
-			resp, ok = callRPC(t, srv, payload)
-			if !ok || resp.Error != nil {
-				t.Fatalf("backend error should return MCP tool result, not JSON-RPC error: ok=%v err=%+v", ok, resp.Error)
-			}
-			var errRes toolCallResult
-			if err := json.Unmarshal(resp.Result, &errRes); err != nil {
-				t.Fatalf("unmarshal error toolCallResult: %v", err)
-			}
-			if !errRes.IsError {
-				t.Fatalf("expected isError=true for backend error")
-			}
-			if len(errRes.Content) != 1 || !strings.Contains(errRes.Content[0].Text, "boom: "+tc.op) {
-				t.Fatalf("unexpected error content: %+v", errRes.Content)
-			}
-		})
+func TestToolAnswers(t *testing.T) {
+	answer := func(status int, reply, tool, args string) toolCallResult {
+		t.Helper()
+		fb := newFakeBackend()
+		fb.status, fb.reply = status, reply
+		return mustTool(t, New(fb, "1"), tool, args)
+	}
+	for _, c := range []struct {
+		status            int
+		reply, tool, args string
+		want              string
+		failed            bool
+	}{
+		// Fields an agent has no use for are cut.
+		{200, `{"id":"b","state":"running","uid":"u","threads":[{"n":1}]}`, "hutch_get_box", `{"box":"b"}`, `{"id":"b","state":"running"}`, false},
+		{201, `{"id":"b","state":"running","class":"c","thread":{"n":1,"box":"b","title":"t"}}`, "hutch_create_box", `{}`, `{"id":"b","state":"running","thread":{"n":1,"title":"t"}}`, false},
+		{200, `{"machine":"m","vcpus":2}`, "hutch_create_box", `{"dry_run":true}`, `{"machine":"m","vcpus":2}`, false},
+		{200, `{"text":"done","exit_code":0,"events":[{"type":"text"}]}`, "hutch_run_agent", `{"box":"b","prompt":"p"}`, `{"text":"done","exit_code":0}`, false},
+		{200, `{"text":"","exit_code":1,"is_error":true}`, "hutch_run_agent", `{"box":"b","prompt":"p"}`, `{"text":"","exit_code":1,"is_error":true}`, true},
+		{200, `[{"id":"w","name":"a","class":"amd64/gvisor-x","mem_mib":100,"reserved_mib":90,"used_mib":40},{"id":"g","gone":true}]`, "hutch_list_machines", `{}`, `[{"id":"w","name":"a","online":false,"lead":false,"draining":false,"runtime":"gvisor","cpus":0,"mem_free_mib":60,"disk_free_bytes":0}]`, false},
+		{404, `{"error":"no box","code":"not_found"}`, "hutch_get_box", `{"box":"b"}`, `no box`, true},
+		{409, `{"error":"kept","code":"conflict","goes":null,"lost":["work"],"blocked":""}`, "hutch_remove_box", `{"box":"b"}`, `{"error":"kept","code":"conflict","goes":null,"lost":["work"],"blocked":""}`, true},
+	} {
+		res := answer(c.status, c.reply, c.tool, c.args)
+		if res.Content[0].Text != c.want || res.IsError != c.failed {
+			t.Errorf("%s of %s = %s (error %v), want %s", c.tool, c.reply, res.Content[0].Text, res.IsError, c.want)
+		}
+	}
+	if got := answer(200, `[{"name":"s"}]`, "hutch_list_snapshots", `{}`); fmt.Sprint(got.StructuredContent) != "map[snapshots:[map[name:s]]]" {
+		t.Errorf("structured list = %v", got.StructuredContent)
 	}
 }
 
@@ -1336,31 +731,6 @@ func toolCall(t *testing.T, srv *Server, name, args string) (toolCallResult, *rp
 	return res, nil
 }
 
-func TestForkBoxTool(t *testing.T) {
-	fb := newFakeBackend()
-	srv := New(fb, "1.0.0")
-	res, rpcErr := toolCall(t, srv, "hutch_fork_box", `{"box":"box-1","name":"box-1b","branch":"try-2"}`)
-	if rpcErr != nil || res.IsError {
-		t.Fatalf("fork failed: %+v %+v", rpcErr, res)
-	}
-	var b BoxInfo
-	if err := json.Unmarshal([]byte(res.Content[0].Text), &b); err != nil {
-		t.Fatal(err)
-	}
-	if b.ID != "box-1b" || b.Branch != "try-2" || fb.boxes["box-1b"].ID != "box-1b" {
-		t.Fatalf("got %+v", b)
-	}
-	if _, rpcErr := toolCall(t, srv, "hutch_fork_box", `{"name":"x"}`); rpcErr == nil || rpcErr.Code != errCodeInvalidParams {
-		t.Fatalf("fork without box: %+v", rpcErr)
-	}
-	if _, rpcErr := toolCall(t, srv, "hutch_fork_box", `{"box":"box-1","from":"now"}`); rpcErr == nil || rpcErr.Code != errCodeInvalidParams {
-		t.Fatalf("unknown argument: %+v", rpcErr)
-	}
-	if res, _ := toolCall(t, srv, "hutch_fork_box", `{"box":"nope"}`); !res.IsError {
-		t.Fatal("forking a missing box should be a tool error")
-	}
-}
-
 func TestWaitTool(t *testing.T) {
 	decode := func(t *testing.T, res toolCallResult) WaitResult {
 		t.Helper()
@@ -1424,7 +794,9 @@ func TestWaitTool(t *testing.T) {
 		fb := newFakeBackend()
 		go func() {
 			time.Sleep(50 * time.Millisecond)
-			fb.RemoveBox(context.Background(), "box-1", false)
+			fb.mu.Lock()
+			defer fb.mu.Unlock()
+			delete(fb.boxes, "box-1")
 		}()
 		res, rpcErr := toolCall(t, New(fb, "1"), "hutch_wait", `{"box":"box-1","until":"asleep","timeout_seconds":5}`)
 		if rpcErr != nil || !res.IsError {
@@ -1603,60 +975,15 @@ func TestServeStdioConcurrentAndCancel(t *testing.T) {
 	}
 }
 
-func TestRemoveBoxPassesForce(t *testing.T) {
-	fb := newFakeBackend()
-	srv := New(fb, "1")
-	for _, args := range []string{`{"box":"box-1"}`, `{"box":"box-2","force":true}`} {
-		if res, rpcErr := toolCall(t, srv, "hutch_remove_box", args); rpcErr != nil || res.IsError {
-			t.Fatalf("%s: %+v %+v", args, rpcErr, res)
-		}
-	}
-	if len(fb.forced) != 2 || fb.forced[0] || !fb.forced[1] {
-		t.Fatalf("force per call = %v, want [false true]", fb.forced)
-	}
-}
-
 func TestWriteFileBase64(t *testing.T) {
 	fb := newFakeBackend()
-	srv := New(fb, "1.0.0")
 	all := make([]byte, 256)
 	for i := range all {
 		all[i] = byte(i)
 	}
-	call := func(args map[string]any) decodedRPCResponse {
-		t.Helper()
-		payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "hutch_write_file", "arguments": args}})
-		resp, _ := callRPC(t, srv, string(payload))
-		return resp
-	}
-	resp := call(map[string]any{"box": "box-1", "path": "/workspace/all.bin", "encoding": "base64", "content": base64.StdEncoding.EncodeToString(all)})
-	if resp.Error != nil {
-		t.Fatalf("base64 write: %+v", resp.Error)
-	}
-	if got := fb.files["box-1"]["/workspace/all.bin"]; got != string(all) {
-		t.Fatalf("backend got % x, want every byte value", got)
-	}
-	for _, args := range []map[string]any{
-		{"box": "box-1", "path": "/workspace/x", "encoding": "base64", "content": "not base64!"},
-		{"box": "box-1", "path": "/workspace/x", "encoding": "rot13", "content": "x"},
-	} {
-		if resp := call(args); resp.Error == nil || resp.Error.Code != errCodeInvalidParams {
-			t.Fatalf("%v: want invalid params, got %+v", args, resp)
-		}
-	}
-}
-
-func TestProviderAndModelTools(t *testing.T) {
-	srv := New(newFakeBackend(), "1.0.0")
-	for _, name := range []string{"hutch_list_providers", "hutch_list_models"} {
-		result, rpcErr := toolCall(t, srv, name, `{"profile":"work"}`)
-		if rpcErr != nil || result.IsError {
-			t.Fatalf("%s: result=%+v error=%+v", name, result, rpcErr)
-		}
-		_, rpcErr = toolCall(t, srv, name, `{"unexpected":true}`)
-		if rpcErr == nil {
-			t.Fatalf("%s accepted unknown argument", name)
-		}
+	mustTool(t, New(fb, "1"), "hutch_write_file", `{"box":"box-1","path":"all.bin","encoding":"base64","content":"`+base64.StdEncoding.EncodeToString(all)+`"}`)
+	if got := fb.files["path=all.bin"]; got != string(all) || fb.sent[0].contentType != "application/octet-stream" {
+		t.Fatalf("sent %s with % x, want every byte value, raw", fb.sent[0].contentType, got)
 	}
 }
 

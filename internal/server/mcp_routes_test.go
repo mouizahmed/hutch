@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -51,6 +52,30 @@ func mcpText(t *testing.T, url, token, tool string, args map[string]any) (text s
 	return reply.Result.Content[0].Text, reply.Result.IsError
 }
 
+// mcpTool calls tool as tok, as /mcp does; a refusal is the error.
+func mcpTool(t *testing.T, s *Server, tok *api.APIToken, tool string, args map[string]any) (string, error) {
+	t.Helper()
+	msg := mustJSON(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+	raw, _ := mcpserver.New(&tokenMCPBackend{s: s, tok: tok}, "test").HandleMessage(t.Context(), msg)
+	var reply struct {
+		Result struct {
+			Content []struct{ Text string }
+			IsError bool `json:"isError"`
+		}
+		Error *struct{ Message string }
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		t.Fatalf("%s: %v: %s", tool, err, raw)
+	}
+	if reply.Error != nil {
+		return "", errors.New(reply.Error.Message)
+	}
+	if reply.Result.IsError {
+		return "", errors.New(reply.Result.Content[0].Text)
+	}
+	return reply.Result.Content[0].Text, nil
+}
+
 func TestMCPRouteToolsAreRefusedAsTheirRoutes(t *testing.T) {
 	s, ts := setupEnvironmentTokenTestServer(t)
 	// Without a repository, what a token may do fetches nothing from GitHub.
@@ -83,13 +108,42 @@ func TestMCPRouteToolsAreRefusedAsTheirRoutes(t *testing.T) {
 		"other environment":        token("env", api.TokenCreateParams{Scopes: all, Environment: "beta"}),
 		"other environment, admin": token("env-admin", api.TokenCreateParams{Scopes: []string{"admin"}, Environment: "beta"}),
 	}
-	values := map[string]any{"box": "alpha-box", "environment": "alpha", "thread": 1, "port": 80, "commit": "abcd", "index": 0, "id": op.info.ID}
+	values := map[string]any{"box": "alpha-box", "environment": "alpha", "thread": 1, "port": 80, "commit": "abcd", "index": 0, "id": op.info.ID, "name": "alpha-box", "version": 1}
+	// What a tool must be given beside its path, and its route with it.
+	given := map[string]map[string]any{
+		"hutch_create_boxes":      {"count": 1},
+		"hutch_run_once":          {"command": "true"},
+		"hutch_run_agent":         {"prompt": "hi"},
+		"hutch_read_file":         {"path": "x"},
+		"hutch_write_file":        {"path": "x", "content": "x"},
+		"hutch_save_snapshot":     {"box": "alpha-box", "name": "before"},
+		"hutch_read_recipe_file":  {"path": "on-create.sh"},
+		"hutch_write_recipe_file": {"path": "on-create.sh", "text": "true"},
+	}
+	// These answer a token what it may see of a list, or box by box, rather than
+	// refuse it.
+	filtered := []string{"hutch_list_boxes", "hutch_list_environments", "hutch_list_snapshots", "hutch_list_operations", "hutch_create_boxes"}
 
 	for _, tool := range mcpserver.RouteTools() {
 		for _, name := range slices.Sorted(maps.Keys(tool.Routes)) {
 			method, path, args := routeArgs(tool.Routes[name], values)
 			body := map[string]any{}
+			maps.Copy(args, given[tool.Name])
+			maps.Copy(body, given[tool.Name])
 			switch {
+			case tool.Name == "hutch_update_environment_repos":
+				switch name {
+				case "set":
+					args["repos"], body["repos"] = []any{}, []any{}
+				case "add":
+					args["add"], body["repo"] = map[string]any{"repo": "github.com/acme/alpha"}, "github.com/acme/alpha"
+				case "remove":
+					args["remove"], path = "x", path+"?path=x"
+				}
+			case tool.Name == "hutch_restore_recipe":
+				if name == "restore" {
+					args["revision"], body["revision"] = 1, 1
+				}
 			case tool.Name == "hutch_box_network" && name == "set":
 				args["egress"], body["egress"] = "deny", "deny"
 			case tool.Name == "hutch_cancel_operation":
@@ -112,15 +166,15 @@ func TestMCPRouteToolsAreRefusedAsTheirRoutes(t *testing.T) {
 				refused := resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound
 				// An environment's route doesn't ask which boxes a token is limited to.
 				_, onBox := args["box"]
-				_, onOp := args["id"]
-				if !refused && (!strings.HasPrefix(kind, "other box") || onBox || onOp) {
+				onOp := strings.Contains(path, "/operations/")
+				if !refused && (!strings.HasPrefix(kind, "other box") || onBox || onOp) && (kind == "no scope" || !slices.Contains(filtered, tool.Name)) {
 					t.Errorf("%s: the route answered %d %s, want a refusal", what, resp.StatusCode, raw)
 					continue
 				}
 				got, failed := mcpText(t, ts.URL, secret, tool.Name, args)
 				if !refused {
-					if strings.Contains(got, "forbidden") {
-						t.Errorf("%s: refused %q, which the route isn't", what, got)
+					if strings.Contains(got, "forbidden") != strings.Contains(string(raw), "forbidden") {
+						t.Errorf("%s: tool says %q, the route %s", what, got, raw)
 					}
 					continue
 				}

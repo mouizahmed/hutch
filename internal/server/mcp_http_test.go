@@ -331,7 +331,7 @@ func TestMCPOverHTTP(t *testing.T) {
 		"content": "written via mcp\n",
 	})
 	writeStruct := writeRes["structuredContent"].(map[string]any)
-	if okVal, _ := writeStruct["ok"].(bool); !okVal {
+	if writeStruct["path"] != "/workspace/mcp-note.txt" || writeStruct["bytes"] != float64(16) {
 		t.Fatalf("unexpected hutch_write_file result: %+v", writeStruct)
 	}
 
@@ -387,7 +387,7 @@ func TestMCPOverHTTP(t *testing.T) {
 		"box": "mcp-e2e-box",
 	})
 	rmStruct := rmRes["structuredContent"].(map[string]any)
-	if okVal, _ := rmStruct["ok"].(bool); !okVal || rmStruct["id"] != "mcp-e2e-box" {
+	if rmStruct["deleted"] != true || rmStruct["id"] != "mcp-e2e-box" {
 		t.Fatalf("unexpected hutch_remove_box result: %+v", rmStruct)
 	}
 
