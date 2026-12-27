@@ -61,7 +61,7 @@ export function LineSpinner({ className = "text-current" }: { className?: string
 }
 
 /** How long a load runs before it shows: most finish sooner, and a loader that flashes for a moment reads as a glitch. */
-export const LOADING_DELAY_MS = 300;
+const LOADING_DELAY_MS = 300;
 
 /**
  * Loading stands in for something still on its way. It stays invisible for the

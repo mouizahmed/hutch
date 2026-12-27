@@ -530,7 +530,6 @@ func (s *Server) pushKeys(ctx context.Context, only *workerConn) {
 			if err := rpc.Call(wctx, w.sess, api.WorkerKeys, tbl, nil); err != nil {
 				log.Printf("worker %s: keys: %v", w.id, err)
 			}
-			s.rewriteProviderBoxes(wctx, w, boxes)
 		}(w, tables[w])
 	}
 	wg.Wait()

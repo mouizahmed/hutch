@@ -378,9 +378,6 @@ func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerS
 			p.Bucket = &cfg
 		} else {
 			p.BucketURLs = s.bucketURLs(v, w.id)
-			if w.info.Link < 2 {
-				log.Printf("worker %s: hutchd %s can't write to the bucket without its key: upgrade it, or its boxes' backups stay on it", w.id, w.info.Version)
-			}
 		}
 		p.Keys = map[string][]byte{}
 		s.mu.Lock()

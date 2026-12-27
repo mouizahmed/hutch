@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
@@ -170,12 +171,11 @@ func backupName(term int64, at time.Time) string {
 	return fmt.Sprintf("server/backups/%010d-%016d", term, at.UnixMilli())
 }
 
-// parseBackup reads a backup's term and time; names from before terms are term 0.
+// parseBackup reads a backup's term and time.
 func parseBackup(key string) (term int64, at time.Time, ok bool) {
-	rest := key[len("server/backups/"):]
-	t, ms := "0", rest
-	if i := len(rest) - 17; i > 0 && rest[i] == '-' {
-		t, ms = rest[:i], rest[i+1:]
+	t, ms, found := strings.Cut(key[len("server/backups/"):], "-")
+	if !found {
+		return 0, time.Time{}, false
 	}
 	term, err1 := strconv.ParseInt(t, 10, 64)
 	n, err2 := strconv.ParseInt(ms, 10, 64)

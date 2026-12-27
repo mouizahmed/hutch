@@ -60,9 +60,3 @@ func (k *keyedMutex) lockContext(ctx context.Context, key string) (unlock func()
 		drop()
 	}, nil
 }
-
-func (k *keyedMutex) len() int {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return len(k.entries)
-}

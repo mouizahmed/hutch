@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/apiclient"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -596,8 +595,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 	mu.Unlock()
 
 	// The serial console: admin only, never wakes, relays both ways.
-	sdk := apiclient.New(ts.URL, admin.Secret)
-	serialURL := strings.Replace(sdk.AttachURL("b1", apiclient.AttachOptions{}), "/attach", "/serial", 1)
+	serialURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v1/boxes/b1/serial"
 	hdr := http.Header{"Authorization": {"Bearer " + execTok.Secret}}
 	if _, err := ws.Dial(t.Context(), serialURL, hdr); err == nil {
 		t.Fatal("serial console opened without admin")

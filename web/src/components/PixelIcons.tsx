@@ -30,7 +30,6 @@ import robot from "pixelarticons/svg/robot.svg?raw";
 import search from "pixelarticons/svg/search.svg?raw";
 import send from "pixelarticons/svg/send.svg?raw";
 import server from "pixelarticons/svg/server-sharp.svg?raw";
-import settingsCog from "pixelarticons/svg/settings-cog.svg?raw";
 import shield from "pixelarticons/svg/shield-sharp.svg?raw";
 import signal from "pixelarticons/svg/signal.svg?raw";
 import sliders from "pixelarticons/svg/sliders-horizontal.svg?raw";
@@ -100,13 +99,12 @@ export const PixelServer = makePixelIcon(server);
 export const PixelShield = makePixelIcon(shield);
 export const PixelSignal = makePixelIcon(signal);
 export const PixelSliders = makePixelIcon(sliders);
-export const PixelSparkles = makePixelIcon(sparkles);
+const PixelSparkles = makePixelIcon(sparkles);
 export const PixelStar = makePixelIcon(star);
 // pixelarticons has only the outlined star; this fills the same outline.
 export const PixelStarFilled = makePixelIcon(
   '<svg><path d="M11 1H13V3H15V7H23V11H21V13H19V16H21V22H16V20H14V18H10V20H8V22H3V16H5V13H3V11H1V7H9V3H11Z"/></svg>',
 );
-export const PixelSettingsCog = makePixelIcon(settingsCog);
 export const PixelStop = makePixelIcon(stop);
 export const PixelSun = makePixelIcon(sun);
 export const PixelTerminal = makePixelIcon(terminal);
@@ -132,18 +130,18 @@ const claudecodeBrand = `<svg viewBox="0 0 24 24"><path d="M3 5h18v1h-18zM3 6h18
 const codexBrand = `<svg viewBox="0 0 24 24"><path d="M8 0h5v1h-5zM6 1h9v1h-9zM16 1h1v1h-1zM5 2h15v1h-15zM5 3h16v1h-16zM4 4h18v1h-18zM2 5h20v1h-20zM1 6h21v1h-21zM1 7h22v1h-22zM0 8h7v1h-7zM8 8h14v1h-14zM0 9h8v1h-8zM9 9h14v1h-14zM0 10h9v1h-9zM10 10h13v1h-13zM0 11h8v1h-8zM9 11h15v1h-15zM0 12h7v1h-7zM8 12h16v1h-16zM1 13h23v1h-23zM1 14h23v1h-23zM2 15h10v1h-10zM17 15h7v1h-7zM1 16h22v1h-22zM2 17h21v1h-21zM2 18h20v1h-20zM2 19h18v1h-18zM3 20h16v1h-16zM4 21h15v1h-15zM7 22h1v1h-1zM9 22h9v1h-9zM11 23h5v1h-5z"/></svg>`;
 const githubBrand = `<svg viewBox="0 0 24 24"><polygon points="23 9 23 15 22 15 22 17 21 17 21 19 20 19 20 20 19 20 19 21 18 21 18 22 16 22 16 23 15 23 15 18 14 18 14 17 15 17 15 16 17 16 17 15 18 15 18 14 19 14 19 9 18 9 18 6 16 6 16 7 15 7 15 8 14 8 14 7 10 7 10 8 9 8 9 7 8 7 8 6 6 6 6 9 5 9 5 14 6 14 6 15 7 15 7 16 9 16 9 18 7 18 7 17 6 17 6 16 4 16 4 17 5 17 5 19 6 19 6 20 9 20 9 23 8 23 8 22 6 22 6 21 5 21 5 20 4 20 4 19 3 19 3 17 2 17 2 15 1 15 1 9 2 9 2 7 3 7 3 5 4 5 4 4 5 4 5 3 7 3 7 2 9 2 9 1 15 1 15 2 17 2 17 3 19 3 19 4 20 4 20 5 21 5 21 7 22 7 22 9 23 9"/></svg>`;
 
-export const PixelAnthropic = makePixelIcon(anthropicBrand);
-export const PixelOpenAI = makePixelIcon(openAIBrand);
-export const PixelOpenCode = makePixelIcon(openCodeBrand);
-export const PixelPi = makePixelIcon(piBrand);
-export const PixelAntigravity = makePixelIcon(antigravityBrand);
+const PixelAnthropic = makePixelIcon(anthropicBrand);
+const PixelOpenAI = makePixelIcon(openAIBrand);
+const PixelOpenCode = makePixelIcon(openCodeBrand);
+const PixelPi = makePixelIcon(piBrand);
+const PixelAntigravity = makePixelIcon(antigravityBrand);
 export const PixelGitHub = makePixelIcon(githubBrand);
-export const PixelVercel = makePixelIcon(vercelBrand);
-export const PixelOpenRouter = makePixelIcon(openrouterBrand);
-export const PixelDeepSeek = makePixelIcon(deepseekBrand);
-export const PixelGemini = makePixelIcon(geminiBrand);
-export const PixelClaudeCode = makePixelIcon(claudecodeBrand);
-export const PixelCodex = makePixelIcon(codexBrand);
+const PixelVercel = makePixelIcon(vercelBrand);
+const PixelOpenRouter = makePixelIcon(openrouterBrand);
+const PixelDeepSeek = makePixelIcon(deepseekBrand);
+const PixelGemini = makePixelIcon(geminiBrand);
+const PixelClaudeCode = makePixelIcon(claudecodeBrand);
+const PixelCodex = makePixelIcon(codexBrand);
 
 export function AgentIcon({ agent, className = "h-5 w-5" }: { agent?: string | undefined; className?: string | undefined }) {
   switch ((agent ?? "").toLowerCase()) {

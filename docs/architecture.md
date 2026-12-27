@@ -95,7 +95,7 @@ The bucket holds everything durable (`internal/bucket`, `internal/durable`): box
 | `internal/keys` | The keys proxy: placeholders, swaps, refreshes, identity |
 | `internal/agents` | Built-in agent adapters (`builtin/*.toml`) |
 | `internal/config` | The settings schema, layers, and grants |
-| `internal/boxgit` | The Git view's operations on a box's checkout |
+| `internal/boxgit` | Shared environment for read-only Git commands |
 | `internal/bucket`, `internal/durable`, `internal/sigv4` | The bucket, encrypted chunks and manifests, and S3 request signing |
 | `internal/link`, `internal/pki` | The worker link and its CA |
 | `internal/client`, `internal/rpc`, `internal/wire`, `internal/api` | Connecting, calls, framing, and the types shared by all three binaries |

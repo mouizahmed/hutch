@@ -435,7 +435,7 @@ func TestDeleteAVersionCopiedOnThreeMachines(t *testing.T) {
 	}
 	d.s.hostEnvironment(t.Context(), w, env)
 	d.s.recorded.Delete(env) // as when the bucket was down for it
-	if _, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil); err != nil {
+	if _, err := d.rmEnvironment(t.Context(), env, false); err != nil {
 		t.Fatal(err)
 	}
 	// Its key's record isn't written again with the machine's next settings.
@@ -576,7 +576,7 @@ func renames(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 
 // A box brought back from the bucket after w1 was lost, and deleted on w2: w1's
 // copy, which may hold work that never got there, comes back under its own name,
-// also when w2 is lost with its copy, and however much later.
+// including after the lead restarts or w2 is lost with its copy.
 func TestDeleteLeavesAnotherLostMachinesCopy(t *testing.T) {
 	for name, lost := range map[string]bool{"its machine connected": false, "its machine lost too": true} {
 		t.Run(name, func(t *testing.T) {
@@ -592,8 +592,7 @@ func TestDeleteLeavesAnotherLostMachinesCopy(t *testing.T) {
 				d.must(d.s.store.setWorkerGone("w2"))
 			}
 			d.s.archiveIdle(t.Context())
-			_, err := d.s.store.writeDB.Exec(`UPDATE removed_boxes SET removed = ?`, time.Now().AddDate(-5, 0, 0))
-			d.must(err)
+			d.restart()
 			d.s.archiveIdle(t.Context())
 			again, newer := &fakeMachine{id: "w9"}, d.x()
 			newer.Generation = 7
@@ -602,7 +601,7 @@ func TestDeleteLeavesAnotherLostMachinesCopy(t *testing.T) {
 				t.Fatalf("removed %v", again.removed())
 			}
 			gone(t, d.s, "x")
-			_, err = d.s.store.box("x-returned")
+			_, err := d.s.store.box("x-returned")
 			d.must(err)
 		})
 	}
@@ -702,7 +701,7 @@ func TestReturnedBoxOfADeletedEnvironment(t *testing.T) {
 	env := d.environment(map[string]api.BoxKind{"y": api.BoxWork})
 	d.must(d.s.lose(t.Context(), api.Worker{ID: "w1", Name: "w1"}, rpc.NewOutWriters(io.Discard, io.Discard)))
 	d.down.fail.Store(true)
-	_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
+	_, err := d.rmEnvironment(t.Context(), env, false)
 	d.must(err)
 	(&fakeMachine{id: "w9"}).connect(t, d.s, []api.Box{onMachine("y", env, "b-y", ""), onMachine("z", env, "b-z", "")}, rpc.Mux{api.BoxRename: renames})
 	var backups []string
@@ -732,7 +731,7 @@ func TestEnvironmentDeleteWithABoxMadeMeanwhile(t *testing.T) {
 	_, release, err := d.s.hold(t.Context(), "app-template", holdOpen, "being built", nil)
 	d.must(err)
 	done := background(func() error {
-		_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentRmParams{Environment: env, Force: true}), nil)
+		_, err := d.rmEnvironment(t.Context(), env, true)
 		return err
 	})
 	waits(t, done)
@@ -778,7 +777,7 @@ func TestCopyOfAVersionDeletedMeanwhile(t *testing.T) {
 	done := background(func() error { return d.s.copyVersion(t.Context(), w, v, "app-v1", io.Discard) })
 	<-asked
 	ready.Store(false)
-	_, err = d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
+	_, err = d.rmEnvironment(t.Context(), env, false)
 	d.must(err)
 	close(goOn)
 	if err := ends(t, done); err == nil || restored.Load() {
@@ -810,7 +809,7 @@ func TestNewBoxUnderARemovedName(t *testing.T) {
 func TestNothingEntersADeletedEnvironment(t *testing.T) {
 	d := newDeleting(t)
 	env := d.environment(nil)
-	_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
+	_, err := d.rmEnvironment(t.Context(), env, false)
 	d.must(err)
 	in := intent{id: "late", kind: intentCreate, target: "z", worker: "w1", intentData: intentData{Environment: env, UID: "b-z"}}
 	if err := d.s.store.putCreate(in, true); !errors.Is(err, errEnvironmentGone) {
@@ -849,7 +848,7 @@ func TestEnvironmentDeleteAsABoxReturns(t *testing.T) {
 	var during error
 	(&fakeMachine{id: "w9"}).connect(t, d.s, []api.Box{onMachine("y", env, "b-y", "")}, rpc.Mux{
 		api.BoxRename: func(ctx context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
-			_, during = d.s.environmentRm(ctx, mustJSON(api.EnvironmentParams{Environment: env}), nil)
+			_, during = d.rmEnvironment(ctx, env, false)
 			return renames(ctx, raw, out)
 		}})
 	b, err := d.s.store.box("y-returned")
@@ -870,7 +869,7 @@ func TestMirrorsGoWithTheirEnvironment(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root removes it all the same")
 	}
-	_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: env}), nil)
+	_, err := d.rmEnvironment(t.Context(), env, false)
 	d.must(err)
 	d.restart()
 	d.must(os.Chmod(filepath.Dir(dir), 0o700))
@@ -898,7 +897,7 @@ func TestNamesOfACutOffBuild(t *testing.T) {
 	}
 	t.Run("its environment's", func(t *testing.T) {
 		d, e := cut(t)
-		_, err := d.s.environmentRm(t.Context(), mustJSON(api.EnvironmentParams{Environment: e.ID}), nil)
+		_, err := d.rmEnvironment(t.Context(), e.ID, false)
 		d.must(err)
 		_, err = d.s.store.addEnvironment(api.Environment{Slug: e.Slug}, true)
 		d.must(err)

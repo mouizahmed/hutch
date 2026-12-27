@@ -103,12 +103,3 @@ func Write(w io.Writer, root string, files []string) error {
 	}
 	return tw.Close()
 }
-
-// Dir writes a tar of the files Files lists under dir to w.
-func Dir(w io.Writer, dir string) error {
-	files, err := Files(dir)
-	if err != nil {
-		return err
-	}
-	return Write(w, dir, files)
-}

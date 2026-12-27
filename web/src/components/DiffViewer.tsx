@@ -17,7 +17,7 @@ function storedLayout(): DiffLayout {
 }
 
 /** One version of a file: a rev the git endpoints take (HEAD, index, worktree, a commit...) and its path there. */
-export interface VersionRef {
+interface VersionRef {
   rev: string;
   path: string;
 }

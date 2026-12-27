@@ -198,3 +198,39 @@ func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
 }
+
+func TestLinkRefusesPreviousProtocol(t *testing.T) {
+	s := newTestServer(t)
+	server, worker := net.Pipe()
+	defer worker.Close()
+	defer server.Close()
+	sess, err := yamux.Server(worker, yamuxConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	settings := make(chan struct{})
+	go rpc.Serve(t.Context(), sess, rpc.Mux{
+		api.WorkerHello: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return api.Worker{Name: "previous", Link: api.LinkProtocol - 1}, nil
+		},
+		api.WorkerSettings: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			close(settings)
+			return nil, nil
+		},
+	}, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.attach(t.Context(), "w-previous", "previous", server, true)
+	}()
+	select {
+	case <-done:
+	case <-settings:
+		t.Error("worker on the previous protocol received settings")
+	case <-time.After(5 * time.Second):
+		t.Error("worker handshake did not finish")
+	}
+	server.Close()
+	<-done
+}

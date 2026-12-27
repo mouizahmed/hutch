@@ -491,18 +491,14 @@ func TestTokenProfilesValidation(t *testing.T) {
 	}
 }
 
-// A database from before tokens had lists: its tokens use every profile.
-func TestTokensFromBeforeProfileLists(t *testing.T) {
+func TestTokenWithoutProfileListSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	s, err := New(Config{Dir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := s.createToken(api.TokenCreateParams{Name: "old", Scopes: []string{"boxes:write", "logins"}})
+	tok, err := s.createToken(api.TokenCreateParams{Name: "unrestricted", Scopes: []string{"boxes:write", "logins"}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.store.writeDB.Exec(`ALTER TABLE api_tokens DROP COLUMN profiles`); err != nil {
 		t.Fatal(err)
 	}
 	s.keyProxy.Shutdown()

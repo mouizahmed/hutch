@@ -1,6 +1,6 @@
 // Unified diff parsing and word-level comparison for the Git page's viewer.
 
-export type LineKind = "ctx" | "add" | "del" | "note";
+type LineKind = "ctx" | "add" | "del" | "note";
 
 export interface DiffLine {
   kind: LineKind;
@@ -132,7 +132,7 @@ export function parseDiff(text: string): ParsedDiff {
 const TOKEN = /\w+|\s+|[^\w\s]/g;
 
 /** Tokens' changed character ranges in a and b, by longest common subsequence. */
-export function wordDiff(a: string, b: string): [Array<[number, number]>, Array<[number, number]>] | null {
+function wordDiff(a: string, b: string): [Array<[number, number]>, Array<[number, number]>] | null {
   const ta = a.match(TOKEN) ?? [];
   const tb = b.match(TOKEN) ?? [];
   if (ta.length * tb.length > 40000) return null;
@@ -240,7 +240,7 @@ export function splitRows(lines: DiffLine[]): SplitRowData[] {
 }
 
 /** A path as git writes it in a patch header, C-quoted when it needs to be. */
-export function quotePath(p: string): string {
+function quotePath(p: string): string {
   if (!/["\\\x00-\x1f\x7f]/.test(p)) return p;
   const esc = p.replace(/[\\"\x00-\x1f\x7f]/g, (c) => {
     const named: Record<string, string> = { "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r" };

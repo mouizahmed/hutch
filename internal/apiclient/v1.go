@@ -8,12 +8,6 @@ import (
 	"net/url"
 )
 
-// Do calls a /v1 route, sending in as JSON unless it is nil, and reads the
-// answer into out unless that is nil.
-func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
-	return c.doJSON(ctx, method, path, true, in, out)
-}
-
 // Operation posts in to a route that runs an operation and follows it: log gets
 // its output and started its ID. It returns the operation's result.
 func (c *Client) Operation(ctx context.Context, path string, in any, started func(id string), log func(stream, text string)) (json.RawMessage, error) {
@@ -27,7 +21,7 @@ func (c *Client) FollowOperation(ctx context.Context, id string, log func(stream
 }
 
 func (c *Client) follow(ctx context.Context, method, path string, in any, started func(id string), log func(stream, text string)) (json.RawMessage, error) {
-	req, err := c.newRequest(ctx, method, path, true, in)
+	req, err := c.newRequest(ctx, method, path, in)
 	if err != nil {
 		return nil, err
 	}

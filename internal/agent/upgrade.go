@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -229,12 +228,4 @@ func handleWorkerUpgrade(ctx context.Context, w *worker.Worker, params json.RawM
 		_ = restart()
 	})
 	return nil
-}
-
-// RestartDaemon triggers a non-blocking systemd restart of hutchd.
-func RestartDaemon() error {
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		return errors.New("systemctl not found")
-	}
-	return exec.Command("systemctl", "restart", "--no-block", "hutchd").Run()
 }

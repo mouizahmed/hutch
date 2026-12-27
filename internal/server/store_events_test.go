@@ -410,3 +410,29 @@ func TestNetworkChangeIsInBoxEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaCreatesStoreColumns(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"SELECT cpus, mem_mib, arch, disk_bytes, gone, draining, linked, ssh FROM workers",
+		"SELECT ssh FROM link_tokens",
+		"SELECT state_since, path, threads, uploaded FROM boxes",
+		"SELECT config_changed FROM environments",
+		"SELECT params, image, agents FROM templates",
+		"SELECT secrets, version, image, agents, uid, owner, isolated, shared FROM box_meta",
+		"SELECT status FROM box_git",
+		"SELECT profiles, session FROM api_tokens",
+		"SELECT environment_id, output FROM operations",
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Error(err)
+		}
+	}
+}

@@ -232,9 +232,6 @@ type workerConn struct {
 	memTotal, memAvailable int
 	load                   *api.LoadAvg
 	memPressure            *api.MemoryPressure
-	// unstored holds the boxes asleep on it that backUnstored has tried to give
-	// a place in the bucket, until they next wake.
-	unstored sync.Map
 }
 
 func New(cfg Config) (*Server, error) {
@@ -288,7 +285,7 @@ func New(cfg Config) (*Server, error) {
 		err := (&durable.Store{Bucket: b}).CheckFormat(fctx)
 		cancel()
 		if err != nil {
-			if errors.Is(err, durable.ErrNewerFormat) {
+			if errors.Is(err, durable.ErrUnsupportedFormat) {
 				return nil, err
 			}
 			log.Printf("warning: bucket format check failed (%v); continuing and will retry when bucket is reachable", err)
@@ -528,7 +525,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		log.Printf("worker %s: hello: %v", id, err)
 		return
 	}
-	if linked && info.Link < api.LinkProtocol-1 {
+	if linked && info.Link < api.LinkProtocol {
 		log.Printf("worker %s: hutchd %s is too old for this lead's %d link protocol: upgrade it", id, info.Version, api.LinkProtocol)
 		return
 	}
@@ -785,13 +782,6 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				// Its create ended while the machine couldn't be told.
 				if w != nil && known && br.Box.Creating != "" && prev.Creating == "" {
 					go s.tellCreated(context.WithoutCancel(ctx), br.Box.ID)
-				}
-				if w != nil && known && needsStore(prev, br.Box) {
-					if _, tried := w.unstored.LoadOrStore(prev.ID, true); !tried {
-						go s.backUnstored(context.WithoutCancel(ctx), w, prev)
-					}
-				} else if w != nil {
-					w.unstored.Delete(br.Box.ID)
 				}
 				s.mu.Lock()
 				alerts, verify, finished := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)

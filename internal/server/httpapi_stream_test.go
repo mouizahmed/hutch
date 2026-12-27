@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/apiclient"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -160,24 +159,22 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
-	sdk := apiclient.New(ts.URL, adminSecret)
+	create := func(req createBoxHTTPRequest) *http.Response {
+		return doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", adminSecret, req)
+	}
 
 	// 1. Create box with egress allowlist + domains (and verify bad domain gets 400).
-	if _, err := sdk.CreateBox(t.Context(), apiclient.CreateBoxRequest{
+	wantStatus(t, create(createBoxHTTPRequest{
 		ID:      "bad-box",
 		Egress:  "allowlist",
 		Domains: []string{"*"},
-	}); err == nil {
-		t.Fatal("expected 400 error for wildcard * in domains")
-	}
+	}), http.StatusBadRequest, "a wildcard * in domains")
 
-	if _, err := sdk.CreateBox(t.Context(), apiclient.CreateBoxRequest{
+	wantStatus(t, create(createBoxHTTPRequest{
 		ID:      "box-1",
 		Egress:  "allowlist",
 		Domains: []string{"proxy.golang.org", "*.npmjs.org"},
-	}); err != nil {
-		t.Fatalf("CreateBox allowlist: %v", err)
-	}
+	}), http.StatusCreated, "a create with an allowlist")
 	mu.Lock()
 	if gotFork.Egress != "allowlist" || len(gotFork.Domains) != 2 || gotFork.Domains[0] != "proxy.golang.org" || !strings.HasPrefix(gotFork.Source, "hutch-default-") {
 		t.Fatalf("worker did not receive egress policy: %+v", gotFork)
@@ -188,15 +185,17 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	mu.Unlock()
 
 	// 2. WebSocket PTY attach rejected for read-only token lacking exec scope.
-	roClient := apiclient.New(ts.URL, readSecret)
-	if _, err := roClient.AttachWebSocket(t.Context(), "box-1", apiclient.AttachOptions{Thread: 1}); err == nil {
+	attach := func(token, query string) (*ws.Conn, error) {
+		return ws.Dial(t.Context(), "ws"+strings.TrimPrefix(ts.URL, "http")+"/v1/boxes/box-1/attach?"+query, http.Header{"Authorization": {"Bearer " + token}})
+	}
+	if _, err := attach(readSecret, "thread=1"); err == nil {
 		t.Fatal("expected 403 when attaching with boxes:read token")
 	}
 
-	// 3. WebSocket PTY attach via SDK (Bearer header) -> ready, resize, binary stdin/stdout, exit.
-	wsc, err := sdk.AttachWebSocket(t.Context(), "box-1", apiclient.AttachOptions{Thread: 2, Rows: 30, Cols: 100})
+	// 3. WebSocket PTY attach (Bearer header) -> ready, resize, binary stdin/stdout, exit.
+	wsc, err := attach(adminSecret, "thread=2&rows=30&cols=100")
 	if err != nil {
-		t.Fatalf("AttachWebSocket: %v", err)
+		t.Fatalf("attach: %v", err)
 	}
 	defer wsc.Close()
 
@@ -236,7 +235,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	mu.Unlock()
 
 	// 4. HTTP Port Preview Proxy with ?token= query auth (browser iframe style) — must strip token & Authorization!
-	proxyURL := sdk.PortProxyURL("box-1", 3000, "/api/items") + "?foo=bar&token=" + readSecret
+	proxyURL := ts.URL + "/v1/boxes/box-1/ports/3000/api/items" + "?foo=bar&token=" + readSecret
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, proxyURL, nil)
 	req.Header.Set("Authorization", "Bearer "+adminSecret)
 	resp, err := http.DefaultClient.Do(req)
@@ -267,7 +266,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	mu.Unlock()
 
 	// 5. WebSocket upgrade THROUGH the HTTP Port Preview Proxy (e.g. Vite/Next HMR).
-	hmrWSURL := "ws" + strings.TrimPrefix(sdk.PortProxyURL("box-1", 3000, "/_hmr"), "http") + "?token=" + readSecret
+	hmrWSURL := "ws" + strings.TrimPrefix(ts.URL+"/v1/boxes/box-1/ports/3000/_hmr", "http") + "?token=" + readSecret
 	hmrConn, err := ws.Dial(t.Context(), hmrWSURL, nil)
 	if err != nil {
 		t.Fatalf("port proxy WebSocket dial: %v", err)
@@ -332,7 +331,9 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
-	sdk := apiclient.New(ts.URL, adminSecret)
+	create := func(req createBoxHTTPRequest) *http.Response {
+		return doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", adminSecret, req)
+	}
 
 	// 1. Unknown /v1/ route returns 404.
 	resp404, err := http.Get(ts.URL + "/v1/does-not-exist")
@@ -401,9 +402,7 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 	}
 
 	// 4. Create box, check console & running status, then sleep and verify status does NOT wake it.
-	if _, err := sdk.CreateBox(t.Context(), apiclient.CreateBoxRequest{ID: "web-box"}); err != nil {
-		t.Fatalf("CreateBox: %v", err)
-	}
+	wantStatus(t, create(createBoxHTTPRequest{ID: "web-box"}), http.StatusCreated, "create")
 
 	rCon, conBody := doJSON(http.MethodGet, "/v1/boxes/web-box/console", "")
 	if rCon.StatusCode != http.StatusOK || !strings.Contains(conBody, "kernel booted ok") {
@@ -415,9 +414,7 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 		t.Fatalf("GET status (running) = %d %s", rStRun.StatusCode, stRunBody)
 	}
 
-	if _, err := sdk.SleepBox(t.Context(), "web-box"); err != nil {
-		t.Fatalf("SleepBox: %v", err)
-	}
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes/web-box/sleep", adminSecret, nil), http.StatusOK, "sleep")
 
 	rStAsleep, stAsleepBody := doJSON(http.MethodGet, "/v1/boxes/web-box/status", "")
 	if rStAsleep.StatusCode != http.StatusOK || !strings.Contains(stAsleepBody, `"asleep"`) {

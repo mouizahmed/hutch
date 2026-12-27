@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
 )
 
@@ -47,9 +48,10 @@ func fromTemplate(t *testing.T) *copies {
 func (c *copies) collect() {
 	c.t.Helper()
 	time.Sleep(5 * time.Millisecond)
-	_, err := c.st.GC(c.t.Context(), func(_ context.Context, name string) (durable.Key, bool, error) {
+	_, err := c.st.GCWith(c.t.Context(), func(_ context.Context, obj bucket.Object) (durable.Key, bool, error) {
+		name := obj.Key
 		return c.master.EnvironmentKey(strings.Split(name, "/")[1]), !strings.HasPrefix(name, "format"), nil
-	}, time.Millisecond)
+	}, time.Millisecond, nil, false, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}

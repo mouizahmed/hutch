@@ -977,8 +977,8 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 		return api.Template{}, errSuperseded
 	}
 	raw, err := s.store.templateParams(environment, v.Version)
-	if err != nil || raw == "" {
-		return api.Template{}, fmt.Errorf("v%d predates stored build settings; publish the template to make a fresh version", v.Version)
+	if err != nil {
+		return api.Template{}, err
 	}
 	var p api.TemplateParams
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
@@ -1397,17 +1397,6 @@ func (s *Server) removeVersion(ctx context.Context, v api.Template) (still strin
 	})
 }
 
-// templateRm removes one of an environment's template versions. It refuses the one
-// in use, and without Force one a box was forked from.
-func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.TemplateRmParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	still, err := s.removeTemplateVersion(ctx, p)
-	return api.RmResult{Pending: still}, err
-}
-
 func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmParams) (still string, err error) {
 	ref, err := s.resolveEnvironmentRef(p.Environment)
 	if err != nil {
@@ -1520,20 +1509,6 @@ func (s *Server) pruneAll(ctx context.Context) {
 	for _, id := range ids {
 		s.pruneVersions(ctx, id)
 	}
-}
-
-// environmentRm stops what runs in an environment, removes its template box and
-// versions, and forgets it. Boxes must be removed first: they hold work.
-func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.EnvironmentRmParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	environment, err := s.lookupEnvironment(p.Environment)
-	if err != nil {
-		return nil, err
-	}
-	return s.removeEnvironment(ctx, environment, p.Force)
 }
 
 func (s *Server) removeEnvironment(ctx context.Context, environment api.Environment, force bool) (any, error) {

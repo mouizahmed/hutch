@@ -655,8 +655,8 @@ func environmentSecretsCommands() *cobra.Command {
 		Data []byte `json:"data_base64,omitempty"`
 	}
 	type stored struct {
-		Files   []file `json:"files"`
-		Warning string `json:"warning"`
+		Files   []struct{ Path string } `json:"files"`
+		Warning string                  `json:"warning"`
 	}
 	show := func(s stored) {
 		if len(s.Files) == 0 {

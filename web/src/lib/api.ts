@@ -15,13 +15,8 @@ export type Autonomy = "full" | "ask";
 /** Who may reach a box's ports (internal/api InboundMode). */
 export type InboundMode = "proxy" | "locked";
 
-/** Asleep or archived: it wakes on use, from memory or a cold boot. */
-export function isSleeping(state: BoxState): boolean {
-  return state === "asleep" || state === "archived";
-}
-
 /** What a delete answers: pending says what is still to be freed, and when. */
-export interface Deleted {
+interface Deleted {
   pending?: string;
 }
 
@@ -105,13 +100,13 @@ export interface SizeFit {
   caps?: string[];
 }
 
-export interface LoadAvg {
+interface LoadAvg {
   load1: number;
   load5: number;
   load15: number;
 }
 
-export interface MemoryPressure {
+interface MemoryPressure {
   some_avg10: number;
   full_avg10: number;
 }
@@ -136,7 +131,6 @@ export interface Worker {
   reserved_mib?: number;
   online: boolean;
   /** Removed (`hutch machine rm`); its boxes restore elsewhere. Not a live machine. */
-  gone?: boolean;
   lead?: boolean;
   ssh?: string;
   draining?: boolean;
@@ -163,12 +157,12 @@ export interface WorkerMetricSample {
   disk?: WorkerDisk;
 }
 
-export interface WorkerMetricsResponse {
+interface WorkerMetricsResponse {
   worker_id: string;
   samples: WorkerMetricSample[];
 }
 
-export interface MachineThresholdEvent {
+interface MachineThresholdEvent {
   worker_id: string;
   machine: string;
   resource: string;
@@ -178,7 +172,7 @@ export interface MachineThresholdEvent {
   detail: string;
 }
 
-export interface EnvironmentPeaks {
+interface EnvironmentPeaks {
   mem_mib?: number;
   cpus?: number;
   of_vcpus?: number;
@@ -286,7 +280,7 @@ export interface EnvironmentDetail {
   outdated_boxes?: string[];
 }
 
-export interface EnvironmentRecipe {
+interface EnvironmentRecipe {
   /** The newest revision, 0 before anything was saved. */
   revision: number;
   files: string[];
@@ -395,30 +389,30 @@ export interface EnvironmentGitHubAccount {
   access: "push" | "read" | "none" | "unknown";
 }
 
-export interface GitHubSignIn extends GitHubAccount {
+interface GitHubSignIn extends GitHubAccount {
   linked: string[];
 }
 
-export interface GitHubReposResponse {
+interface GitHubReposResponse {
   connected: boolean;
   repos: GitHubRepo[];
   error?: string;
 }
 
-export interface UpgradeSkipped {
+interface UpgradeSkipped {
   id: string;
   name: string;
   reason: string;
 }
 
-export interface UpgradeResult {
+interface UpgradeResult {
   version: string;
   upgraded: string[];
   skipped?: UpgradeSkipped[];
   lead_restarting: boolean;
 }
 
-export interface UpgradeEvent {
+interface UpgradeEvent {
   operation?: string;
   version: string;
   machine?: string;
@@ -447,7 +441,7 @@ export interface OpStreamEvent {
   upgrade?: UpgradeResult;
 }
 
-export type OperationState = "running" | "done" | "failed" | "canceled" | "interrupted";
+type OperationState = "running" | "done" | "failed" | "canceled" | "interrupted";
 
 /** A long box operation hutchd runs on its own; GET /v1/operations/{id}. */
 export interface OperationInfo {
@@ -554,7 +548,7 @@ export interface ExecResult {
 }
 
 /** A detached command: its output is bounded (1 MiB per stream) and kept in hutchd's memory. */
-export interface ExecBody {
+interface ExecBody {
   command: string;
   dir?: string | undefined;
   user?: string | undefined;
@@ -574,7 +568,7 @@ export interface DetachedCommand {
   error?: string;
 }
 
-export interface PRResult {
+interface PRResult {
   url?: string;
   exit_code: number;
   stdout: string;
@@ -590,7 +584,7 @@ export interface WorkspaceEntry {
   modified?: number;
 }
 
-export interface WorkspaceListing {
+interface WorkspaceListing {
   path: string;
   entries: WorkspaceEntry[];
   truncated?: boolean;
@@ -607,7 +601,7 @@ export interface WorkspaceFile {
 }
 
 /** A file's size and revision without its content (what the editor polls). */
-export interface WorkspaceStat {
+interface WorkspaceStat {
   path: string;
   size: number;
   revision?: string;
@@ -672,7 +666,6 @@ export interface GitWorktree {
  * worktree or another repository in it. */
 export type GitRepo = string | { box: string; wt?: string | undefined; repo?: string | undefined };
 
-export { gitURL };
 
 export interface GitCommit {
   sha: string;
@@ -734,7 +727,7 @@ export type GitAction =
   | "revert"
   | "cherry-pick";
 
-export interface GitActionBody {
+interface GitActionBody {
   paths?: string[] | undefined;
   all?: boolean | undefined;
   message?: string | undefined;
@@ -783,7 +776,7 @@ export interface BoxPort {
   loopback?: boolean;
 }
 
-export interface BoxStatus {
+interface BoxStatus {
   id?: string;
   state?: string;
   ports?: BoxPort[];
@@ -827,7 +820,7 @@ export interface ConfigExplainResult {
   settings: ConfigSetting[];
 }
 
-export interface IdentityJWK {
+interface IdentityJWK {
   kty: string;
   crv: string;
   alg: string;
@@ -861,7 +854,7 @@ export interface AuthEntry {
   linked?: string[];
 }
 
-export interface MCPOAuthSignIn {
+interface MCPOAuthSignIn {
   name: string;
   profile: string;
   endpoint_url: string;
@@ -915,7 +908,7 @@ export interface FoundMCPServer {
   added?: boolean;
 }
 
-export interface SharedMCPPutBody {
+interface SharedMCPPutBody {
   profile?: string;
   transport?: "http" | "sse" | "stdio";
   url?: string;
@@ -937,7 +930,7 @@ export interface Provider {
 }
 
 /** What to seal on hutchd. The key goes in and never comes back out. */
-export interface AuthSetBody {
+interface AuthSetBody {
   name: string;
   /** The credential profile to seal it in; empty is the default. */
   profile?: string | undefined;
@@ -949,12 +942,6 @@ export interface AuthSetBody {
 }
 
 /** An adapter the OAuth wizard can log in; flow is unset when it needs the OAuth settings filled in. */
-export interface OAuthAdapter {
-  name: string;
-  agent: boolean;
-  flow?: string;
-}
-
 export interface OAuthStart {
   session_id: string;
   flow: "device" | "pkce";
@@ -965,7 +952,7 @@ export interface OAuthStart {
   expires_at: string;
 }
 
-export interface OAuthStatus {
+interface OAuthStatus {
   state: "pending" | "done" | "error";
   entry?: AuthEntry;
   error?: string;
@@ -997,7 +984,7 @@ export interface UserLayerAdapter {
   };
 }
 
-export interface UserLayerFile {
+interface UserLayerFile {
   path: string;
   kind: "file" | "mcp" | "gateway";
   content: string;
@@ -1015,7 +1002,7 @@ export interface CredentialProfile {
 }
 
 /** A change to a profile: fields left out stay; "" clears one, and a model's "" removes it. */
-export interface CredentialProfileUpdate {
+interface CredentialProfileUpdate {
   rename?: string | undefined;
   default_agent?: string | undefined;
   models?: Record<string, string> | undefined;
@@ -1105,7 +1092,7 @@ export interface NotifyTestResult {
   push: NotifyPushResult;
 }
 
-export interface NotifyPushResult {
+interface NotifyPushResult {
   devices: number;
   sent: number;
   /** Devices dropped because their subscription expired. */
@@ -1124,7 +1111,7 @@ export interface PushDevice {
   last_error?: string;
 }
 
-export interface PushInfo {
+interface PushInfo {
   /** The VAPID public key, base64url: pushManager.subscribe's applicationServerKey. */
   public_key: string;
   devices: PushDevice[];
@@ -1168,7 +1155,7 @@ export type SSEEvent =
 
 /** parseSSE is an event from hutchd's JSON, or null for one this console
  * doesn't know or that lacks what its kind carries. */
-export function parseSSE(data: string): SSEEvent | null {
+function parseSSE(data: string): SSEEvent | null {
   const ev = JSON.parse(data) as Record<string, unknown> & { type?: unknown };
   const has = (k: string) => typeof ev[k] === "object" && ev[k] !== null;
   const id = typeof ev.id === "string" && ev.id !== "";
@@ -1289,7 +1276,7 @@ async function readOpStream(resp: Response, onEvent: (ev: OpStreamEvent) => void
   return terminal;
 }
 
-export class HutchAPI {
+class HutchAPI {
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     const headers = new Headers(init?.headers);
     if (init?.body && !headers.has("Content-Type")) {

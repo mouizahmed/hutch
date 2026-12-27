@@ -36,7 +36,15 @@ CREATE TABLE IF NOT EXISTS workers (
 	version       TEXT NOT NULL DEFAULT '',
 	created       TIMESTAMP NOT NULL,
 	last_seen     TIMESTAMP NOT NULL,
-	lost_notified INTEGER NOT NULL DEFAULT 0
+	lost_notified INTEGER NOT NULL DEFAULT 0,
+	cpus          INTEGER NOT NULL DEFAULT 0,
+	mem_mib       INTEGER NOT NULL DEFAULT 0,
+	arch          TEXT NOT NULL DEFAULT '',
+	disk_bytes    INTEGER NOT NULL DEFAULT 0,
+	gone          INTEGER NOT NULL DEFAULT 0,
+	draining      INTEGER NOT NULL DEFAULT 0,
+	linked        INTEGER NOT NULL DEFAULT 0,
+	ssh           TEXT NOT NULL DEFAULT ''
 );
 -- The worker link's CA (its key sealed) and the address workers dial.
 CREATE TABLE IF NOT EXISTS link (
@@ -49,7 +57,8 @@ CREATE TABLE IF NOT EXISTS link (
 CREATE TABLE IF NOT EXISTS link_tokens (
 	hash    TEXT PRIMARY KEY,
 	expires TIMESTAMP NOT NULL,
-	used    TIMESTAMP
+	used    TIMESTAMP,
+	ssh     TEXT NOT NULL DEFAULT ''
 );
 -- The next ownership number at each term (durable.ManifestName).
 CREATE TABLE IF NOT EXISTS owners (
@@ -60,22 +69,25 @@ CREATE TABLE IF NOT EXISTS owners (
 -- intent for, reported however much later, comes back as -returned, and nothing
 -- comes back into an environment that's gone.
 CREATE TABLE IF NOT EXISTS removed_boxes (
-	box     TEXT PRIMARY KEY,
-	removed TIMESTAMP NOT NULL
+	box TEXT PRIMARY KEY
 );
 CREATE TABLE IF NOT EXISTS boxes (
-	id         TEXT PRIMARY KEY,
-	worker_id  TEXT NOT NULL REFERENCES workers(id),
-	state      TEXT NOT NULL,
-	image      TEXT NOT NULL,
-	vcpus      INTEGER NOT NULL,
-	mem_mib    INTEGER NOT NULL,
-	generation INTEGER NOT NULL,
-	class      TEXT NOT NULL,
-	reach_ip   TEXT NOT NULL DEFAULT '',
-	created    TIMESTAMP NOT NULL,
-	updated    TIMESTAMP NOT NULL,
-	rev        INTEGER NOT NULL DEFAULT 0 -- api.Box.Rev
+	id          TEXT PRIMARY KEY,
+	worker_id   TEXT NOT NULL REFERENCES workers(id),
+	state       TEXT NOT NULL,
+	image       TEXT NOT NULL,
+	vcpus       INTEGER NOT NULL,
+	mem_mib     INTEGER NOT NULL,
+	generation  INTEGER NOT NULL,
+	class       TEXT NOT NULL,
+	reach_ip    TEXT NOT NULL DEFAULT '',
+	created     TIMESTAMP NOT NULL,
+	updated     TIMESTAMP NOT NULL,
+	rev         INTEGER NOT NULL DEFAULT 0, -- api.Box.Rev
+	state_since TIMESTAMP,
+	path        TEXT NOT NULL DEFAULT '',
+	threads     TEXT NOT NULL DEFAULT '',
+	uploaded    INTEGER NOT NULL DEFAULT 0
 );
 -- What the lead began and hasn't recorded as finished (intents.go).
 CREATE TABLE IF NOT EXISTS intents (
@@ -103,7 +115,8 @@ CREATE TABLE IF NOT EXISTS environments (
 	peaks          TEXT NOT NULL DEFAULT '',
 	version_in_use INTEGER NOT NULL DEFAULT 0, -- the template version new boxes start from
 	last_version   INTEGER NOT NULL DEFAULT 0, -- the highest number a version had, also a removed one
-	created        TIMESTAMP NOT NULL
+	created        TIMESTAMP NOT NULL,
+	config_changed TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS environment_repos (
 	environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
@@ -140,17 +153,28 @@ CREATE TABLE IF NOT EXISTS templates (
 	vcpus          INTEGER NOT NULL,
 	mem_mib        INTEGER NOT NULL,
 	created        TIMESTAMP NOT NULL,
+	params         TEXT NOT NULL DEFAULT '',
+	image          TEXT NOT NULL DEFAULT '',
+	agents         TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (environment_id, version)
 );
 -- What the server knows about a box beyond the worker's report.
 CREATE TABLE IF NOT EXISTS box_meta (
-	box_id     TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+	box_id         TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	environment_id TEXT NOT NULL,
 	kind           TEXT NOT NULL DEFAULT '',
 	commits        TEXT NOT NULL DEFAULT '{}',
 	recipe_digest  TEXT NOT NULL DEFAULT '',
 	config_version INTEGER NOT NULL DEFAULT 0,
-	verified       INTEGER NOT NULL DEFAULT 0
+	verified       INTEGER NOT NULL DEFAULT 0,
+	secrets        TEXT NOT NULL DEFAULT '',
+	version        INTEGER NOT NULL DEFAULT 0,
+	image          TEXT NOT NULL DEFAULT '',
+	agents         TEXT NOT NULL DEFAULT '',
+	uid            TEXT NOT NULL DEFAULT '',
+	owner          TEXT NOT NULL DEFAULT '',
+	isolated       INTEGER NOT NULL DEFAULT 0,
+	shared         TEXT NOT NULL DEFAULT ''
 );
 -- The user layer: "config" and one "credentials/<adapter>[/mcp]" part per login.
 CREATE TABLE IF NOT EXISTS user_layer (
@@ -174,7 +198,8 @@ CREATE TABLE IF NOT EXISTS box_anchor (
 CREATE TABLE IF NOT EXISTS box_git (
 	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	branch TEXT NOT NULL,
-	base   TEXT NOT NULL
+	base   TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS thread_finishes (
 	box_id   TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
@@ -236,16 +261,17 @@ CREATE TABLE IF NOT EXISTS events (
 	message TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS api_tokens (
-	id        TEXT PRIMARY KEY,
-	name      TEXT NOT NULL,
-	hash      TEXT NOT NULL UNIQUE,
-	scopes    TEXT NOT NULL DEFAULT '[]',
-	boxes     TEXT NOT NULL DEFAULT '[]',
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	hash        TEXT NOT NULL UNIQUE,
+	scopes      TEXT NOT NULL DEFAULT '[]',
+	boxes       TEXT NOT NULL DEFAULT '[]',
 	environment TEXT NOT NULL DEFAULT '',
-	profiles  TEXT NOT NULL DEFAULT '', -- credential profiles it may use, as JSON; '' is all, '[]' none
-	created   TIMESTAMP NOT NULL,
-	expires   TIMESTAMP,
-	last_used TIMESTAMP
+	profiles    TEXT NOT NULL DEFAULT '', -- credential profiles it may use, as JSON; '' is all, '[]' none
+	created     TIMESTAMP NOT NULL,
+	expires     TIMESTAMP,
+	last_used   TIMESTAMP,
+	session     INTEGER NOT NULL DEFAULT 0
 );
 -- Webhook endpoints (webhooks.go): the secret sealed with the store's key,
 -- and the last delivery attempt.
@@ -288,14 +314,16 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 );
 -- Long box operations (ops.go).
 CREATE TABLE IF NOT EXISTS operations (
-	id      TEXT PRIMARY KEY,
-	kind    TEXT NOT NULL,
-	box     TEXT NOT NULL DEFAULT '',
-	state   TEXT NOT NULL,
-	started TIMESTAMP NOT NULL,
-	ended   TIMESTAMP,
-	error   TEXT NOT NULL DEFAULT '',
-	result  TEXT NOT NULL DEFAULT ''
+	id             TEXT PRIMARY KEY,
+	kind           TEXT NOT NULL,
+	box            TEXT NOT NULL DEFAULT '',
+	state          TEXT NOT NULL,
+	started        TIMESTAMP NOT NULL,
+	ended          TIMESTAMP,
+	error          TEXT NOT NULL DEFAULT '',
+	result         TEXT NOT NULL DEFAULT '',
+	environment_id TEXT NOT NULL DEFAULT '',
+	output         BLOB
 );
 -- The lead's embedded Tailscale node (tailnet.go): a row means it's on. The
 -- auth key and the node's own state (its keys) are sealed with the store's
@@ -488,49 +516,6 @@ func (s *store) changed() {
 	}
 }
 
-// migrations add columns to tables from earlier versions; each may already be done.
-var migrations = []string{
-	`ALTER TABLE box_meta ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE boxes ADD COLUMN state_since TIMESTAMP`,
-	`UPDATE boxes SET state_since = updated WHERE state_since IS NULL`,
-	`ALTER TABLE workers ADD COLUMN cpus INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE workers ADD COLUMN mem_mib INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE workers ADD COLUMN arch TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE workers ADD COLUMN disk_bytes INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE workers ADD COLUMN gone INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE workers ADD COLUMN draining INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE templates ADD COLUMN params TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE boxes ADD COLUMN path TEXT NOT NULL DEFAULT ''`,
-	// A box's threads, as it last reported them.
-	`ALTER TABLE boxes ADD COLUMN threads TEXT NOT NULL DEFAULT ''`,
-	`DROP TABLE IF EXISTS threads`,
-	`UPDATE configs SET name = 'machine' WHERE name = 'server'`,
-	`ALTER TABLE box_meta ADD COLUMN image TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE templates ADD COLUMN image TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE box_meta ADD COLUMN agents TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE templates ADD COLUMN agents TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE workers ADD COLUMN linked INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE box_meta ADD COLUMN uid TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE box_meta ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE api_tokens ADD COLUMN profiles TEXT NOT NULL DEFAULT ''`,
-	// A box's last git report (guestproto.GitStatus as JSON), so a sleeping box's
-	// unpushed work is still known after hutchd restarts.
-	`ALTER TABLE box_git ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE boxes ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0`,
-	// The config_version at which each category of an environment last changed.
-	`ALTER TABLE environments ADD COLUMN config_changed TEXT NOT NULL DEFAULT '{}'`,
-	// The box's disk has never held the operator's logins or user layer.
-	`ALTER TABLE box_meta ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0`,
-	// The environment whose template an operation worked on, and its output then, sealed.
-	`ALTER TABLE operations ADD COLUMN environment_id TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE operations ADD COLUMN output BLOB`,
-	`ALTER TABLE box_meta ADD COLUMN shared TEXT NOT NULL DEFAULT ''`,
-}
-
 const invalidateSecrets = `UPDATE box_meta SET secrets = json_set(secrets, '$.files', NULL),
 	config_version = MIN(config_version, MAX(1, COALESCE((SELECT config_version - 1 FROM environments WHERE id = environment_id), 1)))`
 
@@ -545,12 +530,6 @@ func openStore(path string, userKey durable.Key) (*store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
-	}
-	for _, m := range migrations {
-		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			db.Close()
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
 	}
 	for _, event := range []string{"INSERT", "UPDATE"} {
 		if _, err := db.Exec(`CREATE TRIGGER IF NOT EXISTS box_secrets_after_` + event + ` AFTER ` + event + ` ON boxes
@@ -1011,9 +990,6 @@ func deleteBoxIn(tx *sql.Tx, id, why string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
-		return err
-	}
 	return addEvent(tx, id, api.BoxRm, why)
 }
 
@@ -1027,7 +1003,7 @@ func removedKey(uid, id string) string {
 }
 
 func markRemoved(tx *sql.Tx, box string) error {
-	_, err := tx.Exec(`INSERT OR REPLACE INTO removed_boxes (box, removed) VALUES (?, ?)`, box, time.Now().UTC())
+	_, err := tx.Exec(`INSERT INTO removed_boxes (box) VALUES (?) ON CONFLICT(box) DO NOTHING`, box)
 	return err
 }
 

@@ -8,8 +8,8 @@ import (
 
 // A box's ownership number, "<term>.<n>", is raised by the lead each time it
 // places the box on another machine, and is part of its manifests' names, so two
-// copies of one box never write the same object. "" is 0.0: boxes from before
-// format 2, whose manifests are named by generation alone.
+// copies of one box never write the same object. Before the first claim an empty
+// owner represents 0.0, and manifests are named by generation alone.
 
 // ManifestName is where generation gen of a box (or template version) with
 // prefix and owner is in the bucket.

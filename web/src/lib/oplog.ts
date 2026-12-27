@@ -47,7 +47,7 @@ const tidy = (body: string) =>
     .replace(/^\s*\n|\s+$/g, "");
 
 /** A terminal's 16 colours, in SGR order. */
-export const ANSI_COLORS = [
+const ANSI_COLORS = [
   "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
   "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
 ] as const;

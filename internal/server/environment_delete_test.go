@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +21,12 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-func (d *deleting) rmEnvironment(ctx context.Context, id string) (string, error) {
-	r, err := d.s.environmentRm(ctx, mustJSON(api.EnvironmentRmParams{Environment: id, Force: true}), nil)
+func (d *deleting) rmEnvironment(ctx context.Context, id string, force bool) (string, error) {
+	environment, err := d.s.lookupEnvironment(id)
+	if err != nil {
+		return "", err
+	}
+	r, err := d.s.removeEnvironment(ctx, environment, force)
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +108,7 @@ func TestEnvironmentDeletedWhileBusy(t *testing.T) {
 	eachStep(t, func(t *testing.T, d *deleting, _ *publisher, e api.Environment, run func() error, at func(func())) {
 		deleted := make(chan error, 1)
 		at(func() {
-			go func() { _, err := d.rmEnvironment(context.Background(), e.ID); deleted <- err }()
+			go func() { _, err := d.rmEnvironment(context.Background(), e.ID, true); deleted <- err }()
 			time.Sleep(50 * time.Millisecond)
 		})
 		ran := background(run)
@@ -128,7 +133,7 @@ func TestLeadKilledAsItStopsWork(t *testing.T) {
 	eachStep(t, func(t *testing.T, d *deleting, m *publisher, e api.Environment, run func() error, at func(func())) {
 		killed, goOn := make(chan struct{}), make(chan struct{})
 		at(func() {
-			go d.rmEnvironment(context.Background(), e.ID)
+			go d.rmEnvironment(context.Background(), e.ID, true)
 			time.Sleep(30 * time.Millisecond)
 			close(killed)
 			<-goOn
@@ -145,7 +150,7 @@ func TestLeadKilledAsItStopsWork(t *testing.T) {
 				begun, err := beingMade(d.s.store.writeDB, e.ID)
 				return err == nil && !slices.ContainsFunc(begun, func(in intent) bool { return in.UID != "" })
 			})
-			_, err := d.rmEnvironment(t.Context(), e.ID)
+			_, err := d.rmEnvironment(t.Context(), e.ID, true)
 			d.must(err)
 		}
 		d.allGone(d.m)
@@ -176,7 +181,7 @@ func TestLeadKilledDuringAnEnvironmentDelete(t *testing.T) {
 				}
 				made := background(func() error { return d.box(e, "y") })
 				<-busy
-				deleted := background(func() error { _, err := d.rmEnvironment(context.Background(), e.ID); return err })
+				deleted := background(func() error { _, err := d.rmEnvironment(context.Background(), e.ID, true); return err })
 				select {
 				case <-killed:
 				case err := <-deleted:
@@ -191,7 +196,7 @@ func TestLeadKilledDuringAnEnvironmentDelete(t *testing.T) {
 				ends(t, deleted)
 				m.join(t, d.s)
 				if _, err := d.s.store.environment(e.ID); err == nil {
-					_, err := d.rmEnvironment(t.Context(), e.ID)
+					_, err := d.rmEnvironment(t.Context(), e.ID, true)
 					d.must(err)
 				}
 				d.s.finishRemovals(t.Context())
@@ -213,7 +218,7 @@ func TestEnvironmentDeletedWithWorkWaitingForRoom(t *testing.T) {
 			eventually(t, "w1 is still connected", func() bool { _, err := d.s.worker("w1"); return err != nil })
 			ran := background(func() error { return busyWork[name].run(d, e) })
 			waits(t, ran)
-			pending, err := d.rmEnvironment(t.Context(), e.ID)
+			pending, err := d.rmEnvironment(t.Context(), e.ID, true)
 			d.must(err)
 			ends(t, ran)
 			if !strings.Contains(pending, "w1 is offline") {
@@ -239,7 +244,7 @@ func TestStartsDuringAnEnvironmentDelete(t *testing.T) {
 			d.must(err)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			deleted := background(func() error { _, err := d.rmEnvironment(ctx, e.ID); return err })
+			deleted := background(func() error { _, err := d.rmEnvironment(ctx, e.ID, true); return err })
 			eventually(t, "the delete never began", func() bool {
 				d.s.live.mu.Lock()
 				defer d.s.live.mu.Unlock()
@@ -256,7 +261,7 @@ func TestStartsDuringAnEnvironmentDelete(t *testing.T) {
 				}
 			}
 			wg.Wait()
-			if _, err := d.rmEnvironment(t.Context(), e.ID); !errors.Is(err, errEnvironmentGoing) {
+			if _, err := d.rmEnvironment(t.Context(), e.ID, true); !errors.Is(err, errEnvironmentGoing) {
 				t.Errorf("a second delete: %v", err)
 			}
 			if gaveUp {
@@ -267,7 +272,7 @@ func TestStartsDuringAnEnvironmentDelete(t *testing.T) {
 				d.must(d.box(e, "y"))
 				d.rm("y")
 				close(goOn)
-				deleted = background(func() error { _, err := d.rmEnvironment(t.Context(), e.ID); return err })
+				deleted = background(func() error { _, err := d.rmEnvironment(t.Context(), e.ID, true); return err })
 			} else {
 				close(goOn)
 			}
@@ -293,7 +298,7 @@ func TestStartsRaceAnEnvironmentDelete(t *testing.T) {
 			})
 		}
 		time.Sleep(time.Duration(i) * time.Millisecond)
-		_, err := d.rmEnvironment(t.Context(), e.ID)
+		_, err := d.rmEnvironment(t.Context(), e.ID, true)
 		wg.Wait()
 		if err == nil {
 			d.allGone(d.m)
@@ -309,7 +314,7 @@ func TestStartsRaceAnEnvironmentDelete(t *testing.T) {
 				d.rm(b.ID)
 			}
 		}
-		_, err = d.rmEnvironment(t.Context(), e.ID)
+		_, err = d.rmEnvironment(t.Context(), e.ID, true)
 		d.must(err)
 		d.allGone(d.m)
 	}
@@ -324,7 +329,7 @@ func TestEnvironmentDeleteSaysWhatDidNotStop(t *testing.T) {
 	goOn := make(chan struct{})
 	op, err := d.s.startOp(api.OpTemplateBuild, "app-template", func(context.Context, *rpc.Out) (any, error) { <-goOn; return nil, nil })
 	d.must(err)
-	_, err = d.rmEnvironment(t.Context(), env)
+	_, err = d.rmEnvironment(t.Context(), env, true)
 	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), op.info.ID) || strings.Contains(err.Error(), "deadline") {
 		t.Fatal(err)
 	}
@@ -333,12 +338,12 @@ func TestEnvironmentDeleteSaysWhatDidNotStop(t *testing.T) {
 	<-op.done
 	_, release, err := d.s.hold(t.Context(), "app-template", holdOpen, "being resized", nil)
 	d.must(err)
-	if _, err = d.rmEnvironment(t.Context(), env); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "what uses app-template") {
+	if _, err = d.rmEnvironment(t.Context(), env, true); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "what uses app-template") {
 		t.Fatal(err)
 	}
 	t.Log(err)
 	release()
-	_, err = d.rmEnvironment(t.Context(), env)
+	_, err = d.rmEnvironment(t.Context(), env, true)
 	d.must(err)
 }
 
@@ -354,7 +359,7 @@ func TestEnvironmentDeleteRefusedStopsNothing(t *testing.T) {
 	m.at = func(call, box, _ string) {
 		if b, err := d.s.store.box(box); call == "run" && err == nil && b.Creating == api.CreatingOnCreate {
 			asked = true
-			if _, err := d.rmEnvironment(t.Context(), e.ID); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") {
+			if _, err := d.rmEnvironment(t.Context(), e.ID, true); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") {
 				t.Errorf("the delete: %v", err)
 			}
 		}
@@ -398,7 +403,7 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 		if b, err := d.s.store.box("y"); err != nil || b.Creating != api.CreatingSetup {
 			t.Fatalf("%+v, %v", b, err)
 		}
-		_, err := d.rmEnvironment(t.Context(), e.ID)
+		_, err := d.rmEnvironment(t.Context(), e.ID, true)
 		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "start w1, or if it's gone for good, run hutch machine rm w1 --lost") {
 			t.Fatalf("the delete, with w1 away: %v", err)
 		}
@@ -407,7 +412,7 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 	t.Run("its machine is back", func(t *testing.T) {
 		d, m, e := restored(t)
 		m.join(t, d.s)
-		_, err := d.rmEnvironment(t.Context(), e.ID)
+		_, err := d.rmEnvironment(t.Context(), e.ID, true)
 		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") {
 			t.Fatalf("the delete: %v", err)
 		}
@@ -415,7 +420,7 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 			t.Fatalf("%+v, %v", b, ok)
 		}
 		d.rm("y")
-		_, err = d.rmEnvironment(t.Context(), e.ID)
+		_, err = d.rmEnvironment(t.Context(), e.ID, true)
 		d.must(err)
 		d.allGone(d.m)
 	})
@@ -426,12 +431,12 @@ func TestWorkedInBoxTheLeadThinksIsBeingMade(t *testing.T) {
 		backup := d.backup(d.s.boxStore(e.ID, y.UID, ""))
 		d.must(d.s.lose(t.Context(), api.Worker{ID: "w1", Name: "w1"}, rpc.NewOutWriters(io.Discard, io.Discard)))
 		d.s.settleLost(t.Context())
-		_, err = d.rmEnvironment(t.Context(), e.ID)
+		_, err = d.rmEnvironment(t.Context(), e.ID, true)
 		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "remove its boxes first: y") || !d.stored(backup) {
 			t.Fatalf("the delete: %v; y's backup is stored: %v", err, d.stored(backup))
 		}
 		d.rm("y")
-		_, err = d.rmEnvironment(t.Context(), e.ID)
+		_, err = d.rmEnvironment(t.Context(), e.ID, true)
 		d.must(err)
 		if d.stored(backup) {
 			t.Error("y's backup is left")
@@ -531,7 +536,7 @@ func TestCutOffCreateOnALostMachine(t *testing.T) {
 			if left := intentsLeft(t, d.s); len(left) != 1 || left[0].kind != intentCreate || !d.stored(backup) {
 				t.Fatalf("decided: %+v; its backup is stored: %v", left, d.stored(backup))
 			}
-			if _, err := d.rmEnvironment(t.Context(), env); rpc.KindOf(err) != rpc.Conflict || strings.Contains(err.Error(), "--lost") {
+			if _, err := d.rmEnvironment(t.Context(), env, true); rpc.KindOf(err) != rpc.Conflict || strings.Contains(err.Error(), "--lost") {
 				t.Fatalf("the delete: %v", err)
 			}
 			d.s.vault.Store(&vault{bucket: d.down})
@@ -607,4 +612,14 @@ func TestBoxBeingMadeIsNotInItsMachinesList(t *testing.T) {
 	if _, err := d.s.store.box("y"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// templateBoxParam is the template box of the "environment" in a call's params.
+func (s *Server) templateBoxParam(params json.RawMessage) string {
+	var p api.TemplateParams
+	_ = json.Unmarshal(params, &p)
+	if environment, err := s.lookupEnvironment(p.Environment); err == nil {
+		return templateBoxID(environment)
+	}
+	return ""
 }

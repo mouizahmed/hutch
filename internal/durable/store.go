@@ -25,8 +25,7 @@ import (
 // ChunkSize is part of the bucket format: files are cut into chunks of this size.
 const ChunkSize = 4 << 20
 
-// Format is the bucket format version this build writes; it reads every older one.
-// 2: box manifests carry an ownership number in their names (owner.go).
+// Format is the bucket format version.
 const Format = 2
 
 const parallel = 8
@@ -59,8 +58,8 @@ type Store struct {
 	KeyOf  func(namespace string) (Key, bool)
 }
 
-// ErrNewerFormat is data a newer Hutch wrote, which this one can't read.
-var ErrNewerFormat = errors.New("upgrade Hutch")
+// ErrUnsupportedFormat means the bucket or manifest uses a different format.
+var ErrUnsupportedFormat = errors.New("unsupported bucket format")
 
 func ChunkKey(id string) string { return "chunks/" + id }
 
@@ -171,8 +170,7 @@ func (s *Store) Init(ctx context.Context) error {
 	return s.CheckFormat(ctx)
 }
 
-// CheckFormat checks that this build can read the bucket, and raises an older
-// format to this build's.
+// CheckFormat checks the bucket's format marker.
 func (s *Store) CheckFormat(ctx context.Context) error {
 	data, err := s.Bucket.Get(ctx, "format")
 	if err != nil {
@@ -182,13 +180,8 @@ func (s *Store) CheckFormat(ctx context.Context) error {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return fmt.Errorf("bucket format file: %w", err)
 	}
-	if f.Format > Format {
-		return fmt.Errorf("the bucket has format %d; this Hutch reads up to %d: %w", f.Format, Format, ErrNewerFormat)
-	}
-	if f.Format < Format {
-		// Older builds can't read what this one writes, so they're told to upgrade.
-		data, _ := json.Marshal(map[string]int{"format": Format})
-		return s.Bucket.Put(ctx, "format", data, false)
+	if f.Format != Format {
+		return fmt.Errorf("the bucket has format %d, need %d: %w", f.Format, Format, ErrUnsupportedFormat)
 	}
 	return nil
 }
@@ -233,8 +226,8 @@ func OpenManifest(k Key, name string, sealed []byte) (*Manifest, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	if m.Format > Format {
-		return nil, fmt.Errorf("%s has format %d; this Hutch reads up to %d: %w", name, m.Format, Format, ErrNewerFormat)
+	if m.Format != Format {
+		return nil, fmt.Errorf("%s has format %d, need %d: %w", name, m.Format, Format, ErrUnsupportedFormat)
 	}
 	return &m, nil
 }
@@ -362,17 +355,6 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 	}
 	slices.Sort(out.Shared)
 	return out, st, nil
-}
-
-// putChunk stores a chunk unless it is already there (and fresh), returning its id
-// and the bytes written.
-func (s *Store) putChunk(ctx context.Context, k Key, plain []byte) (string, int, error) {
-	id := k.ChunkID(plain)
-	wrote, err := s.putChunkByID(ctx, k, id, plain)
-	if err != nil {
-		return "", 0, err
-	}
-	return id, wrote, nil
 }
 
 func (s *Store) putChunkByID(ctx context.Context, k Key, id string, plain []byte) (int, error) {

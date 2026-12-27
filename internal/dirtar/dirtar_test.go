@@ -26,7 +26,11 @@ func write(t *testing.T, dir, rel, content string) {
 func names(t *testing.T, dir string) []string {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := Dir(&buf, dir); err != nil {
+	files, err := Files(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(&buf, dir, files); err != nil {
 		t.Fatal(err)
 	}
 	var out []string

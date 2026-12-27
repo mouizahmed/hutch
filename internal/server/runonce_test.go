@@ -11,8 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +18,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/apiclient"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -273,34 +270,6 @@ func TestRunOnceRefusesBadInput(t *testing.T) {
 	}
 	if len(wk.booted) != 0 {
 		t.Errorf("booted %v for bad requests", wk.booted)
-	}
-}
-
-// The SDK's RunOnce, with ArchiveDir's tar of a folder.
-func TestRunOnceSDK(t *testing.T) {
-	wk := &runOnceWorker{pushed: map[string]string{}}
-	_, url, token := runOnceServer(t, wk)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.py"), []byte("print(1)\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	archive, err := apiclient.ArchiveDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := apiclient.New(url, token).RunOnce(context.Background(), apiclient.RunOnceRequest{
-		Argv: []string{"python3", "main.py"}, Archive: archive, Image: "custom", VCPUs: 2, MemMiB: 2048,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.ExitCode != 3 || !strings.HasSuffix(res.Stdout, "python3 main.py") {
-		t.Fatalf("result %+v", res)
-	}
-	wk.mu.Lock()
-	defer wk.mu.Unlock()
-	if wk.pushed["main.py"] != "print(1)\n" || len(wk.removed) != 1 {
-		t.Errorf("pushed %v, removed %v", wk.pushed, wk.removed)
 	}
 }
 
