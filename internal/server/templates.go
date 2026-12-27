@@ -671,7 +671,7 @@ func (s *Server) templatePublish(ctx context.Context, params json.RawMessage, ou
 	return t, err
 }
 
-var errSuperseded = errors.New("a newer template version was published meanwhile")
+var errSuperseded = rpc.Errorf(rpc.Conflict, "another template version was put in use meanwhile")
 
 // lockBuild is held while box id is built and published, so that nobody replaces a
 // build another operation is making.
@@ -687,8 +687,8 @@ func (s *Server) lockBuild(ctx context.Context, id string, out io.Writer) (unloc
 
 // publishVersion saves box id, a build of the environment at p's commits with its
 // services up, tries it, and makes it v: the environment's next template version, or
-// with v.Class a version's build for that class. With after set, it publishes only
-// while v<after> is still the newest version (errSuperseded).
+// with v.Class a version's build for that class. With after set, it's a refresh of
+// v<after>, published only while that one is still in use (errSuperseded).
 func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, v publishing, after int, stdout io.Writer) (api.Template, error) {
 	if err := s.refuseCreating(ctx, id); err != nil {
 		return api.Template{}, err
@@ -815,16 +815,18 @@ func (s *Server) beginPublish(ctx context.Context, w *workerConn, environment ap
 		if err != nil {
 			return intent{}, err
 		}
-		n := 0
-		if len(versions) > 0 {
-			n = versions[0].Version
+		var last int
+		if err := s.store.readDB.QueryRow(`SELECT last_version FROM environments WHERE id = ?`, environment.ID).Scan(&last); err != nil {
+			return intent{}, err
 		}
+		n := last
 		for _, in := range pending {
 			if in.Environment == environment.ID {
 				n = max(n, in.Publish.Version)
 			}
 		}
-		if after > 0 && n != after {
+		// A publish still waiting is newer than a refresh would be.
+		if after > 0 && (n != last || versionInUse(versions).Version != after) {
 			return intent{}, errSuperseded
 		}
 		// A lead restored from an older backup may have a later version as a box.
@@ -846,7 +848,7 @@ func (s *Server) beginPublish(ctx context.Context, w *workerConn, environment ap
 		if err != nil {
 			return intent{}, err
 		}
-		v = publishing{Agents: built.agents, Params: string(params), Template: api.Template{Environment: environment.ID, Version: n, Commits: p.Commits,
+		v = publishing{Agents: built.agents, Params: string(params), Refreshes: after, Template: api.Template{Environment: environment.ID, Version: n, Commits: p.Commits,
 			RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: name(), Created: time.Now().UTC(), Image: built.image}}
 	}
 	v.Built = b.Created
@@ -925,7 +927,7 @@ func (s *Server) agentsOutdated(v api.Template) bool {
 	return err == nil && key != v.Agents
 }
 
-// refreshVersion saves a box forked from v<version>, the newest version, as
+// refreshVersion saves a box forked from v<version>, the version in use, as
 // the next one, with v<version>'s commit, secrets, image, logins and build
 // settings. The fork cold boots with this machine's guest. It never touches the
 // template box, which may hold work. It waits for room first, outside the gate.
@@ -1029,7 +1031,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 
 // waitRefreshRoom waits until a box of v<version>'s size fits and no user box is
 // queued for room, which goes first. Unlike a box's create it sends no
-// notification, and it gives up when v<version> is no longer the newest version.
+// notification, and it gives up when v<version> is no longer in use.
 func (s *Server) waitRefreshRoom(ctx context.Context, environment string, version int) error {
 	for {
 		v, unpin, err := s.selectTemplate(environment)
@@ -1127,7 +1129,7 @@ func (s *Server) environmentList(ctx context.Context, _ json.RawMessage, _ *rpc.
 	return out, nil
 }
 
-// selectTemplate pins the newest version before removal can see it as unused.
+// selectTemplate pins the version in use before removal can see it as unused.
 // The caller releases it after recording the fork's base, or on failure.
 func (s *Server) selectTemplate(environment string) (api.Template, func(), error) {
 	defer s.templateRemoval.lock(environment)()
@@ -1135,10 +1137,10 @@ func (s *Server) selectTemplate(environment string) (api.Template, func(), error
 	if err != nil {
 		return api.Template{}, nil, err
 	}
-	if len(versions) == 0 {
+	v := versionInUse(versions)
+	if v.Version == 0 {
 		return api.Template{}, nil, errNoTemplate
 	}
-	v := versions[0]
 	s.mu.Lock()
 	if s.templateForks == nil {
 		s.templateForks = make(map[string]int)
@@ -1164,7 +1166,7 @@ func (s *Server) forksInFlight() map[string]int {
 }
 
 // templateBox returns the environment's template box, starting one when there is none:
-// a fork of the newest version, or before the first version a fresh VM with the
+// a fork of the version in use, or before the first version a fresh VM with the
 // repository cloned.
 func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	environment, p, err := s.templateParams(params)
@@ -1329,9 +1331,9 @@ func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api
 }
 
 // pruneVersions removes an environment's old template versions beyond the newest
-// retention.template_versions, keeping any a box was forked from. Forks share
-// nothing with a version that removing it would break (their files are reflinks
-// and hard links), but moves and handoffs later build on it.
+// retention.template_versions, keeping the one in use and any a box was forked
+// from. Forks share nothing with a version that removing it would break (their
+// files are reflinks and hard links), but moves and handoffs later build on it.
 func (s *Server) pruneVersions(ctx context.Context, environment string) {
 	defer s.templateRemoval.lock(environment)()
 
@@ -1353,7 +1355,7 @@ func (s *Server) pruneVersions(ctx context.Context, environment string) {
 	}
 	keep := int(cfg.Int("retention.template_versions"))
 	for i, v := range versions {
-		if i < keep || forks[v.Box] > 0 || len(inUse[v.Version]) > 0 {
+		if i < keep || v.InUse || forks[v.Box] > 0 || len(inUse[v.Version]) > 0 {
 			continue
 		}
 		if _, err := s.removeVersion(ctx, v); err != nil {
@@ -1385,8 +1387,8 @@ func (s *Server) removeVersion(ctx context.Context, v api.Template) (still strin
 	})
 }
 
-// templateRm removes one of an environment's template versions. It refuses the
-// newest, which new boxes start from, and without Force one a box was forked from.
+// templateRm removes one of an environment's template versions. It refuses the one
+// in use, and without Force one a box was forked from.
 func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.TemplateRmParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -1421,8 +1423,8 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 		return "", rpc.Errorf(rpc.NotFound, "%s has no template v%d", name, p.Version)
 	}
 	v := versions[i]
-	if i == 0 {
-		return "", rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; publish a newer one first", v.Version)
+	if v.InUse {
+		return "", rpc.Errorf(rpc.Conflict, "v%d is the template version in use, which new boxes start from; put another in use first: hutch template use <version>", v.Version)
 	}
 	if !p.Force {
 		forks := s.forksInFlight()
@@ -1449,6 +1451,62 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	}
 	log.Printf("removed template %s v%d", p.Environment, v.Version)
 	return still, nil
+}
+
+func (s *Server) templateUse(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.TemplateUseParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.useTemplateVersion(p)
+}
+
+// useTemplateVersion puts a kept version in use, and if asked restores the recipe it
+// was built from.
+func (s *Server) useTemplateVersion(p api.TemplateUseParams) (out api.TemplateUseResult, err error) {
+	if p.Version <= 0 {
+		return out, rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
+	}
+	id, err := s.resolveEnvironmentRef(p.Environment)
+	if err != nil {
+		return out, err
+	}
+	if !s.gate.enter() {
+		return out, rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")
+	}
+	defer s.gate.leave()
+	defer s.templateRemoval.lock(id)()
+
+	versions, err := s.store.templates(id)
+	if err != nil {
+		return out, err
+	}
+	i := slices.IndexFunc(versions, func(t api.Template) bool { return t.Version == p.Version })
+	if i < 0 {
+		return out, rpc.Errorf(rpc.NotFound, "%s has no template v%d", s.environmentSlug(id), p.Version)
+	}
+	now, err := s.store.recipe(id, 0)
+	if err != nil {
+		return out, err
+	}
+	out.Version = p.Version
+	if now.digest != versions[i].RecipeDigest {
+		out.RecipeDiffers, out.RecipeRevision = true, versions[i].RecipeRevision
+	}
+	if err := s.store.editEnvironment(id, func(tx *sql.Tx) ([]string, error) {
+		_, err := tx.Exec(`UPDATE environments SET version_in_use = ? WHERE id = ?`, p.Version, id)
+		return nil, err
+	}); err != nil {
+		return out, err
+	}
+	log.Printf("template %s v%d is in use", id, p.Version)
+	if p.RestoreRecipe && out.RecipeRevision > 0 {
+		if _, err := s.restoreRecipe(id, out.RecipeRevision); err != nil {
+			return out, fmt.Errorf("v%d is in use, but its recipe isn't restored: %w", p.Version, err)
+		}
+		out.RecipeRestored = true
+	}
+	return out, nil
 }
 
 // pruneAll applies template retention to every environment, as workers connect.

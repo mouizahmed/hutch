@@ -689,8 +689,22 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_use_template_version",
+			Description: "Start an environment's new boxes from a kept template version; the next publish takes over. Builds nothing and changes no box. The answer says when the version was built from another recipe, and which revision.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"environment":    map[string]any{"type": "string", "description": "Environment ID, slug or repository."},
+					"version":        map[string]any{"type": "integer", "minimum": 1, "description": "Template version number."},
+					"restore_recipe": map[string]any{"type": "boolean", "description": "Also restore the recipe revision the version was built from."},
+				},
+				"required":             []string{"environment", "version"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "hutch_remove_template_version",
-			Description: "Remove an environment's template version. The newest version is protected. The tool refuses a version used by boxes unless force is true.",
+			Description: "Remove an environment's template version. The version in use is protected. The tool refuses a version used by boxes unless force is true.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -809,6 +823,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolSleepBox(ctx, args)
 	case "hutch_remove_box":
 		return s.toolRemoveBox(ctx, args)
+	case "hutch_use_template_version":
+		return s.toolUseTemplateVersion(ctx, args)
 	case "hutch_remove_template_version":
 		return s.toolRemoveTemplateVersion(ctx, args)
 	case "hutch_list_environments":
@@ -1354,6 +1370,24 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 		out["pending"] = pending
 	}
 	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolUseTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Environment   string `json:"environment"`
+		Version       int    `json:"version"`
+		RestoreRecipe bool   `json:"restore_recipe"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	args.Environment = strings.TrimSpace(args.Environment)
+	if args.Environment == "" || args.Version <= 0 {
+		return nil, invalidParams("environment and a positive version number are required")
+	}
+	return s.call(func() (any, error) {
+		return s.backend.UseTemplateVersion(ctx, args.Environment, args.Version, args.RestoreRecipe)
+	})
 }
 
 func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

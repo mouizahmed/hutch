@@ -10,15 +10,18 @@ import { FoldingCard } from "./Sections";
 export function TemplateVersionsCard({
   environmentId,
   templates,
+  recipeDigest,
   onChanged,
   onNotify,
 }: {
   environmentId: string;
   templates: EnvironmentTemplate[];
+  recipeDigest: string | undefined;
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
   const [removing, setRemoving] = useState<number | null>(null);
+  const [using, setUsing] = useState<EnvironmentTemplate | null>(null);
   return (
     <FoldingCard id="templates" title="Template versions" startOpen>
       {templates.length === 0 ? (
@@ -36,11 +39,11 @@ export function TemplateVersionsCard({
           ]}
           bordered={false}
         >
-          {templates.map((t, i) => (
+          {templates.map((t) => (
             <tr key={t.version} className="h-15 font-mono text-ui-meta whitespace-nowrap text-ink-2 hover:bg-surface-2">
               <td className="font-medium text-ink">
                 v{t.version}
-                {i === 0 && <span className="ml-2 font-normal text-ok">latest</span>}
+                {t.in_use && <span className="ml-2 font-normal text-ok">in use</span>}
               </td>
               <td>{t.recipe_revision ? `r${t.recipe_revision}` : "—"}</td>
               <td>{commitSummary(t)}</td>
@@ -52,11 +55,30 @@ export function TemplateVersionsCard({
                 {new Date(t.created).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
               </td>
               <td className="py-2! text-right">
-                {i > 0 && <RemoveButton label={`Remove template v${t.version}`} onClick={() => setRemoving(t.version)} />}
+                {!t.in_use && (
+                  <span className="inline-flex items-center gap-2">
+                    <button type="button" className="ui-button-secondary px-3 font-sans" onClick={() => setUsing(t)}>
+                      Use this version
+                    </button>
+                    <RemoveButton label={`Remove template v${t.version}`} onClick={() => setRemoving(t.version)} />
+                  </span>
+                )}
               </td>
             </tr>
           ))}
         </DataTable>
+      )}
+      {using && (
+        <UseTemplateVersionModal
+          environment={environmentId}
+          template={using}
+          recipeDiffers={(using.recipe_digest ?? "") !== (recipeDigest ?? "")}
+          onClose={() => setUsing(null)}
+          onUsed={(restored) => {
+            onNotify(`New boxes start from v${using.version}${restored ? `; recipe r${using.recipe_revision} restored` : ""}`);
+            void onChanged();
+          }}
+        />
       )}
       {removing !== null && (
         <RemoveTemplateVersionModal
@@ -70,6 +92,65 @@ export function TemplateVersionsCard({
         />
       )}
     </FoldingCard>
+  );
+}
+
+function UseTemplateVersionModal({
+  environment,
+  template,
+  recipeDiffers,
+  onClose,
+  onUsed,
+}: {
+  environment: string;
+  template: EnvironmentTemplate;
+  recipeDiffers: boolean;
+  onClose: () => void;
+  onUsed: (restored: boolean) => void;
+}) {
+  const [restore, setRestore] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: React.SubmitEvent) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.useTemplateVersion(environment, template.version, restore);
+      onUsed(restore);
+      onClose();
+    } catch (err) {
+      setError(errText(err, "Failed to use the template version"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalFrame title={`Use template v${template.version}?`} onClose={() => !submitting && onClose()}>
+      <form className="space-y-4 text-ui-body text-ink-2" onSubmit={(event) => void submit(event)}>
+        <p>New boxes start from it until the next publish. Boxes that exist don't change.</p>
+        {recipeDiffers &&
+          (template.recipe_revision ? (
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1" checked={restore} disabled={submitting} onChange={(event) => setRestore(event.target.checked)} />
+              <span>It was built from another recipe. Also restore that recipe, r{template.recipe_revision}.</span>
+            </label>
+          ) : (
+            <p>It was built from another recipe than the current one, and no revision of it is kept.</p>
+          ))}
+        {error && <p role="alert" className="text-err">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" disabled={submitting} onClick={onClose} className="ui-button-secondary px-4">
+            Cancel
+          </button>
+          <button type="submit" disabled={submitting} className="ui-button-primary px-4 disabled:opacity-45">
+            {submitting ? "Saving..." : "Use this version"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
   );
 }
 

@@ -322,7 +322,7 @@ func templateCommands() *cobra.Command {
 	}
 	snapWith.register(publish)
 
-	var shellEnv, versionsEnv, rmEnv string
+	var shellEnv, versionsEnv, rmEnv, useEnv string
 	shell := &cobra.Command{
 		Use:   "shell",
 		Short: "Open a shell on the template box",
@@ -357,16 +357,16 @@ func templateCommands() *cobra.Command {
 				}
 				enc := json.NewEncoder(os.Stdout)
 				enc.SetIndent("", "  ")
-				return enc.Encode(ts) // newest first: the one new boxes start from
+				return enc.Encode(ts) // newest first
 			}
 			if len(ts) == 0 {
 				fmt.Println("no template versions yet: hutch template publish")
 				return nil
 			}
 			return writeTable("VERSION\tRECIPE\tCOMMIT\tFROM\tSIZE\tCREATED", func(tw io.Writer) {
-				for i, t := range ts {
+				for _, t := range ts {
 					mark := ""
-					if i == 0 {
+					if t.InUse {
 						mark = "  (new boxes)"
 					}
 					recipe := "-"
@@ -379,21 +379,21 @@ func templateCommands() *cobra.Command {
 		}),
 	}
 
-	versions.Flags().BoolVar(&versionsJSON, "json", false, "print as JSON, newest (the one new boxes start from) first")
+	versions.Flags().BoolVar(&versionsJSON, "json", false, "print as JSON, newest first; in_use marks the one new boxes start from")
 
 	var rmForce bool
 	rm := &cobra.Command{
 		Use:   "rm <version>",
 		Short: "Remove a template version to free disk space",
 		Long: `Remove an old template version (v2 or 2): its box for each class and its record, as pruning does.
-It refuses the newest version, which new boxes start from, and a version boxes were
+It refuses the version in use, which new boxes start from, and a version boxes were
 forked from, since moving or handing those boxes off later builds on it; --force
 removes that anyway.`,
 		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			n, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(args[0]), "v"))
-			if err != nil || n <= 0 {
-				return fmt.Errorf("%q is not a template version: use v2 or 2", args[0])
+			n, err := versionArg(args[0])
+			if err != nil {
+				return err
 			}
 			ref, err := templateEnvironment(ctx, sess, rmEnv)
 			if err != nil {
@@ -411,10 +411,57 @@ removes that anyway.`,
 	}
 	rm.Flags().BoolVar(&rmForce, "force", false, "remove it even if boxes were forked from it")
 
-	for c, ref := range map[*cobra.Command]*string{shell: &shellEnv, versions: &versionsEnv, rm: &rmEnv} {
+	var restoreRecipe bool
+	use := &cobra.Command{
+		Use:   "use <version>",
+		Short: "Start new boxes from a kept template version",
+		Long: `Put a kept template version (v2 or 2) in use: new boxes start from it until the next
+publish. It builds nothing and changes no box and no version. When the version was built
+from another recipe than the current one, it asks whether to restore that revision;
+--restore-recipe does so without asking.`,
+		Args: cobra.ExactArgs(1),
+	}
+	use.RunE = withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+		n, err := versionArg(args[0])
+		if err != nil {
+			return err
+		}
+		ref, err := templateEnvironment(ctx, sess, useEnv)
+		if err != nil {
+			return err
+		}
+		p := api.TemplateUseParams{Environment: ref, Version: n, RestoreRecipe: restoreRecipe}
+		var r api.TemplateUseResult
+		if err := rpc.Call(ctx, sess, api.TemplateUse, p, &r); err != nil {
+			return err
+		}
+		fmt.Printf("new boxes start from v%d\n", n)
+		if r.RecipeDiffers && !r.RecipeRestored {
+			switch {
+			case r.RecipeRevision == 0:
+				fmt.Printf("v%d was built from another recipe than the current one, and no revision of it is kept\n", n)
+				return nil
+			case !use.Flags().Changed("restore-recipe") && term.IsTerminal(int(os.Stdin.Fd())) &&
+				confirm(fmt.Sprintf("v%d was built from recipe r%d, not the current one. Restore r%d?", n, r.RecipeRevision, r.RecipeRevision)):
+				p.RestoreRecipe = true
+				if err := rpc.Call(ctx, sess, api.TemplateUse, p, &r); err != nil {
+					return err
+				}
+			default:
+				fmt.Printf("the recipe is left as it is; v%d was built from r%d: hutch template use v%d --restore-recipe restores it\n", n, r.RecipeRevision, n)
+			}
+		}
+		if r.RecipeRestored {
+			fmt.Printf("recipe restored from r%d\n", r.RecipeRevision)
+		}
+		return nil
+	})
+	use.Flags().BoolVar(&restoreRecipe, "restore-recipe", false, "also restore the recipe revision the version was built from")
+
+	for c, ref := range map[*cobra.Command]*string{shell: &shellEnv, versions: &versionsEnv, rm: &rmEnv, use: &useEnv} {
 		c.Flags().StringVar(ref, "env", "", "environment ID or slug (default: this repository)")
 	}
-	tmpl.AddCommand(build, publish, shell, versions, rm)
+	tmpl.AddCommand(build, publish, shell, versions, use, rm)
 	return tmpl
 }
 
@@ -511,6 +558,14 @@ func sizesCommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
+}
+
+func versionArg(arg string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(arg), "v"))
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%q is not a template version: use v2 or 2", arg)
+	}
+	return n, nil
 }
 
 // shortImage abbreviates the digests in "ref@sha256:…, ref@sha256:…".

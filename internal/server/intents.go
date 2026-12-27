@@ -62,6 +62,7 @@ type publishing struct {
 	api.Template
 	Class, Agents, Params string    // api.Template leaves Agents out of its JSON
 	Built                 time.Time // when the build that was tried was made
+	Refreshes             int       // the version in use this is a refresh of, 0 for none
 	renamed               bool      // its machine has it under its new name
 }
 

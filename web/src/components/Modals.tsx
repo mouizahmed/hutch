@@ -116,7 +116,7 @@ export function CreateBoxModal({
   const forkable = boxes.filter((b) => !b.kind && !b.creating);
   const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
   // Boxes are made from an environment's template, so one without any can't be chosen.
-  const templated = environments.filter((e) => e.latest_version);
+  const templated = environments.filter((e) => e.version_in_use);
   const [sourceType, setSourceType] = useState<"environment" | "box" | "live" | "image">(
     initialEnvironment || templated.length > 0 ? "environment" : "image",
   );
@@ -342,7 +342,7 @@ export function CreateBoxModal({
                     value={environment}
                     onChange={setEnvironment}
                     icon={<Folder />}
-                    options={environments.map((p) => ({ value: p.id, label: p.latest_version ? p.slug : `${p.slug}, no template`, disabled: !p.latest_version }))}
+                    options={environments.map((p) => ({ value: p.id, label: p.version_in_use ? p.slug : `${p.slug}, no template`, disabled: !p.version_in_use }))}
                   />
                 </div>
                 <div>

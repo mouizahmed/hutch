@@ -197,6 +197,10 @@ func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) (strin
 	return "", nil
 }
 
+func (f *fakeBackend) UseTemplateVersion(context.Context, string, int, bool) (any, error) {
+	return nil, nil
+}
+
 func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, _ bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -568,6 +572,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_wake_box",
 		"hutch_sleep_box",
 		"hutch_remove_box",
+		"hutch_use_template_version",
 		"hutch_remove_template_version",
 		"hutch_read_recipe_file",
 		"hutch_write_recipe_file",

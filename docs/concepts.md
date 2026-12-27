@@ -33,7 +33,7 @@ An **environment** describes what boxes are made from: zero or more Git reposito
 
 An environment's **recipe** is a Dockerfile, optional services, and scripts that install dependencies and check that the code works. Hutch keeps it, with every earlier revision. Building the recipe runs it in a fresh box, the **template box**; **publishing** that box makes a numbered **template version**. See [environments and templates](templates.md).
 
-A **box** is one agent's computer. New boxes start as copies of the newest template version, so they come up with dependencies installed and services running, in seconds. The copy is cheap: its disk is a copy-on-write clone of the template's, and so is its memory, so a new box only uses space for what it changes. Each box has its own files, processes, and services, and its own branch, `hutch/<box>`, checked out at `/workspace`. Changing one box never changes another, or the template. See [boxes and terminals](boxes.md).
+A **box** is one agent's computer. New boxes start as copies of the template version in use (the newest, unless you [go back](templates.md#go-back-to-an-earlier-version)), so they come up with dependencies installed and services running, in seconds. The copy is cheap: its disk is a copy-on-write clone of the template's, and so is its memory, so a new box only uses space for what it changes. Each box has its own files, processes, and services, and its own branch, `hutch/<box>`, checked out at `/workspace`. Changing one box never changes another, or the template. See [boxes and terminals](boxes.md).
 
 ## Inside a box
 

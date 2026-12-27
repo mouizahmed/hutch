@@ -102,8 +102,8 @@ func TestTemplateRm(t *testing.T) {
 
 	// The newest version is refused, even with --force.
 	err := rm(api.TemplateRmParams{Version: 4, Force: true})
-	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "newest") {
-		t.Fatalf("rm newest = %v, want a conflict naming the newest", err)
+	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("rm the version in use = %v, want a conflict naming it", err)
 	}
 
 	// A version a box was forked from is refused without --force, naming the box.
@@ -193,7 +193,7 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 	remove(writer, "2?force=maybe", http.StatusBadRequest)
 	remove(writer, "9", http.StatusNotFound)
 	latest := remove(writer, "4"+force, http.StatusConflict)
-	if !strings.Contains(string(latest), "newest") {
+	if !strings.Contains(string(latest), "in use") {
 		t.Fatalf("latest conflict = %s", latest)
 	}
 	inUse := remove(writer, "v2?force=false", http.StatusConflict)

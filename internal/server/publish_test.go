@@ -183,7 +183,7 @@ var publishes = map[string]struct {
 		return err
 	}},
 	"a build for a class": {classBox + "-build", classBox, func(d *deleting, w *workerConn, e api.Environment) error {
-		v, err := d.s.store.latestTemplate(e.ID)
+		v, err := d.s.store.templateInUse(e.ID)
 		if err != nil {
 			return err
 		}
@@ -497,7 +497,7 @@ func TestPublishesAtOnce(t *testing.T) {
 		t.Fatalf("%+v, %v, %d boots", versions, err, m.boots)
 	}
 
-	v, err := d.s.store.latestTemplate(e.ID)
+	v, err := d.s.store.templateInUse(e.ID)
 	d.must(err)
 	_, err = d.s.store.exec(`UPDATE boxes SET class = 'amd' WHERE id = ?`, v.Box)
 	d.must(err)
@@ -518,7 +518,7 @@ func TestPublishesAtOnce(t *testing.T) {
 	if err := errors.Join(err, ends(t, build)); err != nil {
 		t.Fatal(err)
 	}
-	if latest, err := d.s.store.latestTemplate(e.ID); err != nil || latest.Version != 4 {
+	if latest, err := d.s.store.templateInUse(e.ID); err != nil || latest.Version != 4 {
 		t.Fatalf("%+v, %v", latest, err)
 	}
 }
@@ -576,7 +576,7 @@ func TestVersionNumberUsedAgain(t *testing.T) {
 	if d.stored(old) || !d.stored(durable.ManifestName(at.Prefix, "", 1)) {
 		t.Fatal("the bucket has the first v2 still, or not the second")
 	}
-	v, err := d.s.store.latestTemplate(e.ID)
+	v, err := d.s.store.templateInUse(e.ID)
 	d.must(err)
 	w2, err := d.s.worker("w2")
 	d.must(err, d.s.copyVersion(t.Context(), w2, v, "app-v2", io.Discard))
@@ -598,7 +598,7 @@ func TestPublishSkipsATakenName(t *testing.T) {
 	w, err := d.s.worker("w1")
 	d.must(err)
 	d.must(publishes["a new version"].run(d, w, e))
-	if v, err := d.s.store.latestTemplate(e.ID); err != nil || v.Box != "app-v3" {
+	if v, err := d.s.store.templateInUse(e.ID); err != nil || v.Box != "app-v3" {
 		t.Fatalf("%+v, %v", v, err)
 	}
 	if slugTaking("app-try-0a1b2c") != "app" {
@@ -662,7 +662,7 @@ func TestPublishWhileAnotherWaits(t *testing.T) {
 	m.at = func(string, string, string) {}
 	m.join(t, d.s)
 	eventually(t, "v2 isn't there", func() bool { _, err := d.s.store.box("app-v2"); return err == nil })
-	if latest, err := d.s.store.latestTemplate(e.ID); err != nil || latest.Version != 3 {
+	if latest, err := d.s.store.templateInUse(e.ID); err != nil || latest.Version != 3 {
 		t.Fatalf("%+v, %v", latest, err)
 	}
 	// Retention prunes v1 as w1 connects.
@@ -916,7 +916,7 @@ func TestOldPublishLeavesANewerBuild(t *testing.T) {
 	d.must(putBack(backup, d.s.store.path))
 	d.restart()
 	m.join(t, d.s)
-	v, err := d.s.store.latestTemplate(e.ID)
+	v, err := d.s.store.templateInUse(e.ID)
 	d.must(err)
 	b, ok := m.named(v.Box)
 	if ok && b.Image == "another build" {
@@ -970,14 +970,14 @@ func TestVersionsUnderStress(t *testing.T) {
 			run(1, "publish", snap)
 			run(2, "publish", snap)
 			run(3, "refresh", func(*rand.Rand) error {
-				v, err := d.s.store.latestTemplate(e.ID)
+				v, err := d.s.store.templateInUse(e.ID)
 				if err == nil {
 					_, err = d.s.tryRefreshVersion(ctx, e.ID, v.Version)
 				}
 				return err
 			})
 			class := func(*rand.Rand) error {
-				v, err := d.s.store.latestTemplate(e.ID)
+				v, err := d.s.store.templateInUse(e.ID)
 				if err != nil {
 					return err
 				}

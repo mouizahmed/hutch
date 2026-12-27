@@ -757,7 +757,7 @@ func TestCopyOfAVersionDeletedMeanwhile(t *testing.T) {
 	d := newDeleting(t)
 	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
 	d.backup(d.s.versionStore(env, "b-v1"))
-	v, err := d.s.store.latestTemplate(env)
+	v, err := d.s.store.templateInUse(env)
 	d.must(err)
 	asked, goOn := make(chan struct{}, 9), make(chan struct{})
 	var ready, restored atomic.Bool

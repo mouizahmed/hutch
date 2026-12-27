@@ -422,6 +422,12 @@ func TestEnvironmentTokenEventsAndMCPFiltering(t *testing.T) {
 	if _, err := mcp.RemoveTemplateVersion(t.Context(), "github.com/acme/beta", 1, false); err == nil {
 		t.Fatal("expected MCP RemoveTemplateVersion in beta to fail")
 	}
+	if _, err := mcp.UseTemplateVersion(t.Context(), "github.com/acme/beta", 1, false); err == nil {
+		t.Fatal("expected MCP UseTemplateVersion in beta to fail")
+	}
+	if _, err := mcp.UseTemplateVersion(t.Context(), "github.com/acme/alpha", 1, false); err != nil {
+		t.Fatalf("MCP UseTemplateVersion in alpha: %v", err)
+	}
 
 	// /v1/openapi.json includes environment on TokenCreateParams and APIToken.
 	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/openapi.json", "", nil)

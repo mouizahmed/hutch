@@ -57,7 +57,7 @@ func (s *Server) imageKeepList() ([]string, error) {
 			return nil, err
 		}
 		keep[templateImageName(e.Slug, api.TemplateParams{Image: cfg.String("image"), Recipe: r.files})]++
-		v, err := s.store.latestTemplate(id)
+		v, err := s.store.templateInUse(id)
 		if err != nil {
 			return nil, err
 		}

@@ -205,8 +205,9 @@ export interface Environment {
   config_version: number;
   isolated?: boolean;
   peaks?: EnvironmentPeaks;
-  latest_version?: number;
-  latest_commit?: string;
+  /** The template version new boxes start from, 0 before one is published. */
+  version_in_use?: number;
+  commit_in_use?: string;
   versions_count?: number;
   template_box?: string;
   template_box_state?: string;
@@ -241,6 +242,8 @@ export interface EnvironmentTemplate {
   /** The recipe revision it was built from. */
   recipe_revision?: number;
   config_version?: number;
+  /** New boxes start from it. */
+  in_use?: boolean;
 }
 
 export interface EnvironmentSecretFile {
@@ -251,6 +254,9 @@ export interface EnvironmentSecretFile {
 export interface EnvironmentDetail {
   environment: Environment;
   templates: EnvironmentTemplate[];
+  /** Of the current recipe. */
+  recipe_digest?: string;
+  version_in_use?: number;
   template_box?: Box;
   secrets_files: EnvironmentSecretFile[];
   secrets_digest?: string;
@@ -1700,6 +1706,12 @@ export class HutchAPI {
   deleteEnvironment(id: string) {
     return this.request<Deleted>(`/v1/environments/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    });
+  }
+  useTemplateVersion(environment: string, version: number, restoreRecipe: boolean) {
+    return this.request<{ version: number }>(`/v1/environments/${encodeURIComponent(environment)}/templates/${version}/use`, {
+      method: "POST",
+      body: JSON.stringify({ restore_recipe: restoreRecipe }),
     });
   }
   removeTemplateVersion(environment: string, version: number, force: boolean) {

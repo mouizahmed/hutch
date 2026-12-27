@@ -26,6 +26,7 @@ type refreshWorker struct {
 	forks   []api.ForkParams
 	execs   []api.ExecParams // on the refresh box
 	current bool             // v1's guest is current: no fork of it is stale
+	files   []api.FilesParams
 }
 
 func (rw *refreshWorker) touch(box, method string) {
@@ -82,8 +83,15 @@ func serveRefreshWorker(t *testing.T, s *Server, memMiB int, hold func(method, b
 			b.State, b.Generation = api.BoxAsleep, b.Generation+1
 			return b, nil
 		}),
+		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
+			rw.mu.Lock()
+			defer rw.mu.Unlock()
+			rw.files = append(rw.files, p)
+			return nil, nil
+		}),
 		api.BoxRename: rpc.Typed(func(_ context.Context, p api.RenameParams, _ *rpc.Out) (any, error) {
 			rw.touch(p.ID, api.BoxRename)
+			hold(api.BoxRename, p.ID)
 			b, _ := s.store.box(p.ID)
 			b.ID, b.State = p.NewID, api.BoxAsleep
 			return b, nil
@@ -532,5 +540,6 @@ func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
 		for _, v := range versions[:len(versions)-1] {
 			s.store.writeDB.Exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, refreshEnvironment, v.Version)
 		}
+		s.store.writeDB.Exec(`UPDATE environments SET version_in_use = 1 WHERE id = ?`, refreshEnvironment)
 	}
 }

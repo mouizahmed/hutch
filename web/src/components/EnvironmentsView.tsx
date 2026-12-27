@@ -148,9 +148,9 @@ export function EnvironmentsPage({
                   <Spinner className="text-accent" />
                   {templateOperation(operations, e.id)?.title}
                 </span>
-              ) : e.latest_version ? (
+              ) : e.version_in_use ? (
                 <>
-                  <span className="text-ink">v{e.latest_version}</span>
+                  <span className="text-ink">v{e.version_in_use}</span>
                   {e.template_stale && <span className="ml-2 text-ui-meta text-warn">out of date</span>}
                 </>
               ) : (
@@ -162,7 +162,7 @@ export function EnvironmentsPage({
               {!!e.outdated_boxes && <span className="ml-2 text-ui-meta text-warn">{e.outdated_boxes} outdated</span>}
             </td>
             <td className="py-2! text-right">
-              {!!e.latest_version && (
+              {!!e.version_in_use && (
                 <button
                   type="button"
                   onClick={(ev) => {
@@ -498,7 +498,7 @@ export function EnvironmentDetailPage({
               </div>
             )}
           </div>
-          <TemplateVersionsCard environmentId={environmentId} templates={templates} onChanged={changed} onNotify={onNotify} />
+          <TemplateVersionsCard environmentId={environmentId} templates={templates} recipeDigest={detail.recipe_digest} onChanged={changed} onNotify={onNotify} />
           <HistoryCard environmentId={environmentId} refreshSeq={refreshSeq} running={running?.op.id} onOpen={(title, op) => onFollowOperation(title, environment.slug, op)} />
         </TabSection>
         <TabSection id="setup">

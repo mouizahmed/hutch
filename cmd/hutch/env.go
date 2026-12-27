@@ -111,7 +111,7 @@ func reposSummary(repos []api.EnvironmentRepo) string {
 // environmentRow is an environment as GET /v1/environments lists it.
 type environmentRow struct {
 	api.Environment
-	LatestVersion int  `json:"latest_version"`
+	VersionInUse  int  `json:"version_in_use"`
 	TemplateStale bool `json:"template_stale"`
 }
 
@@ -141,8 +141,8 @@ func environmentListCommand() *cobra.Command {
 			return writeTable("ENVIRONMENT\tREPOSITORIES\tTEMPLATE\tGITHUB\tPROFILE", func(tw io.Writer) {
 				for _, e := range rows {
 					template := "-"
-					if e.LatestVersion > 0 {
-						template = "v" + strconv.Itoa(e.LatestVersion)
+					if e.VersionInUse > 0 {
+						template = "v" + strconv.Itoa(e.VersionInUse)
 						if e.TemplateStale {
 							template += " (out of date)"
 						}

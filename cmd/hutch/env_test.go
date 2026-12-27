@@ -242,7 +242,7 @@ func TestEnvironmentCommands(t *testing.T) {
 	run([]string{"version = 1", `image = "ubuntu:24.04"`}, "env", "recipe", "get", "third", "hutch.toml")
 	fail("is taken", "env", "create", "sand", "--slug", "sand")
 	run([]string{"sand", "none", "none (isolated)", "acme/app, acme/private"}, "env", "ls")
-	run([]string{`"slug": "sand"`, `"latest_version"`, `"slug": "third"`}, "env", "ls", "--json")
+	run([]string{`"slug": "sand"`, `"version_in_use"`, `"slug": "third"`}, "env", "ls", "--json")
 
 	run([]string{"private", "github.com/acme/private"}, "env", "repo", "ls", "two")
 	run([]string{"libs/x", "v1"}, "env", "repo", "add", "two", "github.com/acme/x", "--path", "libs/x", "--ref", "v1")

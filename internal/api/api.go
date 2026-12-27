@@ -111,6 +111,7 @@ const (
 
 	TemplateList       = "template.list"
 	TemplateRm         = "template.rm"
+	TemplateUse        = "template.use"
 	EnvironmentRm      = "env.rm"
 	EnvironmentProfile = "env.profile"
 	EnvironmentGitHub  = "env.github"
@@ -847,6 +848,7 @@ type Template struct {
 	// Agents is the agent set it was installed with (Server.agentSetKey); the
 	// server compares it, so it never leaves it.
 	Agents string `json:"-"`
+	InUse  bool   `json:"in_use,omitempty"` // new boxes start from it
 }
 
 // RootCommit is the commit of the repository at /workspace.
@@ -941,6 +943,20 @@ type TemplateRmParams struct {
 	Environment string `json:"environment"`
 	Version     int    `json:"version"`
 	Force       bool   `json:"force,omitempty"`
+}
+
+// TemplateUseParams names the template version new boxes are to start from.
+type TemplateUseParams struct {
+	Environment   string `json:"environment"`
+	Version       int    `json:"version"`
+	RestoreRecipe bool   `json:"restore_recipe,omitempty"`
+}
+
+type TemplateUseResult struct {
+	Version        int  `json:"version" doc:"The version now in use"`
+	RecipeDiffers  bool `json:"recipe_differs,omitempty" doc:"The version was built from another recipe than the current one"`
+	RecipeRevision int  `json:"recipe_revision,omitempty" doc:"The recipe revision that made it, absent when none is kept"`
+	RecipeRestored bool `json:"recipe_restored,omitempty"`
 }
 
 // UserLayer is the part of the user layer synced from a laptop: no secrets.
