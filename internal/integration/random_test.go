@@ -844,7 +844,7 @@ func (c *crashes) environment(rng *rand.Rand) step {
 		c.mu.Unlock()
 		working := c.work(e, kind)
 		time.Sleep(busy)
-		err := c.v1("DELETE", "/v1/environments/"+e.ID, nil, nil)
+		err := c.v1("DELETE", "/v1/environments/"+e.ID+"?force=true", nil, nil)
 		<-working
 		return err
 	}, done: func() {}}

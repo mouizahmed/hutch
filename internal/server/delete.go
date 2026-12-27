@@ -113,7 +113,7 @@ func (s *Server) boxDeletePlan(ctx context.Context, id string) (api.DeletePlan, 
 		if err != nil {
 			return plan, err
 		}
-		if digest != saved.digest {
+		if len(files) > 0 && digest != saved.digest {
 			var exists bool
 			err := s.store.readDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM recipe_revisions WHERE environment_id = ? AND digest = ?)`,
 				b.Environment, digest).Scan(&exists)

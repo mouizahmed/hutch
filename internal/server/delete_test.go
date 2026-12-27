@@ -28,7 +28,7 @@ func TestDeletePlans(t *testing.T) {
 	}
 	templateBox := templateBoxID(env)
 	var changes atomic.Int64
-	var hangs atomic.Bool
+	var hangs, noRecipe atomic.Bool
 	var recipe bytes.Buffer
 	tarball := tar.NewWriter(&recipe)
 	const contents = "echo unsaved\n"
@@ -50,9 +50,12 @@ func TestDeletePlans(t *testing.T) {
 			return guestproto.Status{Git: &guestproto.GitStatus{Changes: int(changes.Load())}}, nil
 		},
 		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
-			if p.ID != templateBox || p.Argv[0] != "tar" {
+			if p.ID != templateBox || !strings.Contains(strings.Join(p.Argv, " "), "tar -C "+recipeDir) {
 				t.Errorf("unexpected recipe probe: %+v", p)
 				return rpc.ExitCode(1), nil
+			}
+			if noRecipe.Load() {
+				return rpc.ExitCode(0), nil
 			}
 			return rpc.ExitCode(0), out.Stdout(recipe.Bytes())
 		}),
@@ -155,6 +158,10 @@ func TestDeletePlans(t *testing.T) {
 				compare(httpPlan(t, row.path, http.StatusConflict))
 			}
 		})
+	}
+	noRecipe.Store(true)
+	if now := httpPlan(t, "/v1/boxes/"+templateBox+"?dry_run=true", http.StatusOK); len(now.Lost) != 0 {
+		t.Fatalf("a template box not built yet: %+v", now)
 	}
 	changes.Store(1)
 	ctx, release, err := s.hold(t.Context(), "work", holdOpen, "being resized", nil)

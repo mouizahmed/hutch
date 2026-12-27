@@ -180,7 +180,7 @@ func TestDeletesFinish(t *testing.T) {
 	working := s.work(busy, "build")
 	time.Sleep(5 * time.Second)
 	var r struct{ Pending string }
-	err = s.v1("DELETE", "/v1/environments/"+busy.ID, nil, &r)
+	err = s.v1("DELETE", "/v1/environments/"+busy.ID+"?force=true", nil, &r)
 	t.Logf("deleted: %v, pending %q; the build: %v", err, r.Pending, <-working)
 	if err == nil && !strings.Contains(r.Pending, "second is offline") {
 		err = errorf("the answer says %q", r.Pending)
@@ -226,7 +226,7 @@ for box in (%q, %q):
 db.commit()
 `, ended, half))))
 	remote(t, "systemctl", "start", "hutchd")
-	remove := func() error { return s.v1("DELETE", "/v1/environments/"+e.ID, nil, nil) }
+	remove := func() error { return s.v1("DELETE", "/v1/environments/"+e.ID+"?force=true", nil, nil) }
 	refused := func(why string) error {
 		if err := remove(); err == nil || !strings.Contains(err.Error(), why) {
 			return errorf("the delete of its environment: %v", err)

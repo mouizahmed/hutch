@@ -106,7 +106,7 @@ func TestEnvironmentDeletes(t *testing.T) {
 				if late {
 					start()
 				}
-				return s.v1("DELETE", "/v1/environments/"+e.ID, nil, nil)
+				return s.v1("DELETE", "/v1/environments/"+e.ID+"?force=true", nil, nil)
 			}
 			var err error
 			began := time.Now()
@@ -168,7 +168,7 @@ func (s *suite) finishDelete(e *testEnv, published bool) error {
 				return err
 			}
 		}
-		if err := s.v1("DELETE", "/v1/environments/"+e.ID, nil, nil); err != nil {
+		if err := s.v1("DELETE", "/v1/environments/"+e.ID+"?force=true", nil, nil); err != nil {
 			return errorf("it's there, and can't be deleted: %v", err)
 		}
 	} else if status != 404 {
@@ -195,5 +195,5 @@ func (s *suite) finishDelete(e *testEnv, published bool) error {
 	if err := s.v1("POST", "/v1/environments", map[string]any{"slug": e.Slug}, &again); err != nil {
 		return errorf("its name isn't free: %v", err)
 	}
-	return s.v1("DELETE", "/v1/environments/"+again.Environment.ID, nil, nil)
+	return s.v1("DELETE", "/v1/environments/"+again.Environment.ID+"?force=true", nil, nil)
 }
