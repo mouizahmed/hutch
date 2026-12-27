@@ -53,7 +53,7 @@ var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers
 /v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/snapshot /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/exec
 /v1/boxes/{id}/run /v1/boxes/{id}/threads /v1/boxes/{id}/threads/{n}/send /v1/boxes/{id}/threads/{n}/resume /v1/boxes/{id}/ports/{port}/shares
 /v1/boxes/{id}/workspace/mkdir /v1/boxes/{id}/workspace/rename /v1/boxes/{id}/git/apply /v1/boxes/{id}/git/worktrees /v1/boxes/{id}/git/worktrees/remove
-/v1/boxes/{id}/git/{op} /v1/operations/{id}/cancel /v1/gc /v1/config/validate /v1/github/oauth /v1/github/accounts /v1/github/accounts/{login}/main
+/v1/boxes/{id}/git/{op} /v1/operations/{id}/cancel /v1/operations/{id}/give-up /v1/gc /v1/config/validate /v1/github/oauth /v1/github/accounts /v1/github/accounts/{login}/main
 /v1/credential-profiles /v1/credential-profiles/{name}/default /v1/auth/oauth/{id}/complete /v1/tokens /v1/notify/test /v1/push/devices /v1/webhooks
 /v1/webhooks/{id}/test`)
 
