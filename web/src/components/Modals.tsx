@@ -22,6 +22,7 @@ import {
   type CreateThreadOptions,
   type CreatedBox,
   type LeadHandover,
+  type Snapshot,
   type Environment,
   type GitWorktree,
   type Worker,
@@ -104,12 +105,14 @@ export function CreateBoxModal({
   environments,
   boxes = [],
   initialEnvironment,
+  initialSnapshot,
   onClose,
   onCreated,
 }: {
   environments: Environment[];
   boxes?: Box[] | undefined;
   initialEnvironment?: string | undefined;
+  initialSnapshot?: string | undefined;
   onClose: () => void;
   onCreated: (box: CreatedBox) => void;
 }) {
@@ -117,9 +120,15 @@ export function CreateBoxModal({
   const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
   // Boxes are made from an environment's template, so one without any can't be chosen.
   const templated = environments.filter((e) => e.version_in_use);
-  const [sourceType, setSourceType] = useState<"environment" | "box" | "live" | "image">(
-    initialEnvironment || templated.length > 0 ? "environment" : "image",
+  const [sourceType, setSourceType] = useState<"environment" | "box" | "live" | "snapshot" | "image">(
+    initialSnapshot ? "snapshot" : initialEnvironment || templated.length > 0 ? "environment" : "image",
   );
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [snapshotPicked, setSnapshot] = useState(initialSnapshot ?? "");
+  const snapshot = snapshotPicked || (snapshots[0]?.name ?? "");
+  useEffect(() => {
+    api.listSnapshots().then(setSnapshots, () => setSnapshots([]));
+  }, []);
   const environmentName = useEnvironmentName();
   const [environment, setEnvironment] = useState(initialEnvironment ?? templated[0]?.id ?? "");
   const [copyOf, setCopyOf] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
@@ -230,7 +239,7 @@ export function CreateBoxModal({
     return {
       id: name.trim() || undefined,
       environment: sourceType === "environment" && environment ? environment : undefined,
-      from: sourceType === "box" && copyOf ? copyOf : undefined,
+      from: sourceType === "box" && copyOf ? copyOf : sourceType === "snapshot" && snapshot ? snapshot : undefined,
       work_from: sourceType === "live" && liveBoxAvailable ? liveBox : undefined,
       from_worktree: sourceType === "live" && liveBoxAvailable && worktree ? worktree : undefined,
       image: sourceType === "image" ? image.trim() || "base" : undefined,
@@ -317,7 +326,7 @@ export function CreateBoxModal({
           <>
             <div>
               <label className={label}>Source</label>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-[4fr_3fr_3fr_3fr_3fr]">
                 <button type="button" disabled={templated.length === 0} title={templated.length === 0 ? "No environment has a template yet" : undefined} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
                   Environment
                 </button>
@@ -326,6 +335,9 @@ export function CreateBoxModal({
                 </button>
                 <button type="button" disabled={liveSources.length === 0} onClick={() => setSourceType("live")} className={seg(sourceType === "live")}>
                   Git work
+                </button>
+                <button type="button" disabled={!snapshot} title={snapshot ? undefined : "No snapshots are saved"} onClick={() => setSourceType("snapshot")} className={seg(sourceType === "snapshot")}>
+                  Snapshot
                 </button>
                 <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
                   Image
@@ -390,6 +402,22 @@ export function CreateBoxModal({
                   )}
                 </div>
                 <p className="mt-1.5 text-ui-meta text-ink-3">Its branch and uncommitted work, on a fresh copy of the template.</p>
+              </div>
+            )}
+            {sourceType === "snapshot" && (
+              <div>
+                <label className={label}>Snapshot (hutch new --from)</label>
+                <PixelSelect
+                  ariaLabel="Snapshot"
+                  value={snapshot}
+                  onChange={setSnapshot}
+                  icon={<BoxIcon />}
+                  options={snapshots.map((s) => ({
+                    value: s.name,
+                    label: `${s.name}${s.box ? ` · from ${s.box}` : ""}${s.environment ? ` · ${environmentName(s.environment)}` : ""}`,
+                  }))}
+                />
+                <p className="mt-1.5 text-ui-meta text-ink-3">Its files as they were when it was saved.</p>
               </div>
             )}
             {sourceType === "image" && (
@@ -503,7 +531,9 @@ export function CreateBoxModal({
                       {
                         value: "",
                         label:
-                          sourceType === "box" || sourceType === "live"
+                          sourceType === "snapshot"
+                            ? "The snapshot's"
+                            : sourceType === "box" || sourceType === "live"
                             ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
                             : environmentProfile
                               ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
@@ -558,7 +588,7 @@ export function CreateBoxModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || (sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable)}
+              disabled={submitting || (sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable) || (sourceType === "snapshot" && !snapshot)}
               className="ui-button-primary px-4 disabled:opacity-45"
             >
               {submitting ? "Creating..." : "Create box"}

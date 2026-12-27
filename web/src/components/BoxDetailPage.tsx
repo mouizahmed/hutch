@@ -8,6 +8,7 @@ import {
   PixelExternalLink as ExternalLink,
   PixelFileDiff as FileDiff,
   PixelFolder as Folder,
+  PixelCamera as Camera,
   PixelGitFork as GitFork,
   PixelKey as KeyRound,
   PixelMoon as Moon,
@@ -40,6 +41,7 @@ interface BoxDetailPageProps {
   onOpenPrompt: () => void;
   onOpenGit: () => void;
   onOpenFork: () => void;
+  onOpenSaveSnapshot: () => void;
   onOpenDelete: () => void;
   onOpenCreateKey: () => void;
   onOpenFiles: () => void;
@@ -62,6 +64,7 @@ export function BoxDetailPage({
   onOpenPrompt,
   onOpenGit,
   onOpenFork,
+  onOpenSaveSnapshot,
   onOpenDelete,
   onOpenCreateKey,
   onOpenFiles,
@@ -341,6 +344,7 @@ export function BoxDetailPage({
           onClick={onOpenExec}
         />
         <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" disabled={creating} onClick={onOpenFork} />
+        {!box.kind && <ActionButton icon={<Camera className="h-5 w-5" />} label="Save snapshot" disabled={creating} onClick={onOpenSaveSnapshot} />}
         <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" disabled={creating} onClick={onOpenResize} />
         <ActionButton icon={<Server className="h-5 w-5" />} label="Move" disabled={creating} onClick={onOpenMove} />
 

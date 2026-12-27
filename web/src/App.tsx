@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
+  PixelCamera as Camera,
   PixelClose as X,
   PixelFolder as FolderGit2,
   PixelKey as KeyRound,
@@ -57,6 +58,7 @@ import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
 import { EnvironmentDetailPage, EnvironmentsPage } from "./components/EnvironmentsView";
 import { SidePanel } from "./components/SidePanel";
+import { SaveSnapshotModal, SnapshotsPage } from "./components/Snapshots";
 import { OperationLogDrawer, type ActiveOperation } from "./components/OperationLog";
 import {
   AgentsPage,
@@ -71,7 +73,8 @@ import { Environments } from "./lib/environmentNames";
 import { createEnvironmentBody, environmentURL } from "./lib/environments";
 
 type Overlay =
-  | { kind: "createBox"; environment?: string | undefined }
+  | { kind: "createBox"; environment?: string | undefined; snapshot?: string | undefined }
+  | { kind: "saveSnapshot"; box: Box }
   | { kind: "addEnvironment" }
   | { kind: "fork"; box: Box }
   | { kind: "delete"; box: Box }
@@ -856,6 +859,12 @@ export function App() {
           right={environments.length > 0 ? String(environments.length) : undefined}
         />
         <NavItem
+          active={route.page === "snapshots"}
+          onClick={() => navigate({ page: "snapshots" })}
+          icon={<Camera className="h-6 w-6" />}
+          label="Snapshots"
+        />
+        <NavItem
           active={route.page === "keys"}
           onClick={() => navigate({ page: "keys" })}
           icon={<KeyRound className="h-6 w-6" />}
@@ -1053,6 +1062,7 @@ export function App() {
                 onOpenGit={() => navigate({ page: "git", id: activeBox.id })}
                 onOpenFork={() => setOverlay({ kind: "fork", box: activeBox })}
                 onOpenDelete={() => setOverlay({ kind: "delete", box: activeBox })}
+                onOpenSaveSnapshot={() => setOverlay({ kind: "saveSnapshot", box: activeBox })}
                 onOpenCreateKey={() => {
                   setOverlay({ kind: "createKey", box: activeBox.id });
                 }}
@@ -1181,6 +1191,15 @@ export function App() {
             />
           )}
 
+          {route.page === "snapshots" && (
+            <SnapshotsPage
+              environments={environments}
+              refreshSeq={environmentRefreshSeq}
+              onNewBox={(snapshot) => setOverlay({ kind: "createBox", snapshot })}
+              onNotify={notify}
+            />
+          )}
+
           {route.page === "environment" && (
             <EnvironmentDetailPage
               key={route.id}
@@ -1201,6 +1220,7 @@ export function App() {
               onNewBoxForEnvironment={(pid) => {
                 setOverlay({ kind: "createBox", environment: pid });
               }}
+              onNewBoxFromSnapshot={(snapshot) => setOverlay({ kind: "createBox", snapshot })}
               onRunOperation={(title, subtitle, endpoint, body, opts) => {
                 runStreamingOp(title, subtitle, endpoint, body, opts);
               }}
@@ -1355,6 +1375,7 @@ export function App() {
           environments={environments}
           boxes={boxes}
           initialEnvironment={overlay.environment}
+          initialSnapshot={overlay.snapshot}
           onClose={close}
           onCreated={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
@@ -1386,6 +1407,10 @@ export function App() {
             notify(withWarnings(`Forked ${overlay.box.id} → ${forked.id}`, forked), forked.warnings?.length ? 12000 : undefined);
           }}
         />
+      )}
+
+      {overlay?.kind === "saveSnapshot" && (
+        <SaveSnapshotModal box={overlay.box} onClose={close} onSaved={(s) => notify(`Saved snapshot ${s.name}`)} />
       )}
 
       {overlay?.kind === "delete" && (
