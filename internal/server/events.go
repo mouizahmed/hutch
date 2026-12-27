@@ -64,7 +64,7 @@ func (s *Server) refreshEvents() error {
 	}
 	list := boxes.([]api.Box)
 	for i := range list {
-		list[i] = s.enrichBox(list[i]) // as GET /v1/boxes has it
+		list[i] = s.withNetwork(list[i])
 	}
 	s.events.update(list, workers.([]api.Worker))
 	return nil

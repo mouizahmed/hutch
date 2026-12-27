@@ -134,6 +134,16 @@ func (s *Server) withRunningBox(fn authedHandler) authedHandler {
 
 // enrichBox attaches lead-side cached network policy without waking the box.
 func (s *Server) enrichBox(b api.Box) api.Box {
+	b = s.withNetwork(b)
+	b.Allow = s.store.boxAllow(b.ID)
+	b.Profile = s.boxProfile(b.ID)
+	if a, login, err := s.boxGitHub(b.ID); err == nil && a != nil && login {
+		b.GitHub = a.Login
+	}
+	return b
+}
+
+func (s *Server) withNetwork(b api.Box) api.Box {
 	egress, domains, inbound := s.store.boxNetwork(b.ID)
 	if egress != "" {
 		b.Egress = egress
@@ -144,11 +154,6 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 		b.Domains = domains
 	}
 	b.Inbound = inbound
-	b.Allow = s.store.boxAllow(b.ID)
-	b.Profile = s.boxProfile(b.ID)
-	if a, login, err := s.boxGitHub(b.ID); err == nil && a != nil && login {
-		b.GitHub = a.Login
-	}
 	return b
 }
 

@@ -1360,8 +1360,15 @@ export class HutchAPI {
   previewDelete(path: string) {
     return this.request<DeletePlan>(`${path}?dry_run=true`, { method: "DELETE" });
   }
-  delete(path: string, force: boolean) {
-    return this.request<Deleted>(force ? `${path}?force=true` : path, { method: "DELETE" });
+  /** Deletes what path names. agreed is the loss someone said yes to: any other is refused. */
+  async delete(path: string, agreed: string[]) {
+    try {
+      return await this.request<Deleted>(path, { method: "DELETE" });
+    } catch (err) {
+      const plan = err instanceof APIError ? err.deletePlan : undefined;
+      if (!plan || plan.blocked || plan.lost.join("\n") !== agreed.join("\n")) throw err;
+      return this.request<Deleted>(`${path}?force=true`, { method: "DELETE" });
+    }
   }
   listSnapshots(environment?: string) {
     return this.request<Snapshot[]>(`/v1/snapshots${environment ? `?environment=${encodeURIComponent(environment)}` : ""}`);

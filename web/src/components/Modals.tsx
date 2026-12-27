@@ -349,23 +349,23 @@ export function CreateBoxModal({
           </div>
         ) : (
           <>
-              <div role="group" aria-label="Source" className="grid grid-cols-3 gap-2 sm:grid-cols-[4fr_3fr_3fr_3fr_3fr]">
-                <button type="button" disabled={templated.length === 0} title={templated.length === 0 ? "No environment has a template yet" : undefined} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
-                  Environment
-                </button>
-                <button type="button" disabled={forkable.length === 0} onClick={() => setSourceType("box")} className={seg(sourceType === "box")}>
-                  Fork
-                </button>
-                <button type="button" disabled={liveSources.length === 0} onClick={() => setSourceType("live")} className={seg(sourceType === "live")}>
-                  Git work
-                </button>
-                <button type="button" disabled={!snapshot} title={snapshot ? undefined : "No snapshots are saved"} onClick={() => setSourceType("snapshot")} className={seg(sourceType === "snapshot")}>
-                  Snapshot
-                </button>
-                <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
-                  Image
-                </button>
-              </div>
+            <div role="group" aria-label="Source" className="grid grid-cols-3 gap-2 sm:grid-cols-[4fr_3fr_3fr_3fr_3fr]">
+              <button type="button" disabled={templated.length === 0} title={templated.length === 0 ? "No environment has a template yet" : undefined} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
+                Environment
+              </button>
+              <button type="button" disabled={forkable.length === 0} onClick={() => setSourceType("box")} className={seg(sourceType === "box")}>
+                Fork
+              </button>
+              <button type="button" disabled={liveSources.length === 0} onClick={() => setSourceType("live")} className={seg(sourceType === "live")}>
+                Git work
+              </button>
+              <button type="button" disabled={!snapshot} title={snapshot ? undefined : "No snapshots are saved"} onClick={() => setSourceType("snapshot")} className={seg(sourceType === "snapshot")}>
+                Snapshot
+              </button>
+              <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
+                Image
+              </button>
+            </div>
 
             {sourceType === "environment" && (
               <div className="grid grid-cols-2 gap-3">
@@ -459,17 +459,17 @@ export function CreateBoxModal({
               </div>
             )}
 
-              <div role="group" aria-label="Start in it" className="grid grid-cols-3 gap-2">
-                <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
-                  Agent
-                </button>
-                <button type="button" onClick={() => setStart("cmd")} className={seg(start === "cmd")}>
-                  Command
-                </button>
-                <button type="button" onClick={() => setStart("none")} className={seg(start === "none")}>
-                  Nothing
-                </button>
-              </div>
+            <div role="group" aria-label="Start in it" className="grid grid-cols-3 gap-2">
+              <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
+                Agent
+              </button>
+              <button type="button" onClick={() => setStart("cmd")} className={seg(start === "cmd")}>
+                Command
+              </button>
+              <button type="button" onClick={() => setStart("none")} className={seg(start === "none")}>
+                Nothing
+              </button>
+            </div>
             {start === "agent" && (
               <div className="space-y-2">
                 <div className="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)] gap-3 sm:grid-cols-[4fr_5fr_6fr]">
@@ -939,7 +939,7 @@ export function DeleteModal({
     if (!confirmed || busy) return;
     await run(`Failed to delete ${name}`, async () => {
       try {
-        const { pending } = await api.delete(path, Boolean(refused?.lost.length));
+        const { pending } = await api.delete(path, plan?.lost ?? []);
         if (pending) setPending(pending);
         else done();
       } catch (err) {
