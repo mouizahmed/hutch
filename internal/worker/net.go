@@ -29,8 +29,9 @@ const (
 )
 
 // Ranges a box must never reach: the worker's LAN, other private networks, link-local
-// (including cloud metadata at 169.254.169.254), and the slot networks themselves.
-var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"}
+// (including cloud metadata at 169.254.169.254), the slot networks themselves, and
+// Azure's WireServer, a public address that hands a VM its secrets.
+var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "168.63.129.16/32"}
 
 type slot int
 
@@ -108,11 +109,12 @@ func runInput(input, name string, args ...string) error {
 	return nil
 }
 
-// Allowed targets can never be the slot networks (other boxes) or link-local.
+// Allowed targets can never be the slot networks (other boxes), link-local or WireServer.
 var neverAllowed = []netip.Prefix{
 	netip.MustParsePrefix("10.11.0.0/16"),
 	netip.MustParsePrefix("10.12.0.0/16"),
 	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("168.63.129.16/32"),
 }
 
 func hostIPs() map[netip.Addr]bool {

@@ -141,7 +141,7 @@ func TestPlaceholdered(t *testing.T) {
 }
 
 func TestBlocked(t *testing.T) {
-	for _, ip := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "0.0.0.0"} {
+	for _, ip := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "0.0.0.0", "168.63.129.16", "::ffff:168.63.129.16"} {
 		if !Blocked(net.ParseIP(ip)) {
 			t.Errorf("%s reachable", ip)
 		}
@@ -152,7 +152,7 @@ func TestBlocked(t *testing.T) {
 }
 
 func TestProxyCannotAllowMachineOrMetadata(t *testing.T) {
-	for _, address := range []string{"127.0.0.1:443", "169.254.169.254:80", "10.11.0.1:443", "10.12.0.1:443", "[::1]:443"} {
+	for _, address := range []string{"127.0.0.1:443", "169.254.169.254:80", "168.63.129.16:80", "10.11.0.1:443", "10.12.0.1:443", "[::1]:443"} {
 		conn, err := dialer([]string{address})(t.Context(), "tcp", address)
 		if conn != nil {
 			conn.Close()

@@ -43,6 +43,7 @@ func TestAllowRulesBlockedAddresses(t *testing.T) {
 		"10.11.0.1:80",
 		"10.12.0.1:80",
 		"169.254.169.254:80",
+		"168.63.129.16:80",
 		"127.0.0.1:8080",
 		"0.0.0.0:80",
 		"224.0.0.1:5353",
@@ -60,6 +61,9 @@ func TestBuildFilterRulesAllowlistAndOpen(t *testing.T) {
 	openRules := buildFilterRules(nil, "open")
 	if !strings.Contains(openRules, "-A FORWARD -i tap0 -d 10.0.0.0/8 -j DROP") {
 		t.Fatalf("open rules missing private CIDR drop:\n%s", openRules)
+	}
+	if !strings.Contains(openRules, "-A FORWARD -i tap0 -d 168.63.129.16/32 -j DROP") {
+		t.Fatalf("open rules let a box reach Azure's WireServer:\n%s", openRules)
 	}
 	if strings.Contains(openRules, "-A FORWARD -i tap0 -j DROP\n") {
 		t.Fatalf("open rules must not drop all FORWARD traffic:\n%s", openRules)

@@ -823,5 +823,8 @@ func firewallRules() []tableRule {
 	for _, c := range blocked {
 		rules = append(rules, tableRule{"raw", []string{"PREROUTING", "-s", buildNet, "-d", c, "-j", "DROP"}})
 	}
+	// Azure's WireServer hands out the VM's secrets over HTTP. It is also the
+	// VM's resolver, which build steps use, so DNS stays.
+	rules = append(rules, tableRule{"raw", []string{"PREROUTING", "-s", buildNet, "-d", "168.63.129.16/32", "-p", "tcp", "!", "--dport", "53", "-j", "DROP"}})
 	return rules
 }

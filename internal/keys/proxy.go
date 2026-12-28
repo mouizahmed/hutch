@@ -1428,6 +1428,10 @@ func isAllowedTarget(ctx context.Context, targetIP net.IP, targetPort string, al
 	return false
 }
 
+// Azure's WireServer: a public address that hands its VM certificates and the
+// protected settings of its extensions to whoever on it asks.
+var wireServer = netip.MustParseAddr("168.63.129.16")
+
 var privatePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("172.16.0.0/12"),
@@ -1474,7 +1478,7 @@ func isHostAddr(addr netip.Addr) bool {
 }
 
 func neverAllowedAddr(addr netip.Addr) bool {
-	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr == wireServer {
 		return true
 	}
 	if addr.Is4() {
