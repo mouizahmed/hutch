@@ -73,6 +73,10 @@ func TestRequestLogins(t *testing.T) {
 // through create, run and fork.
 func TestV1CredentialsReachBoxes(t *testing.T) {
 	s := newTestServer(t)
+	// More boxes than the default limit lets run at once, copies among them.
+	if _, _, err := s.store.putConfig("machine", 0, "version = 1\nlimits.awake_boxes = 100\n"); err != nil {
+		t.Fatal(err)
+	}
 	var (
 		mu    sync.Mutex
 		boots = map[string]api.BootParams{}

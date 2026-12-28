@@ -39,6 +39,9 @@ type need struct {
 	admitted bool
 	// creating: the initial placement of a user box, before it starts.
 	creating bool
+	// beside: a copy, made where its source is even while that machine is being
+	// drained; the drain takes it too.
+	beside bool
 	// yield: a background task that gives way whenever a user box is queued.
 	yield bool
 }
@@ -209,7 +212,7 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 	var cs []candidate
 	var conns []*workerConn
 	for id, w := range s.workers {
-		if (requested != "" && id != requested) || id == n.avoid || draining[id] {
+		if (requested != "" && id != requested) || id == n.avoid || draining[id] && !n.beside {
 			continue
 		}
 		cfg := on(id)

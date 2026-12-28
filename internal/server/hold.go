@@ -45,7 +45,10 @@ var (
 type boxHold struct {
 	refs, readers, writers int            // writers are those waiting to own it
 	forced                 int            // forced deletes waiting: nobody waits for a machine
+	ending                 int            // sleeps and deletes waiting: no copy waits for room
+	endingWhy              error          // of the latest of them
 	machineWaits           []*machineWait // what a forced delete ends
+	roomWaits              []*machineWait // copies waiting for room, which a sleep or delete ends
 	owner                  *holding
 	doing                  string
 	changed                chan struct{} // closed and replaced when anything above changes
@@ -254,6 +257,22 @@ func (s *Server) holdBox(ctx context.Context, id string, why error, kind holdKin
 			s.drop(id, e)
 		}()
 	}
+	if removal || slept {
+		// A copy waiting for room may be waiting for the room this box holds.
+		e := s.entry(id)
+		e.doing = cmp.Or(e.doing, doing)
+		e.ending++
+		e.endingWhy = why
+		for _, m := range e.roomWaits {
+			m.cancel(why)
+		}
+		defer func() {
+			s.holdsMu.Lock()
+			defer s.holdsMu.Unlock()
+			e.ending--
+			s.drop(id, e)
+		}()
+	}
 	if e := s.holds[id]; e != nil && e.owner != nil {
 		h := e.owner
 		h.removed = h.removed || removal
@@ -305,6 +324,29 @@ func (s *Server) overtakable(ctx context.Context, id string) (_ context.Context,
 		s.holdsMu.Lock()
 		defer s.holdsMu.Unlock()
 		e.machineWaits = slices.DeleteFunc(e.machineWaits, func(o *machineWait) bool { return o == m })
+	}
+}
+
+// waitingCopy is for a copy's wait for room. It shares id, which a sleep or
+// delete then has to wait for, so either one calls the wait off.
+func (s *Server) waitingCopy(ctx context.Context, id string) (_ context.Context, done func()) {
+	s.holdsMu.Lock()
+	defer s.holdsMu.Unlock()
+	e := s.holds[id]
+	if e == nil {
+		return ctx, func() {}
+	}
+	cctx, cancel := context.WithCancelCause(ctx)
+	m := &machineWait{cancel: cancel}
+	e.roomWaits = append(e.roomWaits, m)
+	if e.ending > 0 {
+		cancel(e.endingWhy)
+	}
+	return cctx, func() {
+		cancel(nil)
+		s.holdsMu.Lock()
+		defer s.holdsMu.Unlock()
+		e.roomWaits = slices.DeleteFunc(e.roomWaits, func(o *machineWait) bool { return o == m })
 	}
 }
 
