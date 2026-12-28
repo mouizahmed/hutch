@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Box, OperationInfo, SSEEvent, Worker } from "./api.ts";
-import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, consoleAfterHandover, describeEvent, templateOperation } from "./fleet.ts";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, boxesToCome, consoleAfterHandover, describeEvent, templateOperation } from "./fleet.ts";
 
 const worker = (id: string, extra: Partial<Worker> = {}): Worker => ({
   id,
@@ -56,4 +56,15 @@ test("the events page shows what a box create waits for", () => {
   const operation = { id: "op-1", kind: "fork", box: "queued", state: "running", started: "", waiting: "waiting for room" } as const;
   assert.equal(describeEvent({ type: "operation", operation }).detail, "fork waiting for room");
   assert.equal(describeEvent({ type: "operation", operation: { ...operation, waiting: "" } }).detail, "fork running");
+});
+
+test("boxesToCome lists a create until its box is listed", () => {
+  const op = (id: string, kind: string, box?: string) => ({ id, kind, state: "running", started: "", ...(box ? { box } : {}) }) as OperationInfo;
+  const box = (id: string, creating?: "setup") => ({ id, ...(creating ? { creating } : {}) }) as Box;
+  const names = (ops: OperationInfo[], boxes: Box[]) => boxesToCome(ops, boxes).map((b) => b.name);
+
+  assert.deepEqual(names([op("1", "fork", "a"), op("2", "template_build", "t")], []), ["a"]);
+  assert.deepEqual(names([op("1", "fork", "a")], [box("a", "setup")]), []);
+  assert.deepEqual(names([op("1", "fork")], [box("old")]), [""]);
+  assert.deepEqual(names([op("1", "fork"), op("2", "fork", "a")], [box("quiet-fox", "setup")]), ["a"]);
 });

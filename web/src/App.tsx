@@ -35,7 +35,7 @@ import {
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
-import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, withWarnings } from "./lib/fleet";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, boxesToCome, describeEvent, withWarnings } from "./lib/fleet";
 import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { Toasts } from "./components/Toasts";
@@ -1070,7 +1070,7 @@ export function App() {
 
               </div>
 
-              <BoxList loaded={fleetLoaded} boxes={filteredBoxes} onOpen={(id) => navigate({ page: "box", id })} />
+              <BoxList loaded={fleetLoaded} boxes={filteredBoxes} toCome={boxFilter.trim() ? [] : boxesToCome(operations, boxes)} onOpen={(id) => navigate({ page: "box", id })} />
             </div>
           )}
 
