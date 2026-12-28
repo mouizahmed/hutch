@@ -37,7 +37,7 @@ hutch login gh
 hutch user sync            # review, then apply
 ```
 
-Each login opens the tool's own sign-in. `gh` lets boxes clone private GitHub repositories and push; run it again to add another [GitHub account](agents.md#github-accounts). Sync copies your agent config, like `CLAUDE.md` and MCP servers, into every new box; read its preview before applying. See [agents, logins, and MCPs](agents.md).
+Each login opens the tool's own sign-in. `gh` lets boxes clone private GitHub repositories and push; run it again to add another [GitHub account](agents.md#github-accounts). Sync copies your agent config, like `CLAUDE.md` and MCP servers, and your Git name and email, into every new box; read its preview before applying. Without that Git identity, a commit in a box fails with `Author identity unknown`. See [agents, logins, and MCPs](agents.md).
 
 Check: `hutch auth status` shows provider credentials and accounts.
 
@@ -70,7 +70,14 @@ The box starts in seconds, as a copy of the template on its own branch, and the 
 hutch attach <box>   # ctrl+] gives the keys back
 ```
 
-Or run `hutch web` for a sign-in link to [the web console](console.md), which shows every box and terminal.
+To watch every box and terminal in the [web console](console.md), and to get [preview links](networking.md#forward-a-port) for a box's ports, first turn on Hutch's HTTP API. It's off by default, and listens only on the machine's loopback:
+
+```sh
+hutch config set --machine api.listen 127.0.0.1:7420
+ssh <ssh-host> sudo systemctl restart hutchd   # running boxes keep running
+```
+
+Then `hutch web` prints a sign-in link, and the SSH command that forwards the console to your computer.
 
 ## Review the work
 

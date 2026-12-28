@@ -62,7 +62,8 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 		return nil, b, err
 	}
 	if !lost {
-		return nil, b, fmt.Errorf("%s is on a machine that is offline", b.ID)
+		name := s.workerName(b.Worker)
+		return nil, b, fmt.Errorf("%s is on %s, which is offline. If %s is gone for good, hutch machine rm --lost %s brings its boxes back elsewhere from their newest backups, and work since each box's last checkpoint is lost. If it's only cut off, its boxes still run there: wait for it", b.ID, name, name, name)
 	}
 	store, err := s.storeOf(b)
 	if err != nil {
