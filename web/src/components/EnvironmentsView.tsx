@@ -490,10 +490,10 @@ export function EnvironmentDetailPage({
               </div>
             )}
           </div>
-          <FoldingCard id="snapshots" title="Snapshots" startOpen>
-            <h3 className="px-5 pt-4 text-ui-body font-medium text-ink">Template versions</h3>
+          <FoldingCard id="versions" title="Template versions" startOpen>
             <TemplateVersions environmentId={environmentId} templates={templates} recipeDigest={detail.recipe_digest} onChanged={changed} onNotify={onNotify} />
-            <h3 className="border-t-2 border-bg px-5 pt-4 text-ui-body font-medium text-ink">Saved snapshots</h3>
+          </FoldingCard>
+          <FoldingCard id="snapshots" title="Saved snapshots" startOpen>
             <SnapshotTable load={snapshots} bordered={false} onNewBox={onNewBoxFromSnapshot} onNotify={onNotify} />
           </FoldingCard>
           <HistoryCard environmentId={environmentId} refreshSeq={refreshSeq} running={running?.op.id} onOpen={(title, op) => onFollowOperation(title, environment.slug, op)} />

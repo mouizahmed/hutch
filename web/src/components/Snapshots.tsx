@@ -45,7 +45,7 @@ export function SnapshotTable({
         ]}
         bordered={bordered}
         loading={!load.data && load.status === "loading"}
-        empty={shown.length === 0 ? "No saved snapshots. Save one from a box's page." : null}
+        empty={shown.length === 0 ? `No saved snapshots. Save one from a box's page.${showEnvironment ? " Template versions are on each environment's page." : ""}` : null}
       >
         {shown.map((s) => (
           <tr key={s.name} className="font-mono text-ui-meta whitespace-nowrap text-ink-2 hover:bg-surface-2">
