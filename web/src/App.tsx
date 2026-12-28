@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { UNSTABLE_ToastQueue as ToastQueue } from "react-aria-components";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
@@ -36,6 +36,7 @@ import { tailscaleName } from "./lib/tailnet";
 import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, withWarnings } from "./lib/fleet";
 import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
+import { Toasts } from "./components/Toasts";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
@@ -225,17 +226,12 @@ export function App() {
   const close = () => setOverlay(null);
   const [environmentRefreshSeq, setEnvironmentRefreshSeq] = useState(0);
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toasts] = useState(() => new ToastQueue<string>({ maxVisibleToasts: 3 }));
 
-  const toastTimerRef = useRef<number | null>(null);
   const eventsPausedRef = useRef(eventsPaused);
   eventsPausedRef.current = eventsPaused;
 
-  const notify = useCallback((msg: string, ms = 2800) => {
-    setToast(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), ms);
-  }, []);
+  const notify = useCallback((msg: string, ms = 5000) => void toasts.add(msg, { timeout: ms }), [toasts]);
 
   const mcpCallbackDone = useRef(false);
   useEffect(() => {
@@ -1487,14 +1483,7 @@ export function App() {
 
       {overlay?.kind === "shortcuts" && <ShortcutsModal onClose={close} />}
 
-      {/* In the body, as #root is a stacking context below the panels. */}
-      {toast &&
-        createPortal(
-          <div role="status" className="fixed right-5 bottom-5 z-60 max-w-[min(480px,calc(100vw-40px))] rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-ui-meta text-ink">
-            {toast}
-          </div>,
-          document.body,
-        )}
+      <Toasts queue={toasts} />
     </div>
     </Environments.Provider>
   );
