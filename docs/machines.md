@@ -59,6 +59,8 @@ On a Firecracker machine, with `machine.overcommit` above 1, boxes are placed by
 
 The keys proxy's CA key, the identity signing key, and the master key stay on the lead. A worker gets only the logins granted to the boxes it runs, held in memory, and certificates and identity tokens the lead signs. Token refreshes go through the lead, one at a time per login. The bucket's key stays on the lead too: a worker reads and writes the bucket through URLs the lead signs for the boxes it runs, and can't replace or delete anything ([backups](backups.md)).
 
+After a handover, the old lead keeps its own copies of the master key and the bucket's key, in its `state/stale-lead-N` folder, until you remove them with `hutch machine forget-stale <ssh-host>`; see [changing the lead](#changing-the-lead).
+
 ## Use the machine from another computer
 
 Your setup lives on the machine, so a second computer only needs to be let in:
@@ -115,6 +117,8 @@ hutch machine lead <ssh-host> --from-backup       # the lead is dead
 ```
 
 A planned handover pauses changes for seconds, waits for login refreshes in flight, and hands the database and master key to the other machine; the old lead becomes its worker. Promoting from the backup is a disaster procedure; see [backups and recovery](backups.md#a-lost-lead). It asks for the recovery passphrase, fences the old lead (or needs `--down`), and loses up to `backup.interval` of changes; boxes made or moved in that window are recovered from the workers' reports. Leads are numbered by term in a lead record signed in the bucket; a lead that finds a higher term stops leading and keeps its old state aside until `hutch machine forget-stale <ssh-host>`. Add it back with `hutch machine add`.
+
+Either way, the old lead keeps its state in `/var/lib/hutch/state/stale-lead-N`: its database, its master key and the bucket's key. Those copies still open the bucket and the logins until you delete them. Once the new lead is working, run `hutch machine forget-stale <old-lead-ssh-host>` to delete that folder.
 
 The console's Machines page has a **Make lead** button on each connected machine for the planned handover, for admins; the API is `POST /v1/workers/{id}/lead`. Promoting from a backup stays in the CLI: the console is served by the lead, so it can't reach a dead one. After a handover the console reconnects to the new lead by itself when you reach it over the lead's tailnet node (`hutch machine tailnet up`), which moves to the new lead under the same name and addresses. Otherwise it opens the new lead's own `api.listen`, where you sign in again, since the browser's session belongs to the old address. Over an SSH tunnel, run `hutch web` again.
 
