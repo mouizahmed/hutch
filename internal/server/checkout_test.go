@@ -90,6 +90,12 @@ func TestNewBoxesStartOnTheLatestBase(t *testing.T) {
 			gitIn(v.t, v.origin(repo), "branch", "-m", "other", "other/sub")
 			return want
 		},
+		"force-pushed branch": func(v *repoVM, repo, _ string) string {
+			dir := filepath.Join(v.tmp, "work", repo)
+			gitIn(v.t, dir, "commit", "-q", "--amend", "-m", "rewritten")
+			gitIn(v.t, dir, "push", "-q", "--force", "origin", "HEAD:main")
+			return gitIn(v.t, dir, "rev-parse", "HEAD")
+		},
 		"failing hook": func(v *repoVM, repo, dir string) string {
 			write(v.t, dir, ".git/hooks/post-checkout", "#!/bin/sh\nexit 1\n")
 			write(v.t, dir, ".git/hooks/reference-transaction", "#!/bin/sh\nexit 1\n")
