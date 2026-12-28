@@ -427,8 +427,16 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 	store, err := s.storeOf(src)
 	copying := intent{id: "copy " + buildBox + "@" + w.id, kind: intentCopy, target: buildBox, worker: w.id}
 	if err == nil {
-		var gen int
-		if store.Owner, gen, err = s.latestBackup(ctx, store); err == nil {
+		owner, gen, lerr := s.latestBackup(ctx, store)
+		// A publish doesn't wait for its upload.
+		if errors.Is(lerr, errNoBackup) {
+			fmt.Fprintf(out, "Waiting for template v%d to reach the bucket...\n", v.Version)
+			if lerr = s.waitStored(ctx, buildBox, store, src.Generation); lerr == nil {
+				owner, gen, lerr = s.latestBackup(ctx, store)
+			}
+		}
+		store.Owner, err = owner, lerr
+		if err == nil {
 			s.hostEnvironment(ctx, w, v.Environment)
 			// Recorded first: a delete meanwhile has to know of this machine.
 			if err := errors.Join(s.clearName(ctx, w, buildBox), s.store.putCopy(copying)); err != nil {

@@ -785,6 +785,36 @@ func TestCopyOfAVersionDeletedMeanwhile(t *testing.T) {
 	}
 }
 
+// A version that was just published is copied once its upload is done.
+func TestCopyOfAVersionStillUploading(t *testing.T) {
+	d := newDeleting(t)
+	env := d.environment(map[string]api.BoxKind{"app-v1": api.BoxVersion})
+	v, err := d.s.store.templateInUse(env)
+	d.must(err)
+	var restored atomic.Bool
+	m2 := &fakeMachine{id: "w2"}
+	m2.connect(t, d.s, nil, rpc.Mux{api.BoxRestore: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+		restored.Store(true)
+		return nil, nil
+	}})
+	w, err := d.s.worker("w2")
+	d.must(err)
+	done := background(func() error { return d.s.copyVersion(t.Context(), w, v, "app-v1", io.Discard) })
+	select {
+	case err := <-done:
+		t.Fatalf("the copy didn't wait for the upload: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	d.backup(d.s.versionStore(env, "b-v1"))
+	b, err := d.s.store.box("app-v1")
+	d.must(err)
+	b.Uploaded = b.Generation
+	d.must(d.s.store.putBox(b))
+	if err := ends(t, done); err != nil || !restored.Load() {
+		t.Fatalf("the copy: %v, restored %v", err, restored.Load())
+	}
+}
+
 // A removed version is known again by what its machine calls it.
 func TestRemovedVersionIsRemembered(t *testing.T) {
 	d := newDeleting(t)
