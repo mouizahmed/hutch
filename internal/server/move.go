@@ -116,7 +116,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		}
 	}
 	fmt.Fprintf(stdout, "Waiting for save %d to reach the bucket...\n", b.Generation)
-	if err := s.waitStored(mctx, id, store, b.Generation, 30*time.Minute); err != nil {
+	if err := s.waitStored(mctx, id, store, b.Generation); err != nil {
 		return r, cancelled(err)
 	}
 	s.hostEnvironment(mctx, w, store.Environment)
@@ -182,7 +182,8 @@ func (s *Server) stored(ctx context.Context, id string, store *api.Store, gen in
 	return err == nil && have >= gen
 }
 
-func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, gen int, timeout time.Duration) error {
+func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, gen int) error {
+	const timeout = 30 * time.Minute
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
@@ -366,7 +367,7 @@ func (s *Server) moveOff(ctx context.Context, w api.Worker, stdout, stderr io.Wr
 			if err != nil {
 				return stop(err.Error())
 			}
-			if err := s.waitStored(ctx, b.ID, store, b.Generation, 30*time.Minute); err != nil {
+			if err := s.waitStored(ctx, b.ID, store, b.Generation); err != nil {
 				return stop("(a template version) isn't in the bucket: " + err.Error())
 			}
 			continue

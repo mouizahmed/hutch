@@ -539,7 +539,7 @@ func TestMoveOfASaveThatWasLost(t *testing.T) {
 	x.Generation = 2 // saved for the move
 	d.must(d.s.store.putBox(x))
 	done := background(func() error {
-		return d.s.waitStored(t.Context(), "x", d.at, 2, 30*time.Minute)
+		return d.s.waitStored(t.Context(), "x", d.at, 2)
 	})
 	x.Generation = 1 // its machine is back, without it
 	d.must(d.s.store.putBox(x))
