@@ -104,7 +104,7 @@ Checked against a box: VS Code 1.150 with Remote-SSH 0.128, Cursor 3.33 with its
 ## What a box can reach
 
 - **The internet:** outbound connections to public addresses are open, so agents can install packages and call APIs. A box can also send out anything it can read.
-- **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses, except `host:port` targets you allow with `network.allow`. An environment can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
+- **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses (Azure's `168.63.129.16` too), except `host:port` targets you allow with `network.allow`. An environment can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
 - **Inbound:** nothing, except through forwards, SSH, previews and share links. The machine refuses connections into a box from other machines and other boxes. Inside the box, they arrive from its gateway, `169.254.0.21`, so their answers come back even when the box sends everything else through a VPN.
 
 Hutch reaches a box's ports through TCP port 1024 in the box, which is Hutch's own: don't run a service there, and let it in if you run a firewall in the box.

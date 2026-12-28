@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -138,6 +139,9 @@ func TestImageNames(t *testing.T) {
 // The private-range drops are in the raw table, ahead of the CNI plugin's
 // FORWARD rules, which accept a build step's traffic before any FORWARD drop.
 func TestFirewallRulesRaw(t *testing.T) {
+	if !slices.Contains(blocked, "168.63.129.16/32") {
+		t.Error("a build step reaches Azure's WireServer")
+	}
 	n := 0
 	for _, r := range firewallRules() {
 		if r.rule[0] == "PREROUTING" {

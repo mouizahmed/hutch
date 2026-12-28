@@ -794,8 +794,9 @@ func (b *Builder) ensure() error {
 }
 
 // Private ranges a build step must never reach: the machine's LAN, other private
-// networks, link-local (cloud metadata), and the machine itself.
-var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"}
+// networks, link-local (cloud metadata), Azure's WireServer (which hands out its
+// VM's secrets), and the machine itself.
+var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "168.63.129.16/32"}
 
 // firewall keeps build steps off the machine and private networks. The
 // private ranges are dropped in the raw table, before any filter chain: the CNI
