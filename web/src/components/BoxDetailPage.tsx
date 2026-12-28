@@ -480,12 +480,12 @@ export function BoxDetailPage({
 
       {/* Threads card */}
       <div className="mb-5 rounded-[2px] bg-surface">
-        <div className="ui-card-header">
+        <div className="ui-card-header max-sm:flex-wrap">
           <div className="flex items-center gap-2 text-ui-section font-medium">
             <Terminal className="h-5 w-5 text-ink-2" />
             Threads
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {availableAgents.map((ag) => (
               <button
                 key={ag}
