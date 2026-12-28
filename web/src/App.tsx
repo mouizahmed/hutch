@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
@@ -1486,12 +1487,14 @@ export function App() {
 
       {overlay?.kind === "shortcuts" && <ShortcutsModal onClose={close} />}
 
-      {/* Toast */}
-      {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-ui-meta text-ink">
-          {toast}
-        </div>
-      )}
+      {/* In the body, as #root is a stacking context below the panels. */}
+      {toast &&
+        createPortal(
+          <div role="status" className="fixed right-5 bottom-5 z-60 max-w-[min(480px,calc(100vw-40px))] rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-ui-meta text-ink">
+            {toast}
+          </div>,
+          document.body,
+        )}
     </div>
     </Environments.Provider>
   );
