@@ -5,8 +5,10 @@ package integration
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 )
@@ -108,6 +110,13 @@ func TestSnapshots(t *testing.T) {
 		s.must("POST", "/v1/boxes/"+src+"/resize", map[string]any{"mem_mib": 1536}, nil)
 		want[save("disk")] = "asleep 1"
 
+		// Upload completion updates the source record independently of the fork.
+		if os.Getenv("HUTCH_TEST_BUCKET") != "" {
+			waitFor(t, 5*time.Minute, "the upload of "+src, func() bool {
+				b, err := s.box(src)
+				return err == nil && b.Uploaded == b.Generation
+			})
+		}
 		record := remote(t, "cat", boxesDir+src+"/box.json")
 		copied := "saved-copy-" + kind + "-" + s.nonce
 		cleanupBox(t, copied)
