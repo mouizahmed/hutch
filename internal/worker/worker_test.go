@@ -282,7 +282,7 @@ func testFailedSnapshot(t *testing.T, start Box) {
 
 	m := w.running(b)
 	ctx := context.Background()
-	if err := w.snapshotGen(ctx, b, m); err == nil {
+	if err := w.snapshotGen(ctx, b, m, true); err == nil {
 		t.Fatal("expected snapshotGen to fail on a missing file")
 	}
 	if b.BaseMem != "" || b.Fresh {
