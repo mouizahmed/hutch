@@ -9,6 +9,8 @@ export function openModal(close: () => void): () => void {
   };
 }
 
+export const modalOpen = () => open.length > 0;
+
 /** modalKeyDown closes the newest modal on Escape, and keeps the key from other
  * handlers (a drawer underneath, the page's shortcuts). Escape in an open list
  * or menu, or the text box of one, is left to it, to close just that. */

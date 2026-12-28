@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   PixelClose as X,
-  PixelCopy as Copy,
-  PixelExternalLink as ExternalLink,
   PixelSend as Send,
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
@@ -10,9 +8,8 @@ import { ModalFrame } from "./Modals";
 import { SidePanel } from "./SidePanel";
 import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
-import { useAction } from "../lib/hooks";
+import { useBackground } from "../lib/dialogs";
 import { LineSpinner } from "./Loading";
 
 const inputCls = "ui-input w-full";
@@ -195,7 +192,6 @@ export function OpenPRModal({
   wt,
   repo: repoPath,
   onClose,
-  onNotify,
   onOpenChanges,
 }: {
   box: Box;
@@ -204,7 +200,6 @@ export function OpenPRModal({
   /** The mount path of another repository than /workspace's. */
   repo?: string | undefined;
   onClose: () => void;
-  onNotify: (msg: string) => void;
   /** Where to review the changes; absent when the dialog is already on the Git page. */
   onOpenChanges?: (() => void) | undefined;
 }) {
@@ -230,8 +225,7 @@ export function OpenPRModal({
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [draft, setDraft] = useState(false);
-  const { busy, error, setError, run } = useAction();
-  const [url, setUrl] = useState<string | null>(null);
+  const { hidden, error, setError, run } = useBackground(onClose);
   const [commits, setCommits] = useState<string[] | null>(null);
   const edited = useRef(false);
 
@@ -257,61 +251,27 @@ export function OpenPRModal({
     draftLoad.current.load(draftLoad.current.base ?? "");
   }, [repo]);
 
-  const submit = async (e: React.SyntheticEvent) => {
+  const submit = (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!title.trim() && body.trim()) {
       setError("Add a title, or clear the description to let gh write both from the commits.");
       return;
     }
-    await run("Failed to open pull request", async () => {
-      const res = await api.openPR(
+    void run("Opening the pull request...", "Opening the pull request failed", async () => {
+      const { url, stdout } = await api.openPR(
         repo,
         { base: base.trim() || undefined, title: title.trim() || undefined, body, draft },
         box.state !== "running",
       );
-      if (res.url) {
-        setUrl(res.url);
-        onNotify("Pull request opened");
-      } else {
-        setError(res.stdout || "gh finished without printing a pull request URL.");
-      }
+      if (!url) throw new Error(stdout || "gh finished without printing a pull request URL.");
+      return { text: `Opened ${url}`, action: { label: "View", onPress: () => window.open(url, "_blank", "noopener,noreferrer") } };
     });
   };
 
-  if (url) {
-    return (
-      <ModalFrame title="Pull request opened" onClose={onClose}>
-        <div className="space-y-4">
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-2 break-all font-mono text-ui-body text-accent-ink hover:underline"
-          >
-            <ExternalLink className="h-5 w-5 shrink-0" />
-            {url}
-          </a>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => void copyText(url).then(() => onNotify("Copied pull request URL"))}
-              className={`${secondaryBtn} inline-flex items-center gap-1.5`}
-            >
-              <Copy className="h-4 w-4" />
-              Copy
-            </button>
-            <button type="button" onClick={onClose} className={primaryBtn}>
-              Done
-            </button>
-          </div>
-        </div>
-      </ModalFrame>
-    );
-  }
-
+  if (hidden) return null;
   return (
     <ModalFrame title={`Open pull request from ${box.id}`} footerHint="POST /v1/boxes/{id}/pr · gh pr create" onClose={onClose}>
-      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+      <form onSubmit={submit} className="space-y-4">
         <ErrorNote msg={error} />
         <WakeNote box={box} />
         {(dirty > 0 || onDefault || git?.detached) && (
@@ -390,8 +350,8 @@ export function OpenPRModal({
           <button type="button" onClick={onClose} className={secondaryBtn}>
             Cancel
           </button>
-          <button type="submit" disabled={busy || dirty > 0 || onDefault || !!git?.detached} className={primaryBtn}>
-            {busy ? "Pushing..." : "Push & open PR"}
+          <button type="submit" disabled={dirty > 0 || onDefault || !!git?.detached} className={primaryBtn}>
+            Push & open PR
           </button>
         </div>
       </form>

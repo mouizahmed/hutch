@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { api, type Box, type Environment, type Snapshot } from "../lib/api";
 import { useEnvironmentName } from "../lib/environmentNames";
-import { useAction, useLoad } from "../lib/hooks";
+import { useBackground, useDialog } from "../lib/dialogs";
+import type { Message } from "../lib/toasts";
+import { useLoad } from "../lib/hooks";
 import { filterSnapshots, NONE, snapshotSize } from "../lib/snapshots";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
@@ -29,7 +31,7 @@ export function SnapshotTable({
   onNotify: (msg: string) => void;
 }) {
   const environmentName = useEnvironmentName();
-  const [deleting, setDeleting] = useState<Snapshot | null>(null);
+  const { value: deleting, key: deletingKey, show: setDeleting, close: closeDelete } = useDialog<Snapshot>();
   const shown = filterSnapshots(load.data ?? [], environment ?? "");
   return (
     <>
@@ -69,8 +71,9 @@ export function SnapshotTable({
       </DataTable>
       {deleting && (
         <DeleteSnapshotModal
+          key={deletingKey}
           snapshot={deleting}
-          onClose={() => setDeleting(null)}
+          onClose={closeDelete}
           onDeleted={() => {
             onNotify(`Deleted snapshot ${deleting.name}`);
             void reload();
@@ -86,21 +89,20 @@ function DeleteSnapshotModal({ snapshot, onClose, onDeleted }: { snapshot: Snaps
   return <DeleteModal name={name} path={`/v1/snapshots/${encodeURIComponent(name)}`} onDeleted={onDeleted} onClose={onClose} />;
 }
 
-export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose: () => void; onSaved: (snapshot: Snapshot) => void }) {
+export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose: () => void; onSaved: (snapshot: Snapshot) => Message }) {
   const [name, setName] = useState("");
-  const { busy, error, run } = useAction();
+  const { hidden, error, run } = useBackground(onClose);
 
-  const submit = async (event: React.SubmitEvent) => {
+  const submit = (event: React.SubmitEvent) => {
     event.preventDefault();
-    await run("Failed to save the snapshot", async () => {
-      onSaved(await api.saveSnapshot(box.id, name.trim()));
-      onClose();
-    });
+    const as = name.trim();
+    void run(`Saving snapshot ${as}...`, `Saving snapshot ${as} failed`, async () => onSaved(await api.saveSnapshot(box.id, as)));
   };
 
+  if (hidden) return null;
   return (
-    <ModalFrame title={`Save snapshot of ${box.id}`} footerHint="POST /v1/snapshots" onClose={() => !busy && onClose()}>
-      <form onSubmit={(event) => void submit(event)} className="space-y-4">
+    <ModalFrame title={`Save snapshot of ${box.id}`} footerHint="POST /v1/snapshots" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
         {error && <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
         <label className="block">
           <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Snapshot name</span>
@@ -111,11 +113,11 @@ export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose
           it until you delete it.
         </p>
         <div className="flex justify-end gap-2">
-          <button type="button" disabled={busy} onClick={onClose} className="ui-button-secondary px-4">
+          <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             Cancel
           </button>
-          <button type="submit" disabled={busy || !name.trim()} className="ui-button-primary px-4 disabled:opacity-45">
-            {busy ? "Saving..." : "Save snapshot"}
+          <button type="submit" disabled={!name.trim()} className="ui-button-primary px-4 disabled:opacity-45">
+            Save snapshot
           </button>
         </div>
       </form>

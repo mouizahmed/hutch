@@ -14,6 +14,7 @@ import { ReposCard } from "./EnvironmentRepos";
 import { SecretsCard } from "./EnvironmentSecrets";
 import { SettingsCard } from "./EnvironmentSettings";
 import { SkeletonLine, Spinner } from "./Loading";
+import { useDialog } from "../lib/dialogs";
 import { DeleteBoxModal, DeleteModal, ModalFrame } from "./Modals";
 import { PageTabs, TabSection } from "./PageTabs";
 import {
@@ -233,9 +234,9 @@ export function EnvironmentDetailPage({
   const [from, setFrom] = useState<BuildFrom>("saved");
   // The refs chosen for this build, by mount path.
   const [refs, setRefs] = useState<Record<string, string>>({});
-  const [deleting, setDeleting] = useState(false);
+  const { value: deleting, key: deletingKey, show: setDeleting, close: closeDelete } = useDialog<true>();
   const [checking, setChecking] = useState(false);
-  const [deletingBox, setDeletingBox] = useState<Box | null>(null);
+  const { value: deletingBox, key: deletingBoxKey, show: setDeletingBox, close: closeDeleteBox } = useDialog<Box>();
   // What the template box is being put to, until it's there.
   const [boxBusy, setBoxBusy] = useState<"sleeping..." | "waking..." | null>(null);
   const [recipeOpen, setRecipeOpen] = useState<{ file: string } | null>(null);
@@ -480,7 +481,7 @@ export function EnvironmentDetailPage({
                     {unsavedWork(b) && <span className="whitespace-nowrap text-ink-2">{unsavedWork(b)}</span>}
                     {olderConfig(b, environment) && <span className="text-warn">older config</span>}
                     <span className="ml-auto whitespace-nowrap text-ink-2">
-                      {b.state}
+                      {b.creating ? "creating" : b.state}
                       <span className="max-sm:hidden">
                         , {b.vcpus} vCPU, {(b.mem_mib / 1024).toFixed(0)} GB
                       </span>
@@ -535,8 +536,9 @@ export function EnvironmentDetailPage({
       )}
       {deletingBox && (
         <DeleteBoxModal
+          key={deletingBoxKey}
           box={deletingBox}
-          onClose={() => setDeletingBox(null)}
+          onClose={closeDeleteBox}
           onDeleted={() => {
             onNotify(`Deleted ${deletingBox.id}`);
             void changed();
@@ -545,8 +547,9 @@ export function EnvironmentDetailPage({
       )}
       {deleting && (
         <DeleteEnvironmentModal
+          key={deletingKey}
           environment={environment}
-          onClose={() => setDeleting(false)}
+          onClose={closeDelete}
           onDeleted={() => {
             onNotify(`Deleted ${environment.slug}`);
             onDeleted();

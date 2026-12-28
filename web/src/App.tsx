@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { UNSTABLE_ToastQueue as ToastQueue } from "react-aria-components";
+import { useDialog } from "./lib/dialogs";
+import { modalOpen } from "./lib/modals";
+import { type Message, notify } from "./lib/toasts";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
@@ -222,16 +224,12 @@ export function App() {
   // What is running on hutchd, whoever started it and whether or not its log is open.
   const [operations, setOperations] = useState<OperationInfo[]>([]);
   // The one dialog or drawer open over the page, if any.
-  const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const close = () => setOverlay(null);
+  const { value: overlay, key: overlayKey, show: setOverlay, close } = useDialog<Overlay>();
   const [environmentRefreshSeq, setEnvironmentRefreshSeq] = useState(0);
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
-  const [toasts] = useState(() => new ToastQueue<string>({ maxVisibleToasts: 3 }));
 
   const eventsPausedRef = useRef(eventsPaused);
   eventsPausedRef.current = eventsPaused;
-
-  const notify = useCallback((msg: string, ms = 5000) => void toasts.add(msg, { timeout: ms }), [toasts]);
 
   const mcpCallbackDone = useRef(false);
   useEffect(() => {
@@ -253,7 +251,7 @@ export function App() {
       }
     };
     void finish();
-  }, [route.page, session, notify]);
+  }, [route.page, session]);
 
   const navigate = useCallback((next: Route) => {
     setRoute(next);
@@ -574,6 +572,8 @@ export function App() {
       applyBoxes(ev);
       setWorkers((prev) => applyWorkerEvent(prev, ev));
       setOperations((prev) => applyOperationEvent(prev, ev));
+      // An environment's page lists its boxes.
+      if (ev.type === "box_removed" || (ev.type === "box" && ev.box.creating)) setEnvironmentRefreshSeq((n) => n + 1);
       // What it made shows whether or not its log was still open.
       if (ev.type === "operation" && ev.operation.state !== "running") {
         void loadFleet();
@@ -608,18 +608,19 @@ export function App() {
     let gTimer: number | null = null;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (consoleState.open || promptOpen || activeOp || (overlay && overlay.kind !== "shortcuts")) return;
+      if (consoleState.open || promptOpen || activeOp || (overlay?.kind !== "shortcuts" && modalOpen())) return;
       const tag = (document.activeElement?.tagName ?? "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "?") {
         e.preventDefault();
-        setOverlay((o) => (o?.kind === "shortcuts" ? null : { kind: "shortcuts" }));
+        if (overlay?.kind === "shortcuts") close();
+        else setOverlay({ kind: "shortcuts" });
         return;
       }
       if (e.key === "Escape") {
-        setOverlay((o) => (o?.kind === "shortcuts" ? null : o));
+        if (overlay?.kind === "shortcuts") close();
         return;
       }
       if (gPrefix) {
@@ -668,7 +669,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeBox, route.page, consoleState.open, promptOpen, activeOp, overlay, navigate]);
+  }, [activeBox, route.page, consoleState.open, promptOpen, activeOp, overlay, setOverlay, close, navigate]);
 
   const handleTokenLogin = async (e: React.SubmitEvent) => {
     e.preventDefault();
@@ -721,6 +722,20 @@ export function App() {
     } catch (err) {
       notify(errText(err, `Failed to put ${box.id} to sleep`), 10_000);
     }
+  };
+
+  const addBoxes = (made: Box[]) => {
+    setBoxes((prev) => [...made, ...prev.filter((b) => !made.some((m) => m.id === b.id))]);
+    setEnvironmentRefreshSeq((n) => n + 1);
+  };
+
+  const madeBox = (text: string, box: Box, thread?: number): Message => {
+    addBoxes([box]);
+    const onPress = () => {
+      navigate({ page: "box", id: box.id });
+      if (thread !== undefined) setConsoleState({ open: true, box, thread });
+    };
+    return { text: withWarnings(text, box), action: { label: "Open", onPress } };
   };
 
   const handleNewThread = async (
@@ -1236,7 +1251,7 @@ export function App() {
               }}
               onDeleted={() => {
                 void loadFleet();
-                navigate({ page: "environments" });
+                if (parseLocation(window.location).route.page === "environment") navigate({ page: "environments" });
               }}
               onEnvironmentChanged={() => void loadFleet()}
               onNotify={notify}
@@ -1382,6 +1397,7 @@ export function App() {
 
       {overlay?.kind === "createBox" && (
         <CreateBoxModal
+          key={overlayKey}
           environments={environments}
           boxes={boxes}
           workers={workers}
@@ -1390,31 +1406,21 @@ export function App() {
           onClose={close}
           onCreatedMany={(all) => {
             const made = all.flatMap((one) => (one.box ? [one.box] : []));
-            setBoxes((prev) => [...made, ...prev.filter((b) => !made.some((m) => m.id === b.id))]);
-            navigate({ page: "boxes" });
+            addBoxes(made);
             const bad = all.flatMap((one) => {
               const why = one.error ?? (one.thread_error && `terminal failed: ${one.thread_error}`);
               return why ? [`${one.name}: ${why}`] : [];
             });
-            const msg = [`Created ${made.length} of ${all.length} boxes`, ...bad].join(". ");
-            notify(msg, bad.length ? 12000 : undefined);
+            return { text: [`Created ${made.length} of ${all.length} boxes`, ...bad].join(". "), action: { label: "Open", onPress: () => navigate({ page: "boxes" }) } };
           }}
           onCreated={(box) => {
-            setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
-            navigate({ page: "box", id: box.id });
             const without = withheldSummary(box.withheld);
-            const say = (msg: string) => {
-              const all = withWarnings(without ? `${msg}. Not granted to its environment: ${without}` : msg, box);
-              notify(all, all === msg ? undefined : 12000);
-            };
-            if (box.thread_error) {
-              say(`Created ${box.id}, but its terminal failed: ${box.thread_error}`);
-            } else if (box.thread) {
-              say(`Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`);
-              setConsoleState({ open: true, box, thread: box.thread.n });
-            } else {
-              say(`Created ${box.id}`);
-            }
+            const made = box.thread_error
+              ? `Created ${box.id}, but its terminal failed: ${box.thread_error}`
+              : box.thread
+                ? `Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`
+                : `Created ${box.id}`;
+            return madeBox(without ? `${made}. Not granted to its environment: ${without}` : made, box, box.thread?.n);
           }}
         />
       )}
@@ -1423,28 +1429,35 @@ export function App() {
 
       {overlay?.kind === "fork" && (
         <ForkModal
+          key={overlayKey}
           box={overlay.box}
           onClose={close}
-          onForked={(forked) => {
-            setBoxes((prev) => [forked, ...prev.filter((b) => b.id !== forked.id)]);
-            navigate({ page: "box", id: forked.id });
-            notify(withWarnings(`Forked ${overlay.box.id} → ${forked.id}`, forked), forked.warnings?.length ? 12000 : undefined);
-          }}
+          onForked={(forked) => madeBox(`Forked ${overlay.box.id} → ${forked.id}`, forked)}
         />
       )}
 
       {overlay?.kind === "saveSnapshot" && (
-        <SaveSnapshotModal box={overlay.box} onClose={close} onSaved={(s) => notify(`Saved snapshot ${s.name}`)} />
+        <SaveSnapshotModal
+          key={overlayKey}
+          box={overlay.box}
+          onClose={close}
+          onSaved={(s) => {
+            setEnvironmentRefreshSeq((n) => n + 1);
+            return { text: `Saved snapshot ${s.name}` };
+          }}
+        />
       )}
 
       {overlay?.kind === "delete" && (
         <DeleteBoxModal
+          key={overlayKey}
           box={overlay.box}
           onClose={close}
           onDeleted={() => {
             const id = overlay.box.id;
             setBoxes((prev) => prev.filter((b) => b.id !== id));
-            navigate({ page: "boxes" });
+            const now = parseLocation(window.location).route;
+            if ("id" in now && now.id === id) navigate({ page: "boxes" });
             notify(`Deleted ${id}`);
           }}
         />
@@ -1483,7 +1496,7 @@ export function App() {
 
       {overlay?.kind === "shortcuts" && <ShortcutsModal onClose={close} />}
 
-      <Toasts queue={toasts} />
+      <Toasts />
     </div>
     </Environments.Provider>
   );
