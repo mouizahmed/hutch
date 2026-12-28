@@ -362,8 +362,8 @@ func (a *Adapter) Agent() bool { return a.Start != "" }
 //go:embed builtin/*.toml
 var builtinFS embed.FS
 
-// Tools installs agent-browser and tuistory for agents: in the default image,
-// and wherever agents are installed.
+// Tools installs gh, agent-browser and tuistory: in the default image, and
+// wherever agents are installed.
 //
 //go:embed tools.sh
 var Tools []byte

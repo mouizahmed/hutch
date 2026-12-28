@@ -32,6 +32,8 @@ import {
   errText,
   type DeletePlan,
 } from "../lib/api";
+import { useBackground } from "../lib/dialogs";
+import type { Message } from "../lib/toasts";
 import { useAction, useLoad, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
 import { withheldSummary } from "../lib/configEffective";
 import { askedLogins, offeredLogins, ownLogins } from "../lib/logins";
@@ -120,8 +122,8 @@ export function CreateBoxModal({
   initialEnvironment?: string | undefined;
   initialSnapshot?: string | undefined;
   onClose: () => void;
-  onCreated: (box: CreatedBox) => void;
-  onCreatedMany: (boxes: BatchedBox[]) => void;
+  onCreated: (box: CreatedBox) => Message;
+  onCreatedMany: (boxes: BatchedBox[]) => Message;
 }) {
   const forkable = boxes.filter((b) => !b.kind && !b.creating);
   const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
@@ -169,10 +171,9 @@ export function CreateBoxModal({
   const [provider, setProvider] = useState("");
   const [cmd, setCmd] = useState("bash");
   const [prompt, setPrompt] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const { hidden, error, setError, run } = useBackground(onClose);
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<BoxPlan | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // The credential profile the box takes; "" lets hutchd pick: a fork's
   // source's, the environment's, or the default.
   const [profile, setProfile] = useState("");
@@ -302,30 +303,23 @@ export function CreateBoxModal({
     }
   };
 
-  const handleSubmit = async (e: React.SubmitEvent) => {
+  const handleSubmit = (e: React.SubmitEvent) => {
     e.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
-      if (count > 1) {
-        onCreatedMany((await api.createBoxes({ ...buildRequest(), count })).boxes);
-      } else {
-        onCreated(await api.createBox(buildRequest()));
-      }
-      onClose();
-    } catch (err) {
-      setError(errText(err, "Failed to create box"));
-    } finally {
-      setSubmitting(false);
+    const request = buildRequest();
+    if (count > 1) {
+      void run(`Creating ${count} boxes...`, `Creating ${count} boxes failed`, async () => onCreatedMany((await api.createBoxes({ ...request, count })).boxes));
+    } else {
+      void run(`Creating ${request.id ?? "a box"}...`, `Creating ${request.id ?? "a box"} failed`, async () => onCreated(await api.createBox(request)));
     }
   };
 
   const field = "ui-input w-full";
   const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 
+  if (hidden) return null;
   return (
     <ModalFrame title="New box" onClose={onClose}>
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-1.5">
+      <form onSubmit={handleSubmit} className="space-y-1.5">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
@@ -657,10 +651,10 @@ export function CreateBoxModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || (sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable) || (sourceType === "snapshot" && !snapshot)}
+              disabled={(sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable) || (sourceType === "snapshot" && !snapshot)}
               className="ui-button-primary px-4 disabled:opacity-45"
             >
-              {submitting ? "Creating..." : count > 1 ? `Create ${count} boxes` : "Create box"}
+              {count > 1 ? `Create ${count} boxes` : "Create box"}
             </button>
           </div>
         </div>
@@ -780,7 +774,7 @@ export function ForkModal({
 }: {
   box: Box;
   onClose: () => void;
-  onForked: (forked: Box) => void;
+  onForked: (forked: Box) => Message;
 }) {
   // "" asks for nothing: hutchd names the copy, and its branch after it.
   const [name, setName] = useState("");
@@ -791,11 +785,11 @@ export function ForkModal({
   const [memMib, setMemMib] = useState("");
   const [profile, setProfile] = useState("");
   const [ttl, setTtl] = useState("");
-  const { busy: submitting, error, run } = useAction();
+  const { hidden, error, run } = useBackground(onClose);
 
-  const handleFork = async (e: React.SubmitEvent) => {
+  const handleFork = (e: React.SubmitEvent) => {
     e.preventDefault();
-    await run("Fork failed", async () => {
+    void run(`Forking ${box.id}...`, `Forking ${box.id} failed`, async () => {
       const res = await api.forkBox(box.id, {
         name: name.trim() || undefined,
         branch: (box.environment && branch.trim()) || undefined,
@@ -804,18 +798,18 @@ export function ForkModal({
         profile: profile || undefined,
         ttl: ttl.trim() || undefined,
       });
-      onForked(res);
-      onClose();
+      return onForked(res);
     });
   };
 
+  if (hidden) return null;
   return (
     <ModalFrame
       title={`Fork ${box.id}`}
       footerHint={`POST /v1/boxes/${box.id}/fork`}
       onClose={onClose}
     >
-      <form onSubmit={(e) => void handleFork(e)} className="space-y-4">
+      <form onSubmit={handleFork} className="space-y-4">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
@@ -900,26 +894,12 @@ export function ForkModal({
           </button>
           <button
             type="submit"
-            disabled={submitting}
-            className="ui-button-primary px-4 disabled:opacity-45"
+            className="ui-button-primary px-4"
           >
-            {submitting ? "Forking..." : "Fork box"}
+            Fork box
           </button>
         </div>
       </form>
-    </ModalFrame>
-  );
-}
-
-function DeletedModal({ title, pending, onClose }: { title: string; pending: string; onClose: () => void }) {
-  return (
-    <ModalFrame title={title} onClose={onClose}>
-      <p className="text-ui-body text-ink-2">Still to be freed: {pending}.</p>
-      <div className="mt-5 flex justify-end">
-        <button type="button" autoFocus onClick={onClose} className="ui-button-secondary px-4">
-          Close
-        </button>
-      </div>
     </ModalFrame>
   );
 }
@@ -938,36 +918,32 @@ export function DeleteModal({
   const [preview] = useLoad(() => api.previewDelete(path), [path], "Failed to preview deletion");
   const [refused, setRefused] = useState<DeletePlan>();
   const [typed, setTyped] = useState("");
-  const { busy, error, run } = useAction();
-  const [pending, setPending] = useState("");
+  const { hidden, error, run } = useBackground(onClose);
   const plan = refused ?? preview.data;
   const confirmed = typed.trim() === name && preview.status === "ready" && !plan?.blocked;
-  const done = () => {
-    onDeleted();
-    onClose();
-  };
 
-  const submit = async (e: React.SubmitEvent) => {
+  const submit = (e: React.SubmitEvent) => {
     e.preventDefault();
-    if (!confirmed || busy) return;
-    await run(`Failed to delete ${name}`, async () => {
+    if (!confirmed) return;
+    void run(`Deleting ${name}...`, `Deleting ${name} failed`, async () => {
       try {
         const { pending } = await api.delete(path, plan?.lost ?? []);
-        if (pending) setPending(pending);
-        else done();
+        onDeleted();
+        return pending ? { text: `Still to be freed: ${pending}.` } : undefined;
       } catch (err) {
-        if (!(err instanceof APIError) || !err.deletePlan) throw err;
-        setRefused(err.deletePlan);
-        setTyped("");
+        if (err instanceof APIError && err.deletePlan) {
+          setRefused(err.deletePlan);
+          setTyped("");
+        }
+        throw err;
       }
     });
   };
 
-  if (pending) return <DeletedModal title={`${name} is deleted`} pending={pending} onClose={done} />;
-
+  if (hidden) return null;
   return (
-    <ModalFrame title={`Delete ${name} permanently`} footerHint={`DELETE ${path}`} onClose={() => !busy && onClose()}>
-      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+    <ModalFrame title={`Delete ${name} permanently`} footerHint={`DELETE ${path}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
         {preview.status === "loading" && <p role="status" className="text-ui-meta">Checking what will be deleted…</p>}
         {preview.status === "error" && <p role="alert" className="text-ui-meta text-err">{preview.error}</p>}
         {plan && (
@@ -981,7 +957,7 @@ export function DeleteModal({
           </div>
         )}
 
-        {error && <div role="alert" className="text-ui-meta text-err">{error}</div>}
+        {error && !refused && <div role="alert" className="text-ui-meta text-err">{error}</div>}
 
         {!plan?.blocked && (
           <label className="block">
@@ -994,12 +970,12 @@ export function DeleteModal({
         )}
 
         <div className="flex justify-end gap-2 pt-2">
-          <button type="button" disabled={busy} onClick={onClose} className="ui-button-secondary px-4">
+          <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             {plan?.blocked ? "Close" : "Cancel"}
           </button>
           {!plan?.blocked && (
-            <button type="submit" disabled={!confirmed || busy} className="ui-button border border-err-line bg-err px-4 text-white disabled:opacity-40">
-              {busy ? "Deleting..." : "Delete permanently"}
+            <button type="submit" disabled={!confirmed} className="ui-button border border-err-line bg-err px-4 text-white disabled:opacity-40">
+              Delete permanently
             </button>
           )}
         </div>

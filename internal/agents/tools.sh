@@ -1,10 +1,23 @@
-# agent-browser (a browser CLI for agents) with Chrome for Testing, and tuistory
-# (a scripted terminal), pinned, so agents can see what they build. Run as root
+# gh, which Hutch uses for pull requests, and agent-browser (a browser CLI for
+# agents) with Chrome for Testing and tuistory (a scripted terminal), so agents
+# can see what they build, all pinned. Run as root
 # it adds what the image lacks, then run as dev the tools' skills: the image
 # needs no sudo. The default image has all of it, so a template built from it
 # downloads nothing here.
 skills=/usr/local/share/hutch/skills
 if [ "$(id -u)" = 0 ]; then
+if ! command -v gh >/dev/null; then
+  case "$(uname -m)" in
+    x86_64) arch=amd64 sum=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386 ;;
+    aarch64) arch=arm64 sum=7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484 ;;
+  esac
+  curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o /tmp/gh.tar.gz \
+    "https://github.com/cli/cli/releases/download/v2.102.0/gh_2.102.0_linux_$arch.tar.gz"
+  echo "$sum  /tmp/gh.tar.gz" | sha256sum -c - >/dev/null
+  tar -xzf /tmp/gh.tar.gz -C /tmp
+  install -m755 "/tmp/gh_2.102.0_linux_$arch/bin/gh" /usr/local/bin/gh
+  rm -rf /tmp/gh.tar.gz "/tmp/gh_2.102.0_linux_$arch"
+fi
 if command -v npm >/dev/null; then
   # Both tools' READMEs install with npm.
   command -v agent-browser >/dev/null && command -v tuistory >/dev/null ||

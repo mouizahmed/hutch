@@ -71,9 +71,12 @@ Opening a box shows:
 - **Network.** The box's egress policy and inbound mode, and the ports it listens on, with a preview link for each. Edits you haven't applied stay when the box changes, and the card says so if its network was changed somewhere else. In the CLI, use `hutch network <box>` to manage policy and `hutch preview <box> <port>` to get a link. See [ports, SSH, and editors](networking.md).
 - **Save snapshot.** Keeps the box as it is under a name, to [start other boxes from](boxes.md#snapshots). A sleeping box stays asleep, and a running one runs on.
 - **Profile.** The [credential profile](agents.md#credential-profiles) its logins come from. With more than one profile you can [move the box to another](agents.md#move-a-box-to-another-profile); the page then names the terminals whose agents need a restart, with a button for each.
-- **Actions.** Sleep and wake, fork, move, resize, copy an SSH command, and open the box in VS Code, Cursor, or Zed.
+- **Connect.** Open the box in VS Code, Cursor, or Zed, or copy the SSH or [`hutch local`](handoff.md) command.
+- **Actions.** Sleep and wake; **⋯** has the rest: run a command, fork, save a snapshot, resize, move, and delete.
 
 Leave the fork's name and branch empty and it is named `<source>-fork-` and four hex digits, on `hutch/<name>`. A fork is made on the source's machine. A fork of an environment's box stays in the environment: it starts its own branch (the name you give, else `hutch/<name>`) from the source's work, uncommitted changes included, opens pull requests against the same base, and is backed up on its own. **Remove after**, like `1h` or `2d`, deletes the fork when that has passed.
+
+Creating, forking, moving, resizing, saving a snapshot, deleting, opening a pull request, and building or publishing a template go on in the background: the dialog closes, a message says how it ends, and a new box is listed as `creating` meanwhile. If it fails, **Show** brings the dialog back as you left it; **View log** opens the output of a move, a resize or template work.
 
 New boxes start from an environment's [template version in use](templates.md#go-back-to-an-earlier-version), a box or its Git work, a saved snapshot, or an image, with a prompt for the agent or a command to run. For an image it shows the size the box gets if you leave vCPUs and memory empty. With more than one machine you can choose the one a box of an environment, Git work or an image is made on; otherwise Hutch chooses. A copy of a box or a snapshot is made where its source is. A box of an image can also be given fewer or more of its profile's **Logins** than it gets on its own. Other boxes get the logins of what they are made from.
 

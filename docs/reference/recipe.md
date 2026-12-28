@@ -27,14 +27,14 @@ A build uses the newest revision. A box has the recipe it was built with in `/va
 1. **Image.** The published image named by `image` in `hutch.toml`, if set; else the `Dockerfile`, with the recipe as its context; else Hutch's default image. The machine caches layers, up to `machine.build_cache`.
 2. **Boot** the template box from the image, with a `dev` user (uid 1000) added. An image's own uid-1000 user is taken over. Hutch then installs what the image lacks of bash, curl, ps, git and sudo, with `apt-get`, `apk`, `dnf` or `microdnf`, and gives `dev` passwordless sudo. The image needs `/bin/sh`. Without one of those package managers it needs bash, curl, ps and git too, and `dev` has sudo only if the image does.
 3. **Checkout** of each repository under `/workspace`, owned by `dev`.
-4. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command, or lacks what installing it needs (npm for pi, glibc for agy); then agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
+4. **Agents.** Each agent adapter's `install` command, as `dev` and all at once, skipped when the image already has the agent's command, or lacks what installing it needs (npm for pi, glibc for agy); then `gh`, agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
 5. **Secrets.** The environment's secret files, under `/workspace`, excluded from Git.
 6. **Services.** `services` is installed and its commands start.
 7. **`on-create.sh`**, with `bash -eo pipefail`.
 8. **`verify.sh`**, with `bash -eo pipefail`. It must exit 0.
 9. Processes `dev` left running outside the services are stopped.
 
-The build reports its peak memory and CPU use. It must finish within `template.build_timeout` (1 hour). A failed build leaves the template box running for `hutch template shell`.
+The build reports its peak memory and CPU use, and how long each step took. It must finish within `template.build_timeout` (1 hour). A failed build leaves the template box running for `hutch template shell`.
 
 `hutch template publish` builds first unless the template box already holds a verified build of the same recipe, commits and secret files, waits up to `template.quiet_timeout` (2 minutes) for the services to be up, and saves the box. It then tries the saved box: it starts a box from it, with no network, and removes that box. Only if the box starts does it become the next template version; if it doesn't, the version in use stays, and so does the template box. The trial needs room for one box of the template's size. A publish that was cut off, by a restart or a power cut, is finished when the machine is back or leaves nothing. A second `hutch template publish` of an environment waits for the first.
 

@@ -14,6 +14,7 @@ import { ReposCard } from "./EnvironmentRepos";
 import { SecretsCard } from "./EnvironmentSecrets";
 import { SettingsCard } from "./EnvironmentSettings";
 import { SkeletonLine, Spinner } from "./Loading";
+import { useDialog } from "../lib/dialogs";
 import { DeleteBoxModal, DeleteModal, ModalFrame } from "./Modals";
 import { PageTabs, TabSection } from "./PageTabs";
 import {
@@ -190,6 +191,7 @@ export function EnvironmentDetailPage({
   onNewBoxForEnvironment,
   onNewBoxFromSnapshot,
   operations,
+  onRunInBackground,
   onRunOperation,
   onFollowOperation,
   onDeleted,
@@ -208,6 +210,8 @@ export function EnvironmentDetailPage({
   onOpenBoxConsole: (box: Box) => void;
   onNewBoxForEnvironment: (environmentId: string) => void;
   onNewBoxFromSnapshot: (snapshot: string) => void;
+  /** Its toasts have the log. */
+  onRunInBackground: (title: string, subtitle: string, endpoint: string, body: Record<string, unknown>) => void;
   onRunOperation: (
     title: string,
     subtitle: string,
@@ -233,9 +237,9 @@ export function EnvironmentDetailPage({
   const [from, setFrom] = useState<BuildFrom>("saved");
   // The refs chosen for this build, by mount path.
   const [refs, setRefs] = useState<Record<string, string>>({});
-  const [deleting, setDeleting] = useState(false);
+  const { value: deleting, key: deletingKey, show: setDeleting, close: closeDelete } = useDialog<true>();
   const [checking, setChecking] = useState(false);
-  const [deletingBox, setDeletingBox] = useState<Box | null>(null);
+  const { value: deletingBox, key: deletingBoxKey, show: setDeletingBox, close: closeDeleteBox } = useDialog<Box>();
   // What the template box is being put to, until it's there.
   const [boxBusy, setBoxBusy] = useState<"sleeping..." | "waking..." | null>(null);
   const [recipeOpen, setRecipeOpen] = useState<{ file: string } | null>(null);
@@ -302,7 +306,8 @@ export function EnvironmentDetailPage({
       },
     });
   const source = from === "refs" ? { refs: buildRefs(refs) } : {};
-  const publish = (body: Record<string, unknown>) => run("Publish template", "template-publish", body);
+  const publish = (body: Record<string, unknown>) =>
+    onRunInBackground("Publishing template", environment.slug, environmentURL(environmentId, "/template-publish"), body);
   const toggleTemplateBox = async ({ id, state }: Box) => {
     const awake = state === "running";
     setBoxBusy(awake ? "sleeping..." : "waking...");
@@ -343,7 +348,7 @@ export function EnvironmentDetailPage({
         </div>
       </div>
 
-      <DriftBanners detail={detail} onRebuild={() => publish({})} onChanged={changed} />
+      <DriftBanners detail={detail} building={running?.op.kind === "template_build" || running?.op.kind === "template_publish"} onRebuild={() => publish({})} onChanged={changed} />
 
       <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 pr-2.5 pl-5">
@@ -426,7 +431,7 @@ export function EnvironmentDetailPage({
                 </button>
               ) : (
                 <>
-                  <ActionButton icon={<Tools />} onClick={() => run("Build template", "template-build", source)}>
+                  <ActionButton icon={<Tools />} onClick={() => onRunInBackground("Building template", environment.slug, environmentURL(environmentId, "/template-build"), source)}>
                     Build
                   </ActionButton>
                   <ActionButton icon={<Camera />} onClick={() => publish(source)}>
@@ -480,7 +485,7 @@ export function EnvironmentDetailPage({
                     {unsavedWork(b) && <span className="whitespace-nowrap text-ink-2">{unsavedWork(b)}</span>}
                     {olderConfig(b, environment) && <span className="text-warn">older config</span>}
                     <span className="ml-auto whitespace-nowrap text-ink-2">
-                      {b.state}
+                      {b.creating ? "creating" : b.state}
                       <span className="max-sm:hidden">
                         , {b.vcpus} vCPU, {(b.mem_mib / 1024).toFixed(0)} GB
                       </span>
@@ -490,10 +495,10 @@ export function EnvironmentDetailPage({
               </div>
             )}
           </div>
-          <FoldingCard id="snapshots" title="Snapshots" startOpen>
-            <h3 className="px-5 pt-4 text-ui-body font-medium text-ink">Template versions</h3>
+          <FoldingCard id="versions" title="Template versions" startOpen>
             <TemplateVersions environmentId={environmentId} templates={templates} recipeDigest={detail.recipe_digest} onChanged={changed} onNotify={onNotify} />
-            <h3 className="border-t-2 border-bg px-5 pt-4 text-ui-body font-medium text-ink">Saved snapshots</h3>
+          </FoldingCard>
+          <FoldingCard id="snapshots" title="Saved snapshots" startOpen>
             <SnapshotTable load={snapshots} bordered={false} onNewBox={onNewBoxFromSnapshot} onNotify={onNotify} />
           </FoldingCard>
           <HistoryCard environmentId={environmentId} refreshSeq={refreshSeq} running={running?.op.id} onOpen={(title, op) => onFollowOperation(title, environment.slug, op)} />
@@ -535,8 +540,9 @@ export function EnvironmentDetailPage({
       )}
       {deletingBox && (
         <DeleteBoxModal
+          key={deletingBoxKey}
           box={deletingBox}
-          onClose={() => setDeletingBox(null)}
+          onClose={closeDeleteBox}
           onDeleted={() => {
             onNotify(`Deleted ${deletingBox.id}`);
             void changed();
@@ -545,8 +551,9 @@ export function EnvironmentDetailPage({
       )}
       {deleting && (
         <DeleteEnvironmentModal
+          key={deletingKey}
           environment={environment}
-          onClose={() => setDeleting(false)}
+          onClose={closeDelete}
           onDeleted={() => {
             onNotify(`Deleted ${environment.slug}`);
             onDeleted();

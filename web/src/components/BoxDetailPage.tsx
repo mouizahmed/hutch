@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import {
   AgentIcon,
   PixelArrowLeft as ArrowLeft,
-  PixelCheck as Check,
+  PixelChevronDown as ChevronDown,
   PixelChevronRight as ChevronRight,
   PixelCopy as Copy,
   PixelExternalLink as ExternalLink,
@@ -12,6 +13,7 @@ import {
   PixelGitFork as GitFork,
   PixelKey as KeyRound,
   PixelMoon as Moon,
+  PixelMore as More,
   PixelPlay as Play,
   PixelPlug as Plug,
   PixelPlus as Plus,
@@ -95,7 +97,6 @@ export function BoxDetailPage({
   const [shares, setShares] = useState<PortShare[]>([]);
   const [sharing, setSharing] = useState<number | null>(null);
   const [cachedConsole, setCachedConsole] = useState("");
-  const [copiedSsh, setCopiedSsh] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<number | null>(null);
   const isRunning = box.state === "running";
@@ -155,10 +156,6 @@ export function BoxDetailPage({
     try {
       await copyText(command);
       onNotify(`Copied ${command}`);
-      if (command === sshCommand) {
-        setCopiedSsh(true);
-        setTimeout(() => setCopiedSsh(false), 1800);
-      }
     } catch (err) {
       onNotify(errText(err, "Failed to copy command"));
     }
@@ -276,28 +273,17 @@ export function BoxDetailPage({
         </div>
       )}
 
-      {/* Monochrome icon action bar (boat.dev rhythm) */}
-      <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <ActionButton
-          icon={copiedSsh ? <Check className="h-5 w-5 text-ok" /> : <Terminal className="h-5 w-5" />}
-          label={copiedSsh ? "Copied SSH" : "Copy SSH"}
-          onClick={() => void copyCommand(sshCommand)}
-        />
-        <OpenInEditor host={`${box.id}.hutch`} onCopySshConfig={() => void copyCommand("hutch ssh-config")} />
-        <ActionButton
-          icon={<Terminal className="h-5 w-5" />}
-          label="Console"
-          badge={!isRunning && !creating ? "wakes" : undefined}
+      <div className="mb-7 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
           disabled={settingUp}
           onClick={() => onOpenConsole()}
-        />
-        <ActionButton
-          icon={<Send className="h-5 w-5" />}
-          label="Prompt"
-          badge={!isRunning && !creating ? "wakes" : undefined}
-          disabled={settingUp}
-          onClick={onOpenPrompt}
-        />
+          className={`${isRunning ? "ui-button-primary" : "ui-button-secondary"} inline-flex items-center gap-2 px-4 disabled:opacity-40`}
+        >
+          <Terminal className="h-5 w-5" />
+          Console
+        </button>
+        <ActionButton icon={<Send className="h-5 w-5" />} label="Prompt" disabled={settingUp} onClick={onOpenPrompt} />
         {hasGit && (
           <ActionButton
             icon={<FileDiff className="h-5 w-5" />}
@@ -307,55 +293,54 @@ export function BoxDetailPage({
             onClick={onOpenGit}
           />
         )}
-        <ActionButton
-          icon={<Copy className="h-5 w-5" />}
-          label="Copy hutch local"
-          title="Bring this box's branch and agent sessions into a workstation checkout and put the box to sleep"
-          disabled={creating}
-          onClick={() => void copyCommand(`hutch local ${box.id}`)}
-        />
-        {isRunning ? (
-          <ActionButton
-            icon={busy === "sleep" ? <LineSpinner /> : <Moon className="h-5 w-5" />}
-            label={busy === "sleep" ? "Sleeping..." : "Sleep"}
-            disabled={busy !== null || creating}
-            onClick={() => void runAction("sleep", onSleep)}
-          />
-        ) : (
-          <ActionButton
-            icon={busy === "wake" ? <LineSpinner /> : <Play className="h-5 w-5" />}
-            label={busy === "wake" ? "Waking..." : "Wake"}
-            disabled={busy !== null || creating}
-            onClick={() => void runAction("wake", onWake)}
-          />
-        )}
-        <ActionButton
-          icon={<Folder className="h-5 w-5" />}
-          label="Files"
-          badge={!isRunning && !creating ? "asleep" : undefined}
-          disabled={settingUp}
-          onClick={onOpenFiles}
-        />
-        <ActionButton
-          icon={<Terminal className="h-5 w-5" />}
-          label="Run command"
-          badge={!isRunning && !creating ? "wakes" : undefined}
-          disabled={settingUp}
-          onClick={onOpenExec}
-        />
-        <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" disabled={creating} onClick={onOpenFork} />
-        {!box.kind && <ActionButton icon={<Camera className="h-5 w-5" />} label="Save snapshot" disabled={creating} onClick={onOpenSaveSnapshot} />}
-        <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" disabled={creating} onClick={onOpenResize} />
-        <ActionButton icon={<Server className="h-5 w-5" />} label="Move" disabled={creating} onClick={onOpenMove} />
-
-        <button
-          type="button"
-          onClick={onOpenDelete}
-          className="inline-flex h-11 items-center gap-2.5 rounded-[2px] px-4 text-ui-body text-ink-2 hover:bg-err-bg hover:text-err"
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete permanently...
-        </button>
+        <ActionButton icon={<Folder className="h-5 w-5" />} label="Files" disabled={settingUp} onClick={onOpenFiles} />
+        <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:ml-0">
+          <ActionMenu
+            trigger={
+              <>
+                <Plug className="h-5 w-5 text-ink-2" />
+                Connect
+                <ChevronDown className="h-5 w-5 text-ink-2" />
+              </>
+            }
+          >
+            {editors.map((e) => (
+              <ActionItem key={e.name} icon={<ExternalLink />} label={`Open in ${e.name}`} href={e.url(`${box.id}.hutch`)} />
+            ))}
+            <Separator className="my-1.5 h-px bg-line-2" />
+            <ActionItem icon={<Copy />} label="Copy SSH command" hint={sshCommand} onAction={() => void copyCommand(sshCommand)} />
+            <ActionItem
+              icon={<Copy />}
+              label="Copy SSH setup command"
+              hint="hutch ssh-config, once on your computer"
+              onAction={() => void copyCommand("hutch ssh-config")}
+            />
+            <ActionItem
+              icon={<Copy />}
+              label="Copy hutch local command"
+              hint="Brings its work to your checkout, then it sleeps"
+              disabled={creating}
+              onAction={() => void copyCommand(`hutch local ${box.id}`)}
+            />
+          </ActionMenu>
+          {isRunning && (
+            <ActionButton
+              icon={busy === "sleep" ? <LineSpinner /> : <Moon className="h-5 w-5" />}
+              label={busy === "sleep" ? "Sleeping..." : "Sleep"}
+              disabled={busy !== null || creating}
+              onClick={() => void runAction("sleep", onSleep)}
+            />
+          )}
+          <ActionMenu label="More actions" trigger={<More className="h-5 w-5 text-ink-2" />}>
+            <ActionItem icon={<Terminal />} label="Run command" disabled={settingUp} onAction={onOpenExec} />
+            <ActionItem icon={<GitFork />} label="Fork" disabled={creating} onAction={onOpenFork} />
+            {!box.kind && <ActionItem icon={<Camera />} label="Save snapshot" disabled={creating} onAction={onOpenSaveSnapshot} />}
+            <ActionItem icon={<Sliders />} label="Resize" disabled={creating} onAction={onOpenResize} />
+            <ActionItem icon={<Server />} label="Move" disabled={creating} onAction={onOpenMove} />
+            <Separator className="my-1.5 h-px bg-line-2" />
+            <ActionItem icon={<Trash2 />} label="Delete permanently..." danger onAction={onOpenDelete} />
+          </ActionMenu>
+        </div>
       </div>
 
       {creating && (
@@ -375,7 +360,7 @@ export function BoxDetailPage({
           <div className="text-ui-body text-ink">
             <span className="font-medium">Box is {box.state}.</span>{" "}
             <span className="text-ink-2">
-              Showing cached metadata{box.generation ? ` from save gen ${box.generation}` : ""}. Reading this page does not wake the VM.
+              Showing cached metadata{box.generation ? ` from save gen ${box.generation}` : ""}. This page doesn't wake it; Console, Prompt and Run command do.
             </span>
           </div>
           <button
@@ -495,12 +480,12 @@ export function BoxDetailPage({
 
       {/* Threads card */}
       <div className="mb-5 rounded-[2px] bg-surface">
-        <div className="ui-card-header">
+        <div className="ui-card-header max-sm:flex-wrap">
           <div className="flex items-center gap-2 text-ui-section font-medium">
             <Terminal className="h-5 w-5 text-ink-2" />
             Threads
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {availableAgents.map((ag) => (
               <button
                 key={ag}
@@ -776,57 +761,55 @@ const editors = [
   { name: "Zed", url: (h: string) => `zed://ssh/${h}/workspace` },
 ];
 
-function OpenInEditor({ host, onCopySshConfig }: { host: string; onCopySshConfig: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
+function ActionMenu({ label, trigger, children }: { label?: string; trigger: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div ref={ref} className="relative">
-      <ActionButton
-        icon={<ExternalLink className="h-5 w-5" />}
-        label="Open in editor"
-        title={`Opens /workspace over SSH as ${host}; needs hutch ssh-config on this computer`}
-        onClick={() => setOpen((v) => !v)}
-      />
-      {open && (
-        <div
-          role="menu"
-          className="absolute top-full left-0 z-20 mt-1 w-56 rounded-[2px] border border-line-2 bg-surface py-1 shadow-lg"
-        >
-          {editors.map((e) => (
-            <a
-              key={e.name}
-              role="menuitem"
-              href={e.url(host)}
-              onClick={() => setOpen(false)}
-              className="block px-4 py-2.5 text-ui-body text-ink hover:bg-surface-2"
-            >
-              {e.name}
-            </a>
-          ))}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={onCopySshConfig}
-            className="flex min-h-11 w-full items-center gap-1.5 border-t border-line px-4 text-left font-mono text-ui-meta text-ink-2 hover:bg-surface-2"
-          >
-            <Copy className="h-4 w-4" />
-            Copy hutch ssh-config
-          </button>
-        </div>
-      )}
-    </div>
+    <MenuTrigger>
+      <Button
+        {...(label ? { "aria-label": label } : {})}
+        className="inline-flex h-11 cursor-pointer items-center gap-2.5 rounded-[2px] border border-transparent px-3 text-ui-body text-ink outline-none hover:border-line-2 hover:bg-surface-2 data-focus-visible:border-accent-line aria-expanded:border-line-2 aria-expanded:bg-surface-2"
+      >
+        {trigger}
+      </Button>
+      <Popover placement="bottom end" offset={4} className="min-w-56 border border-line-2 bg-bg text-ink shadow-lg outline-none">
+        <Menu className="py-1.5 outline-none">{children}</Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+function ActionItem({
+  icon,
+  label,
+  hint,
+  href,
+  disabled = false,
+  danger = false,
+  onAction,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  hint?: string;
+  href?: string;
+  disabled?: boolean;
+  danger?: boolean;
+  onAction?: () => void;
+}) {
+  return (
+    <MenuItem
+      textValue={label}
+      isDisabled={disabled}
+      {...(href ? { href } : {})}
+      {...(onAction ? { onAction } : {})}
+      className={`flex min-h-11 cursor-pointer items-center gap-3 px-4 py-2 text-ui-body outline-none select-none data-disabled:cursor-default data-disabled:opacity-40 [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 ${
+        danger ? "text-err data-focused:bg-err-bg" : "text-ink data-focused:bg-surface-2 [&>svg]:text-ink-2"
+      }`}
+    >
+      {icon}
+      <span>
+        {label}
+        {hint && <span className="block text-ui-meta text-ink-3">{hint}</span>}
+      </span>
+    </MenuItem>
   );
 }
 

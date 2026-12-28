@@ -17,6 +17,7 @@ import {
   AgentIcon,
 } from "./PixelIcons";
 import { agentLabel } from "./ConsoleDrawer";
+import { useDialog } from "../lib/dialogs";
 import { OpenPRModal } from "./BoxOps";
 import { useEnvironments } from "../lib/environmentNames";
 import { gitRepoPaths, workspacePath } from "../lib/environments";
@@ -179,7 +180,7 @@ function GitCheckout({
   const [actionError, setActionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>({ mode: "all" });
   const { status, setStatus, loading, error, noRepo, asleepGate, live, load } = useGitStatus(repo, box.state, busy, wt, onWorktree, onNotify);
-  const [prOpen, setPrOpen] = useState(false);
+  const { value: prOpen, key: prKey, show: setPrOpen, close: closePR } = useDialog<true>();
   const repos = status?.repos;
   useEffect(() => {
     if (repos) onRepos(repos);
@@ -722,15 +723,15 @@ function GitCheckout({
       )}
       {prOpen && (
         <OpenPRModal
+          key={prKey}
           box={box}
           wt={wt}
           repo={repoPath}
           onClose={() => {
-            setPrOpen(false);
+            closePR();
             void load(false);
             loadPR(prBranch, true);
           }}
-          onNotify={onNotify}
         />
       )}
     </div>

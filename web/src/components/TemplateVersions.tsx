@@ -2,6 +2,7 @@ import { environmentURL } from "../lib/environments";
 import { useState } from "react";
 import { api, errText, type EnvironmentTemplate } from "../lib/api";
 import { commitSummary, imageName } from "../lib/environments";
+import { useDialog } from "../lib/dialogs";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { DeleteModal, ModalFrame } from "./Modals";
@@ -19,7 +20,7 @@ export function TemplateVersions({
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
-  const [removing, setRemoving] = useState<number | null>(null);
+  const { value: removing, key: removingKey, show: setRemoving, close: closeRemove } = useDialog<number>();
   const [using, setUsing] = useState<EnvironmentTemplate | null>(null);
   return (
     <>
@@ -81,9 +82,10 @@ export function TemplateVersions({
       )}
       {removing !== null && (
         <RemoveTemplateVersionModal
+          key={removingKey}
           environment={environmentId}
           version={removing}
-          onClose={() => setRemoving(null)}
+          onClose={closeRemove}
           onRemoved={() => {
             onNotify(`Removed template v${removing}`);
             void onChanged();

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDialog } from "./lib/dialogs";
+import { modalOpen } from "./lib/modals";
+import { type Message, notify, toasts } from "./lib/toasts";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
@@ -32,9 +35,10 @@ import {
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
-import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, withWarnings } from "./lib/fleet";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, boxesToCome, describeEvent, withWarnings } from "./lib/fleet";
 import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
+import { Toasts } from "./components/Toasts";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
@@ -145,6 +149,15 @@ function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | unde
   );
 }
 
+interface WatchedOp {
+  title: string;
+  subtitle: string;
+  /** The button of the toast that says it's done, instead of the log's. */
+  open?: ((ev: OpStreamEvent) => Message["action"]) | undefined;
+  toast?: string;
+  text?: string;
+}
+
 const TEMPLATE_WORK = new Set(["environment_create", "template_box", "template_build", "template_publish"]);
 
 function doneMessage(ev: OpStreamEvent): string {
@@ -220,21 +233,12 @@ export function App() {
   // What is running on hutchd, whoever started it and whether or not its log is open.
   const [operations, setOperations] = useState<OperationInfo[]>([]);
   // The one dialog or drawer open over the page, if any.
-  const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const close = () => setOverlay(null);
+  const { value: overlay, key: overlayKey, show: setOverlay, close } = useDialog<Overlay>();
   const [environmentRefreshSeq, setEnvironmentRefreshSeq] = useState(0);
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
-  const [toast, setToast] = useState<string | null>(null);
 
-  const toastTimerRef = useRef<number | null>(null);
   const eventsPausedRef = useRef(eventsPaused);
   eventsPausedRef.current = eventsPaused;
-
-  const notify = useCallback((msg: string, ms = 2800) => {
-    setToast(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), ms);
-  }, []);
 
   const mcpCallbackDone = useRef(false);
   useEffect(() => {
@@ -256,7 +260,7 @@ export function App() {
       }
     };
     void finish();
-  }, [route.page, session, notify]);
+  }, [route.page, session]);
 
   const navigate = useCallback((next: Route) => {
     setRoute(next);
@@ -544,6 +548,67 @@ export function App() {
     [loadFleet],
   );
 
+  // The operations started here whose end is still to be told.
+  const watched = useRef(new Map<string, WatchedOp>());
+  const openLog = useRef("");
+  openLog.current = activeOp?.opId ?? "";
+
+  const watchOp = useCallback(
+    async (id: string) => {
+      const w = watched.current.get(id);
+      if (!w) return;
+      const op = await api.getOperation(id).catch(() => null);
+      if (!op || watched.current.get(id) !== w) return;
+      const action = { label: "View log", onPress: () => void api.getOperation(id).then((now) => runStreamingOp(w.title, w.subtitle, now), (e: unknown) => notify(errText(e))) };
+      if (op.state === "running") {
+        const now = op.waiting || op.progress;
+        const text = now ? `${w.title}: ${now}` : `${w.title}...`;
+        if (w.text === text) return;
+        if (w.toast) toasts.close(w.toast);
+        w.text = text;
+        w.toast = toasts.add({ text, running: true, action });
+        return;
+      }
+      watched.current.delete(id);
+      if (w.toast) toasts.close(w.toast);
+      if (openLog.current === id) return; // it says so itself
+      if (op.state === "done") {
+        const ev: OpStreamEvent = { type: "done", ...op.result };
+        toasts.add({ text: doneMessage(ev), action: w.open?.(ev) ?? action }, { timeout: 15_000 });
+      } else {
+        const why = op.state === "interrupted" ? "hutchd restarted before it finished" : op.error || op.state;
+        toasts.add({ text: `${w.title} failed: ${why}`, action });
+      }
+    },
+    [runStreamingOp],
+  );
+
+  /** Starts endpoint's operation, and says how it goes in toasts that open its log. */
+  const runInBackground = useCallback(
+    async (title: string, subtitle: string, endpoint: string, body: Record<string, unknown>, open?: WatchedOp["open"]) => {
+      const starting = toasts.add({ text: `${title}...`, running: true });
+      const controller = new AbortController();
+      let id = "";
+      try {
+        await api.streamOperation(endpoint, body, {
+          signal: controller.signal,
+          onEvent: (ev) => {
+            if (ev.type !== "operation" || !ev.id) return;
+            id = ev.id;
+            controller.abort(); // it goes on by itself
+          },
+        });
+      } catch (e) {
+        if (!id) toasts.add({ text: `${title} failed: ${errText(e)}` });
+      }
+      toasts.close(starting);
+      if (!id) return;
+      watched.current.set(id, { title, subtitle, open });
+      await watchOp(id);
+    },
+    [watchOp],
+  );
+
   useEffect(() => {
     void loadFleet();
   }, [loadFleet]);
@@ -577,6 +642,9 @@ export function App() {
       applyBoxes(ev);
       setWorkers((prev) => applyWorkerEvent(prev, ev));
       setOperations((prev) => applyOperationEvent(prev, ev));
+      // An environment's page lists its boxes.
+      if (ev.type === "box_removed" || (ev.type === "box" && ev.box.creating)) setEnvironmentRefreshSeq((n) => n + 1);
+      if (ev.type === "operation") void watchOp(ev.operation.id);
       // What it made shows whether or not its log was still open.
       if (ev.type === "operation" && ev.operation.state !== "running") {
         void loadFleet();
@@ -585,9 +653,12 @@ export function App() {
     }, (live) => {
       setSseLive(live);
       // The stream starts with the ones still running.
-      if (live) setOperations([]);
+      if (live) {
+        setOperations([]);
+        for (const id of watched.current.keys()) void watchOp(id);
+      }
     });
-  }, [session?.authenticated, eventsSeq, loadFleet, applyBoxes]);
+  }, [session?.authenticated, eventsSeq, loadFleet, applyBoxes, watchOp]);
 
   const activeBox = useMemo(() => {
     if (route.page === "box" || route.page === "git" || route.page === "files") {
@@ -611,18 +682,19 @@ export function App() {
     let gTimer: number | null = null;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (consoleState.open || promptOpen || activeOp || (overlay && overlay.kind !== "shortcuts")) return;
+      if (consoleState.open || promptOpen || activeOp || (overlay?.kind !== "shortcuts" && modalOpen())) return;
       const tag = (document.activeElement?.tagName ?? "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "?") {
         e.preventDefault();
-        setOverlay((o) => (o?.kind === "shortcuts" ? null : { kind: "shortcuts" }));
+        if (overlay?.kind === "shortcuts") close();
+        else setOverlay({ kind: "shortcuts" });
         return;
       }
       if (e.key === "Escape") {
-        setOverlay((o) => (o?.kind === "shortcuts" ? null : o));
+        if (overlay?.kind === "shortcuts") close();
         return;
       }
       if (gPrefix) {
@@ -671,7 +743,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeBox, route.page, consoleState.open, promptOpen, activeOp, overlay, navigate]);
+  }, [activeBox, route.page, consoleState.open, promptOpen, activeOp, overlay, setOverlay, close, navigate]);
 
   const handleTokenLogin = async (e: React.SubmitEvent) => {
     e.preventDefault();
@@ -707,15 +779,37 @@ export function App() {
   };
 
   const handleWake = async (box: Box) => {
-    const updated = await api.wakeBox(box.id);
-    applyBoxes({ type: "box", box: updated });
-    notify(`Woke ${box.id}`);
+    try {
+      const updated = await api.wakeBox(box.id);
+      applyBoxes({ type: "box", box: updated });
+      notify(`Woke ${box.id}`);
+    } catch (err) {
+      notify(errText(err, `Failed to wake ${box.id}`), 10_000);
+    }
   };
 
   const handleSleep = async (box: Box) => {
-    const updated = await api.sleepBox(box.id);
-    setBoxes((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
-    notify(`Put ${box.id} to sleep`);
+    try {
+      const updated = await api.sleepBox(box.id);
+      setBoxes((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
+      notify(`Put ${box.id} to sleep`);
+    } catch (err) {
+      notify(errText(err, `Failed to put ${box.id} to sleep`), 10_000);
+    }
+  };
+
+  const addBoxes = (made: Box[]) => {
+    setBoxes((prev) => [...made, ...prev.filter((b) => !made.some((m) => m.id === b.id))]);
+    setEnvironmentRefreshSeq((n) => n + 1);
+  };
+
+  const madeBox = (text: string, box: Box, thread?: number): Message => {
+    addBoxes([box]);
+    const onPress = () => {
+      navigate({ page: "box", id: box.id });
+      if (thread !== undefined) setConsoleState({ open: true, box, thread });
+    };
+    return { text: withWarnings(text, box), action: { label: "Open", onPress } };
   };
 
   const handleNewThread = async (
@@ -1050,7 +1144,7 @@ export function App() {
 
               </div>
 
-              <BoxList loaded={fleetLoaded} boxes={filteredBoxes} onOpen={(id) => navigate({ page: "box", id })} />
+              <BoxList loaded={fleetLoaded} boxes={filteredBoxes} toCome={boxFilter.trim() ? [] : boxesToCome(operations, boxes)} onOpen={(id) => navigate({ page: "box", id })} />
             </div>
           )}
 
@@ -1226,12 +1320,13 @@ export function App() {
                 setOverlay({ kind: "createBox", environment: pid });
               }}
               onNewBoxFromSnapshot={(snapshot) => setOverlay({ kind: "createBox", snapshot })}
+              onRunInBackground={(title, subtitle, endpoint, body) => void runInBackground(title, subtitle, endpoint, body)}
               onRunOperation={(title, subtitle, endpoint, body, opts) => {
                 runStreamingOp(title, subtitle, endpoint, body, opts);
               }}
               onDeleted={() => {
                 void loadFleet();
-                navigate({ page: "environments" });
+                if (parseLocation(window.location).route.page === "environment") navigate({ page: "environments" });
               }}
               onEnvironmentChanged={() => void loadFleet()}
               onNotify={notify}
@@ -1351,16 +1446,14 @@ export function App() {
             close();
             // The size and image are in its recipe by now, if it's registered.
             const { ref, refs } = req;
-            runStreamingOp(
-              req.mode === "publish" ? "Add environment: build & publish" : "Add environment: boot template box",
-              req.slug ?? "",
+            void runInBackground(
+              `Adding ${req.slug ?? "the environment"}`,
+              req.mode === "publish" ? "Builds and publishes its template" : "Boots its template box",
               id ? environmentURL(id, `/${build}`) : "/v1/environments",
               id ? { ref, refs } : { ...createEnvironmentBody(req) },
-              {
-                onDone: (ev) => {
-                  const done = id || ev.environment?.id;
-                  if (done) navigate({ page: "environment", id: done });
-                },
+              (ev) => {
+                const made = id || ev.environment?.id;
+                return made ? { label: "Open", onPress: () => navigate({ page: "environment", id: made }) } : undefined;
               },
             );
           }}
@@ -1377,6 +1470,7 @@ export function App() {
 
       {overlay?.kind === "createBox" && (
         <CreateBoxModal
+          key={overlayKey}
           environments={environments}
           boxes={boxes}
           workers={workers}
@@ -1385,31 +1479,21 @@ export function App() {
           onClose={close}
           onCreatedMany={(all) => {
             const made = all.flatMap((one) => (one.box ? [one.box] : []));
-            setBoxes((prev) => [...made, ...prev.filter((b) => !made.some((m) => m.id === b.id))]);
-            navigate({ page: "boxes" });
+            addBoxes(made);
             const bad = all.flatMap((one) => {
               const why = one.error ?? (one.thread_error && `terminal failed: ${one.thread_error}`);
               return why ? [`${one.name}: ${why}`] : [];
             });
-            const msg = [`Created ${made.length} of ${all.length} boxes`, ...bad].join(". ");
-            notify(msg, bad.length ? 12000 : undefined);
+            return { text: [`Created ${made.length} of ${all.length} boxes`, ...bad].join(". "), action: { label: "Open", onPress: () => navigate({ page: "boxes" }) } };
           }}
           onCreated={(box) => {
-            setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
-            navigate({ page: "box", id: box.id });
             const without = withheldSummary(box.withheld);
-            const say = (msg: string) => {
-              const all = withWarnings(without ? `${msg}. Not granted to its environment: ${without}` : msg, box);
-              notify(all, all === msg ? undefined : 12000);
-            };
-            if (box.thread_error) {
-              say(`Created ${box.id}, but its terminal failed: ${box.thread_error}`);
-            } else if (box.thread) {
-              say(`Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`);
-              setConsoleState({ open: true, box, thread: box.thread.n });
-            } else {
-              say(`Created ${box.id}`);
-            }
+            const made = box.thread_error
+              ? `Created ${box.id}, but its terminal failed: ${box.thread_error}`
+              : box.thread
+                ? `Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`
+                : `Created ${box.id}`;
+            return madeBox(without ? `${made}. Not granted to its environment: ${without}` : made, box, box.thread?.n);
           }}
         />
       )}
@@ -1418,28 +1502,35 @@ export function App() {
 
       {overlay?.kind === "fork" && (
         <ForkModal
+          key={overlayKey}
           box={overlay.box}
           onClose={close}
-          onForked={(forked) => {
-            setBoxes((prev) => [forked, ...prev.filter((b) => b.id !== forked.id)]);
-            navigate({ page: "box", id: forked.id });
-            notify(withWarnings(`Forked ${overlay.box.id} → ${forked.id}`, forked), forked.warnings?.length ? 12000 : undefined);
-          }}
+          onForked={(forked) => madeBox(`Forked ${overlay.box.id} → ${forked.id}`, forked)}
         />
       )}
 
       {overlay?.kind === "saveSnapshot" && (
-        <SaveSnapshotModal box={overlay.box} onClose={close} onSaved={(s) => notify(`Saved snapshot ${s.name}`)} />
+        <SaveSnapshotModal
+          key={overlayKey}
+          box={overlay.box}
+          onClose={close}
+          onSaved={(s) => {
+            setEnvironmentRefreshSeq((n) => n + 1);
+            return { text: `Saved snapshot ${s.name}` };
+          }}
+        />
       )}
 
       {overlay?.kind === "delete" && (
         <DeleteBoxModal
+          key={overlayKey}
           box={overlay.box}
           onClose={close}
           onDeleted={() => {
             const id = overlay.box.id;
             setBoxes((prev) => prev.filter((b) => b.id !== id));
-            navigate({ page: "boxes" });
+            const now = parseLocation(window.location).route;
+            if ("id" in now && now.id === id) navigate({ page: "boxes" });
             notify(`Deleted ${id}`);
           }}
         />
@@ -1461,7 +1552,7 @@ export function App() {
           box={overlay.box}
           onClose={close}
           onSubmit={(body) =>
-            runStreamingOp(`Resize ${overlay.box.id}`, `POST /v1/boxes/${overlay.box.id}/resize`, `/v1/boxes/${encodeURIComponent(overlay.box.id)}/resize`, body)
+            void runInBackground(`Resizing ${overlay.box.id}`, `POST /v1/boxes/${overlay.box.id}/resize`, `/v1/boxes/${encodeURIComponent(overlay.box.id)}/resize`, body)
           }
         />
       )}
@@ -1471,19 +1562,14 @@ export function App() {
           workers={workers}
           onClose={close}
           onSubmit={(body) =>
-            runStreamingOp(`Move ${overlay.box.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(overlay.box.id)}/move`, body)
+            void runInBackground(`Moving ${overlay.box.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(overlay.box.id)}/move`, body)
           }
         />
       )}
 
       {overlay?.kind === "shortcuts" && <ShortcutsModal onClose={close} />}
 
-      {/* Toast */}
-      {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-ui-meta text-ink">
-          {toast}
-        </div>
-      )}
+      <Toasts />
     </div>
     </Environments.Provider>
   );

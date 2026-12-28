@@ -4,6 +4,7 @@ import { SkeletonLine } from "./Loading";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
 import { useEnvironments } from "../lib/environmentNames";
 import { olderConfig } from "../lib/environments";
+import type { BoxToCome } from "../lib/fleet";
 
 export type BoxGroup = "needs" | "working" | "asleep";
 
@@ -36,7 +37,17 @@ const groups: { key: BoxGroup; label: string }[] = [
   { key: "asleep", label: "Asleep" },
 ];
 
-export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box[]; onOpen: (id: string) => void }) {
+export function BoxList({
+  loaded,
+  boxes,
+  toCome,
+  onOpen,
+}: {
+  loaded: boolean;
+  boxes: Box[];
+  toCome: BoxToCome[];
+  onOpen: (id: string) => void;
+}) {
   if (!loaded) {
     return (
       <div role="status" aria-label="Loading boxes" className="space-y-7">
@@ -68,7 +79,7 @@ export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box
       </div>
     );
   }
-  if (boxes.length === 0) {
+  if (boxes.length === 0 && toCome.length === 0) {
     return (
       <div className="rounded-[2px] bg-surface px-5 py-10 text-center text-ui-body text-ink-3">
         No boxes match. Click <strong className="text-ink">New</strong> to boot one.
@@ -77,6 +88,16 @@ export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box
   }
   return (
     <div className="space-y-7">
+      {toCome.length > 0 && (
+        <ul aria-label="Being created" className="divide-y-2 divide-bg overflow-hidden rounded-[2px] bg-surface">
+          {toCome.map(({ op, name, waiting }) => (
+            <li key={op} className="flex flex-wrap items-baseline gap-x-2.5 px-4 py-3.5 font-mono sm:px-5">
+              <span className="text-ui-body font-medium text-ink">{name || "New box"}</span>
+              <span className="text-ui-meta text-warn">{waiting || "creating"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {groups.map(({ key, label }) => {
         const list = boxes.filter((b) => boxGroup(b) === key);
         if (list.length === 0) return null;

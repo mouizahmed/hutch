@@ -118,7 +118,7 @@ func TestDefaultTemplateBuildFailsAndIsBuiltAgain(t *testing.T) {
 		want          string
 	}{
 		{"boot stalls", hang, works, "start hutch-default-w1: no progress for 500ms"},
-		{"install stalls", works, hang, "install agent-browser and tuistory: no progress for 500ms"},
+		{"install stalls", works, hang, "install gh, agent-browser and tuistory: no progress for 500ms"},
 		{"boot fails", func(context.Context) error { return errors.New("no kernel") }, works, "no kernel"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -418,7 +418,7 @@ func installServer(t *testing.T, try func(ctx context.Context, n int32, out *rpc
 	before := installWaits
 	installWaits = []time.Duration{time.Millisecond, time.Millisecond}
 	t.Cleanup(func() { installWaits = before })
-	claude := agents.Builtin()["claude"]
+	claude, codex := agents.Builtin()["claude"], agents.Builtin()["codex"]
 	tries := &atomic.Int32{}
 	s := newTestServer(t)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 8, MemMiB: 16384}, rpc.Mux{
@@ -428,9 +428,9 @@ func installServer(t *testing.T, try func(ctx context.Context, n int32, out *rpc
 		}),
 		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			switch p.Argv[len(p.Argv)-1] {
-			case claude.Install:
+			case claude.Install, codex.Install:
 				return try(ctx, tries.Add(1), out)
-			case "command -v claude":
+			case "command -v claude", "command -v codex":
 				return rpc.ExitCode(1), nil // the image lacks it
 			}
 			return rpc.ExitCode(0), nil
@@ -468,6 +468,34 @@ func TestAgentInstallThatFailsOnceIsTriedAgain(t *testing.T) {
 	}
 	if box, err := s.store.box(defaultTemplateID(w)); err != nil || box.State != api.BoxAsleep || tries.Load() != 2 {
 		t.Errorf("template %v (%v) after %d tries, want it saved after 2", box.State, err, tries.Load())
+	}
+}
+
+func TestAgentsInstallAtOnce(t *testing.T) {
+	both := make(chan struct{})
+	s, w, _ := installServer(t, func(ctx context.Context, n int32, out *rpc.Out) (any, error) {
+		if n == 2 {
+			close(both)
+		}
+		stdout, _ := out.Writers()
+		io.WriteString(stdout, "first line\n")
+		select {
+		case <-both:
+		case <-time.After(10 * time.Second):
+			return rpc.ExitCode(1), nil
+		}
+		io.WriteString(stdout, "last line\n")
+		return rpc.ExitCode(0), nil
+	})
+	if _, _, err := s.store.putConfig("user", 1, "version = 1\nagents = [\"claude\", \"codex\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	b := result(t, ensure(t.Context(), s, w))
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	if n := strings.Count(b.out, "first line\nlast line\n"); n != 2 {
+		t.Errorf("%d outputs kept whole, want 2:\n%s", n, b.out)
 	}
 }
 
