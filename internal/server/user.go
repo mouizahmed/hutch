@@ -12,9 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
@@ -473,6 +475,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 		}
 		fmt.Fprintf(stdout, "skipping agents the agents setting leaves out: %s\n", strings.Join(names, ", "))
 	}
+	var missing []*agents.Adapter
 	for _, a := range toInstall {
 		// An image that has the agent's command keeps its own.
 		if s.hasCommand(ctx, w, box, a.Start) {
@@ -483,10 +486,10 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 			s.warnBox(box, stdout, "%s wasn't installed: it needs %s, which the image lacks", a.Name, a.Needs)
 			continue
 		}
-		step(stdout, "install %s", a.Name)
-		if err := s.runInstall(ctx, w, box, a, stdout, stderr); err != nil {
-			return fmt.Errorf("install %s: %w", a.Name, err)
-		}
+		missing = append(missing, a)
+	}
+	if err := s.installAll(ctx, w, box, missing, stdout); err != nil {
+		return err
 	}
 	step(stdout, "install agent-browser and tuistory")
 	for _, user := range []string{"root", "dev"} {
@@ -506,6 +509,37 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 		}
 	}
 	return nil
+}
+
+// installAll installs the agents at once. Each one's output is printed whole
+// when it ends, so they don't mix.
+func (s *Server) installAll(ctx context.Context, w *workerConn, box string, all []*agents.Adapter, stdout io.Writer) error {
+	if len(all) == 0 {
+		return nil
+	}
+	names := make([]string, len(all))
+	for i, a := range all {
+		names[i] = a.Name
+	}
+	step(stdout, "install agents: %s", strings.Join(names, ", "))
+	var mu sync.Mutex
+	g, ctx := errgroup.WithContext(ctx)
+	for _, a := range all {
+		g.Go(func() error {
+			var out bytes.Buffer
+			start := time.Now()
+			err := s.runInstall(ctx, w, box, a, &out, &out)
+			mu.Lock()
+			defer mu.Unlock()
+			step(stdout, "install %s (%s)", a.Name, time.Since(start).Round(time.Second))
+			stdout.Write(out.Bytes())
+			if err != nil {
+				return fmt.Errorf("install %s: %w", a.Name, err)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
 }
 
 // installWaits are the waits before an agent's install is tried again: its
