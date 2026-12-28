@@ -39,6 +39,7 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 		return checks
 	}
 	set := agents.Builtin()
+	set[openCodeGo] = openCodeGoAdapter
 	if a := set[defaultAgent]; a == nil || !a.Agent() {
 		add("default agent", "fail", fmt.Sprintf("%q does not name an agent adapter", defaultAgent), "hutch auth profile set "+prof+" --default-agent <agent>")
 	} else {
@@ -207,6 +208,9 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 			continue
 		}
 		c := capturedLoginCheck(a, files, secrets)
+		if a.Name == openCodeGo && len(secrets) > 0 {
+			c = api.Check{Area: "user", Name: "login " + a.Name, Status: "ok", Detail: "signed in on hutchd; boxes get no token"}
+		}
 		if c.Status == "ok" {
 			exp := s.inferExpiry(prof, a.Name, secrets)
 			switch auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, expiringLead(a, secrets)) {
