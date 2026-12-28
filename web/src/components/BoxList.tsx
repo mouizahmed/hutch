@@ -4,6 +4,7 @@ import { SkeletonLine } from "./Loading";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
 import { useEnvironments } from "../lib/environmentNames";
 import { olderConfig } from "../lib/environments";
+import type { BoxToCome } from "../lib/fleet";
 
 export type BoxGroup = "needs" | "working" | "asleep";
 
@@ -44,7 +45,7 @@ export function BoxList({
 }: {
   loaded: boolean;
   boxes: Box[];
-  toCome: { op: string; name: string }[];
+  toCome: BoxToCome[];
   onOpen: (id: string) => void;
 }) {
   if (!loaded) {
@@ -89,10 +90,10 @@ export function BoxList({
     <div className="space-y-7">
       {toCome.length > 0 && (
         <ul aria-label="Being created" className="divide-y-2 divide-bg overflow-hidden rounded-[2px] bg-surface">
-          {toCome.map(({ op, name }) => (
-            <li key={op} className="flex items-baseline gap-2.5 px-4 py-3.5 font-mono sm:px-5">
+          {toCome.map(({ op, name, waiting }) => (
+            <li key={op} className="flex flex-wrap items-baseline gap-x-2.5 px-4 py-3.5 font-mono sm:px-5">
               <span className="text-ui-body font-medium text-ink">{name || "New box"}</span>
-              <span className="text-ui-meta text-warn">creating</span>
+              <span className="text-ui-meta text-warn">{waiting || "creating"}</span>
             </li>
           ))}
         </ul>

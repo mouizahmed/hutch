@@ -69,14 +69,21 @@ export function applyOperationEvent(ops: OperationInfo[], ev: SSEEvent): Operati
   return ev.operation.state === "running" ? [...others, ev.operation] : others;
 }
 
+export interface BoxToCome {
+  op: string;
+  name: string;
+  /** What it waits for, in hutchd's words. */
+  waiting?: string | undefined;
+}
+
 /** boxesToCome are the running creates whose box isn't listed yet; the name is
  * "" for one hutchd is to name. */
-export function boxesToCome(ops: OperationInfo[], boxes: Box[]): { op: string; name: string }[] {
+export function boxesToCome(ops: OperationInfo[], boxes: Box[]): BoxToCome[] {
   const making = ops.filter((o) => ["boot", "create_boxes", "fork"].includes(o.kind) && !(o.box && boxes.some((b) => b.id === o.box)));
   const named = new Set(ops.map((o) => o.box));
   // A box that's listed as creating under a name no operation has is of one without.
   let listed = boxes.filter((b) => b.creating && !named.has(b.id)).length;
-  return making.filter((o) => o.box || listed-- <= 0).map((o) => ({ op: o.id, name: o.box ?? "" }));
+  return making.filter((o) => o.box || listed-- <= 0).map((o) => ({ op: o.id, name: o.box ?? "", waiting: o.waiting }));
 }
 
 const TEMPLATE_OPS: Partial<Record<string, string>> = {

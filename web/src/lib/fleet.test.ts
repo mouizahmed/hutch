@@ -64,6 +64,7 @@ test("boxesToCome lists a create until its box is listed", () => {
   const names = (ops: OperationInfo[], boxes: Box[]) => boxesToCome(ops, boxes).map((b) => b.name);
 
   assert.deepEqual(names([op("1", "fork", "a"), op("2", "template_build", "t")], []), ["a"]);
+  assert.equal(boxesToCome([{ ...op("1", "boot", "a"), waiting: "waiting for room" }], [])[0]?.waiting, "waiting for room");
   assert.deepEqual(names([op("1", "fork", "a")], [box("a", "setup")]), []);
   assert.deepEqual(names([op("1", "fork")], [box("old")]), [""]);
   assert.deepEqual(names([op("1", "fork"), op("2", "fork", "a")], [box("quiet-fox", "setup")]), ["a"]);
