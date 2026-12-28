@@ -331,7 +331,7 @@ export function BoxDetailPage({
               onClick={() => void runAction("sleep", onSleep)}
             />
           )}
-          <ActionMenu label="More actions" trigger={<More className="h-5 w-5" />}>
+          <ActionMenu label="More actions" trigger={<More className="h-5 w-5 text-ink-2" />}>
             <ActionItem icon={<Terminal />} label="Run command" disabled={settingUp} onAction={onOpenExec} />
             <ActionItem icon={<GitFork />} label="Fork" disabled={creating} onAction={onOpenFork} />
             {!box.kind && <ActionItem icon={<Camera />} label="Save snapshot" disabled={creating} onAction={onOpenSaveSnapshot} />}
