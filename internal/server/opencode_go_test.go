@@ -324,6 +324,11 @@ func TestOpenCodeGoDevice(t *testing.T) {
 			}) {
 				t.Fatal("switching accounts did not carry the original placeholder")
 			}
+			for _, c := range s.doctorUser("claude") {
+				if c.Name == "login opencode-go" && c.Status != "ok" {
+					t.Errorf("doctor on a working sign-in: %+v", c)
+				}
+			}
 			call("PUT", "/v1/providers/opencode-go/key", `{"api_key":"opencode-go-test-key"}`, http.StatusOK)
 			call("PUT", "/v1/agents/codex/provider", `{"provider":"opencode-go","credential":"key"}`, http.StatusOK)
 			codex, err := s.resolveNamedProvider(defaultProfile, agents.Builtin()["codex"], "opencode-go", "kimi-k3", false)

@@ -14,7 +14,8 @@ headless_format = "codex-jsonl"
 model       = "--model {model}"
 # Codex takes an OpenAI-protocol provider from its config, not OPENAI_BASE_URL;
 # the keys proxy swaps the placeholder in OPENAI_API_KEY for the real key.
-provider_args = { openai = '-c model_provider="hutch" -c model_providers.hutch.name="{name}" -c model_providers.hutch.base_url="{base_url}" -c model_providers.hutch.env_key="OPENAI_API_KEY" -c model_providers.hutch.wire_api="responses"' }
+# ChatGPT's apps are tools for OpenAI's models: another provider would get every description in each request.
+provider_args = { openai = '-c features.apps=false -c model_provider="hutch" -c model_providers.hutch.name="{name}" -c model_providers.hutch.base_url="{base_url}" -c model_providers.hutch.env_key="OPENAI_API_KEY" -c model_providers.hutch.wire_api="responses"' }
 models      = ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-luna"]
 # The template has no sign-in, so this is Codex's bundled list; a superseded
 # model (upgrade set) may be one a ChatGPT sign-in no longer runs. Signed in,

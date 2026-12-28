@@ -256,7 +256,7 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("codex+gwopenai: %v", err)
 	}
-	if a := strings.Join(launch.args, " "); !strings.Contains(a, `-c model_provider="hutch"`) || !strings.Contains(a, `model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
+	if a := strings.Join(launch.args, " "); !strings.Contains(a, `-c features.apps=false -c model_provider="hutch"`) || !strings.Contains(a, `model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
 		!strings.Contains(a, `model_providers.hutch.name="gwopenai"`) || !strings.Contains(strings.Join(launch.env, " "), "OPENAI_API_KEY=") || strings.Contains(a+strings.Join(launch.env, " "), "realsecret") {
 		t.Fatalf("codex+gwopenai args %q env %q", launch.args, launch.env)
 	}
