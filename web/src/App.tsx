@@ -561,7 +561,8 @@ export function App() {
       if (!op || watched.current.get(id) !== w) return;
       const action = { label: "View log", onPress: () => void api.getOperation(id).then((now) => runStreamingOp(w.title, w.subtitle, now), (e: unknown) => notify(errText(e))) };
       if (op.state === "running") {
-        const text = `${w.title}: ${op.waiting || op.progress || "running"}`;
+        const now = op.waiting || op.progress;
+        const text = now ? `${w.title}: ${now}` : `${w.title}...`;
         if (w.text === text) return;
         if (w.toast) toasts.close(w.toast);
         w.text = text;
