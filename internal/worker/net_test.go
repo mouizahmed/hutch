@@ -77,6 +77,16 @@ func TestBuildFilterRulesAllowlistAndOpen(t *testing.T) {
 		t.Fatalf("allowlist rules must drop all other direct FORWARD egress:\n%s", alRules)
 	}
 
+	// Nothing a box sends is let through for being on an open connection, or a
+	// tighter policy would leave those open.
+	for _, rules := range []string{openRules, alRules} {
+		for _, line := range strings.Split(rules, "\n") {
+			if strings.Contains(line, "ESTABLISHED") && !strings.Contains(line, "! -i tap0") && !strings.Contains(line, "--ctdir REPLY") {
+				t.Errorf("rule accepts what a box sends on any open connection: %q", line)
+			}
+		}
+	}
+
 	denyRules := buildFilterRules(nil, "deny")
 	if !strings.Contains(denyRules, "-A FORWARD -i tap0 -j DROP\n") {
 		t.Fatalf("deny rules must drop all direct FORWARD egress:\n%s", denyRules)

@@ -290,7 +290,8 @@ func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) err
 	if err != nil {
 		return fmt.Errorf("keys proxy for %s: %w", box, err)
 	}
-	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow, egress: pol}, ReadHeaderTimeout: time.Minute}
+	closed, cancel := context.WithCancel(context.Background())
+	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow, egress: pol, closed: closed, cut: cancel}, ReadHeaderTimeout: time.Minute}
 	p.listeners[ns] = served{l, srv}
 	p.listenerBoxes[ns] = box
 	go srv.Serve(l)
@@ -306,6 +307,8 @@ func (s served) Close() error {
 	// The listener first: the server only closes it once Serve has started.
 	err := s.Listener.Close()
 	s.srv.Close()
+	// The server forgets a connection once it hands it over to a tunnel.
+	s.srv.Handler.(*boxHandler).cut()
 	return err
 }
 
@@ -380,6 +383,8 @@ type boxHandler struct {
 	box    string
 	allow  []string
 	egress EgressPolicy
+	closed context.Context // done when this policy's listener is closed
+	cut    context.CancelFunc
 }
 
 func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -418,6 +423,12 @@ func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	defer context.AfterFunc(h.closed, func() {
+		conn.Close()
+		if up != nil {
+			up.Close()
+		}
+	})()
 	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
 		conn.Close()
 		if up != nil {
