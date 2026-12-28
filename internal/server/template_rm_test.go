@@ -258,6 +258,12 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 	}
 	mcpRemove(reader, true, "forbidden")
 	mcpRemove(restricted, true, "box allowlist")
+	for _, path := range []string{"", "/demo/template-box", "/demo/template-build", "/demo/template-publish", "/demo/templates/3/use"} {
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/environments"+path, restricted, map[string]any{})
+		if msg := string(wantStatus(t, resp, http.StatusForbidden, "POST environments"+path)); !strings.Contains(msg, "box allowlist") {
+			t.Errorf("POST environments%s with a box allowlist: %s", path, msg)
+		}
+	}
 	mcpRemove(writer, false, "box-from-v3")
 	mcpRemove(writer, true, "")
 	remove(writer, "3", http.StatusNotFound)

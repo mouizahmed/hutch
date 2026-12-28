@@ -15,5 +15,10 @@
   },
   "devDependencies": {
     "wrangler": "4.173.1"
+  },
+  "overrides": {
+    "css-select": "7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.0"
   }
 }

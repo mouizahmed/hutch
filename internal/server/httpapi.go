@@ -83,18 +83,18 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetUp))
 	mux.HandleFunc("DELETE /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetDown))
 	mux.HandleFunc("GET /v1/environments", s.withAuth("boxes:read", s.httpEnvironments))
-	mux.HandleFunc("POST /v1/environments", s.withMachineAuth("boxes:write", s.httpEnvironmentCreate))
+	mux.HandleFunc("POST /v1/environments", s.withTemplateAuth(s.withMachineAuth, s.httpEnvironmentCreate))
 	mux.HandleFunc("GET /v1/environments/{id}", s.withAuth("boxes:read", s.httpEnvironmentDetail))
 	mux.HandleFunc("PATCH /v1/environments/{id}", s.withMachineAuth("admin", s.httpEnvironmentUpdate))
 	mux.HandleFunc("DELETE /v1/environments/{id}", s.withMachineAuth("admin", s.httpEnvironmentDelete))
 	mux.HandleFunc("PUT /v1/environments/{id}/repos", s.withMachineAuth("admin", s.httpEnvironmentReposPut))
 	mux.HandleFunc("POST /v1/environments/{id}/repos", s.withMachineAuth("admin", s.httpEnvironmentRepoAdd))
 	mux.HandleFunc("DELETE /v1/environments/{id}/repos", s.withMachineAuth("admin", s.httpEnvironmentRepoDelete))
-	mux.HandleFunc("POST /v1/environments/{id}/template-box", s.withAuth("boxes:write", s.httpEnvironmentTemplateBox))
-	mux.HandleFunc("POST /v1/environments/{id}/template-build", s.withAuth("boxes:write", s.httpEnvironmentTemplateBuild))
-	mux.HandleFunc("POST /v1/environments/{id}/template-publish", s.withAuth("boxes:write", s.httpEnvironmentTemplatePublish))
-	mux.HandleFunc("DELETE /v1/environments/{id}/templates/{version}", s.withAuth("boxes:write", s.httpRemoveTemplateVersion))
-	mux.HandleFunc("POST /v1/environments/{id}/templates/{version}/use", s.withAuth("boxes:write", s.httpUseTemplateVersion))
+	mux.HandleFunc("POST /v1/environments/{id}/template-box", s.withTemplateAuth(s.withAuth, s.httpEnvironmentTemplateBox))
+	mux.HandleFunc("POST /v1/environments/{id}/template-build", s.withTemplateAuth(s.withAuth, s.httpEnvironmentTemplateBuild))
+	mux.HandleFunc("POST /v1/environments/{id}/template-publish", s.withTemplateAuth(s.withAuth, s.httpEnvironmentTemplatePublish))
+	mux.HandleFunc("DELETE /v1/environments/{id}/templates/{version}", s.withTemplateAuth(s.withAuth, s.httpRemoveTemplateVersion))
+	mux.HandleFunc("POST /v1/environments/{id}/templates/{version}/use", s.withTemplateAuth(s.withAuth, s.httpUseTemplateVersion))
 	mux.HandleFunc("POST /v1/environments/{id}/doctor", s.withAuth("admin", s.httpEnvironmentDoctor))
 	mux.HandleFunc("POST /v1/environments/{id}/apply-config", s.withAuth("admin", s.httpEnvironmentApplyConfig))
 	mux.HandleFunc("GET /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsGet))
@@ -457,6 +457,16 @@ func (s *Server) withMachineAuth(scope string, fn authedHandler) http.HandlerFun
 	return s.auth(scope, false, false, func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 		if tok.Environment != "" {
 			writeJSONError(w, http.StatusForbidden, "forbidden: environment-scoped tokens cannot access machine endpoints")
+			return
+		}
+		fn(w, r, tok)
+	})
+}
+
+func (s *Server) withTemplateAuth(with func(string, authedHandler) http.HandlerFunc, fn authedHandler) http.HandlerFunc {
+	return with("boxes:write", func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+		if len(tok.Boxes) > 0 {
+			writeJSONError(w, http.StatusForbidden, "forbidden: making an environment and changing its templates require a token without a box allowlist")
 			return
 		}
 		fn(w, r, tok)

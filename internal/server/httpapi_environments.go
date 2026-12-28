@@ -25,8 +25,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
 
-const templateBoxScopeError = "forbidden: removing or choosing a template version requires a token without a box allowlist"
-
 type httpGitRepo struct {
 	ID            string   `json:"id"`
 	FullName      string   `json:"full_name"`
@@ -1172,10 +1170,6 @@ func (s *Server) runTemplateOp(w http.ResponseWriter, r *http.Request, tok *api.
 // pathTemplateVersion is the version of a /v1/environments/{id}/templates/{version}
 // request the token may change; without one it has answered.
 func (s *Server) pathTemplateVersion(w http.ResponseWriter, r *http.Request, tok *api.APIToken) (environment string, version int, ok bool) {
-	if len(tok.Boxes) > 0 {
-		writeJSONError(w, http.StatusForbidden, templateBoxScopeError)
-		return "", 0, false
-	}
 	environment, ok = s.authorizeEnvironment(w, tok, r.PathValue("id"))
 	if !ok {
 		return "", 0, false
