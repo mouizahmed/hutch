@@ -76,6 +76,7 @@ type crashes struct {
 	secrets   []string // the secret files the environment has
 	setting   []string // what the user's settings may say
 	cutAt     time.Time
+	killedAt  time.Time                // when the last VM was killed
 	cutOn     string                   // the machine
 	synced    time.Time                // what was answered before is on the disk
 	settledAt time.Time                // and so are the saves from before this
@@ -309,11 +310,13 @@ func (c *crashes) run(rng *rand.Rand) {
 		c.slow(child, "", skip, 2.5+3*rng.Float64())
 	}
 	victim := ""
+	var killed *crashBox
 	if up := c.names(func(b *crashBox) bool { return b.up && !b.leaving }); cut == "kill a VM" {
 		if len(up) == 0 {
 			cut = "kill"
 		} else {
 			victim = up[rng.IntN(len(up))]
+			killed = c.boxes[victim]
 			host = c.hostOf(victim)
 		}
 	}
@@ -366,6 +369,12 @@ func (c *crashes) run(rng *rand.Rand) {
 		}
 	}
 	c.judge(append(found, c.outlived...))
+	// A copy not answered before its source's VM was killed may have only its disk.
+	for _, b := range c.boxes {
+		if killed != nil && b.from == killed && (b.made.IsZero() || b.made.After(c.killedAt)) {
+			b.cold, b.held = true, false
+		}
+	}
 	if c.wentBack {
 		if err := c.goBack(); err != nil {
 			c.t.Fatal(err)
@@ -463,13 +472,17 @@ func (c *crashes) cut(kind, host, victim, first string, again time.Duration) {
 		"kill a VM": `kill -9 $(python3 -c 'import json; print(json.load(open("` + boxesDir + victim + `/box.json"))["pid"])')`,
 		"restart":   uncount + "systemctl restart hutchd",
 	}[kind]
-	if kind == "power" {
+	if kind == "power" || kind == "kill a VM" {
 		if _, err := onHost(host, first+" true"); err != nil {
 			c.t.Fatal(err)
 		}
-		first, script = "", python(powerCut)
+		first = ""
 		c.mu.Lock()
-		c.cutAt = time.Now()
+		if kind == "power" {
+			script, c.cutAt = python(powerCut), time.Now()
+		} else {
+			c.killedAt = time.Now()
+		}
 		c.mu.Unlock()
 	}
 	out, err := onHost(host, first+" "+script)
