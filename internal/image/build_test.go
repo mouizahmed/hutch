@@ -139,9 +139,11 @@ func TestImageNames(t *testing.T) {
 // The private-range drops are in the raw table, ahead of the CNI plugin's
 // FORWARD rules, which accept a build step's traffic before any FORWARD drop.
 func TestFirewallRulesRaw(t *testing.T) {
-	n, wireServer := 0, false
+	if !slices.Contains(blocked, "168.63.129.16/32") {
+		t.Error("a build step reaches Azure's WireServer")
+	}
+	n := 0
 	for _, r := range firewallRules() {
-		wireServer = wireServer || r.table == "raw" && slices.Contains(r.rule, "168.63.129.16/32")
 		if r.rule[0] == "PREROUTING" {
 			n++
 			if r.table != "raw" {
@@ -152,11 +154,8 @@ func TestFirewallRulesRaw(t *testing.T) {
 			t.Errorf("rule %v in FORWARD: the CNI plugin's rules come first", r.rule)
 		}
 	}
-	if n != len(blocked)+1 {
-		t.Errorf("%d raw drops, want %d", n, len(blocked)+1)
-	}
-	if !wireServer {
-		t.Error("a build step reaches Azure's WireServer")
+	if n != len(blocked) {
+		t.Errorf("%d raw drops, want %d", n, len(blocked))
 	}
 }
 
