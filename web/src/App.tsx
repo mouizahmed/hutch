@@ -707,15 +707,23 @@ export function App() {
   };
 
   const handleWake = async (box: Box) => {
-    const updated = await api.wakeBox(box.id);
-    applyBoxes({ type: "box", box: updated });
-    notify(`Woke ${box.id}`);
+    try {
+      const updated = await api.wakeBox(box.id);
+      applyBoxes({ type: "box", box: updated });
+      notify(`Woke ${box.id}`);
+    } catch (err) {
+      notify(errText(err, `Failed to wake ${box.id}`), 10_000);
+    }
   };
 
   const handleSleep = async (box: Box) => {
-    const updated = await api.sleepBox(box.id);
-    setBoxes((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
-    notify(`Put ${box.id} to sleep`);
+    try {
+      const updated = await api.sleepBox(box.id);
+      setBoxes((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
+      notify(`Put ${box.id} to sleep`);
+    } catch (err) {
+      notify(errText(err, `Failed to put ${box.id} to sleep`), 10_000);
+    }
   };
 
   const handleNewThread = async (
