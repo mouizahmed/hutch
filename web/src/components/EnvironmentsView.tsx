@@ -191,6 +191,7 @@ export function EnvironmentDetailPage({
   onNewBoxForEnvironment,
   onNewBoxFromSnapshot,
   operations,
+  onRunInBackground,
   onRunOperation,
   onFollowOperation,
   onDeleted,
@@ -209,6 +210,8 @@ export function EnvironmentDetailPage({
   onOpenBoxConsole: (box: Box) => void;
   onNewBoxForEnvironment: (environmentId: string) => void;
   onNewBoxFromSnapshot: (snapshot: string) => void;
+  /** Its toasts have the log. */
+  onRunInBackground: (title: string, subtitle: string, endpoint: string, body: Record<string, unknown>) => void;
   onRunOperation: (
     title: string,
     subtitle: string,
@@ -303,7 +306,8 @@ export function EnvironmentDetailPage({
       },
     });
   const source = from === "refs" ? { refs: buildRefs(refs) } : {};
-  const publish = (body: Record<string, unknown>) => run("Publish template", "template-publish", body);
+  const publish = (body: Record<string, unknown>) =>
+    onRunInBackground("Publishing template", environment.slug, environmentURL(environmentId, "/template-publish"), body);
   const toggleTemplateBox = async ({ id, state }: Box) => {
     const awake = state === "running";
     setBoxBusy(awake ? "sleeping..." : "waking...");
@@ -427,7 +431,7 @@ export function EnvironmentDetailPage({
                 </button>
               ) : (
                 <>
-                  <ActionButton icon={<Tools />} onClick={() => run("Build template", "template-build", source)}>
+                  <ActionButton icon={<Tools />} onClick={() => onRunInBackground("Building template", environment.slug, environmentURL(environmentId, "/template-build"), source)}>
                     Build
                   </ActionButton>
                   <ActionButton icon={<Camera />} onClick={() => publish(source)}>

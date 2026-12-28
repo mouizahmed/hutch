@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "./lib/dialogs";
 import { modalOpen } from "./lib/modals";
-import { type Message, notify } from "./lib/toasts";
+import { type Message, notify, toasts } from "./lib/toasts";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
@@ -147,6 +147,15 @@ function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | unde
       <path d="M973 0H1034V79H1149V115H1183V300H1122V137H1034V300H973Z" />
     </svg>
   );
+}
+
+interface WatchedOp {
+  title: string;
+  subtitle: string;
+  /** The button of the toast that says it's done, instead of the log's. */
+  open?: ((ev: OpStreamEvent) => Message["action"]) | undefined;
+  toast?: string;
+  text?: string;
 }
 
 const TEMPLATE_WORK = new Set(["environment_create", "template_box", "template_build", "template_publish"]);
@@ -539,6 +548,66 @@ export function App() {
     [loadFleet],
   );
 
+  // The operations started here whose end is still to be told.
+  const watched = useRef(new Map<string, WatchedOp>());
+  const openLog = useRef("");
+  openLog.current = activeOp?.opId ?? "";
+
+  const watchOp = useCallback(
+    async (id: string) => {
+      const w = watched.current.get(id);
+      if (!w) return;
+      const op = await api.getOperation(id).catch(() => null);
+      if (!op || watched.current.get(id) !== w) return;
+      const action = { label: "View log", onPress: () => void api.getOperation(id).then((now) => runStreamingOp(w.title, w.subtitle, now), (e: unknown) => notify(errText(e))) };
+      if (op.state === "running") {
+        const text = `${w.title}: ${op.waiting || op.progress || "running"}`;
+        if (w.text === text) return;
+        if (w.toast) toasts.close(w.toast);
+        w.text = text;
+        w.toast = toasts.add({ text, running: true, action });
+        return;
+      }
+      watched.current.delete(id);
+      if (w.toast) toasts.close(w.toast);
+      if (openLog.current === id) return; // it says so itself
+      if (op.state === "done") {
+        const ev: OpStreamEvent = { type: "done", ...op.result };
+        toasts.add({ text: doneMessage(ev), action: w.open?.(ev) ?? action }, { timeout: 15_000 });
+      } else {
+        const why = op.state === "interrupted" ? "hutchd restarted before it finished" : op.error || op.state;
+        toasts.add({ text: `${w.title} failed: ${why}`, action });
+      }
+    },
+    [runStreamingOp],
+  );
+
+  /** Starts endpoint's operation, and says how it goes in toasts that open its log. */
+  const runInBackground = useCallback(
+    async (title: string, subtitle: string, endpoint: string, body: Record<string, unknown>, open?: WatchedOp["open"]) => {
+      const starting = toasts.add({ text: `${title}...`, running: true });
+      const controller = new AbortController();
+      let id = "";
+      try {
+        await api.streamOperation(endpoint, body, {
+          signal: controller.signal,
+          onEvent: (ev) => {
+            if (ev.type !== "operation" || !ev.id) return;
+            id = ev.id;
+            controller.abort(); // it goes on by itself
+          },
+        });
+      } catch (e) {
+        if (!id) toasts.add({ text: `${title} failed: ${errText(e)}` });
+      }
+      toasts.close(starting);
+      if (!id) return;
+      watched.current.set(id, { title, subtitle, open });
+      await watchOp(id);
+    },
+    [watchOp],
+  );
+
   useEffect(() => {
     void loadFleet();
   }, [loadFleet]);
@@ -574,6 +643,7 @@ export function App() {
       setOperations((prev) => applyOperationEvent(prev, ev));
       // An environment's page lists its boxes.
       if (ev.type === "box_removed" || (ev.type === "box" && ev.box.creating)) setEnvironmentRefreshSeq((n) => n + 1);
+      if (ev.type === "operation") void watchOp(ev.operation.id);
       // What it made shows whether or not its log was still open.
       if (ev.type === "operation" && ev.operation.state !== "running") {
         void loadFleet();
@@ -582,9 +652,12 @@ export function App() {
     }, (live) => {
       setSseLive(live);
       // The stream starts with the ones still running.
-      if (live) setOperations([]);
+      if (live) {
+        setOperations([]);
+        for (const id of watched.current.keys()) void watchOp(id);
+      }
     });
-  }, [session?.authenticated, eventsSeq, loadFleet, applyBoxes]);
+  }, [session?.authenticated, eventsSeq, loadFleet, applyBoxes, watchOp]);
 
   const activeBox = useMemo(() => {
     if (route.page === "box" || route.page === "git" || route.page === "files") {
@@ -1246,6 +1319,7 @@ export function App() {
                 setOverlay({ kind: "createBox", environment: pid });
               }}
               onNewBoxFromSnapshot={(snapshot) => setOverlay({ kind: "createBox", snapshot })}
+              onRunInBackground={(title, subtitle, endpoint, body) => void runInBackground(title, subtitle, endpoint, body)}
               onRunOperation={(title, subtitle, endpoint, body, opts) => {
                 runStreamingOp(title, subtitle, endpoint, body, opts);
               }}
@@ -1371,16 +1445,14 @@ export function App() {
             close();
             // The size and image are in its recipe by now, if it's registered.
             const { ref, refs } = req;
-            runStreamingOp(
-              req.mode === "publish" ? "Add environment: build & publish" : "Add environment: boot template box",
-              req.slug ?? "",
+            void runInBackground(
+              `Adding ${req.slug ?? "the environment"}`,
+              req.mode === "publish" ? "Builds and publishes its template" : "Boots its template box",
               id ? environmentURL(id, `/${build}`) : "/v1/environments",
               id ? { ref, refs } : { ...createEnvironmentBody(req) },
-              {
-                onDone: (ev) => {
-                  const done = id || ev.environment?.id;
-                  if (done) navigate({ page: "environment", id: done });
-                },
+              (ev) => {
+                const made = id || ev.environment?.id;
+                return made ? { label: "Open", onPress: () => navigate({ page: "environment", id: made }) } : undefined;
               },
             );
           }}
@@ -1479,7 +1551,7 @@ export function App() {
           box={overlay.box}
           onClose={close}
           onSubmit={(body) =>
-            runStreamingOp(`Resize ${overlay.box.id}`, `POST /v1/boxes/${overlay.box.id}/resize`, `/v1/boxes/${encodeURIComponent(overlay.box.id)}/resize`, body)
+            void runInBackground(`Resizing ${overlay.box.id}`, `POST /v1/boxes/${overlay.box.id}/resize`, `/v1/boxes/${encodeURIComponent(overlay.box.id)}/resize`, body)
           }
         />
       )}
@@ -1489,7 +1561,7 @@ export function App() {
           workers={workers}
           onClose={close}
           onSubmit={(body) =>
-            runStreamingOp(`Move ${overlay.box.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(overlay.box.id)}/move`, body)
+            void runInBackground(`Moving ${overlay.box.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(overlay.box.id)}/move`, body)
           }
         />
       )}
