@@ -1719,3 +1719,28 @@ func TestTheCLIMaySendMore(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// --boxes alone makes an admin token, which must not be able to make itself one
+// without the list.
+func TestBoxLimitedAdminCannotLeaveItsBoxes(t *testing.T) {
+	s := newTestServer(t)
+	res, err := s.createToken(api.TokenCreateParams{Name: "one box", Boxes: []string{"alpha"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.HTTPHandler()
+	for _, c := range []struct{ method, path, body string }{
+		{"POST", "/v1/tokens", `{"name":"wider","scopes":["admin"]}`},
+		{"GET", "/v1/config", ""},
+		{"GET", "/v1/environments/x/secrets", ""},
+		{"POST", "/v1/environments/x/apply-config", "{}"},
+	} {
+		r := httptest.NewRequest(c.method, "http://127.0.0.1"+c.path, strings.NewReader(c.body))
+		r.Header.Set("Authorization", "Bearer "+res.Secret)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s %s: %d %s", c.method, c.path, w.Code, w.Body)
+		}
+	}
+}
