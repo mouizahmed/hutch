@@ -483,13 +483,13 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "Interactive serial console over WebSocket (admin; never wakes the box)", query: []apiParam{q("token", "A token, for browsers"), qInt("cols", "Terminal width"), qInt("rows", "Terminal height")}, status: http.StatusSwitchingProtocols, media: mediaWS},
 	},
 	"/v1/boxes/{id}/ports/{port}": {
-		"get": {summary: "Reverse-proxy HTTP and WebSocket traffic to a port inside a box (auto-wakes asleep boxes)", query: withWake(q("token", "A token, for browsers")), media: mediaAny},
+		"get": {summary: "Reverse-proxy HTTP and WebSocket traffic to a port inside a box (boxes:write; auto-wakes asleep boxes)", query: withWake(q("token", "A token, for browsers")), media: mediaAny},
 	},
 	"/v1/boxes/{id}/ports/{port}/{rest}": {
 		"get": {summary: "Reverse-proxy to a path under a port inside a box (any method, as /v1/boxes/{id}/ports/{port})", query: withWake(q("token", "A token, for browsers")), media: mediaAny},
 	},
 	"/v1/boxes/{id}/ports/{port}/link": {
-		"get": {summary: "Get a link that opens a box port on the preview origin", query: withWake(), resp: ty[previewLinkHTTPResponse]()},
+		"get": {summary: "Get a link that opens a box port on the preview origin (boxes:write)", query: withWake(), resp: ty[previewLinkHTTPResponse]()},
 	},
 	"/v1/boxes/{id}/ports/{port}/shares": {
 		"post": {

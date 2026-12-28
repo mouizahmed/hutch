@@ -1744,3 +1744,24 @@ func TestBoxLimitedAdminCannotLeaveItsBoxes(t *testing.T) {
 		}
 	}
 }
+
+func TestReadingABoxDoesNotReachItsPorts(t *testing.T) {
+	s := newTestServer(t)
+	h := s.HTTPHandler()
+	for scope, refused := range map[string]bool{"boxes:read": true, "boxes:write": false} {
+		res, err := s.createToken(api.TokenCreateParams{Name: scope, Scopes: []string{scope}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"POST /v1/boxes/alpha/ports/80", "GET /v1/boxes/alpha/ports/80/x", "GET /v1/boxes/alpha/ports/80/link"} {
+			method, url, _ := strings.Cut(path, " ")
+			r := httptest.NewRequest(method, "http://127.0.0.1"+url, nil)
+			r.Header.Set("Authorization", "Bearer "+res.Secret)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if (w.Code == http.StatusForbidden) != refused {
+				t.Errorf("%s with %s: %d %s", path, scope, w.Code, w.Body)
+			}
+		}
+	}
+}
