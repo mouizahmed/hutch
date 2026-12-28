@@ -106,6 +106,24 @@ func TestNetworkPolicy(t *testing.T) {
 	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"open"}`, nil)
 	reaches(t, call, id, "opened while running", "open", reachesAll)
 
+	// Connections open when the policy tightens are cut with the rest.
+	inBox(t, id, `cat >/tmp/held.sh <<'EOF'
+if [ $1 = direct ]; then exec 3<>/dev/tcp/example.com/80
+else exec 3<>/dev/tcp/169.254.0.21/3128; printf 'CONNECT example.com:80 HTTP/1.1\r\nHost: example.com:80\r\n\r\n' >&3; while read -r l <&3 && [ ${#l} -gt 1 ]; do :; done; fi
+req() { printf 'HEAD / HTTP/1.1\r\nHost: example.com\r\n\r\n' >&3; }
+req; while read -t 8 -r l <&3 && [ ${#l} -gt 1 ]; do echo "$l"; done >/tmp/held-$1
+touch /tmp/ready-$1; while [ ! -e /tmp/go ]; do sleep 1; done
+req; timeout 8 head -n1 <&3 >/tmp/after-$1
+EOF
+for how in direct proxy; do nohup bash /tmp/held.sh $how >/dev/null 2>&1 & done
+timeout 30 sh -c 'until [ -e /tmp/ready-direct ] && [ -e /tmp/ready-proxy ]; do sleep 1; done'`)
+	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"deny"}`, nil)
+	held := inBox(t, id, `touch /tmp/go; sleep 10; for how in direct proxy; do echo "$how before=$(grep -c 200 /tmp/held-$how) after=$(grep -c HTTP /tmp/after-$how)"; done`)
+	if want := "direct before=1 after=0\nproxy before=1 after=0"; strings.TrimSpace(held) != want {
+		t.Errorf("connections held open across deny: %q, want %q", held, want)
+	}
+	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"open"}`, nil)
+
 	// Every way of copying a blocked box gives a blocked one. The source stays
 	// asleep while the copies are made.
 	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"deny"}`, nil)

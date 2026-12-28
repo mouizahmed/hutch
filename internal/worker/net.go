@@ -191,7 +191,10 @@ func inRanges(addr netip.Addr, prefixes []netip.Prefix) bool {
 func buildFilterRules(allow []string, egress keys.EgressMode) string {
 	var b strings.Builder
 	b.WriteString("*filter\n")
-	b.WriteString("-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
+	// What the box sends on a connection it opened is judged packet by packet, so
+	// a tighter policy reaches the connections already open.
+	b.WriteString("-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
+	b.WriteString("-A FORWARD -i tap0 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT\n")
 	b.WriteString(allowRules(allow))
 	if egress.Restricted() {
 		b.WriteString("-A FORWARD -i tap0 -j DROP\n")
