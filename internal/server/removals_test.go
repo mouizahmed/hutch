@@ -63,6 +63,8 @@ func (d *deleting) restart() {
 		w.sess.Close()
 	}
 	d.s.mu.Unlock()
+	eventually(d.t, "the machines are connected", func() bool { return len(d.s.connectedWorkers()) == 0 })
+	d.s.store.close()
 	s, err := New(Config{Dir: d.s.cfg.Dir})
 	if err != nil {
 		d.t.Fatal(err)
