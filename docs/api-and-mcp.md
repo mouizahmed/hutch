@@ -83,7 +83,7 @@ The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, `hutch_remove_templat
 - `GET /v1/boxes/{id}/workspace/download?path=...` — download a `/workspace` file as `application/octet-stream` (up to 32 MiB)
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
 - `GET /v1/boxes/{id}/attach` — WebSocket PTY attach (native v4 thread or `?shell=true`, binary stdin/stdout frames + JSON `resize`/`visibility`/`exit` control frames; supports `Authorization: Bearer` or `?token=` for browsers)
-- `ANY /v1/boxes/{id}/ports/{port}/{rest...}` — HTTP & WebSocket reverse-proxy to a port inside the box (auto-wakes asleep boxes; strips Hutch auth tokens before forwarding; sets `X-Forwarded-Prefix`)
+- `ANY /v1/boxes/{id}/ports/{port}/{rest...}` — HTTP & WebSocket reverse-proxy to a port inside the box. Needs `boxes:write`, preview links too, since what listens there may act on a request (auto-wakes asleep boxes; strips Hutch auth tokens before forwarding; sets `X-Forwarded-Prefix`)
 - `POST /v1/boxes/{id}/fork` — copy a box, running or asleep, as it is now
 - `GET /v1/boxes/{id}/git/{status,diff,branches,log,stashes,...}`, `POST /v1/boxes/{id}/git/{op}`, `POST /v1/boxes/{id}/git/apply` — read a box's git state and stage, commit, branch, fetch, pull (fast-forward only) and push (never forced); also `git/worktrees`, `git/blame`, `git/compare`, `git/commits/{sha}`, `git/pr` and `git/pr-draft`; `?repo=<path>` picks one of [several repositories](#environments)
 - `POST /v1/boxes/{id}/pr` — push the box's branch and open a pull request (`base`, `title`, `body`, `draft`, `repo`)

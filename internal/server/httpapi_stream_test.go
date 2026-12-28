@@ -154,6 +154,10 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	readSecret := readRes.Secret
+	writeRes, err := s.createToken(api.TokenCreateParams{Name: "rw", Scopes: []string{"boxes:write"}, Boxes: []string{"box-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
@@ -233,7 +237,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	mu.Unlock()
 
 	// 4. HTTP Port Preview Proxy with ?token= query auth (browser iframe style) — must strip token & Authorization!
-	proxyURL := ts.URL + "/v1/boxes/box-1/ports/3000/api/items" + "?foo=bar&token=" + readSecret
+	proxyURL := ts.URL + "/v1/boxes/box-1/ports/3000/api/items" + "?foo=bar&token=" + writeRes.Secret
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, proxyURL, nil)
 	req.Header.Set("Authorization", "Bearer "+adminSecret)
 	resp, err := http.DefaultClient.Do(req)
@@ -264,7 +268,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	mu.Unlock()
 
 	// 5. WebSocket upgrade THROUGH the HTTP Port Preview Proxy (e.g. Vite/Next HMR).
-	hmrWSURL := "ws" + strings.TrimPrefix(ts.URL+"/v1/boxes/box-1/ports/3000/_hmr", "http") + "?token=" + readSecret
+	hmrWSURL := "ws" + strings.TrimPrefix(ts.URL+"/v1/boxes/box-1/ports/3000/_hmr", "http") + "?token=" + writeRes.Secret
 	hmrConn, err := ws.Dial(t.Context(), hmrWSURL, nil)
 	if err != nil {
 		t.Fatalf("port proxy WebSocket dial: %v", err)

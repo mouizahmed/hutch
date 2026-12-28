@@ -139,7 +139,7 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/boxes/{id}/threads/{n}", s.withBoxAuth("boxes:write", s.httpDeleteThread))
 	mux.HandleFunc("GET /v1/boxes/{id}/console", s.withBoxAuth("boxes:read", s.httpBoxConsole))
 	mux.HandleFunc("GET /v1/boxes/{id}/status", s.withBoxAuth("boxes:read", s.httpBoxStatus))
-	mux.HandleFunc("GET /v1/boxes/{id}/ports/{port}/link", s.withBoxAuth("boxes:read", s.httpPortPreviewLink))
+	mux.HandleFunc("GET /v1/boxes/{id}/ports/{port}/link", s.withBoxAuth("boxes:write", s.httpPortPreviewLink))
 
 	s.registerBoxOpRoutes(mux)
 	s.registerOperationRoutes(mux)
@@ -148,8 +148,8 @@ func (s *Server) apiRoutes() *http.ServeMux {
 
 	// Browsers can't set headers, so this route takes ?token=.
 	mux.HandleFunc("GET /v1/boxes/{id}/attach", s.withBoxAuthQuery("exec", s.httpAttachBox))
-	mux.HandleFunc("/v1/boxes/{id}/ports/{port}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
-	mux.HandleFunc("/v1/boxes/{id}/ports/{port}/{rest...}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
+	mux.HandleFunc("/v1/boxes/{id}/ports/{port}", s.withBoxAuthQuery("boxes:write", s.httpProxyPort))
+	mux.HandleFunc("/v1/boxes/{id}/ports/{port}/{rest...}", s.withBoxAuthQuery("boxes:write", s.httpProxyPort))
 
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
 
