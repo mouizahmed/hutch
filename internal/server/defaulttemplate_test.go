@@ -118,7 +118,7 @@ func TestDefaultTemplateBuildFailsAndIsBuiltAgain(t *testing.T) {
 		want          string
 	}{
 		{"boot stalls", hang, works, "start hutch-default-w1: no progress for 500ms"},
-		{"install stalls", works, hang, "install agent-browser and tuistory: no progress for 500ms"},
+		{"install stalls", works, hang, "install gh, agent-browser and tuistory: no progress for 500ms"},
 		{"boot fails", func(context.Context) error { return errors.New("no kernel") }, works, "no kernel"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

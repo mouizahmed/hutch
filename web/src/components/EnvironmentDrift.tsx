@@ -14,10 +14,13 @@ function appliedSummary(version: number, boxes: number, failed: number): string 
 /** What has moved on since the template was published and boxes were made. */
 export function DriftBanners({
   detail,
+  building,
   onRebuild,
   onChanged,
 }: {
   detail: EnvironmentDetail;
+  /** A build or publish of the template is running. */
+  building: boolean;
   onRebuild: () => void;
   onChanged: () => Promise<void>;
 }) {
@@ -42,7 +45,7 @@ export function DriftBanners({
 
   return (
     <>
-      {detail.template_stale && (
+      {detail.template_stale && !building && (
         <div className={banner}>
           <span className="flex min-w-0 items-center gap-2.5">
             <AlertTriangle className="h-5 w-5 shrink-0 text-warn" />

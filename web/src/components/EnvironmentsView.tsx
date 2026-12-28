@@ -343,7 +343,7 @@ export function EnvironmentDetailPage({
         </div>
       </div>
 
-      <DriftBanners detail={detail} onRebuild={() => publish({})} onChanged={changed} />
+      <DriftBanners detail={detail} building={running?.op.kind === "template_build" || running?.op.kind === "template_publish"} onRebuild={() => publish({})} onChanged={changed} />
 
       <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 pr-2.5 pl-5">

@@ -491,10 +491,10 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 	if err := s.installAll(ctx, w, box, missing, stdout); err != nil {
 		return err
 	}
-	step(stdout, "install agent-browser and tuistory")
+	step(stdout, "install gh, agent-browser and tuistory")
 	for _, user := range []string{"root", "dev"} {
 		if err := s.runStep(ctx, w, box, api.ExecParams{User: user, Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
-			return fmt.Errorf("install agent-browser and tuistory: %w", err)
+			return fmt.Errorf("install gh, agent-browser and tuistory: %w", err)
 		}
 	}
 	if l.UserSetup != "" {
