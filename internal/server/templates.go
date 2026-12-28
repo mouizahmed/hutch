@@ -162,7 +162,52 @@ func errSlugTaken(slug, box string) error {
 }
 
 func step(out io.Writer, format string, args ...any) {
-	fmt.Fprintf(out, "\n==> "+format+"\n", args...)
+	title := fmt.Sprintf(format, args...)
+	if t, ok := out.(*stepTimes); ok {
+		t.begin(title)
+	}
+	fmt.Fprintf(out, "\n==> %s\n", title)
+}
+
+// stepTimes is an operation's output that ends with how long each step took.
+type stepTimes struct {
+	io.Writer
+	start time.Time
+	mu    sync.Mutex
+	steps []timedStep
+}
+
+type timedStep struct {
+	title string
+	at    time.Time
+}
+
+func timeSteps(out io.Writer) *stepTimes { return &stepTimes{Writer: out, start: time.Now()} }
+
+func (t *stepTimes) begin(title string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.steps = append(t.steps, timedStep{title, time.Now()})
+}
+
+// print leaves out the steps that took no time to speak of.
+func (t *stepTimes) print() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.steps) == 0 {
+		return
+	}
+	end := time.Now()
+	fmt.Fprintf(t.Writer, "\nTook %s\n", end.Sub(t.start).Round(time.Second))
+	for i, s := range t.steps {
+		until := end
+		if i+1 < len(t.steps) {
+			until = t.steps[i+1].at
+		}
+		if d := until.Sub(s.at).Round(time.Second); d > 0 {
+			fmt.Fprintf(t.Writer, "%8s  %s\n", d, s.title)
+		}
+	}
 }
 
 // stepStall is how long a step that prints as it goes may say nothing before
@@ -221,13 +266,15 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 	if err != nil {
 		return nil, err
 	}
-	stdout, stderr := out.Writers()
+	plain, stderr := out.Writers()
 	id := templateBoxID(environment)
-	unlock, err := s.lockBuild(ctx, id, stdout)
+	unlock, err := s.lockBuild(ctx, id, plain)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
+	stdout := timeSteps(plain)
+	defer stdout.print()
 	return s.buildBox(ctx, environment, p, id, stdout, stderr, false)
 }
 
@@ -593,13 +640,15 @@ func (s *Server) templatePublish(ctx context.Context, params json.RawMessage, ou
 	if err != nil {
 		return nil, err
 	}
-	stdout, stderr := out.Writers()
+	plain, stderr := out.Writers()
 	id := templateBoxID(environment)
-	unlock, err := s.lockBuild(ctx, id, stdout)
+	unlock, err := s.lockBuild(ctx, id, plain)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
+	stdout := timeSteps(plain)
+	defer stdout.print()
 	m, err := s.store.meta(id)
 	if err != nil {
 		return nil, err

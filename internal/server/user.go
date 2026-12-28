@@ -531,7 +531,7 @@ func (s *Server) installAll(ctx context.Context, w *workerConn, box string, all 
 			err := s.runInstall(ctx, w, box, a, &out, &out)
 			mu.Lock()
 			defer mu.Unlock()
-			step(stdout, "install %s (%s)", a.Name, time.Since(start).Round(time.Second))
+			fmt.Fprintf(stdout, "\n==> install %s (%s)\n", a.Name, time.Since(start).Round(time.Second))
 			stdout.Write(out.Bytes())
 			if err != nil {
 				return fmt.Errorf("install %s: %w", a.Name, err)
