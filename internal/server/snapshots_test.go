@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -110,6 +111,69 @@ func TestBoxFromSnapshot(t *testing.T) {
 	v.call(http.MethodDelete, "/v1/snapshots/before", nil, http.StatusOK)
 	v.call(http.MethodGet, "/v1/snapshots/before", nil, http.StatusNotFound)
 	v.call(http.MethodDelete, "/v1/environments/app", nil, http.StatusOK)
+}
+
+// A copy waits for room like any box, and a sleep or delete of what it copies,
+// which would have to wait for it, calls it off.
+func TestCopyWaitsForRoom(t *testing.T) {
+	old := defaultWaits
+	defaultWaits.room = 20 * time.Millisecond
+	t.Cleanup(func() { defaultWaits = old })
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{".": "app"})
+	v.template("app", map[string]any{})
+	v.fork(e.ID, "src")
+	if _, err := v.s.saveSnapshot(t.Context(), "src", "saved"); err != nil {
+		t.Fatal(err)
+	}
+	limit := func(n int) {
+		t.Helper()
+		d, err := v.s.store.config("machine")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := v.s.store.putConfig("machine", d.Version, fmt.Sprintf("version = 1\nlimits.awake_boxes = %d\n", n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued := func(id, source string) <-chan error {
+		t.Helper()
+		limit(1)
+		copying := background(func() error {
+			_, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: id, Source: source}), nil)
+			return err
+		})
+		waits(t, copying)
+		eventually(t, id+" is not waiting for room", func() bool { return v.s.queued.Load() == 1 })
+		return copying
+	}
+	calledOff := func(id, source string, why error, call func() error) {
+		t.Helper()
+		copying := queued(id, source)
+		if err := ends(t, background(call)); err != nil {
+			t.Fatal(err)
+		}
+		if err := ends(t, copying); !errors.Is(err, why) {
+			t.Fatalf("copy of %s: %v, want %v", source, err, why)
+		}
+		if _, err := v.s.store.box(id); rpc.KindOf(err) != rpc.NotFound {
+			t.Fatalf("%s is there: %v", id, err)
+		}
+	}
+
+	copying := queued("copy", "src")
+	limit(2)
+	if err := ends(t, copying); err != nil {
+		t.Fatal(err)
+	}
+	calledOff("copy-of-running", "src", errSlept, func() error {
+		_, err := v.s.boxSleep(t.Context(), mustJSON(api.IDParams{ID: "src"}), nil)
+		return err
+	})
+	calledOff("copy-of-snapshot", "saved", errRemoved, func() error {
+		_, err := v.s.removeSnapshot(t.Context(), "saved")
+		return err
+	})
 }
 
 // A secret file changed in the box before it was saved isn't the environment's.

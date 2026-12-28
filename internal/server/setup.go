@@ -569,10 +569,21 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 			return nil, nil, fmt.Errorf("a fork of %s is made where %s is, on %s", n.source.ID, n.source.ID, w.info.Name)
 		}
 		n.Source = n.source.ID
-		// Refused before a running source is checkpointed.
-		if n.VCPUs > 0 || n.MemMiB > 0 {
-			size := need{vcpus: cmp.Or(n.VCPUs, n.source.VCPUs), memMiB: cmp.Or(n.MemMiB, n.source.MemMiB)}
-			if err := s.checkFits(size, w.id); err != nil {
+		// A copy is a box like any other and waits for room; a snapshot never runs.
+		release = func() {}
+		if !n.Snapshot {
+			size := need{
+				vcpus: cmp.Or(n.VCPUs, n.source.VCPUs), memMiB: cmp.Or(n.MemMiB, n.source.MemMiB),
+				creating: true, beside: true,
+			}
+			waiting, done := s.waitingCopy(ctx, n.source.ID)
+			defer done()
+			// Refused at once if the machine could never hold it, and before a
+			// running source is checkpointed.
+			if _, release, err = s.placeWait(waiting, size, w.id, n.ID, stderr); err != nil {
+				if waiting.Err() != nil && ctx.Err() == nil {
+					err = rpc.Errorf(rpc.Conflict, "%s wasn't copied: %w", n.source.ID, context.Cause(waiting))
+				}
 				return nil, nil, err
 			}
 		}
@@ -582,18 +593,20 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 				_, err := s.callForBox(ctx, w, api.BoxSave, api.IDParams{ID: n.source.ID})
 				return err
 			}); err != nil {
+				release()
 				return nil, nil, fmt.Errorf("save %s: %w", n.source.ID, err)
 			}
 			// The save may have found its VM dead, and its disk gone back.
 			if n.meta.environment != "" {
 				m, err := s.store.meta(n.source.ID)
 				if err != nil {
+					release()
 					return nil, nil, err
 				}
 				n.meta.secrets, n.meta.secretState, n.meta.configVersion = m.secrets, m.secretState, m.configVersion
 			}
 		}
-		return w, func() {}, nil
+		return w, release, nil
 	case diskImage, diskDefault:
 	}
 	// The default template's machine is the one it's being built on.

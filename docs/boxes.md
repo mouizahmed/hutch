@@ -157,6 +157,7 @@ A box is **being created** until it's set up and its `on-create.sh` has ended. `
 | | Sleep | Both succeed |
 | Resize or move | Command | Waits, then runs |
 | | Sleep or delete, while it waits for room | Stops waiting: the box stays asleep, or goes. A move not yet restoring is cancelled, and says why |
+| Fork, or a box from a snapshot, waits for room | Sleep or delete of what it copies | The new box is called off, and nothing is made |
 | Wake, resize, move, copy, publish, network change, delete | Sleep, wake, resize, copy, network change, delete | Waits its turn, then runs if it still can. Output and `hutch operations` say what it waits for |
 | | A second move | Refused |
 | Delete | A command already running | Ends: its box was deleted |
@@ -169,7 +170,7 @@ A box that goes while something waits for it answers as any missing box. A calle
 hutch fork <box> [--name <name>] [--branch <branch>] [--cpu <n>] [--memory <size>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved: one that would wake cold, as after a resize, has its copy boot from its disk. The copy is made on the machine the box is on, and a size the machine can't hold fails and makes nothing. [What a new box gets](how-boxes-are-made.md) has what comes from the box: its files, logins, network policy and size.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is copied as it was saved: one that would wake cold, as after a resize, has its copy boot from its disk. The copy is made on the machine the box is on, and queues like any new box while that machine or `limits.awake_boxes` is full. A size the machine can't hold fails and makes nothing. [What a new box gets](how-boxes-are-made.md) has what comes from the box: its files, logins, network policy and size.
 
 A box made with `--work-from` instead starts from the template, with the other box's branch, uncommitted and untracked files, and any repository inside the checkout, whole. Linked worktrees and changes inside submodules aren't copied, and the create says so.
 

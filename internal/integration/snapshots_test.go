@@ -3,12 +3,71 @@
 package integration
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/mouizahmed/hutch/internal/api"
 )
+
+func TestSnapshotBatchQueuesAndCancels(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", noAgents)
+	e := s.environment("snapshot-batch", map[string]string{"hutch.toml": oneRepoSize})
+	e.mustPublish("")
+	source, snapshot := "batch-src-"+s.nonce, "batch-snap-"+s.nonce
+	cleanupBox(t, source)
+	cleanupSnapshot(t, s, snapshot)
+	s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
+	inBox(t, source, "echo saved > ~/work")
+	s.must("POST", "/v1/snapshots", map[string]any{"box": source, "name": snapshot}, nil)
+	removeBox(t, source)
+	setConfig(t, "machine", "limits.awake_boxes = 5\nmachine.overcommit = 4.0")
+	name := "snapbatch-" + s.nonce
+	for i := 1; i <= 10; i++ {
+		cleanupBox(t, fmt.Sprintf("%s-%d", name, i))
+	}
+	create := func() answer {
+		status, body, err := s.send(overlapLimit, "POST", "/v1/boxes/batch",
+			map[string]any{"id": name, "from": snapshot, "count": 10}, "Idempotency-Key: "+name)
+		return answer{status, body, err}
+	}
+	done := make(chan answer, 1)
+	go func() { done <- create() }()
+	var opID string
+	waitFor(t, overlapLimit, "sixth snapshot copy to wait for room", func() bool {
+		select {
+		case got := <-done:
+			t.Fatalf("batch returned before waiting for room: %s", got)
+		default:
+		}
+		var ops []api.Operation
+		s.must("GET", "/v1/operations", nil, &ops)
+		for _, op := range ops {
+			if op.Kind == api.OpCreateBoxes && op.Progress == "5 of 10 boxes made" && strings.Contains(op.Waiting, "room") {
+				opID = op.ID
+			}
+		}
+		return opID != ""
+	})
+	s.must("POST", "/v1/operations/"+opID+"/cancel", nil, nil)
+	first, retry := <-done, create()
+	if !first.ok() || !retry.ok() || !bytes.Equal(first.body, retry.body) {
+		t.Fatalf("finished batch %s, retry %s", first, retry)
+	}
+	for i := 1; i <= 10; i++ {
+		id := fmt.Sprintf("%s-%d", name, i)
+		if i <= 5 && inBox(t, id, "cat ~/work") != "saved" {
+			t.Fatalf("%s lost the snapshot's file", id)
+		}
+		if i > 5 {
+			if b, err := s.reported(id); b != nil || err != nil {
+				t.Fatalf("canceled box %s: %v %v", id, b, err)
+			}
+		}
+	}
+}
 
 // TestSnapshots saves a box running, asleep, and asleep with only its disk, changes
 // it, and deletes it. Boxes from each have what it held then, and the environment's
