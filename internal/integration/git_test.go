@@ -63,3 +63,39 @@ git merge -q theirs || true
 	}
 	j.finish(t)
 }
+
+func TestBadTemplateCanBeReplaced(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", noAgents)
+	dockerfile := func(marker string) string {
+		return suiteDockerfile + "RUN echo " + marker + " > /etc/hutch-template-marker\n"
+	}
+	e := s.environment("bad-template", map[string]string{"hutch.toml": oneRepoSize, "Dockerfile": dockerfile("original")})
+	e.mustPublish("")
+	e.recipe("Dockerfile", dockerfile("second"))
+	e.mustPublish("")
+	e.recipe("verify.sh", "echo rejected-by-verify >&2\nexit 42\n")
+	status, body, err := s.send(overlapLimit, "POST", "/v1/environments/"+e.ID+"/template-publish",
+		map[string]any{}, "Accept: text/event-stream")
+	if err != nil || status != 200 || !strings.Contains(string(body), `"type":"error"`) || !strings.Contains(string(body), "rejected-by-verify") {
+		t.Fatalf("broken publish returned %d %s: %v", status, body, err)
+	}
+	if n, err := s.newestVersion(e.ID); err != nil || n != 2 {
+		t.Fatalf("broken publish left newest version %d: %v", n, err)
+	}
+	s.must("POST", "/v1/environments/"+e.ID+"/templates/1/use", nil, nil)
+	check := func(want string) {
+		t.Helper()
+		id := "made-" + want + "-" + s.nonce
+		cleanupBox(t, id)
+		s.must("POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID}, nil)
+		if got := inBox(t, id, "cat /etc/hutch-template-marker"); got != want {
+			t.Fatalf("box has template marker %q, want %q", got, want)
+		}
+	}
+	check("original")
+	e.recipe("verify.sh", "true\n")
+	e.recipe("Dockerfile", dockerfile("fixed"))
+	e.mustPublish("")
+	check("fixed")
+}

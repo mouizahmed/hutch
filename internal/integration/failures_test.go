@@ -288,6 +288,45 @@ os.replace(tmp,'/usr/local/bin/hutchd')`, filepath.Join(files, "hutchd"))
 	t.Logf("actual previous daemon %s upgraded to %s; retry detected the interrupted install and retained the live process", before.Version, after.Version)
 }
 
+func TestReinstallSameBuild(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", noAgents)
+	e := s.environment("reinstall", map[string]string{"hutch.toml": oneRepoSize})
+	e.mustPublish("")
+	e.recipe("verify.sh", "true\n")
+	e.mustPublish("")
+	id := "reinstall-" + s.nonce
+	cleanupBox(t, id)
+	s.must("POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID}, nil)
+	pid := inBox(t, id, `echo retained > ~/work
+nohup sleep 600 </dev/null >/dev/null 2>&1 & echo $! | tee /dev/shm/reinstall.pid`)
+	state := func() string {
+		t.Helper()
+		path := "/v1/environments/" + e.ID
+		var detail struct{ Templates []api.Template }
+		var history []json.RawMessage
+		s.must("GET", path, nil, &detail)
+		s.must("GET", path+"/recipe/revisions", nil, &history)
+		if len(detail.Templates) != 2 || len(history) != 2 {
+			t.Fatalf("expected two templates and revisions, got %d and %d", len(detail.Templates), len(history))
+		}
+		data, _ := json.Marshal([]any{detail.Templates, history})
+		return string(data)
+	}
+	before := state()
+	daemonPID := remote(t, "systemctl", "show", "-p", "MainPID", "--value", "hutchd")
+	files := os.Getenv("HUTCH_TEST_FILES")
+	if out, err := s.cli("machine", "upgrade", "--yes", "--force", "--hutchd", filepath.Join(files, "hutchd"), "--images", files); err != nil {
+		t.Fatalf("reinstall: %v\n%s", err, out)
+	}
+	if remote(t, "systemctl", "show", "-p", "MainPID", "--value", "hutchd") == daemonPID || state() != before {
+		t.Fatal("reinstall did not restart hutchd or changed the templates or recipe history")
+	}
+	if inBox(t, id, `kill -0 "$(cat /dev/shm/reinstall.pid)"; cat /dev/shm/reinstall.pid ~/work`) != pid+"\nretained" {
+		t.Fatal("reinstall lost live process state or the box file")
+	}
+}
+
 // bufferProgram holds 64 MB in 64 KB blocks in its memory: /w?a=&b=&s= stamps
 // blocks a to b, and /c?a=&b=&s= counts those not stamped s.
 const bufferProgram = `const m = new Uint32Array(1024 * 16384);
