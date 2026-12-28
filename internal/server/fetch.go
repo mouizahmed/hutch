@@ -39,6 +39,15 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 	// The lead's fetch has these limits too (fetchMirror).
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
+	// A power cut leaves the lock files of the Git commands it ended. In a
+	// template box, whose changes a publish throws away, they're cleared.
+	if b, err := s.store.box(box); err == nil && b.Kind == api.BoxTemplate {
+		msg := &capped{max: maxMessage}
+		find := api.ExecParams{Dir: repoDir(r.Path), Argv: []string{"find", ".git", "-name", "*.lock", "-type", "f", "-delete"}}
+		if err := s.run(ctx, w, box, find, io.Discard, msg); err != nil {
+			return fmt.Errorf("clear Git's locks of %s: %w", r.Repo, withOutput(err, msg.String()))
+		}
+	}
 	var err error
 	if s.boxReaches(box, r.Repo) {
 		out, msg := &capped{max: maxMessage}, &capped{max: maxMessage}

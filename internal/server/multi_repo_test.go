@@ -713,6 +713,35 @@ func TestNewBoxStartsFromSavedRefs(t *testing.T) {
 	}
 }
 
+// A power cut can leave Git's lock files in the template box, whose processes
+// are then gone; the next build goes through.
+func TestBuildAfterGitWasCutOff(t *testing.T) {
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{".": "app"})
+	v.template("app", map[string]any{})
+	build := func() {
+		t.Helper()
+		p, err := v.s.resolveWebTemplateParams(t.Context(), e, environmentTemplateHTTPRequest{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.s.templateBuild(t.Context(), mustJSON(p), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build()
+	git := filepath.Join(v.ws(templateBoxID(e)), ".git")
+	for _, lock := range []string{"index.lock", "refs/hutch/HEAD.lock", "refs/remotes/origin/main.lock"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(git, lock)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(git, lock), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build()
+}
+
 func TestSiblingRepos(t *testing.T) {
 	v := newRepoVM(t, "web", "api")
 	gitIn(t, v.origin("api"), "branch", "dev", "main")
