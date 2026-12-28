@@ -429,6 +429,11 @@ func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.Hand
 			writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
+		// Admin outside a box reaches everything, a new token without the list too.
+		if scope == "admin" && !box && len(tok.Boxes) > 0 {
+			writeJSONError(w, http.StatusForbidden, "forbidden: a token limited to some boxes can't do this")
+			return
+		}
 		if box {
 			id := cmp.Or(r.PathValue("id"), r.PathValue("name"))
 			if id == "" || !tok.AllowsBox(id) {
