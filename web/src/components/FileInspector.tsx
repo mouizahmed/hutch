@@ -1,3 +1,4 @@
+import { ago } from "../lib/ago";
 import { useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
 import { PixelClose as X } from "./PixelIcons";
@@ -9,15 +10,6 @@ import { SkeletonList, SkeletonText } from "./Loading";
 export type InspectView = "blame" | "history";
 
 const ZERO = /^0+$/;
-
-function ago(unix: number): string {
-  const s = Math.max(0, Date.now() / 1000 - unix);
-  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(unix * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
 
 /** One file's blame (who last changed each line) and history (the commits that touched it). */
 export function FileInspector({

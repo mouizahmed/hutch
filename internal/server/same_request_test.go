@@ -42,7 +42,7 @@ type opRow struct {
 	v1, cli, mcp call
 	why          string   // why an interface is missing, or isn't compared
 	routes       []string // further /v1 routes of the same operation
-	given        string   // what each interface gets of its own: "box", "asleep", "terminal", "snapshot", "env", "versions", "command" or "operation"
+	given        string   // what each interface gets of its own: "box", "asleep", "terminal", "snapshot", "env", "versions", "command", "run" or "operation"
 	vars         map[string]string
 	wrong        []map[string]string // vars of requests that must be refused alike
 	fails        string              // the request itself is refused, with this
@@ -107,6 +107,11 @@ var operations = func() []opRow {
 			given: "command", reads: []string{"status", "exit_code"}, wrong: []map[string]string{{"cid": "no-such"}}},
 		{op: "run an agent headlessly", v1: post(box+"/run", args{"prompt": "hi"}), cli: call{api.BoxRun, args{"id": "{box}", "prompt": "hi"}}, mcp: call{"hutch_run_agent", args{"box": "{box}", "prompt": "hi"}},
 			why: "the fake machine runs no agent, so only the refusals are compared", wrong: noBox},
+		{op: "list agent runs", v1: get(box + "/runs"), cli: overTunnel, mcp: onBox("hutch_list_runs"), given: "box", wrong: noBox},
+		{op: "read an agent run", v1: get(box + "/runs/{run}"), cli: overTunnel, mcp: call{"hutch_get_run", args{"box": "{box}", "id": "{run}"}},
+			given: "run", reads: []string{"state", "prompt"}, wrong: []map[string]string{{"run": "no-such"}}},
+		{op: "stop an agent run", v1: post(box+"/runs/{run}/stop", nil), cli: overTunnel, mcp: call{"hutch_stop_run", args{"box": "{box}", "id": "{run}"}},
+			given: "run", reads: []string{"state"}, wrong: []map[string]string{{"run": "no-such"}}},
 		{op: "read a file", v1: get(box + "/files?path=/workspace/README"), mcp: call{"hutch_read_file", args{"box": "{box}", "path": "/workspace/README"}}, why: "hutch cp copies with tar over exec", given: "box", wrong: noBox},
 		{op: "write a file", v1: call{"PUT " + box + "/files?path=/workspace/new", args{"content": "x"}}, mcp: call{"hutch_write_file", args{"box": "{box}", "path": "/workspace/new", "content": "x"}},
 			why: "hutch cp copies with tar over exec", given: "box", wrong: noBox},
@@ -471,6 +476,12 @@ func (p parity) give(row opRow, tag string) map[string]string {
 			p.template(vars["env"], args{})
 			p.template(vars["env"], args{})
 		}
+	case "run":
+		box()
+		vars["run"] = "run_" + vars["box"]
+		if err := p.s.store.addRun(api.Run{ID: vars["run"], Box: vars["box"], Conversation: vars["run"], State: api.RunDone, Started: time.Now(), Prompt: "hi"}); err != nil {
+			p.t.Fatal(err)
+		}
 	case "command":
 		box()
 		var started struct{ ID string }
@@ -753,6 +764,7 @@ var console = map[string][2]string{
 	"patch /v1/boxes/{id}/network":                       {"lib/api.ts|patchNetwork(|body:", ""},
 	"post /v1/boxes/{id}/exec":                           {"lib/api.ts|interface ExecBody", "argv stdin detach"},
 	"post /v1/boxes/{id}/threads":                        {"lib/api.ts|createThread(|body:", "autonomy box environment files model profile provider reasoning_effort resume"},
+	"post /v1/boxes/{id}/run":                            {"lib/api.ts|startRun(|body:", "stream detach"},
 	"patch /v1/boxes/{id}/threads/{n}":                   {"lib/api.ts|renameThread(|JSON.stringify(", ""},
 	"put /v1/boxes/{id}/profile":                         {"lib/api.ts|setBoxProfile(|JSON.stringify(", ""},
 	"post /v1/boxes/{id}/ports/{port}/shares":            {"lib/api.ts|createShare(|JSON.stringify(", ""},
@@ -780,7 +792,6 @@ var console = map[string][2]string{
 	"post /v1/boxes/batch":                               {},
 	"post /v1/boxes/{id}/pr":                             {},
 	"post /v1/boxes/{id}/threads/{n}/send":               {},
-	"post /v1/boxes/{id}/run":                            {},
 	"put /v1/boxes/{id}/files":                           {},
 	"put /v1/environments/{id}/secrets":                  {},
 	"post /v1/environments/{id}/doctor":                  {},

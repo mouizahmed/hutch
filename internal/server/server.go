@@ -62,6 +62,7 @@ type Server struct {
 	writes   writeGate // of boxes' manifests, which a purge waits for
 	prCache  sync.Map  // box + branch → cachedPR: the last pull request lookup
 	cmds     commandTable
+	runs     runTable
 	idem     idemLocks // held while a create or fork with an idempotency key runs
 	backupMu sync.Mutex
 	// The last backup's time, last upload time, and the changes covered; guarded by backupMu.
@@ -255,8 +256,8 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Operations still running belong to a hutchd that stopped.
-	if err := st.interruptOps(time.Now().UTC()); err != nil {
+	// Operations and runs still running belong to a hutchd that stopped.
+	if err := errors.Join(st.interruptOps(time.Now().UTC()), st.interruptRuns(time.Now().UTC())); err != nil {
 		return nil, err
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, live: underWay{work: map[string]*work{}, deleting: map[string]bool{}}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
@@ -783,6 +784,9 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				// Its create ended while the machine couldn't be told.
 				if w != nil && known && br.Box.Creating != "" && prev.Creating == "" {
 					go s.tellCreated(context.WithoutCancel(ctx), br.Box.ID)
+				}
+				if br.NoAnswer {
+					continue
 				}
 				s.mu.Lock()
 				alerts, verify, finished := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)

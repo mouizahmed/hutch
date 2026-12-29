@@ -16,6 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
@@ -1413,7 +1414,10 @@ type Crash struct {
 }
 
 type BoxReport struct {
-	Box        Box                   `json:"box"`
+	Box Box `json:"box"`
+	// NoAnswer is a box that runs but didn't say what's in it, as one being put
+	// to sleep: that Threads and Git are empty means nothing.
+	NoAnswer   bool                  `json:"no_answer,omitempty"`
 	Threads    []ThreadState         `json:"threads,omitempty"`
 	LastActive time.Time             `json:"last_active"`
 	Git        *guestproto.GitStatus `json:"git,omitempty"`
@@ -1920,7 +1924,7 @@ type MachineLogsParams struct {
 }
 
 type RunParams struct {
-	ID              string          `json:"id"`
+	ID              string          `json:"id,omitempty"`
 	Agent           string          `json:"agent,omitempty"`
 	Prompt          string          `json:"prompt"`
 	Autonomy        agents.Autonomy `json:"autonomy,omitempty"`
@@ -1929,6 +1933,39 @@ type RunParams struct {
 	SessionID       string          `json:"session_id,omitempty"`
 	Dir             string          `json:"dir,omitempty"`
 	Provider        string          `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
+}
+
+// DetachedRun is the body that starts a run nobody waits for. Its path names the box.
+type DetachedRun struct {
+	RunParams
+	Detach bool `json:"detach"`
+}
+
+// States of a headless run.
+const (
+	RunRunning = "running"
+	RunDone    = "done"
+	RunFailed  = "failed"
+	RunStopped = "stopped"
+)
+
+// Run is a headless agent run as it's kept.
+type Run struct {
+	ID  string `json:"id"`
+	Box string `json:"box"`
+	// Conversation is the first run of the ones that continue each other.
+	Conversation string           `json:"conversation" doc:"The run that began the conversation this one continues, or itself"`
+	Agent        string           `json:"agent"`
+	SessionID    string           `json:"session_id,omitempty" doc:"The agent's session: pass it to a run to continue it"`
+	Prompt       string           `json:"prompt"`
+	State        string           `json:"state" doc:"running, done, failed or stopped"`
+	ExitCode     *int             `json:"exit_code,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	Started      time.Time        `json:"started"`
+	Ended        *time.Time       `json:"ended,omitempty"`
+	Truncated    bool             `json:"truncated,omitempty" doc:"Some of its events were cut short or dropped"`
+	Text         string           `json:"text,omitempty" doc:"What the agent answered. Not in a list"`
+	Events       []headless.Event `json:"events,omitempty" doc:"Not in a list"`
 }
 
 // APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.

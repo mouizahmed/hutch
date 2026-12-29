@@ -336,6 +336,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default: your autonomy setting and the environment's) |
 | `--cpu <int>` | with `--push` and `--image` or `--from`: vCPUs (default: the source's; with `--image`, as for hutch new) |
+| `--detach` | print the run's ID and don't wait for it |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
 | `--from <string>` | with `--push`: box to copy, running or asleep, or snapshot to start from (default: the base image) |
 | `--image <string>` | with `--push`: cold boot from this image on the machine instead |
@@ -349,7 +350,20 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
 | `--reasoning-effort <string>` | how hard the model thinks, as hutch models lists its levels (default: the box's credential profile's for the agent, else the agent's own) |
-| `--resume <string>` | resume an existing headless agent session ID |
+| `--resume <string>` | resume an existing headless agent session ID (hutch runs lists them) |
+
+### hutch runs
+
+List the prompts sent to a box's agents with hutch run, the console, the API or MCP, newest first: the last 100, whether the box is awake or not. With a run's ID, print what the agent said and did, following it while it runs; Ctrl-C stops following it. Continue one with hutch run `<box>` "`<prompt>`" `--resume` `<session>`.
+
+```text
+hutch runs <box> [run] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON; one run has its events |
+| `--stop` | stop the run and the commands it's running |
 
 ### hutch send
 

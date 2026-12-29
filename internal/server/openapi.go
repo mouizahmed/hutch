@@ -454,7 +454,16 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/boxes/{id}/run": {
-		"post": {summary: "Run an agent headlessly: the result as JSON, or its events as they happen over SSE", description: "A provider the box isn't granted yet needs the logins scope.", query: withWake(streamParam), body: ty[runHTTPRequest](), resp: ty[runHTTPResponse](), media: mediaSSE, events: headlessEvents, event: ty[headless.Event]()},
+		"post": {summary: "Run an agent headlessly: the result as JSON, or its events as they happen over SSE", description: "The run is kept, and ends when its caller goes away. With detach the call returns 202 and the run at once, which goes on by itself: read it with GET /v1/boxes/{id}/runs/{run}. A provider the box isn't granted yet needs the logins scope.", query: withWake(streamParam), body: ty[runHTTPRequest](), resp: ty[runHTTPResponse](), alt: map[int]reflect.Type{http.StatusAccepted: ty[api.Run]()}, media: mediaSSE, events: headlessEvents, event: ty[headless.Event]()},
+	},
+	"/v1/boxes/{id}/runs": {
+		"get": {summary: "List a box's headless agent runs, newest first", description: "Every run, however it was started, asleep or not, without its events. The newest 100 are kept until the box is removed. A run that continues another's session has its conversation.", resp: ty[[]api.Run]()},
+	},
+	"/v1/boxes/{id}/runs/{run}": {
+		"get": {summary: "Read a headless agent run with its events, or follow it over SSE", description: "The stream has the events from the first and ends with the run. Events are kept without raw, up to 1 MiB of them, with a tool's input and output up to 16 KiB each: truncated says when more was dropped.", query: []apiParam{streamParam}, resp: ty[api.Run](), media: mediaSSE, events: headlessEvents, event: ty[headless.Event](), other: map[int]string{http.StatusNotFound: "No such run in this box"}},
+	},
+	"/v1/boxes/{id}/runs/{run}/stop": {
+		"post": {summary: "Stop a headless agent run and the commands it is running", description: "One that has ended stays as it is.", resp: ty[api.Run](), other: map[int]string{http.StatusNotFound: "No such run in this box"}},
 	},
 	"/v1/boxes/{id}/files": {
 		"get": {summary: "Read a file or list a directory in a box", query: withWake(q("path", "The file or directory")), resp: ty[mcpserver.FileContent]()},

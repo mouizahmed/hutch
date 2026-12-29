@@ -441,7 +441,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_run_agent",
-			Description: "Run a coding agent headlessly inside a Hutch sandbox.",
+			Description: "Run a coding agent headlessly inside a Hutch sandbox. The run is kept: hutch_list_runs lists a sandbox's.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -475,16 +475,41 @@ func toolDefinitions() []toolDefinition {
 					},
 					"session_id": map[string]any{
 						"type":        "string",
-						"description": "Optional session ID to resume.",
+						"description": "Optional session ID to resume, from an earlier run's result or hutch_list_runs.",
 					},
 					"dir": map[string]any{
 						"type":        "string",
 						"description": "Optional working directory inside the sandbox.",
 					},
+					"detach": map[string]any{
+						"type":        "boolean",
+						"description": "Return the run at once instead of waiting; read it with hutch_get_run.",
+					},
 				},
 				"required":             []string{"box", "prompt"},
 				"additionalProperties": false,
 			},
+		},
+		{
+			Name:        "hutch_list_runs",
+			Description: "List a sandbox's headless agent runs, newest first, however they were started: each one's prompt, agent, state (running, done, failed, stopped) and session_id, which hutch_run_agent takes to continue it. The newest 100 are kept. The sandbox may be asleep.",
+			InputSchema: object(map[string]any{"box": map[string]any{"type": "string", "description": "Sandbox ID."}}, "box"),
+		},
+		{
+			Name:        "hutch_get_run",
+			Description: "Read a headless agent run: its state, and what the agent has answered so far.",
+			InputSchema: object(map[string]any{
+				"box": map[string]any{"type": "string", "description": "Sandbox ID the run is in."},
+				"id":  map[string]any{"type": "string", "description": "Run ID, from hutch_list_runs or hutch_run_agent with detach."},
+			}, "box", "id"),
+		},
+		{
+			Name:        "hutch_stop_run",
+			Description: "Stop a headless agent run and the commands it is running. One that has ended stays as it is.",
+			InputSchema: object(map[string]any{
+				"box": map[string]any{"type": "string", "description": "Sandbox ID the run is in."},
+				"id":  map[string]any{"type": "string", "description": "Run ID."},
+			}, "box", "id"),
 		},
 		{
 			Name:        "hutch_read_file",

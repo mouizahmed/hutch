@@ -153,7 +153,7 @@ func (s *Server) boxRunStream(ctx context.Context, params json.RawMessage, conn 
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.runHeadless(ctx, p, func(ev headless.Event) error {
+	return s.runKept(ctx, p, func(ev headless.Event) error {
 		return wire.Write(conn, ev)
 	})
 }

@@ -43,6 +43,13 @@ func as[T any](_ int, reply []byte) (any, error) {
 	return v, err
 }
 
+func withoutEvents(_ int, reply []byte) (any, error) {
+	var r api.Run
+	err := json.Unmarshal(reply, &r)
+	r.Events = nil
+	return r, err
+}
+
 func prop(kind string, description ...string) map[string]any {
 	p := map[string]any{"type": kind}
 	if len(description) > 0 {
@@ -101,7 +108,15 @@ func RouteTools() []RouteTool {
 		{Name: "hutch_get_command", Routes: one("GET " + box + "/commands/{id}")},
 		{Name: "hutch_run_once", Routes: one("POST /v1/run")},
 		// Without the events, which hold every step of the run.
-		{Name: "hutch_run_agent", Routes: one("POST " + box + "/run"), answer: as[RunAgentResult]},
+		{Name: "hutch_run_agent", Routes: one("POST " + box + "/run"), answer: func(status int, reply []byte) (any, error) {
+			if status == http.StatusAccepted {
+				return withoutEvents(status, reply)
+			}
+			return as[RunAgentResult](status, reply)
+		}},
+		{Name: "hutch_list_runs", Routes: one("GET " + box + "/runs"), list: "runs"},
+		{Name: "hutch_get_run", Routes: one("GET " + box + "/runs/{id}"), answer: withoutEvents},
+		{Name: "hutch_stop_run", Routes: one("POST " + box + "/runs/{id}/stop"), answer: withoutEvents},
 		{Name: "hutch_read_file", Routes: one("GET " + box + "/files")},
 		{Name: "hutch_write_file", Routes: one("PUT " + box + "/files"), body: rawContent},
 

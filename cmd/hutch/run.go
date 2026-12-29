@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
@@ -32,6 +34,7 @@ func headlessRunCommand() *cobra.Command {
 		resume   string
 		dir      string
 		jsonOut  bool
+		detach   bool
 	)
 
 	var push pushOpts
@@ -74,6 +77,16 @@ the box too.
 				SessionID:       resume,
 				Dir:             dir,
 			}
+			if detach {
+				var r api.Run
+				p.ID = ""
+				if err := v1Do(ctx, sess, http.MethodPost, v1Path("boxes", args[0], "run")+"?wake=1", api.DetachedRun{RunParams: p, Detach: true}, &r); err != nil {
+					return err
+				}
+				fmt.Println(r.ID)
+				fmt.Fprintf(os.Stderr, "follow it: hutch runs %s %s\n", r.Box, r.ID)
+				return nil
+			}
 			return executeHeadlessRun(ctx, sess, p, os.Stdout, os.Stderr, jsonOut)
 		}),
 	}
@@ -92,11 +105,104 @@ the box too.
 	cmd.Flags().StringVar(&effort, "reasoning-effort", "", "how hard the model thinks, as hutch models lists its levels (default: the box's credential profile's for the agent, else the agent's own)")
 	cmd.Flags().StringVar(&provider, "provider", "", "built-in or custom provider (see hutch auth status)")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "", "agent autonomy mode: full or ask (default: your autonomy setting and the environment's)")
-	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID")
+	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID (hutch runs lists them)")
+	cmd.Flags().BoolVar(&detach, "detach", false, "print the run's ID and don't wait for it")
+	cmd.MarkFlagsMutuallyExclusive("detach", "push")
 	cmd.Flags().StringVar(&dir, "dir", "", "subdirectory inside /workspace to run in (with --push, of the copied folder)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit newline-delimited JSON of each headless event on stdout")
+	cmd.MarkFlagsMutuallyExclusive("detach", "json")
 
 	return cmd
+}
+
+func runsCommand() *cobra.Command {
+	var stop, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "runs <box> [run]",
+		Short: "List a box's agent runs, or show, follow or stop one",
+		Long: `List the prompts sent to a box's agents with hutch run, the console, the API or
+MCP, newest first: the last 100, whether the box is awake or not. With a run's
+ID, print what the agent said and did, following it while it runs; Ctrl-C stops
+following it. Continue one with hutch run <box> "<prompt>" --resume <session>.`,
+		GroupID: "boxes",
+		Args:    cobra.RangeArgs(1, 2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if len(args) == 1 {
+				if stop {
+					return errors.New("--stop needs a run: hutch runs <box> <run> --stop")
+				}
+				var runs []api.Run
+				if err := v1Do(ctx, sess, http.MethodGet, v1Path("boxes", args[0], "runs"), nil, &runs); err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(runs)
+				}
+				if len(runs) == 0 {
+					fmt.Println("No agent runs in " + args[0] + ".")
+					return nil
+				}
+				return writeTable("RUN\tAGENT\tSTATE\tSTARTED\tSESSION\tPROMPT", func(tw io.Writer) {
+					for _, r := range runs {
+						prompt := ansi.Truncate(strings.Join(strings.Fields(termSafe(r.Prompt)), " "), 60, "…")
+						fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Agent, r.State, ago(r.Started), termSafe(r.SessionID), prompt)
+					}
+				})
+			}
+			path := v1Path("boxes", args[0], "runs", args[1])
+			var r api.Run
+			if stop {
+				if err := v1Do(ctx, sess, http.MethodPost, path+"/stop", nil, &r); err != nil {
+					return err
+				}
+				fmt.Println(r.ID, r.State)
+				return nil
+			}
+			if asJSON {
+				if err := v1Do(ctx, sess, http.MethodGet, path, nil, &r); err != nil {
+					return err
+				}
+				return printJSON(r)
+			}
+			return showRun(ctx, sess, path, os.Stdout, os.Stderr)
+		}),
+	}
+	cmd.Flags().BoolVar(&stop, "stop", false, "stop the run and the commands it's running")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON; one run has its events")
+	return cmd
+}
+
+// showRun prints a run's events, and the new ones until it ends.
+func showRun(ctx context.Context, sess *yamux.Session, path string, stdout, stderr io.Writer) error {
+	formatter := newHeadlessFormatter(stdout, stderr, false)
+	for shown, first := 0, true; ; first = false {
+		var r api.Run
+		if err := v1Do(ctx, sess, http.MethodGet, path, nil, &r); err != nil {
+			return err
+		}
+		if first {
+			fmt.Fprintf(stderr, "> %s\n", termSafe(r.Prompt))
+		}
+		for ; shown < len(r.Events); shown++ {
+			if err := formatter.WriteEvent(r.Events[shown]); err != nil {
+				return err
+			}
+		}
+		if r.State != api.RunRunning {
+			if r.Truncated {
+				fmt.Fprintln(stderr, "(some of it was too long to keep)")
+			}
+			if r.State != api.RunDone {
+				fmt.Fprintln(stderr, "hutch:", strings.TrimSuffix(r.State+": "+termSafe(r.Error), ": "))
+			}
+			return nil
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }
 
 func executeHeadlessRun(ctx context.Context, sess *yamux.Session, p api.RunParams, stdout, stderr io.Writer, jsonOut bool) error {
