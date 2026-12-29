@@ -221,6 +221,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err != nil {
 		return api.Box{}, nil, err
 	}
+	begin(ctx)
 	ctx, cctx, done, err := s.beginCreate(ctx, n, w)
 	if err != nil {
 		release()
@@ -588,6 +589,7 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 			}
 		}
 		if n.source.State == api.BoxRunning {
+			begin(ctx) // a detached caller is answered before the save, which takes a while
 			step(stdout, "save %s, to copy it as it is now", n.source.ID)
 			if err := bounded(ctx, saveLimit(n.source.MemMiB), stdout, stderr, func(ctx context.Context, _, _ io.Writer) error {
 				_, err := s.callForBox(ctx, w, api.BoxSave, api.IDParams{ID: n.source.ID})

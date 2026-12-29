@@ -138,7 +138,7 @@ func (f *sizeFlags) memMiB() (int, error) {
 func boxCommands() []*cobra.Command {
 	var from, workFrom, fromWorktree, image, envRef string
 	var made copyFlags
-	var dryRun bool
+	var dryRun, newDetach bool
 	var count int
 	var agent agentFlags
 	newCmd := &cobra.Command{
@@ -210,6 +210,9 @@ checkout is unchanged.`,
 			many := func(p api.BoxBatchParams) error {
 				thread := threadParams("", agent, args)
 				p.Count, p.Name, p.Thread = count, made.name, &thread
+				if newDetach {
+					return startBoxes(ctx, sess, p)
+				}
 				return newBoxes(ctx, sess, p, asked)
 			}
 			if image == "" && from == "" && workFrom == "" && repo == nil && envRef == "" {
@@ -220,7 +223,7 @@ checkout is unchanged.`,
 			}
 			if image != "" {
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: made.on, Profile: profile, Agents: true, TTL: made.ttl}
-				if count != 1 {
+				if count != 1 || newDetach {
 					return many(api.BoxBatchParams{Boot: &p})
 				}
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
@@ -243,7 +246,7 @@ checkout is unchanged.`,
 				if dryRun {
 					return printPlan(ctx, sess, p, agent, asked)
 				}
-				if count != 1 {
+				if count != 1 || newDetach {
 					return many(api.BoxBatchParams{Fork: &p})
 				}
 				if err := callOperation(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
@@ -251,7 +254,7 @@ checkout is unchanged.`,
 				}
 			} else {
 				p := made.of(from, memMiB)
-				if count != 1 {
+				if count != 1 || newDetach {
 					return many(api.BoxBatchParams{Fork: &p})
 				}
 				if err := callOperation(ctx, sess, api.BoxFork, p, &b, io.Discard, io.Discard); err != nil {
@@ -283,9 +286,11 @@ checkout is unchanged.`,
 	newCmd.MarkFlagsMutuallyExclusive("from", "work-from", "image", "env")
 	newCmd.Flags().IntVar(&count, "count", 1, "make this many boxes, at most 20; with --name x they are x-1, x-2 and so on")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
+	newCmd.Flags().BoolVar(&newDetach, "detach", false, detachHelp)
+	newCmd.MarkFlagsMutuallyExclusive("detach", "dry-run")
 
 	var forked copyFlags
-	var forkJSON bool
+	var forkJSON, forkDetach bool
 	forkCmd := &cobra.Command{
 		Use:   "fork <box or snapshot>",
 		Short: "Copy a box: its disk, and its memory if it is running",
@@ -304,6 +309,10 @@ environment's secret files as they are now.`,
 			if err != nil {
 				return err
 			}
+			if forkDetach {
+				p := forked.of(args[0], memMiB)
+				return startBoxes(ctx, sess, api.BoxBatchParams{Count: 1, Name: p.ID, Fork: &p})
+			}
 			start := time.Now()
 			var b api.Box
 			if err := callOperation(ctx, sess, api.BoxFork, forked.of(args[0], memMiB), &b, io.Discard, io.Discard); err != nil {
@@ -321,6 +330,8 @@ environment's secret files as they are now.`,
 	}
 	forked.register(forkCmd)
 	forkCmd.Flags().BoolVar(&forkJSON, "json", false, "print as JSON")
+	forkCmd.Flags().BoolVar(&forkDetach, "detach", false, detachHelp)
+	forkCmd.MarkFlagsMutuallyExclusive("detach", "json")
 
 	var lsJSON bool
 	ls := &cobra.Command{
@@ -816,12 +827,16 @@ box's model requests through the keys proxy came to since the machine started:
 
 func moveCommand() *cobra.Command {
 	var to string
+	var detach bool
 	cmd := &cobra.Command{
 		Use:     "move <box>",
 		Short:   "Move a box to another machine (warm when it can, else cold)",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if detach {
+				return v1Start(ctx, sess, v1Path("boxes", args[0], "move"), map[string]string{"to": to})
+			}
 			var done struct {
 				Result api.MoveResult `json:"result"`
 			}
@@ -838,12 +853,14 @@ func moveCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&to, "to", "", "machine to move to (default: the scheduler's choice)")
+	cmd.Flags().BoolVar(&detach, "detach", false, detachHelp)
 	return cmd
 }
 
 func resizeCommand() *cobra.Command {
 	var size sizeFlags
 	var disk string
+	var detach bool
 	cmd := &cobra.Command{
 		Use:   "resize <box>",
 		Short: "Change one box's CPUs, memory, or disk (a cold boot; processes restart)",
@@ -869,12 +886,16 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 				return fmt.Errorf("give --cpu, --memory, or --disk")
 			}
 			return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+				if detach {
+					return v1Start(ctx, sess, v1Path("boxes", args[0], "resize"), change)
+				}
 				return v1Operation(ctx, sess, v1Path("boxes", args[0], "resize"), change, nil, os.Stdout)
 			})(cmd, args)
 		},
 	}
 	size.register(cmd, "vCPUs", "memory, like 16G")
 	cmd.Flags().StringVar(&disk, "disk", "", "disk, like 100G (only grows)")
+	cmd.Flags().BoolVar(&detach, "detach", false, detachHelp)
 	return cmd
 }
 

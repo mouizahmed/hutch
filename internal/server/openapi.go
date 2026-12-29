@@ -26,6 +26,7 @@ type apiOp struct {
 	query       []apiParam
 	public      bool // needs no token
 	idempotent  bool // takes an Idempotency-Key header
+	async       bool // runs an operation, and takes Prefer: respond-async
 
 	body    reflect.Type // the JSON request body
 	rawBody bool         // also takes the body as raw bytes (application/octet-stream)
@@ -51,6 +52,12 @@ const (
 	mediaWS     = "websocket"
 	mediaAny    = "*/*"
 )
+
+var preferAsyncParam = map[string]any{
+	"name": "Prefer", "in": "header", "required": false,
+	"schema":      map[string]any{"type": "string", "enum": []string{"respond-async"}},
+	"description": "Answer 202 with the operation's ID once the work has begun, instead of waiting for it (RFC 7240). Follow it with GET /v1/operations/{id}.",
+}
 
 func ty[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
@@ -173,6 +180,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/upgrade": {
 		"get": {summary: "List commands that restarting the lead will end", resp: ty[[]api.RunningCommand]()},
 		"post": {
+			async:       true,
 			summary:     "Upgrade the lead and connected workers to a release version (admin)",
 			description: "Fetches the release bundle, checkpoints running boxes on each machine first, upgrades connected workers over their link connections (skipping unreachable ones), then upgrades and restarts the lead.",
 			query:       []apiParam{streamParam},
@@ -205,6 +213,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/environments": {
 		"get": {summary: "List environments (environment-scoped tokens see only their environment)", resp: ty[[]httpEnvironmentSummary]()},
 		"post": {
+			async:   true,
 			summary: "Create an environment (mode=register by default; SSE when it also builds a template)",
 			query:   []apiParam{streamParam}, body: ty[environmentCreateHTTPRequest](),
 			status: http.StatusCreated, resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
@@ -247,13 +256,13 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "List the GitHub accounts and what each can do with an environment's repository (admin)", resp: ty[environmentGitHubHTTPResponse]()},
 	},
 	"/v1/environments/{id}/template-box": {
-		"post": {summary: "Start a box to prepare an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {async: true, summary: "Start a box to prepare an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/environments/{id}/template-build": {
-		"post": {summary: "Build an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {async: true, summary: "Build an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/environments/{id}/template-publish": {
-		"post": {summary: "Publish a prepared template box as the environment's template version", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {async: true, summary: "Publish a prepared template box as the environment's template version", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/environments/{id}/templates/{version}": {
 		"delete": {
@@ -280,7 +289,7 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/environments/{id}/doctor": {
-		"post": {summary: "Check an environment's recipe by building it from scratch (admin)", query: []apiParam{streamParam}, body: ty[environmentDoctorHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {async: true, summary: "Check an environment's recipe by building it from scratch (admin)", query: []apiParam{streamParam}, body: ty[environmentDoctorHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/environments/{id}/apply-config": {
 		"post": {summary: "Bring running boxes up to the environment's secrets, logins and network policy (admin)", description: "Without boxes, every one with older config. Sleeping boxes are reported and left as they are. needs_rebuild names what only a rebuilt template has.", body: ty[applyConfigHTTPRequest](), resp: ty[applyConfigHTTPResponse]()},
@@ -355,6 +364,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/boxes": {
 		"get": {summary: "List boxes", resp: ty[[]api.Box]()},
 		"post": {
+			async:      true,
 			summary:    "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
 			idempotent: true,
 			body:       ty[createBoxHTTPRequest](),
@@ -364,6 +374,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/boxes/batch": {
 		"post": {
+			async:       true,
 			summary:     "Create several boxes from one source, optionally starting a terminal in each (thread)",
 			description: "Takes POST /v1/boxes's body plus count, and makes the boxes one at a time as one operation, each held to what that route holds one to. id is their prefix. A box that fails leaves the others, and the answer lists every box in order with its error. Every name is checked before the first is made.",
 			idempotent:  true, body: ty[createBoxesHTTPRequest](), resp: ty[api.BoxBatch](),
@@ -385,11 +396,12 @@ var apiOps = map[string]map[string]apiOp{
 		"post": {summary: "Put a box to sleep", resp: ty[api.Box]()},
 	},
 	"/v1/boxes/{id}/fork": {
-		"post": {summary: "Fork a box: copy its disk and, if it is running, its memory into a new box. Also starts a box from a snapshot, by its name", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
+		"post": {async: true, summary: "Fork a box: copy its disk and, if it is running, its memory into a new box. Also starts a box from a snapshot, by its name", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
 	},
 	"/v1/snapshots": {
 		"get": {summary: "List snapshots", query: []apiParam{q("box", "Only those saved from this box"), q("environment", "Only those of this environment, by ID, slug or root repository")}, resp: ty[[]api.Snapshot]()},
 		"post": {
+			async:       true,
 			summary:     "Save a box as a snapshot, to start boxes from",
 			description: "It holds the box's disk and, if it is running, its memory as they are now, and stays until it's deleted, after the box changes or is gone too. Needs what forking the box needs: for a box with logins, the logins scope. Start a box from it with from in POST /v1/boxes, or with POST /v1/boxes/{id}/fork and its name.",
 			idempotent:  true, body: ty[api.SnapshotParams](), status: http.StatusCreated, resp: ty[api.Snapshot](),
@@ -408,10 +420,10 @@ var apiOps = map[string]map[string]apiOp{
 			description: "The first profile's logins stop working in the box at once. A running box gets the new profile's logins now, a sleeping one when it wakes. restart lists the terminals whose agents hold the login they started with until they're restarted: POST /v1/boxes/{id}/threads/{n}/resume?restart=1. If it fails after the box changed profile, the same call again finishes it, and so does the box's next wake."},
 	},
 	"/v1/boxes/{id}/resize": {
-		"post": {summary: "Change a box's vCPUs, memory or disk; saves and reboots an awake box", query: []apiParam{streamParam}, body: ty[resizeHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {async: true, summary: "Change a box's vCPUs, memory or disk; saves and reboots an awake box", query: []apiParam{streamParam}, body: ty[resizeHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/boxes/{id}/move": {
-		"post": {summary: "Move a box to another machine, warm or cold", query: []apiParam{streamParam}, body: ty[moveHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {async: true, summary: "Move a box to another machine, warm or cold", query: []apiParam{streamParam}, body: ty[moveHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/boxes/{id}/pr": {
 		"post": {summary: "Push the box's branch and open a pull request with gh (hutch pr)", query: withWake(), body: ty[prHTTPRequest](), resp: ty[prHTTPResponse](), other: map[int]string{http.StatusUnprocessableEntity: "Refused or gh failed: Error with exit_code, stdout and stderr"}},
@@ -824,6 +836,9 @@ func (op apiOp) operation(s *schemaSet, path string) map[string]any {
 	if op.idempotent {
 		params = append(params, idempotencyKeyParam)
 	}
+	if op.async {
+		params = append(params, preferAsyncParam)
+	}
 	for _, p := range op.query {
 		param := map[string]any{"name": p.name, "in": "query", "schema": map[string]any{"type": p.typ}, "description": p.doc}
 		if p.required {
@@ -883,6 +898,16 @@ func (op apiOp) operation(s *schemaSet, path string) map[string]any {
 		responses[strconv.Itoa(code)] = map[string]any{
 			"description": http.StatusText(code),
 			"content":     map[string]any{"application/json": map[string]any{"schema": s.schema(t)}},
+		}
+	}
+	if op.async {
+		started := ty[api.OperationStarted]()
+		if op.resp == ty[opDoneHTTPResponse]() {
+			started = op.resp
+		}
+		responses[strconv.Itoa(http.StatusAccepted)] = map[string]any{
+			"description": "With Prefer: respond-async, the operation that does the work",
+			"content":     map[string]any{"application/json": map[string]any{"schema": s.schema(started)}},
 		}
 	}
 	if op.idempotent {

@@ -772,8 +772,9 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
-	forked, status, replayed, err := s.forkBoxIdempotent(r.Context(), tok, idempotencyKeyFromHeader(r), r.PathValue("id"), req)
+	forked, status, replayed, err := s.forkBoxIdempotent(detachable(r), tok, idempotencyKeyFromHeader(r), r.PathValue("id"), req)
 	switch {
+	case writeStarted(w, err):
 	case err == nil:
 		if replayed {
 			w.Header().Set(idempotentReplayHeader, "true")
@@ -796,10 +797,12 @@ func (s *Server) forkBoxIdempotent(ctx context.Context, tok *api.APIToken, key, 
 		Source string          `json:"source"`
 		Req    forkHTTPRequest `json:"req"`
 	}{srcID, req}
-	return idempotentOp(ctx, s, api.OpFork, strings.TrimSpace(req.Name), func(ctx context.Context) (api.Box, int, bool, error) {
-		return idempotent(s, tok, idemForkBox, key, fingerprint, func() (api.Box, int, error) {
-			return s.forkBoxFromReq(ctx, tok, srcID, req)
-		})
+	return idempotentOp(ctx, s, api.OpFork, strings.TrimSpace(req.Name), idemRequest{tok, idemForkBox, key, fingerprint}, func(ctx context.Context) (api.Box, int, error) {
+		b, status, err := s.forkBoxFromReq(ctx, tok, srcID, req)
+		if err == nil {
+			b = s.enrichBox(b)
+		}
+		return b, status, err
 	})
 }
 

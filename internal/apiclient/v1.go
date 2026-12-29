@@ -6,10 +6,25 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/mouizahmed/hutch/internal/api"
 )
 
 func (c *Client) Operation(ctx context.Context, path string, in any, started func(id string), log func(stream, text string)) (json.RawMessage, error) {
 	return c.follow(ctx, http.MethodPost, path, in, started, log)
+}
+
+// Start calls a route that runs an operation and returns its ID without
+// waiting for it.
+func (c *Client) Start(ctx context.Context, path string, in any) (string, error) {
+	req, err := c.newRequest(ctx, http.MethodPost, path, in)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Prefer", "respond-async")
+	var started api.OperationStarted
+	err = c.send(req, &started)
+	return started.Operation, err
 }
 
 // FollowOperation follows an operation that started before, from the start of

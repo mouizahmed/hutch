@@ -201,11 +201,9 @@ func (s *Server) saveSnapshotIdempotent(ctx context.Context, tok *api.APIToken, 
 			return none, http.StatusForbidden, false, errors.New("forbidden")
 		}
 	}
-	return idempotentOp(ctx, s, api.OpSnapshot, p.Name, func(ctx context.Context) (api.Snapshot, int, bool, error) {
-		return idempotent(s, tok, idemSaveSnapshot, key, p, func() (api.Snapshot, int, error) {
-			sn, err := s.saveSnapshot(ctx, p.Box, p.Name)
-			return sn, 0, err
-		})
+	return idempotentOp(ctx, s, api.OpSnapshot, p.Name, idemRequest{tok, idemSaveSnapshot, key, p}, func(ctx context.Context) (api.Snapshot, int, error) {
+		sn, err := s.saveSnapshot(ctx, p.Box, p.Name)
+		return sn, 0, err
 	})
 }
 
@@ -215,8 +213,9 @@ func (s *Server) httpSaveSnapshot(w http.ResponseWriter, r *http.Request, tok *a
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sn, status, replayed, err := s.saveSnapshotIdempotent(r.Context(), tok, idempotencyKeyFromHeader(r), req)
+	sn, status, replayed, err := s.saveSnapshotIdempotent(detachable(r), tok, idempotencyKeyFromHeader(r), req)
 	switch {
+	case writeStarted(w, err):
 	case errors.Is(err, errIdempotencyMismatch):
 		writeJSONErrorCode(w, status, "idempotency_mismatch", err.Error())
 	case err != nil && status != 0:
