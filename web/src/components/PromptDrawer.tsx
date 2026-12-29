@@ -7,8 +7,10 @@ import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
 import { SidePanel } from "./SidePanel";
 import { Spinner } from "./Loading";
-import { runSteps, type RunStep } from "../lib/run";
-import { api, type Autonomy, type Box, type HeadlessEvent, errText } from "../lib/api";
+import { ago } from "../lib/ago";
+import { conversationSteps, type RunStep } from "../lib/run";
+import { useRuns } from "../lib/runs";
+import { api, type Autonomy, type Box, type Run, errText } from "../lib/api";
 
 interface PromptDrawerProps {
   box: Box;
@@ -31,42 +33,48 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const [autonomy, setAutonomy] = useState<Autonomy | "">("");
   const [dir, setDir] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [sessionId, setSessionId] = useState("");
-  const [events, setEvents] = useState<HeadlessEvent[]>([]);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const { loaded, all, conversation, events, running, error, setError, setOpen, put } = useRuns(box.id, onBoxUpdated);
+  const [listing, setListing] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const last = conversation.at(-1);
+  // A session is one agent's: with another picked, a prompt starts its own.
+  const replying = !!last?.session_id && last.agent === agent;
+  const lastAgent = last?.agent;
+  useEffect(() => {
+    if (lastAgent) setAgent(lastAgent);
+  }, [lastAgent]);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const steps = useMemo(() => runSteps(events), [events]);
+  const steps = useMemo(() => conversationSteps(conversation, events), [conversation, events]);
   // New steps scroll into view, unless you scrolled up to read.
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   useEffect(() => {
     const el = scroller.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [steps, running, error]);
+  }, [steps, running, starting, error]);
 
-  const stopRun = () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setRunning(false);
-    setEvents((prev) => [...prev, { type: "stopped", text: "Stopped." }]);
+  const show = (id: string | null) => {
+    atEnd.current = true;
+    setListing(false);
+    setOpen(id);
   };
 
-  const handleRun = async (wake = false) => {
-    const text = prompt.trim();
-    if (!text || running) return;
-    setRunning(true);
-    setError(null);
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-
-    atEnd.current = true;
-    setEvents((prev) => [...prev, { type: "prompt", text }]);
-    setPrompt("");
-
+  const stopRun = async () => {
+    if (!running) return;
     try {
-      await api.runPromptStream(
+      put(await api.stopRun(box.id, running));
+    } catch (err) {
+      setError(errText(err, "Failed to stop it"));
+    }
+  };
+
+  const handleRun = async () => {
+    const text = prompt.trim();
+    if (!text || running || starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      const run = await api.startRun(
         box.id,
         {
           prompt: text,
@@ -77,28 +85,17 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           provider: provider || undefined,
           autonomy: autonomy || undefined,
           dir: dir.trim() || undefined,
-          session_id: sessionId || undefined,
+          session_id: replying ? last.session_id : undefined,
         },
-        {
-          wake: wake || box.state !== "running",
-          signal: ctrl.signal,
-          onEvent: (ev) => {
-            if (ev.session_id) setSessionId(ev.session_id);
-            setEvents((prev) => [...prev, ev]);
-          },
-        },
+        box.state !== "running",
       );
-      onBoxUpdated();
+      setPrompt("");
+      put(run);
+      show(run.conversation);
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setEvents((prev) => [...prev, { type: "exit" }]);
-        setError(errText(err, "Run failed"));
-        // To try again, unless another was typed meanwhile.
-        setPrompt((typed) => typed || text);
-      }
+      setError(errText(err, "Run failed"));
     } finally {
-      abortRef.current = null;
-      setRunning(false);
+      setStarting(false);
     }
   };
 
@@ -114,17 +111,14 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           <span className="truncate text-ui-meta text-ink-3">{box.id}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 px-1.5">
-          {events.length > 0 && !running && (
-            <button
-              type="button"
-              onClick={() => {
-                setSessionId("");
-                setEvents([]);
-                setError(null);
-              }}
-              className="h-8 rounded-[2px] px-2.5 text-ui-meta text-ink-2 hover:bg-surface-2 hover:text-ink"
-            >
-              Start over
+          {(conversation.length > 0 || listing) && (
+            <button type="button" onClick={() => show(null)} className={headerButton}>
+              New
+            </button>
+          )}
+          {all.length > 0 && (
+            <button type="button" aria-pressed={listing} onClick={() => setListing((v) => !v)} className={`${headerButton} ${listing ? "bg-surface-2 text-ink" : ""}`}>
+              History
             </button>
           )}
           <button
@@ -139,6 +133,9 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         </div>
       </div>
 
+      {listing ? (
+        <History conversations={all} open={conversation[0]?.id} onOpen={show} />
+      ) : (
       <div
         ref={scroller}
         onScroll={(e) => {
@@ -147,22 +144,23 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         }}
         className="min-h-0 flex-1 space-y-3 overflow-auto p-3"
       >
-        {steps.length === 0 && (
+        {steps.length === 0 && loaded && !starting && (
           <p className="text-ui-body text-ink-3">
-            Give an agent a task and follow each step here. To talk with it in a terminal, start a thread instead.
+            Give an agent a task and follow each step here. It goes on if you close this. To talk with it in a terminal, start a thread instead.
           </p>
         )}
         {steps.map((step, i) => (
           <Step key={i} step={step} />
         ))}
-        {running && (
+        {(running || starting) && (
           <div role="status" className="flex items-center gap-2 text-ui-meta text-ink-3">
             <Spinner className="text-accent" />
-            {asleep ? "Waking the box..." : "Working..."}
+            {starting && asleep ? "Waking the box..." : "Working..."}
           </div>
         )}
         {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
       </div>
+      )}
 
       <div className="shrink-0 space-y-3 border-t border-line bg-surface p-3">
         {optionsOpen && (
@@ -212,10 +210,10 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();
-              void handleRun(asleep);
+              void handleRun();
             }
           }}
-          placeholder={sessionId ? "Reply to the agent" : asleep ? "What should the agent do? Running it wakes the box." : "What should the agent do?"}
+          placeholder={replying ? "Reply to the agent" : asleep ? "What should the agent do? Running it wakes the box." : "What should the agent do?"}
           className="ui-textarea block w-full resize-none"
         />
         <div className="flex items-center gap-2">
@@ -226,8 +224,6 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               setAgent(v);
               setModel("");
               setProvider("");
-              // A session is one agent's: another starts its own.
-              setSessionId("");
             }}
             icon={<AgentIcon agent={agent} />}
             options={[{ value: "", label: "Default agent" }, ...agents.map((a) => ({ value: a.name, label: a.display_name || a.name }))]}
@@ -245,7 +241,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             {chosen > 0 && <span className="font-mono text-ui-meta text-accent-ink">{chosen}</span>}
           </button>
           {running ? (
-            <button type="button" onClick={stopRun} className="ml-auto inline-flex ui-button shrink-0 items-center gap-2 border border-err-line bg-err-bg px-4 text-err">
+            <button type="button" onClick={() => void stopRun()} className="ml-auto inline-flex ui-button shrink-0 items-center gap-2 border border-err-line bg-err-bg px-4 text-err">
               <Square className="h-4 w-4" />
               Stop
             </button>
@@ -253,8 +249,8 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             <button
               type="button"
               title="⌘/Ctrl+Enter"
-              disabled={!prompt.trim()}
-              onClick={() => void handleRun(asleep)}
+              disabled={!prompt.trim() || starting}
+              onClick={() => void handleRun()}
               className="ml-auto inline-flex ui-button-primary shrink-0 items-center gap-2 border border-cta px-4 disabled:opacity-40"
             >
               <Play className="h-4 w-4" />
@@ -264,6 +260,41 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         </div>
       </div>
     </SidePanel>
+  );
+}
+
+const headerButton = "h-8 rounded-[2px] px-2.5 text-ui-meta text-ink-2 hover:bg-surface-2 hover:text-ink";
+
+/** The box's earlier conversations, the last used first. */
+function History({ conversations, open, onOpen }: { conversations: Run[][]; open: string | undefined; onOpen: (conversation: string) => void }) {
+  return (
+    <div className="min-h-0 flex-1 divide-y-2 divide-bg overflow-auto">
+      {conversations.map((runs) => {
+        const [first] = runs;
+        const last = runs.at(-1);
+        if (!first || !last) return null;
+        return (
+          <button
+            key={first.conversation}
+            type="button"
+            onClick={() => onOpen(first.conversation)}
+            className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${first.id === open ? "bg-surface-3" : "bg-surface hover:bg-surface-2"}`}
+          >
+            <AgentIcon agent={first.agent} className="h-5 w-5 shrink-0 text-ink-2" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-ui-body text-ink">{first.prompt}</span>
+              <span className="block font-mono text-ui-meta text-ink-3">
+                {ago(Date.parse(last.started) / 1000)}
+                {runs.length > 1 && ` · ${runs.length} prompts`}
+              </span>
+            </span>
+            {last.state === "running" && <Spinner className="text-accent" />}
+            {last.state === "failed" && <span className="shrink-0 font-mono text-ui-meta text-err">failed</span>}
+            {last.state === "stopped" && <span className="shrink-0 font-mono text-ui-meta text-ink-3">stopped</span>}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -282,7 +313,7 @@ function Step({ step }: { step: RunStep }) {
       return <div className="rounded-[2px] bg-surface-2 px-3 py-2 text-ui-body break-words whitespace-pre-wrap text-ink">{step.text}</div>;
     case "text":
       return <div className="text-ui-body break-words whitespace-pre-wrap text-ink">{step.text}</div>;
-    case "stopped":
+    case "note":
       return <div className="text-ui-meta text-ink-3">{step.text}</div>;
     case "thinking":
       return <div className="text-ui-meta break-words whitespace-pre-wrap text-ink-3 italic">{step.text}</div>;

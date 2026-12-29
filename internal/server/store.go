@@ -326,6 +326,22 @@ CREATE TABLE IF NOT EXISTS operations (
 	output         BLOB,
 	owner          TEXT NOT NULL DEFAULT ''
 );
+-- Headless agent runs (runs.go). What was asked and what came of it are sealed.
+CREATE TABLE IF NOT EXISTS runs (
+	id           TEXT PRIMARY KEY,
+	box_id       TEXT NOT NULL,
+	conversation TEXT NOT NULL,
+	agent        TEXT NOT NULL,
+	session_id   TEXT NOT NULL,
+	state        TEXT NOT NULL,
+	exit_code    INTEGER,
+	error        TEXT NOT NULL DEFAULT '',
+	truncated    INTEGER NOT NULL DEFAULT 0,
+	started      TIMESTAMP NOT NULL,
+	ended        TIMESTAMP,
+	prompt       BLOB NOT NULL,
+	events       BLOB
+);
 -- The lead's embedded Tailscale node (tailnet.go): a row means it's on. The
 -- auth key and the node's own state (its keys) are sealed with the store's
 -- key; both move with the database in a handover, so the new lead is the same
@@ -369,6 +385,7 @@ CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_environment_id ON box_meta(environment_id);
 CREATE INDEX IF NOT EXISTS template_builds_box_id ON template_builds(box_id);
+CREATE INDEX IF NOT EXISTS runs_box_id ON runs(box_id, started DESC);
 CREATE INDEX IF NOT EXISTS port_shares_box_id ON port_shares(box_id);
 CREATE INDEX IF NOT EXISTS share_grants_share_id ON share_grants(share_id);
 `
@@ -979,6 +996,7 @@ func deleteBoxIn(tx *sql.Tx, id, why string) error {
 		`DELETE FROM boxes WHERE id = ?`,
 		`DELETE FROM intents WHERE target = ? AND kind NOT IN ('` + intentRemove + `', '` + intentPurge + `')`,
 		`DELETE FROM box_warnings WHERE box_id = ?`,
+		`DELETE FROM runs WHERE box_id = ?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return err

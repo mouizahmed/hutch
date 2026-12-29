@@ -131,6 +131,9 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.withRunningBox(s.httpExecBox)))
 	mux.HandleFunc("GET /v1/boxes/{id}/commands/{cid}", s.withBoxAuth("exec", s.httpGetCommand))
 	mux.HandleFunc("POST /v1/boxes/{id}/run", s.withBoxAuth("run", s.withRunningBox(s.httpRunBox)))
+	mux.HandleFunc("GET /v1/boxes/{id}/runs", s.withBoxAuth("run", s.httpListRuns))
+	mux.HandleFunc("GET /v1/boxes/{id}/runs/{run}", s.withBoxAuth("run", s.httpGetRun))
+	mux.HandleFunc("POST /v1/boxes/{id}/runs/{run}/stop", s.withBoxAuth("run", s.httpStopRun))
 	mux.HandleFunc("GET /v1/boxes/{id}/files", s.withBoxAuth("boxes:read", s.withRunningBox(s.httpReadFile)))
 	mux.HandleFunc("PUT /v1/boxes/{id}/files", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWriteFile)))
 	mux.HandleFunc("GET /v1/boxes/{id}/threads", s.withBoxAuth("boxes:read", s.httpListThreads))
@@ -1188,6 +1191,7 @@ type runHTTPRequest struct {
 	Dir       string `json:"dir"`
 	Provider  string `json:"provider"`
 	Stream    bool   `json:"stream"`
+	Detach    bool   `json:"detach" doc:"Return the run at once instead of waiting; it goes on when you go away"`
 }
 
 type runHTTPResponse struct {
@@ -1202,17 +1206,30 @@ type runHTTPResponse struct {
 }
 
 func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHTTPResponse, error) {
+	events := []headless.Event{}
+	err := s.runKept(ctx, p, func(ev headless.Event) error {
+		events = append(events, ev)
+		return nil
+	})
+	resp := headlessResult(events)
+	if err != nil {
+		if len(events) == 0 {
+			return resp, err
+		}
+		resp.IsError = true
+	}
+	return resp, nil
+}
+
+func headlessResult(events []headless.Event) runHTTPResponse {
 	var (
-		resp      runHTTPResponse
+		resp      = runHTTPResponse{Events: events}
 		textParts []string
 		resultTxt string
 		stderrBuf strings.Builder
 		toolSeen  = map[string]bool{}
 	)
-	resp.Events = []headless.Event{}
-
-	err := s.runHeadless(ctx, p, func(ev headless.Event) error {
-		resp.Events = append(resp.Events, ev)
+	for _, ev := range events {
 		if ev.SessionID != "" {
 			resp.SessionID = ev.SessionID
 		}
@@ -1253,21 +1270,14 @@ func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHT
 			}
 		case headless.EventSession, headless.EventThinking, headless.EventToolResult:
 		}
-		return nil
-	})
+	}
 	if resultTxt != "" {
 		resp.Text = resultTxt
 	} else {
 		resp.Text = strings.Join(textParts, "")
 	}
 	resp.Stderr = stderrBuf.String()
-	if err != nil {
-		if len(resp.Events) == 0 {
-			return resp, err
-		}
-		resp.IsError = true
-	}
-	return resp, nil
+	return resp
 }
 
 func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1293,6 +1303,16 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		Provider:        req.Provider,
 	}
 
+	if req.Detach {
+		run, err := s.startRun(r.Context(), p)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, run)
+		return
+	}
+
 	wantsSSE := req.Stream || strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 	if !wantsSSE {
 		res, err := s.collectHeadlessRun(r.Context(), p)
@@ -1310,30 +1330,13 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		return
 	}
 
-	flush := startSSE(w)
-
 	var emittedErr bool
-	writeSSE := func(ev headless.Event) error {
-		if ev.Type == headless.EventError {
-			emittedErr = true
-		}
-		b, err := json.Marshal(ev)
-		if err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, b); err != nil {
-			return err
-		}
-		flush()
-		return nil
-	}
-
-	if err := s.runHeadless(r.Context(), p, writeSSE); err != nil && !emittedErr && r.Context().Err() == nil {
-		_ = writeSSE(headless.Event{
-			Type:    headless.EventError,
-			Text:    err.Error(),
-			IsError: true,
-		})
+	write := headlessSSE(w)
+	if err := s.runKept(r.Context(), p, func(ev headless.Event) error {
+		emittedErr = emittedErr || ev.Type == headless.EventError
+		return write(ev)
+	}); err != nil && !emittedErr && r.Context().Err() == nil {
+		_ = write(headless.Event{Type: headless.EventError, Text: err.Error(), IsError: true})
 	}
 }
 

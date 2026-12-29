@@ -50,7 +50,7 @@ var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers
 /v1/environments/{id}/template-build /v1/environments/{id}/template-publish /v1/environments/{id}/doctor /v1/environments/{id}/apply-config
 /v1/environments/{id}/secrets/file /v1/providers /v1/providers/{provider}/oauth /v1/mcp/found/promote /v1/mcp/oauth/start /v1/mcp/oauth/{id}/complete
 /v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/exec
-/v1/boxes/{id}/run /v1/boxes/{id}/threads /v1/boxes/{id}/threads/{n}/send /v1/boxes/{id}/threads/{n}/resume /v1/boxes/{id}/ports/{port}/shares
+/v1/boxes/{id}/run /v1/boxes/{id}/runs/{run}/stop /v1/boxes/{id}/threads /v1/boxes/{id}/threads/{n}/send /v1/boxes/{id}/threads/{n}/resume /v1/boxes/{id}/ports/{port}/shares
 /v1/boxes/{id}/workspace/mkdir /v1/boxes/{id}/workspace/rename /v1/boxes/{id}/git/apply /v1/boxes/{id}/git/worktrees /v1/boxes/{id}/git/worktrees/remove
 /v1/boxes/{id}/git/{op} /v1/operations/{id}/cancel /v1/operations/{id}/give-up /v1/gc /v1/config/validate /v1/github/oauth /v1/github/accounts /v1/github/accounts/{login}/main
 /v1/credential-profiles /v1/credential-profiles/{name}/default /v1/auth/oauth/{id}/complete /v1/tokens /v1/notify/test /v1/push/devices /v1/webhooks
@@ -58,7 +58,7 @@ var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers
 
 var otherTools = strings.Fields(`hutch_list_environments hutch_get_environment hutch_create_environment hutch_update_environment_repos hutch_apply_environment_config
 hutch_list_machines hutch_list_models hutch_list_providers hutch_list_mcp_sign_ins hutch_list_mcp_servers hutch_list_profiles hutch_drain_machine
-hutch_undrain_machine hutch_list_boxes hutch_get_box hutch_list_operations hutch_get_operation hutch_exec hutch_get_command hutch_run_agent
+hutch_undrain_machine hutch_list_boxes hutch_get_box hutch_list_operations hutch_get_operation hutch_exec hutch_get_command hutch_run_agent hutch_list_runs hutch_get_run hutch_stop_run
 hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box hutch_wait hutch_remove_box hutch_remove_template_version hutch_use_template_version
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back
 hutch_save_snapshot hutch_list_snapshots hutch_remove_snapshot
@@ -66,7 +66,7 @@ hutch_update_environment hutch_remove_environment hutch_environment_secrets hutc
 hutch_box_network hutch_box_ports hutch_terminal hutch_git hutch_cancel_operation`)
 
 var otherCommands = strings.Fields(`api attach auth command completion config console cp diff doctor env events exec forward github help init local login ls
-machine mcp models move network notify operations pr preview profile resize rm send setup share shell sizes sleep snapshot ssh-config status template terminal user wake web webhook`)
+machine mcp models move network notify operations pr preview profile resize rm runs send setup share shell sizes sleep snapshot ssh-config status template terminal user wake web webhook`)
 
 func TestEveryWayIsCovered(t *testing.T) {
 	s := newSuite(t)

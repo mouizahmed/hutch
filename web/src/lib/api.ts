@@ -1190,6 +1190,27 @@ export interface HeadlessEvent {
   };
 }
 
+/** A headless agent run as hutchd keeps it. */
+export interface Run {
+  id: string;
+  box: string;
+  /** The run that began the conversation this one continues, or itself. */
+  conversation: string;
+  agent: string;
+  session_id?: string;
+  prompt: string;
+  state: "running" | "done" | "failed" | "stopped";
+  exit_code?: number;
+  error?: string;
+  started: string;
+  ended?: string;
+  truncated?: boolean;
+  /** Only when one is read. */
+  events?: HeadlessEvent[];
+}
+
+const runsURL = (boxId: string, kind = "runs", id = "") => `/v1/boxes/${encodeURIComponent(boxId)}/${kind}${id && `/${encodeURIComponent(id)}`}`;
+
 /** The message to show for a caught error: its own, or fallback. */
 export function errText(err: unknown, fallback?: string): string {
   return err instanceof Error ? err.message : (fallback ?? String(err));
@@ -2016,22 +2037,28 @@ class HutchAPI {
     return `${proto}//${window.location.host}/v1/boxes/${encodeURIComponent(boxId)}/serial?${q.toString()}`;
   }
 
-  // Stream POST /v1/boxes/{id}/run (SSE over fetch ReadableStream).
-  async runPromptStream(
+  /** Starts a run that goes on by itself: follow it with followRun. */
+  startRun(
     boxId: string,
     body: { prompt: string; agent?: string | undefined; model?: string | undefined; reasoning_effort?: string | undefined; provider?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
-    opts: { wake?: boolean | undefined; signal?: AbortSignal | undefined; onEvent: (ev: HeadlessEvent) => void },
-  ): Promise<void> {
-    const resp = await fetch(`/v1/boxes/${encodeURIComponent(boxId)}/run${opts.wake ? "?wake=1" : ""}`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: JSON.stringify({ ...body, stream: true }),
-      signal: opts.signal ?? null,
-    });
+    wake = false,
+  ) {
+    return this.request<Run>(`${runsURL(boxId, "run")}${wake ? "?wake=1" : ""}`, { method: "POST", body: JSON.stringify({ ...body, detach: true }) });
+  }
+  /** A box's runs, newest first, without their events. */
+  listRuns(boxId: string) {
+    return this.request<Run[]>(runsURL(boxId));
+  }
+  getRun(boxId: string, id: string) {
+    return this.request<Run>(runsURL(boxId, "runs", id));
+  }
+  stopRun(boxId: string, id: string) {
+    return this.request<Run>(`${runsURL(boxId, "runs", id)}/stop`, { method: "POST" });
+  }
+
+  /** A run's events from the first, until it ends or the connection does. */
+  async followRun(boxId: string, id: string, signal: AbortSignal, onEvent: (ev: HeadlessEvent) => void): Promise<void> {
+    const resp = await fetch(runsURL(boxId, "runs", id), { credentials: "same-origin", headers: { Accept: "text/event-stream" }, signal });
     if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
@@ -2053,7 +2080,7 @@ class HutchAPI {
         }
         if (dataLines.length > 0) {
           try {
-            opts.onEvent(JSON.parse(dataLines.join("\n")) as HeadlessEvent);
+            onEvent(JSON.parse(dataLines.join("\n")) as HeadlessEvent);
           } catch {
             // Ignore malformed SSE event.
           }

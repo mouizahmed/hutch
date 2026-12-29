@@ -1,8 +1,8 @@
-import type { HeadlessEvent } from "./api";
+import type { HeadlessEvent, Run } from "./api";
 
 /** One thing to show of a box's agent runs. */
 export type RunStep =
-  | { kind: "prompt" | "text" | "thinking" | "error" | "stopped"; text: string }
+  | { kind: "prompt" | "text" | "thinking" | "error" | "note"; text: string }
   | { kind: "tool"; id?: string | undefined; label: string; input?: string | undefined; output?: string | undefined; state: "running" | "done" | "failed" | "stopped" }
   | { kind: "end"; tokensIn: number; tokensOut: number; cost: number };
 
@@ -84,7 +84,10 @@ export function runSteps(events: HeadlessEvent[]): RunStep[] {
         break;
       case "stopped":
         over();
-        steps.push({ kind: "stopped", text });
+        steps.push({ kind: "note", text });
+        break;
+      case "note":
+        steps.push({ kind: "note", text });
         break;
       case "exit":
         over();
@@ -93,4 +96,26 @@ export function runSteps(events: HeadlessEvent[]): RunStep[] {
     }
   }
   return steps;
+}
+
+/** A box's runs as the conversations they make up, the last used first; each has its runs from the first. */
+export function conversations(runs: Run[]): Run[][] {
+  const by = new Map<string, Run[]>();
+  // runs has the newest first.
+  for (const r of runs) by.set(r.conversation, [r, ...(by.get(r.conversation) ?? [])]);
+  return [...by.values()];
+}
+
+/** What a conversation shows: each run's prompt, its events as far as they're read, and how it ended. */
+export function conversationSteps(runs: Run[], events: Partial<Record<string, HeadlessEvent[]>>): RunStep[] {
+  return runSteps(
+    runs.flatMap((r) => {
+      const all: HeadlessEvent[] = [{ type: "prompt", text: r.prompt }, ...(events[r.id] ?? [])];
+      if (r.state === "stopped") all.push({ type: "stopped", text: r.error ? `Stopped: ${r.error}.` : "Stopped." });
+      // The agent's own error says more.
+      else if (r.state === "failed" && r.error && !all.some((ev) => ev.type === "error")) all.push({ type: "error", text: r.error });
+      if (r.truncated) all.push({ type: "note", text: "Some of this run was too long to keep." });
+      return all;
+    }),
+  );
 }

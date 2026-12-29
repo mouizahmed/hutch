@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runSteps, toolLabel } from "./run.ts";
+import type { Run } from "./api.ts";
+import { conversations, conversationSteps, runSteps, toolLabel } from "./run.ts";
 
 const command = "/bin/bash -lc 'ls && cat a.txt'";
 
@@ -65,4 +66,24 @@ test("a tool call is named by what it's about", () => {
   assert.equal(toolLabel("command_execution", { command: "/bin/bash -lc ls" }), "ls");
   assert.equal(toolLabel("command_execution", { command: `/bin/bash -lc "echo 'x'"` }), "echo 'x'");
   assert.equal(toolLabel("command_execution", { command: "/bin/bash -lc 'echo '\\''x'\\'''" }), "/bin/bash -lc 'echo '\\''x'\\'''");
+});
+
+const run = (id: string, conversation: string, more: Partial<Run> = {}): Run => ({ id, conversation, box: "b", agent: "claude", prompt: id, state: "done", started: "", ...more });
+
+test("replies are in the conversation they continue, the last used first", () => {
+  const list = [run("a2", "a"), run("b", "b"), run("a", "a")];
+  assert.deepEqual(conversations(list).map((c) => c.map((r) => r.id)), [["a", "a2"], ["b"]]);
+});
+
+test("a conversation shows how each run ended", () => {
+  const steps = conversationSteps([run("a", "a", { state: "failed", error: "hutchd restarted while it ran" }), run("a2", "a", { state: "stopped" })], { a: [{ type: "text", text: "hi" }] });
+  assert.deepEqual(steps, [
+    { kind: "prompt", text: "a" },
+    { kind: "text", text: "hi" },
+    { kind: "error", text: "hutchd restarted while it ran" },
+    { kind: "prompt", text: "a2" },
+    { kind: "note", text: "Stopped." },
+  ]);
+  const own = conversationSteps([run("a", "a", { state: "failed", error: "exit 1" })], { a: [{ type: "error", text: "no login" }] });
+  assert.deepEqual(own.slice(1), [{ kind: "error", text: "no login" }]);
 });
