@@ -324,3 +324,23 @@ func TestDetachedCommandIsReadableAfterItEnds(t *testing.T) {
 		t.Fatal("a token limited to b1 read a command of b2")
 	}
 }
+
+// A command line may hold a password, so the database keeps it sealed.
+func TestCommandLinesAreSealed(t *testing.T) {
+	s, _, _, _ := execBoxServer(t)
+	const word = "made-up-argument"
+	conn, client := net.Pipe()
+	client.Close()
+	raw, _ := json.Marshal(api.ExecParams{ID: "b1", Argv: []string{"deploy", word}})
+	_ = s.boxExecIn(t.Context(), raw, conn)
+	var stored []byte
+	if err := s.store.readDB.QueryRow(`SELECT message FROM events WHERE box_id = 'b1' AND kind = ?`, api.BoxExec).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stored, []byte(word)) {
+		t.Fatalf("the command line is stored as it was given: %q", stored)
+	}
+	if line, err := s.store.userKey.Open("event/b1", stored); err != nil || string(line) != "deploy "+word {
+		t.Fatalf("opened %q, %v", line, err)
+	}
+}

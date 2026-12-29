@@ -534,6 +534,9 @@ func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id st
 	if err != nil {
 		return none, err
 	}
+	if len(tok.Boxes) > 0 && !slices.ContainsFunc(allBoxes, func(b api.Box) bool { return b.Environment == environment.ID }) {
+		files, digest = nil, ""
+	}
 	template, active, outdated := environmentBoxes(environment, allBoxes)
 	var stale []string
 	rec, err := s.store.recipe(environment.ID, 0)

@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -450,6 +452,51 @@ func TestEnvironmentTokenEventsAndMCPFiltering(t *testing.T) {
 		}
 		if _, ok := s.Properties["environment"]; !ok {
 			t.Fatalf("openapi schema %s missing environment property: %v", schema, s.Properties)
+		}
+	}
+}
+
+// Secret files' names are shown only of an environment the token reaches.
+func TestLimitedTokenSecretFileNames(t *testing.T) {
+	s, ts := setupEnvironmentTokenTestServer(t)
+	for _, env := range []string{"alpha", "beta"} {
+		raw, _ := json.Marshal(api.Secrets{Environment: "github.com/acme/" + env, Files: []guestproto.File{{Path: env + ".env", Data: []byte("x"), Mode: 0o600}}})
+		if _, err := s.secretsPut(t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		params api.TokenCreateParams
+		sees   []string
+		not    string
+	}{
+		{api.TokenCreateParams{Boxes: []string{"alpha-box"}}, []string{"alpha"}, "beta"},
+		{api.TokenCreateParams{Boxes: []string{"scratch-box"}}, nil, "beta"},
+		{api.TokenCreateParams{Environment: "alpha"}, []string{"alpha"}, "beta"},
+		{api.TokenCreateParams{}, []string{"alpha", "beta"}, ""},
+	} {
+		tc.params.Name, tc.params.Scopes = "t", []string{"boxes:read"}
+		tok, err := s.createToken(tc.params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var seen string
+		for _, env := range []string{"alpha", "beta"} {
+			resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/environments/"+env, tok.Secret, nil)
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			seen += string(body)
+			if tool, err := mcpTool(t, s, &tok.Token, "hutch_get_environment", map[string]any{"environment": env}); err == nil {
+				seen += tool
+			}
+		}
+		for _, env := range tc.sees {
+			if !strings.Contains(seen, env+".env") {
+				t.Errorf("%+v doesn't see %s's secret file", tc.params, env)
+			}
+		}
+		if tc.not != "" && strings.Contains(seen, tc.not+".env") {
+			t.Errorf("%+v sees %s's secret file", tc.params, tc.not)
 		}
 	}
 }

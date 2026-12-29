@@ -935,7 +935,7 @@ func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net
 	if err != nil {
 		return err
 	}
-	s.store.event(p.ID, api.BoxExec, strings.Join(p.Argv, " "))
+	s.store.event(p.ID, api.BoxExec, s.store.sealCommand(p.ID, p.Argv))
 	return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 		defer s.trackCommand(p, "")()
 		return s.exec(ctx, w, p, stdin, stdout, stderr)
@@ -947,7 +947,7 @@ func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Co
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.relayBoxStream(ctx, p.ID, api.BoxPTY, p, conn, true, strings.Join(p.Argv, " "))
+	return s.relayBoxStream(ctx, p.ID, api.BoxPTY, p, conn, true, s.store.sealCommand(p.ID, p.Argv))
 }
 
 func (s *Server) boxAttach(ctx context.Context, params json.RawMessage, conn net.Conn) error {
