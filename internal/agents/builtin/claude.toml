@@ -11,6 +11,10 @@ headless        = "claude -p --output-format stream-json --verbose {prompt}"
 headless_resume = "claude -p --resume {session_id} --output-format stream-json --verbose {prompt}"
 headless_format = "claude-stream-json"
 model       = "--model {model}"
+reasoning_effort = "--effort {effort}"
+# Claude Code says which levels its aliases, and the models they stand for, take
+# when asked to initialize, which needs no login.
+list_models = '''echo '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}' | claude -p --input-format stream-json --output-format stream-json --verbose | node -e 'for (const line of require("fs").readFileSync(0, "utf8").split("\n")) if (line) for (const m of JSON.parse(line).response?.response?.models ?? []) if (m.value !== "default" && m.supportedEffortLevels) for (const id of [m.value, m.resolvedModel]) console.log(id + "\t" + m.supportedEffortLevels)''''
 models      = ["fable", "opus", "sonnet", "haiku"]
 # Claude Code can't list its models, and a subscription sign-in is never sent to
 # Anthropic by hutchd: the IDs come from pi's and OpenCode's own lists.

@@ -357,7 +357,7 @@ func (s *Server) credentialProfiles() (api.CredentialProfilesResult, error) {
 }
 
 func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfileParams) error {
-	if p.DefaultAgent == nil && len(p.Models) == 0 {
+	if p.DefaultAgent == nil && len(p.Models) == 0 && len(p.ReasoningEfforts) == 0 {
 		return nil
 	}
 	set := s.adapters()
@@ -392,7 +392,40 @@ func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfilePa
 	if len(prof.Models) == 0 {
 		prof.Models = nil
 	}
+	for agent, effort := range p.ReasoningEfforts {
+		agent, effort = strings.TrimSpace(agent), strings.TrimSpace(effort)
+		if effort == "" {
+			delete(prof.ReasoningEfforts, agent)
+			continue
+		}
+		a := set[agent]
+		if a == nil || !a.Agent() {
+			return rpc.Errorf(rpc.Invalid, "reasoning efforts: %q isn't an agent", agent)
+		}
+		if a.ReasoningEffort == "" {
+			return rpc.Errorf(rpc.Invalid, "reasoning efforts: %s has no such setting", agent)
+		}
+		if err := checkEffortWord(effort); err != nil {
+			return err
+		}
+		if prof.ReasoningEfforts == nil {
+			prof.ReasoningEfforts = map[string]string{}
+		}
+		prof.ReasoningEfforts[agent] = effort
+	}
+	if len(prof.ReasoningEfforts) == 0 {
+		prof.ReasoningEfforts = nil
+	}
 	return nil
+}
+
+func (s *Server) profileEffort(profile, agent string) string {
+	if c, err := s.profileCatalog(); err == nil {
+		if i := c.find(profile); i >= 0 {
+			return c.Profiles[i].ReasoningEfforts[agent]
+		}
+	}
+	return ""
 }
 
 func (s *Server) profileDefaultAgent(profile string) string {
@@ -450,6 +483,7 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	if from != "" {
 		src := c.Profiles[c.find(from)]
 		prof.DefaultAgent, prof.Models = src.DefaultAgent, maps.Clone(src.Models)
+		prof.ReasoningEfforts = maps.Clone(src.ReasoningEfforts)
 	}
 	if err := s.applyProfileFields(&prof, p); err != nil {
 		s.keysMu.Unlock()
@@ -527,7 +561,7 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 		return api.CredentialProfile{}, rpc.Errorf(rpc.NotFound, "no credential profile %q", name)
 	}
 	prof := c.Profiles[i]
-	prof.Models = maps.Clone(prof.Models)
+	prof.Models, prof.ReasoningEfforts = maps.Clone(prof.Models), maps.Clone(prof.ReasoningEfforts)
 	if err := s.applyProfileFields(&prof, p); err != nil {
 		s.keysMu.Unlock()
 		return api.CredentialProfile{}, err

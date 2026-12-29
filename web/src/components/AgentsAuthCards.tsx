@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type AgentInfo, type AuthEntry, type Provider, errText } from "../lib/api";
 import type { ProfileModels } from "../lib/models";
-import { ModelPicker } from "./ModelFields";
+import { EffortSelect, ModelPicker } from "./ModelFields";
+import { modelEfforts } from "../lib/models";
 import { PageTabs } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
 import { InlineKeyInput } from "./AuthForms";
@@ -154,10 +155,10 @@ function AccountMenu({
   );
 }
 
-export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogin, onAddProvider, onAddHTTPAPI, onSetDefaultAgent, onSetDefaultModel, onChanged, onNotify }: {
+export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogin, onAddProvider, onAddHTTPAPI, onSetDefaultAgent, onSetDefaultModel, onSetDefaultEffort, onChanged, onNotify }: {
   agents: AgentInfo[]; providers: Provider[]; profile: string; modelLists: ProfileModels["models"];
   onLogin: (provider: string) => void; onAddProvider: () => void; onAddHTTPAPI: () => void;
-  onSetDefaultAgent: (name: string) => Promise<void>; onSetDefaultModel: (name: string, model: string) => Promise<void>;
+  onSetDefaultAgent: (name: string) => Promise<void>; onSetDefaultModel: (name: string, model: string) => Promise<void>; onSetDefaultEffort: (name: string, effort: string) => Promise<void>;
   onChanged: () => Promise<void>; onNotify: (message: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -256,6 +257,9 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
       const selectedProvider = agent.default_provider || route?.provider || "";
       const selectedCredential = options.find(o => o.value === `${selectedProvider}:${route?.credential ?? ""}`);
       const open = !!openAgent[agent.name];
+      const levels = modelEfforts({ agents, providers, models: modelLists }, agent.name, "", "");
+      // A saved one the model doesn't list stays, so it can be removed.
+      const efforts = agent.default_effort && !levels.includes(agent.default_effort) ? [...levels, agent.default_effort] : levels;
       const providerValue = pendingProvider[agent.name] ?? (selectedCredential?.value || selectedProvider);
       return <div key={agent.name}>
         <div className="flex items-center justify-between gap-3 px-5 py-2 transition-colors hover:bg-surface-2">
@@ -263,7 +267,7 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
             <ChevronRight className={`h-6 w-6 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
             <AgentIcon agent={agent.name} className="h-6 w-6 shrink-0" />
             <span className="shrink-0 whitespace-nowrap text-ui-body font-medium">{agent.display_name || agent.name}</span>
-            <span className="truncate text-ui-meta text-ink-3">{[routeLabel || "No default credential", agent.default_model].filter(Boolean).join(" · ")}</span>
+            <span className="truncate text-ui-meta text-ink-3">{[routeLabel || "No default credential", agent.default_model, agent.default_effort].filter(Boolean).join(" · ")}</span>
           </button>
           <button type="button" disabled={agent.default} aria-label={agent.default ? "Default agent" : "Make default agent"} onClick={() => void onSetDefaultAgent(agent.name)} className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors ${agent.default ? "cursor-default text-accent" : "hover:border-line-2 hover:bg-bg hover:text-ink"}`}>{agent.default ? <StarFilled className="h-6 w-6 text-accent" /> : <Star className="h-6 w-6" />}</button>
         </div>
@@ -280,7 +284,8 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
             const settle = () => setPendingModel(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name)));
             if (v === (agent.default_model || "")) return settle();
             void onSetDefaultModel(agent.name, v).finally(settle);
-          }} /></div></div>}
+          }} /></div>
+        {efforts.length > 0 && <div className="text-ui-meta text-ink-3">Default reasoning effort<EffortSelect ariaLabel={`Default reasoning effort for ${agent.name}`} levels={efforts} value={agent.default_effort ?? ""} unset="Agent default" onChange={v => void onSetDefaultEffort(agent.name, v)} /></div>}</div>}
       </div>;
     })}</div></section>
   </div>;

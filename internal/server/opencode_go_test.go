@@ -74,7 +74,7 @@ func checkOpenCodeGoLaunch(t *testing.T, s *Server, ph string) {
 	testBox(t, s, "default:opencode")
 
 	// OpenCode's own opencode-go provider reads the variable.
-	launch, err := s.threadProvider(ctx, "b1", "opencode", "opencode-go", "kimi-k3", set)
+	launch, err := s.threadProvider(ctx, "b1", "opencode", "opencode-go", "kimi-k3", "", set)
 	if err != nil || launch.model != "opencode-go/kimi-k3" || len(launch.env)+len(launch.args)+len(launch.files) != 0 {
 		t.Fatalf("opencode = %+v, %v", launch, err)
 	}
@@ -84,12 +84,12 @@ func checkOpenCodeGoLaunch(t *testing.T, s *Server, ph string) {
 		t.Fatalf("env = %v, %v", lines, err)
 	}
 
-	launch, err = s.threadProvider(ctx, "b1", "claude", "opencode-go", "kimi-k3", set)
+	launch, err = s.threadProvider(ctx, "b1", "claude", "opencode-go", "kimi-k3", "", set)
 	if want := []string{"ANTHROPIC_BASE_URL=https://opencode.ai/inference/go/anthropic", "ANTHROPIC_AUTH_TOKEN=" + ph}; err != nil || !slices.Equal(launch.env, want) || launch.model != "kimi-k3" {
 		t.Fatalf("claude = %+v, %v", launch, err)
 	}
 
-	launch, err = s.threadProvider(ctx, "b1", "codex", "opencode-go", "opencode-go/kimi-k3", set)
+	launch, err = s.threadProvider(ctx, "b1", "codex", "opencode-go", "opencode-go/kimi-k3", "", set)
 	args := strings.Join(launch.args, " ")
 	if err != nil || launch.model != "kimi-k3" || !strings.Contains(args, `base_url="https://opencode.ai/inference/go/openai/v1"`) ||
 		!strings.Contains(args, `wire_api="responses"`) || !slices.Contains(launch.env, "OPENAI_API_KEY="+ph) {
@@ -100,7 +100,7 @@ func checkOpenCodeGoLaunch(t *testing.T, s *Server, ph string) {
 		{"kimi-k3", "openai-completions", "https://opencode.ai/inference/go/openai/v1"},
 		{"claude-haiku-5-5", "anthropic-messages", "https://opencode.ai/inference/go/anthropic"},
 	} {
-		launch, err = s.threadProvider(ctx, "b1", "pi", "", "opencode-go/"+tc.model, set)
+		launch, err = s.threadProvider(ctx, "b1", "pi", "", "opencode-go/"+tc.model, "", set)
 		if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-opencode-go", "--model", tc.model}) || len(launch.files) != 1 {
 			t.Fatalf("pi = %+v, %v", launch, err)
 		}

@@ -171,6 +171,7 @@ func testMachine(t *testing.T) (asked func() []any) {
 			if p.ID == "no-terminal" {
 				return nil, errors.New("this machine is handing the lead to another: try again in a minute")
 			}
+			record(p)
 			return &guestproto.ThreadStatus{N: 1}, nil
 		}),
 	}

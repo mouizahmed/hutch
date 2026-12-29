@@ -338,7 +338,6 @@ func TestModelsFrom(t *testing.T) {
 		{"no prefix", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `models_from = { agents = ["pi"] }`},
 		{"no agents", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `models_from = { prefix = "a/" }`},
 		{"no model", `name = "x"` + "\n" + `start = "x"` + "\n" + `models_from = { agents = ["pi"], prefix = "a/" }`},
-		{"with list_models", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `list_models = "x models"` + "\n" + `models_from = { agents = ["pi"], prefix = "a/" }`},
 	} {
 		if _, err := parse(bad.name, []byte(bad.toml)); err == nil {
 			t.Errorf("parse(%s) succeeded, want error", bad.name)

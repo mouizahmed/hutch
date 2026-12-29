@@ -231,7 +231,7 @@ func RouteTools() []RouteTool {
 			Routes: map[string]string{"list": "GET " + thread, "start": "POST " + thread, "send": "POST " + thread + "/{thread}/send",
 				"resume": "POST " + thread + "/{thread}/resume", "rename": "PATCH " + thread + "/{thread}", "close": "DELETE " + thread + "/{thread}"},
 			properties: map[string]any{"box": str, "thread": prop("integer", "Terminal number."), "agent": str, "cmd": str, "prompt": str,
-				"model": str, "provider": str, "autonomy": str, "dir": str, "message": str, "title": str},
+				"model": str, "reasoning_effort": str, "provider": str, "autonomy": str, "dir": str, "message": str, "title": str},
 		},
 		{
 			Name: "hutch_git",

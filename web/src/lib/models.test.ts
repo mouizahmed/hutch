@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentInfo, ModelList, Provider } from "./api.ts";
-import { agentModels, agentProviders } from "./models.ts";
+import { agentModels, keptEffort, modelEfforts, agentProviders } from "./models.ts";
 
 const provider = (name: string, extra: Partial<Provider>): Provider => ({ name, key_set: false, sign_ins: [], agents: [], default_for: [], ...extra });
 
@@ -48,4 +48,32 @@ test("an agent's models are its provider's", () => {
   assert.deepEqual(of("opencode", "openai"), ["openai/gpt"]);
   assert.deepEqual(of("opencode", "anthropic"), []);
   assert.deepEqual(agentModels({ agents: [], providers: [], models: null }, "claude", ""), []);
+});
+
+test("a model's efforts are its agent's, and one it doesn't take is dropped", () => {
+  const models = {
+    lists: [
+      {
+        name: "codex",
+        kind: "agent" as const,
+        agents: ["codex"],
+        source: "agent" as const,
+        models: [
+          { id: "big", agents: ["codex"], reasoning_efforts: { codex: ["low", "persistent"] } },
+          { id: "small", agents: ["codex"], reasoning_efforts: { codex: ["low"] } },
+          { id: "unread", agents: ["codex"] },
+        ],
+      },
+    ],
+    providers: [],
+  };
+  const agents = [{ name: "codex", builtin: true, threads: 0, protocols: [], default_model: "small" }] as AgentInfo[];
+  const of = (model: string, provider = "") => modelEfforts({ agents, providers: [], models }, "codex", provider, model);
+  assert.deepEqual(of("big"), ["low", "persistent"]);
+  assert.deepEqual(of(""), ["low"]);
+  assert.deepEqual(of("unread"), []);
+  assert.deepEqual(of("", "elsewhere"), []);
+  assert.equal(keptEffort(of("big"), "persistent"), "persistent");
+  assert.equal(keptEffort(of("small"), "persistent"), "");
+  assert.equal(keptEffort(of("unread"), "low"), "");
 });

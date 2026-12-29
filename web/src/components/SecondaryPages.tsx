@@ -47,7 +47,7 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
-import type { ProfileModels } from "../lib/models";
+import { modelEfforts, type ProfileModels } from "../lib/models";
 import { isBehindLead } from "../lib/fleet";
 import {
   filterEffectiveSettings,
@@ -1561,11 +1561,24 @@ export function AgentsPage({
   };
   const setDefaultModel = async (name: string, model: string) => {
     try {
-      await api.updateProfile(shown, { models: { [name]: model } });
+      // A saved effort the new model doesn't take would refuse every start.
+      const saved = agents.find((a) => a.name === name)?.default_effort;
+      const levels = modelEfforts({ agents, providers, models: modelLists }, name, "", model);
+      const drop = saved && levels.length > 0 && !levels.includes(saved);
+      await api.updateProfile(shown, { models: { [name]: model }, ...(drop ? { reasoning_efforts: { [name]: "" } } : {}) });
       onNotify(model ? `${name} now runs ${model} by default in ${shown}` : `${name} runs its own default model in ${shown}`);
       await reload();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default model"));
+    }
+  };
+  const setDefaultEffort = async (name: string, effort: string) => {
+    try {
+      await api.updateProfile(shown, { reasoning_efforts: { [name]: effort } });
+      onNotify(effort ? `${name} now thinks at ${effort} by default in ${shown}` : `${name} runs at its own default effort in ${shown}`);
+      await reload();
+    } catch (err) {
+      onNotify(errText(err, "Failed to set the default effort"));
     }
   };
 
@@ -1627,7 +1640,7 @@ export function AgentsPage({
         agents={agents} providers={providers} profile={shown} modelLists={modelLists}
         onLogin={setLoggingIn} onAddProvider={() => setAddingProvider("llm")} onAddHTTPAPI={() => setAddingProvider("http")}
         onChanged={refreshAgents} onNotify={onNotify}
-        onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}
+        onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel} onSetDefaultEffort={setDefaultEffort}
       />
       <MCPServersCards profile={shown} />
       </>}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -320,13 +321,14 @@ func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 }
 
 type createThreadOpts struct {
-	Agent    string `json:"agent"`
-	Cmd      string `json:"cmd"`
-	Model    string `json:"model"`
-	Provider string `json:"provider"`
-	Prompt   string `json:"prompt"`
-	Rows     int    `json:"rows"`
-	Cols     int    `json:"cols"`
+	Agent           string `json:"agent"`
+	Cmd             string `json:"cmd"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Provider        string `json:"provider"`
+	Prompt          string `json:"prompt"`
+	Rows            int    `json:"rows"`
+	Cols            int    `json:"cols"`
 }
 
 // validateCreateThread checks a thread for a box about to be made in profile;
@@ -337,14 +339,17 @@ func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, 
 	}
 	o.Agent, o.Cmd = strings.TrimSpace(o.Agent), strings.TrimSpace(o.Cmd)
 	o.Model, o.Provider = strings.TrimSpace(o.Model), strings.TrimSpace(o.Provider)
-	if err := checkThreadFields("thread.", o.Agent, o.Cmd, o.Model, o.Provider); err != nil {
+	o.ReasoningEffort = strings.TrimSpace(o.ReasoningEffort)
+	if err := checkThreadFields("thread.", o.Agent, o.Cmd, o.Model, o.Provider, o.ReasoningEffort); err != nil {
 		return http.StatusBadRequest, err
 	}
-	if o.Provider == "" {
+	if o.Cmd != "" {
 		return 0, nil
 	}
-	if err := s.allowGrant(ctx, profile); err != nil {
-		return http.StatusForbidden, err
+	if o.Provider != "" {
+		if err := s.allowGrant(ctx, profile); err != nil {
+			return http.StatusForbidden, err
+		}
 	}
 	p := createThreadParams("", *o)
 	p.Profile, p.Environment = profile, environment
@@ -353,7 +358,7 @@ func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, 
 
 // createThreadParams is the terminal o asks for; startThread fills in the rest.
 func createThreadParams(box string, o createThreadOpts) api.ThreadParams {
-	return api.ThreadParams{Box: box, Agent: o.Agent, Cmd: o.Cmd, Model: o.Model, Provider: o.Provider, Prompt: o.Prompt, Rows: o.Rows, Cols: o.Cols}
+	return api.ThreadParams{Box: box, Agent: o.Agent, Cmd: o.Cmd, Model: o.Model, ReasoningEffort: o.ReasoningEffort, Provider: o.Provider, Prompt: o.Prompt, Rows: o.Rows, Cols: o.Cols}
 }
 
 func (s *Server) startCreatedThread(ctx context.Context, box string, o createThreadOpts) (api.Thread, error) {
@@ -367,6 +372,7 @@ type boxPlanHTTPResponse struct {
 	Agent       string `json:"agent,omitempty"`
 	Cmd         string `json:"cmd,omitempty"`
 	Model       string `json:"model,omitempty"`
+	Effort      string `json:"reasoning_effort,omitempty"`
 	Provider    string `json:"provider,omitempty"`
 }
 
@@ -433,6 +439,9 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		if tp.Cmd == "" && tp.Model == "" && tp.Provider == "" {
 			tp.Model = s.profileModel(out.Profile, tp.Agent)
+		}
+		if tp.Cmd == "" {
+			out.Effort = cmp.Or(tp.ReasoningEffort, s.profileEffort(out.Profile, tp.Agent))
 		}
 		out.Agent, out.Cmd, out.Model, out.Provider = tp.Agent, tp.Cmd, tp.Model, tp.Provider
 	}

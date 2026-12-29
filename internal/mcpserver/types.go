@@ -52,6 +52,8 @@ type ProfileInfo struct {
 	Default      bool              `json:"default,omitempty"`
 	DefaultAgent string            `json:"default_agent"`
 	Models       map[string]string `json:"models,omitempty"`
+
+	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
 }
 
 // CreateBoxesResult is what became of each sandbox, in order.

@@ -12,6 +12,7 @@ headless        = "opencode run --format json {prompt}"
 headless_resume = "opencode run --session {session_id} --format json {prompt}"
 headless_format = "opencode-json"
 model       = "--model {model}" # opencode run's; the TUI takes no model argument
+reasoning_effort = "#{effort}" # a variant of the model: provider/model#variant
 model_env   = 'OPENCODE_CONFIG_CONTENT={"model":"{model}"}'
 # The TUI otherwise joins the box's background server, which read its config
 # before this model was chosen (hutchd's login import starts it): a private one
@@ -21,7 +22,8 @@ models      = ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "open
 # A placeholder OpenCode key also lists its pay-as-you-go models, which no
 # login here can run, so only Go's lines are taken from the second list.
 # --standalone: the first call's background server never saw that key.
-list_models = "export ANTHROPIC_API_KEY=none OPENAI_API_KEY=none; opencode models && OPENCODE_API_KEY=none opencode models --standalone | sed -n '/^opencode-go\\//p'"
+# The levels are each model's variants, from the server the first call started.
+list_models = '''export ANTHROPIC_API_KEY=none OPENAI_API_KEY=none; ids=$(opencode models && OPENCODE_API_KEY=none opencode models --standalone | sed -n '/^opencode-go\//p') && opencode api get /api/model | IDS="$ids" node -e 'const levels = {}; for (const m of JSON.parse(require("fs").readFileSync(0, "utf8")).data) levels[m.providerID + "/" + m.id] = (m.variants ?? []).map((v) => v.id); for (const id of process.env.IDS.split("\n")) console.log(levels[id]?.length ? id + "\t" + levels[id] : id)''''
 protocols   = ["anthropic", "openai"]
 provider_needs_model = true
 # Where the ChatGPT login is swapped in; each API key and slot below names its own.

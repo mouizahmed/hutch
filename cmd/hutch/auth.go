@@ -40,10 +40,10 @@ func modelsCommand() *cobra.Command {
 			if asJSON {
 				return writeJSON(os.Stdout, res)
 			}
-			if err := writeTable("PROVIDER\tFROM\tMODEL\tAGENTS", func(w io.Writer) {
+			if err := writeTable("PROVIDER\tFROM\tMODEL\tAGENTS\tREASONING EFFORTS", func(w io.Writer) {
 				for _, l := range res.Providers {
 					for _, m := range l.Models {
-						fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Name, l.Source, m.ID, strings.Join(m.Agents, ","))
+						fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", l.Name, l.Source, m.ID, strings.Join(m.Agents, ","), effortColumn(m))
 					}
 				}
 			}); err != nil {
@@ -60,6 +60,24 @@ func modelsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	cmd.Flags().StringVar(&profile, "profile", "", "credential profile whose providers to list (default: the default profile)")
 	return cmd
+}
+
+// effortColumn is m's levels, naming the agent where they differ between them.
+func effortColumn(m api.Model) string {
+	var levels, byAgent []string
+	differ := false
+	for i, a := range m.Agents {
+		own := strings.Join(m.ReasoningEfforts[a], ",")
+		if i == 0 {
+			levels = m.ReasoningEfforts[a]
+		}
+		differ = differ || own != strings.Join(levels, ",")
+		byAgent = append(byAgent, a+": "+cmp.Or(own, "-"))
+	}
+	if differ {
+		return strings.Join(byAgent, "; ")
+	}
+	return cmp.Or(strings.Join(levels, ","), "-")
 }
 
 func authCommands() *cobra.Command {

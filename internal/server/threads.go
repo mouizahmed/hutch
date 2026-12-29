@@ -41,6 +41,12 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 	if err != nil {
 		return api.Thread{}, err
 	}
+	effort := ""
+	if p.Cmd == "" {
+		if effort, err = s.threadEffort(ctx, s.boxProfile(p.Box), p.Agent, p.Provider, p.Model, p.ReasoningEffort, p.Resume != "" || pick); err != nil {
+			return api.Thread{}, err
+		}
+	}
 	dir, err := threadDir(b, p.Dir)
 	if err != nil {
 		return api.Thread{}, err
@@ -48,24 +54,30 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 	if p.Provider != "" && p.Cmd != "" {
 		return api.Thread{}, fmt.Errorf("a command takes no provider: give one or the other")
 	}
-	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, p.Model, set)
+	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, p.Model, effort, set)
 	if err != nil {
 		return api.Thread{}, err
+	}
+	var effortFlags []string
+	if a := set[p.Agent]; a != nil && p.Cmd == "" {
+		launch.model, effortFlags = a.Effort(launch.model, effort)
 	}
 	var argv []string
 	if pick {
 		argv, err = set.PickArgv(p.Agent, p.Autonomy)
+		argv = append(argv, effortFlags...)
 	} else if p.Resume != "" {
 		argv, err = set.ResumeArgv(p.Agent, p.Autonomy, p.Resume)
 		if len(launch.files) > 0 {
 			argv = append(argv, launch.args...)
 		}
+		argv = append(argv, effortFlags...)
 	} else {
 		model, flags := launch.model, launch.args
 		if launch.interactiveModelInEnv {
 			model, flags = "", append(flags, set[p.Agent].ModelEnvFlags...)
 		}
-		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, model, flags...)
+		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, model, slices.Concat(flags, effortFlags)...)
 	}
 	if err != nil {
 		return api.Thread{}, err
@@ -246,6 +258,14 @@ func (s *Server) threadResume(ctx context.Context, p api.ThreadTarget) (api.Thre
 	argv, err := set.PickArgv(t.Agent, t.Autonomy)
 	if err != nil {
 		return api.Thread{}, err
+	}
+	if a := set[t.Agent]; a != nil {
+		effort, err := s.threadEffort(ctx, s.boxProfile(p.Box), t.Agent, "", "", "", true)
+		if err != nil {
+			return api.Thread{}, err
+		}
+		_, flags := a.Effort("", effort)
+		argv = append(argv, flags...)
 	}
 	w, err := s.awake(ctx, p.Box)
 	if err != nil {

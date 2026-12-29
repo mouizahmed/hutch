@@ -464,22 +464,27 @@ func (s *Server) checkThreadProvider(_ context.Context, p api.ThreadParams, _ *r
 	return nil, s.validateThreadProvider(p)
 }
 
-// validateThreadProvider is the creation preflight, before a box exists.
+// validateThreadProvider is the creation preflight of a thread's provider and
+// reasoning effort, before a box exists.
 func (s *Server) validateThreadProvider(p api.ThreadParams) error {
-	if p.Provider == "" {
-		return nil
-	}
 	set := s.adapters()
-	prof := p.Profile
-	if prof == "" && p.Box != "" {
-		prof = s.boxProfile(p.Box)
+	environment := ""
+	e, envErr := s.lookupEnvironment(p.Environment)
+	if p.Environment != "" && envErr == nil {
+		environment = e.ID
 	}
-	var err error
-	if prof, err = s.resolveProfile(prof); err != nil {
+	prof, _, err := s.pickProfile(p.Profile, p.Box, environment)
+	if err == nil {
+		prof, err = s.resolveProfile(prof)
+	}
+	if err != nil {
+		if p.Provider == "" && p.ReasoningEffort == "" {
+			return nil // refused where the profile is used, with its status
+		}
 		return err
 	}
 	agent := p.Agent
-	if e, err := s.lookupEnvironment(p.Environment); agent == "" && p.Environment != "" && err == nil {
+	if agent == "" && environment != "" {
 		cfg, err := s.environmentSettings(e)
 		if err != nil {
 			return err
@@ -487,11 +492,23 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 		agent = cfg.String("default_agent")
 	}
 	agent = cmp.Or(agent, s.profileDefaultAgent(prof))
+	if p.Provider == "" && p.ReasoningEffort == "" && s.profileEffort(prof, agent) == "" {
+		return nil
+	}
 	a := set[agent]
 	if a == nil {
 		return rpc.Errorf(rpc.Invalid, "unknown agent %q", agent)
 	}
-	_, err = s.resolveProvider(prof, a, p.Provider, p.Model)
+	if p.Provider != "" {
+		if _, err = s.resolveProvider(prof, a, p.Provider, p.Model); err != nil {
+			return err
+		}
+	}
+	model := p.Model
+	if model == "" && p.Provider == "" && a.Model != "" {
+		model = s.profileModel(prof, agent)
+	}
+	_, err = s.threadEffort(context.Background(), prof, agent, p.Provider, model, p.ReasoningEffort, false)
 	return err
 }
 
@@ -504,7 +521,7 @@ type providerLaunch struct {
 	claudeAgent bool
 }
 
-func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, model string, set agents.Set) (providerLaunch, error) {
+func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, model, effort string, set agents.Set) (providerLaunch, error) {
 	a := set[agentName]
 	if a == nil {
 		if provider == "" {
@@ -578,9 +595,9 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 	}
 	switch agentName {
 	case "pi":
-		return piProviderLaunch(name, model, rec, ph)
+		return piProviderLaunch(name, model, effort, rec, ph)
 	case "opencode":
-		return openCodeProviderLaunch(name, model, rec, ph), nil
+		return openCodeProviderLaunch(name, model, effort, rec, ph), nil
 	}
 	launch := providerLaunch{model: model, args: a.ProviderFlags(rec.Protocol, name, rec.BaseURL)}
 	if tmpl := a.ProviderEnv[rec.Protocol]; tmpl != "" {
