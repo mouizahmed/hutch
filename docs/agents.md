@@ -68,7 +68,7 @@ To give a box no GitHub at all, leave `gh` out of the [`credentials` setting](co
 
 ### Credential profiles
 
-A credential profile holds provider sign-ins, API keys and custom providers, and optionally a default agent and each agent's default provider and model. GitHub is apart from them, so an environment's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
+A credential profile holds provider sign-ins, API keys and custom providers, and optionally a default agent and each agent's default provider, model and [reasoning effort](#reasoning-effort). GitHub is apart from them, so an environment's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
 
 ```sh
 hutch auth profile new work                                # --copy-from default copies its API keys, providers and defaults
@@ -138,11 +138,28 @@ Sign in with a Google account using `hutch login google`, or seal a Gemini API k
 `hutch models` lists the models each login and custom provider offers, and which agents can run each; `--json` prints them as `GET /v1/models` and the `hutch_list_models` MCP tool return them. The console's new-box form offers the same. Each list says where it came from:
 
 - `agent`: the agent's own list (`agy models`, `codex debug models`, `opencode models`, `pi --list-models`), run in the machine's default template when it's built. The template has no sign-in, and Antigravity's and Codex's sign-ins offer other models than their API keys, so for those the list is replaced by the one the agent prints in a box with the profile's sign-in. That list is taken when a thread starts there, at most hourly, and is used until the first one runs.
-- `catalog`: for Claude Code, which can't list its models, the `anthropic/` IDs that both pi's and OpenCode's own lists name, without the prefix. hutchd never sends a subscription sign-in to Anthropic itself, so this is a Claude subscription's list. It isn't limited to what your plan offers, and it's only as new as the last default template build.
+- `catalog`: for Claude Code, which can't list all its models, the `anthropic/` IDs that both pi's and OpenCode's own lists name, without the prefix. hutchd never sends a subscription sign-in to Anthropic itself, so this is a Claude subscription's list. It isn't limited to what your plan offers, and it's only as new as the last default template build.
 - `provider`: the provider's model list, which the machine fetches with the sealed key, for a Claude Code API key, custom providers, and built-in ones that an agent reaches through an endpoint, like OpenRouter. Only model IDs come back, kept for five minutes. If the fetch fails, Claude Code keeps its `catalog` list, with a note.
 - `adapter`: the adapter's `models`, when none of these is there; a note says why. Claude Code's aliases, like `opus`, are listed after its other models.
 
 A custom provider's list is its own model IDs. OpenCode and pi name a model with its protocol in front, like `anthropic/claude-opus-5-5`.
+
+### Reasoning effort
+
+Everywhere you can choose a model you can choose how hard it thinks: `--reasoning-effort` on `hutch new`, `hutch terminal` and `hutch run`, `reasoning_effort` in [`/v1` and MCP](api-and-mcp.md), and a picker beside the model in the console. A credential profile can save one per agent, which an explicit choice overrides:
+
+```sh
+hutch new --agent codex --model gpt-6.1-sol --reasoning-effort high "Fix the flaky login test"
+hutch auth profile set work --reasoning-effort codex=high    # codex= removes it
+```
+
+The level goes to the agent unchanged: Codex's `model_reasoning_effort`, Claude Code's and Antigravity's `--effort`, pi's `--thinking`, and for OpenCode a variant of the model (`provider/model#high`). It applies to terminals, headless runs and resumed sessions, and can't be combined with `--cmd`.
+
+Which levels a model takes comes from the agent or the provider, and `hutch models` lists them: Codex's, pi's and OpenCode's model lists, Claude Code for its aliases and the models they stand for, Anthropic's model list for an API key or an Anthropic endpoint, and Antigravity's model names. A level a model is known not to take, chosen or saved, is refused before anything starts, naming the levels it takes. Where a model's levels can't be read, such as most models of a custom provider, Hutch lists none and passes on what you ask for; the agent may then ignore or replace a level it doesn't know.
+
+- Most Antigravity model names end in a level, like `gemini-4-neon-high`, and take only that one. Name the model without it, like `gemini-4-neon`, to choose.
+- OpenCode takes an effort only as part of a model, so name one with `--model` or save one in the profile. Its resumed terminals keep the session's own.
+- A resumed session's model is its own, so Hutch can't check a level against it.
 
 ### Custom providers
 
