@@ -23,7 +23,7 @@ models      = ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "open
 # login here can run, so only Go's lines are taken from the second list.
 # --standalone: the first call's background server never saw that key.
 # The levels are each model's variants, from the server the first call started.
-list_models = '''export ANTHROPIC_API_KEY=none OPENAI_API_KEY=none; ids=$(opencode models && OPENCODE_API_KEY=none opencode models --standalone | sed -n '/^opencode-go\//p') && opencode api get /api/model | IDS="$ids" node -e 'const levels = {}; for (const m of JSON.parse(require("fs").readFileSync(0, "utf8")).data) levels[m.providerID + "/" + m.id] = (m.variants ?? []).map((v) => v.id); for (const id of process.env.IDS.split("\n")) console.log(levels[id]?.length ? id + "\t" + levels[id] : id)''''
+list_models = '''export ANTHROPIC_API_KEY=none OPENAI_API_KEY=none; ids=$(opencode models && OPENCODE_API_KEY=none opencode models --standalone | sed -n '/^opencode-go\//p') && opencode api get /api/model | IDS="$ids" node -e 'const levels = {}; for (const m of JSON.parse(require("fs").readFileSync(0)).data) levels[m.providerID + "/" + m.id] = (m.variants ?? []).map((v) => v.id); for (const id of process.env.IDS.split("\n")) console.log(levels[id]?.length ? id + "\t" + levels[id] : id)''''
 protocols   = ["anthropic", "openai"]
 provider_needs_model = true
 # Where the ChatGPT login is swapped in; each API key and slot below names its own.

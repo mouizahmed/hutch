@@ -344,3 +344,15 @@ func TestModelsFrom(t *testing.T) {
 		}
 	}
 }
+
+// Node 24 corrupts its heap in readFileSync(0, "utf8") when what's piped in
+// trickles, then comes at once, as Codex's list does when it's fetched.
+func TestModelListsReadStdinAsBytes(t *testing.T) {
+	for name, a := range Builtin() {
+		for _, cmd := range []string{a.ListModels, a.SignInListModels} {
+			if strings.Contains(cmd, "readFileSync(0,") {
+				t.Errorf("%s reads its list with an encoding: %s", name, cmd)
+			}
+		}
+	}
+}
