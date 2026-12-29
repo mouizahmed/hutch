@@ -114,8 +114,17 @@ func TestEnvironmentDeletes(t *testing.T) {
 				err = <-done
 				waitForDaemon(t)
 			} else if c.kill != "" {
-				if err := killAt(t, boxesDir+e.Slug+c.kill, func() error { err = remove(); return err }); err != nil {
-					t.Fatal(err)
+				kerr := killAt(t, boxesDir+e.Slug+c.kill, func() error { err = remove(); return err })
+				// A box made before the delete reached it is refused, and hutchd wasn't killed.
+				for try := 0; late && try < 3 && kerr != nil && err != nil && strings.Contains(err.Error(), "remove its boxes first"); try++ {
+					<-working
+					if err := s.v1("DELETE", "/v1/boxes/busy-"+e.Slug+"?force=true", nil, nil); err != nil {
+						t.Fatal(err)
+					}
+					kerr = killAt(t, boxesDir+e.Slug+c.kill, func() error { err = remove(); return err })
+				}
+				if kerr != nil {
+					t.Fatal(kerr)
 				}
 			} else {
 				err = remove()

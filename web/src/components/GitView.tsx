@@ -561,7 +561,11 @@ function GitCheckout({
             {tab === "history" ? (
               <HistoryList
                 repo={repo}
-                refreshKey={status}
+                refreshKey={
+                  status
+                    ? `${status.branch ?? ""}:${status.commit ?? ""}:${status.ahead}:${status.behind}:${status.base_ahead}:${status.base_behind}:${status.operation ?? ""}`
+                    : null
+                }
                 selected={compare ? null : commitSha}
                 onSelect={(sha, auto) => {
                   setCompare(null);
@@ -1913,7 +1917,7 @@ function HistoryList({
   onCancelCompare,
 }: {
   repo: GitRepo;
-  refreshKey: unknown;
+  refreshKey: string | null;
   selected: string | null;
   /** auto: the list chose its newest commit itself, not the user. */
   onSelect: (sha: string, auto?: boolean) => void;
@@ -1929,7 +1933,12 @@ function HistoryList({
   // Which branch's history: "" is the current one; others are for cherry-picking from.
   const [ref, setRef] = useState("");
   const [branches, setBranches] = useState<GitBranch[]>([]);
+  const lastBranchKey = useRef<{ repo: GitRepo; key: string | null } | null>(null);
   useEffect(() => {
+    const prev = lastBranchKey.current;
+    lastBranchKey.current = { repo, key: refreshKey };
+    // Avoid re-fetching when the first status arrives for the same repo.
+    if (prev && prev.repo === repo && prev.key === null && refreshKey !== null) return;
     api
       .gitBranches(repo)
       .then(setBranches)
@@ -1941,11 +1950,17 @@ function HistoryList({
   selectedRef.current = selected;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const lastLogTarget = useRef<{ repo: GitRepo; ref: string; key: string | null } | null>(null);
   useEffect(() => {
+    const prev = lastLogTarget.current;
+    const switched = !prev || prev.repo !== repo || prev.ref !== ref;
+    lastLogTarget.current = { repo, ref, key: refreshKey };
+    // When the initial status arrives for the same repo/ref, don't cancel or double-fetch the initial log.
+    if (!switched && prev.key === null && refreshKey !== null) return;
     let cancelled = false;
     const selectedAtStart = selectedRef.current;
     const onSelectAtStart = onSelectRef.current;
-    setCommits(null);
+    if (switched) setCommits(null);
     api
       .gitLog(repo, 0, 50, undefined, ref || undefined)
       .then((r) => {
