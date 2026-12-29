@@ -5,6 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -20,8 +23,8 @@ type proc struct {
 	dir  string   // default: the user's home
 	term string   // a terminal: SHELL, TERM and LANG are set too
 	env  []string // added last
-	// group puts it in its own process group, all of which is killed when ctx
-	// ends. Not for a terminal, which gets its own session.
+	// group puts it in its own process group, and killTree ends it when ctx
+	// does. Not for a terminal, which gets its own session.
 	group bool
 }
 
@@ -50,7 +53,49 @@ func (p proc) cmd(ctx context.Context) *exec.Cmd {
 	cmd.Env = append(env, p.env...)
 	cmd.SysProcAttr = attr
 	if p.group {
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		cmd.Cancel = func() error { return killTree(cmd.Process.Pid) }
 	}
 	return cmd
+}
+
+// killTree kills pid's process group and every process descended from pid: an
+// agent gives each command it runs a group of its own. What was already let go
+// of, its parent having exited, such as a server started with setsid, stays.
+func killTree(pid int) error {
+	// Stopped before it's killed, or it could start another meanwhile, and its
+	// children would be handed to init before they're found.
+	syscall.Kill(-pid, syscall.SIGSTOP)
+	tree := map[int]bool{pid: true}
+	for found := true; found; {
+		found = false
+		for child, parent := range parents() {
+			if tree[parent] && !tree[child] {
+				tree[child], found = true, true
+				syscall.Kill(child, syscall.SIGSTOP)
+			}
+		}
+	}
+	err := syscall.Kill(-pid, syscall.SIGKILL)
+	for p := range tree {
+		syscall.Kill(p, syscall.SIGKILL)
+	}
+	return err
+}
+
+// parents is every process's parent.
+func parents() map[int]int {
+	all := map[int]int{}
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, path := range stats {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		// pid (name) state ppid ...; the name may hold spaces and brackets.
+		pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(path)))
+		if f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:])); len(f) > 1 {
+			all[pid], _ = strconv.Atoi(f[1])
+		}
+	}
+	return all
 }
