@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
+import { Separator } from "react-aria-components";
 import {
   AgentIcon,
   PixelArrowLeft as ArrowLeft,
@@ -11,15 +11,12 @@ import {
   PixelFolder as Folder,
   PixelCamera as Camera,
   PixelGitFork as GitFork,
-  PixelKey as KeyRound,
   PixelMoon as Moon,
   PixelMore as More,
   PixelPlay as Play,
   PixelPlug as Plug,
   PixelPlus as Plus,
   PixelSend as Send,
-  PixelServer as Server,
-  PixelSliders as Sliders,
   PixelTerminal as Terminal,
   PixelTrash as Trash2,
 } from "./PixelIcons";
@@ -27,16 +24,22 @@ import { copyText } from "../lib/clipboard";
 import { boxStateDot, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
 import { useProfileAgents, useProfiles } from "../lib/hooks";
+import { ActionButton, IconButton } from "./Buttons";
+import { ActionItem, ActionMenu } from "./Menus";
 import { NetworkCard } from "./NetworkCard";
+import { PageTabs, TabSection } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
+import { FoldingCard, SettingRow } from "./Sections";
 import { PortShareForm, ShareList } from "./PortShares";
-import { ThreadReply } from "./BoxOps";
 import { LineSpinner, Spinner } from "./Loading";
 import { useEnvironments } from "../lib/environmentNames";
 import { olderConfig } from "../lib/environments";
 
 interface BoxDetailPageProps {
   box: Box;
+  /** The tab in the address, if any. */
+  tab?: string | undefined;
+  onTab: (tab: string) => void;
   previewListen?: string | undefined;
   onBack: () => void;
   onOpenConsole: (opts?: { thread?: number | undefined; shell?: boolean | undefined }) => void;
@@ -58,8 +61,18 @@ interface BoxDetailPageProps {
   keyRefreshSeq: number;
 }
 
+const TABS = [
+  ["overview", "Overview"],
+  ["network", "Network"],
+  ["settings", "Settings"],
+] as const;
+
+const shortDate = (at: string) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 export function BoxDetailPage({
   box,
+  tab,
+  onTab,
   previewListen,
   onBack,
   onOpenConsole,
@@ -98,7 +111,6 @@ export function BoxDetailPage({
   const [sharing, setSharing] = useState<number | null>(null);
   const [cachedConsole, setCachedConsole] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [replyTo, setReplyTo] = useState<number | null>(null);
   const isRunning = box.state === "running";
   // What the server refuses while the box is created: everything but delete
   // until it's set up, then what would change it until on-create.sh has ended.
@@ -214,56 +226,110 @@ export function BoxDetailPage({
     });
 
   const threads = box.threads ?? [];
-  const unreadCount = threads.filter((t) => t.unread).length;
+  const newThread = async (agent?: string) => {
+    const th = await onNewThread(agent);
+    if (th) onOpenConsole({ thread: th.n, shell: false });
+  };
+  const stateNote = settingUp
+    ? "Hutch is setting it up. Only delete works until then."
+    : creating
+      ? "on-create.sh is running. Terminals, commands, files and ports work; the rest waits until it ends."
+      : isRunning
+        ? null
+        : "This page doesn't wake it. Console, Prompt and Run command do.";
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const lines = box.added || box.removed ? ` (+${box.added ?? 0} -${box.removed ?? 0})` : "";
+  const work = [
+    box.changes && `${count(box.changes, "file")} changed${lines}`,
+    box.unpushed && `${count(box.unpushed, "commit")} not pushed`,
+  ].filter(Boolean).join(", ");
+
+  const details = (
+    [
+      ["ID", box.uid],
+      ["Created", box.created && shortDate(box.created)],
+      ["Image", box.image || "base"],
+      ["Last save", box.generation ? `${box.generation}${box.uploaded ? ", in the bucket" : ""}` : "none"],
+      ["GitHub account", box.github],
+      ["CPU class", box.class],
+    ] as const
+  ).filter(([, value]) => value);
 
   return (
-    <div className="w-full">
-      <button
-        type="button"
-        onClick={onBack}
-        className="mb-5 inline-flex items-center gap-2 text-ui-body text-ink-2 hover:text-ink"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Boxes
-      </button>
-
-      {/* Title & machine ID line */}
-      <div className="mb-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-mono text-ui-title font-medium tracking-[-0.01em] text-ink">{box.id}</h1>
-          {box.environment && (
-            <span className="rounded-[2px] border border-line-2 px-2.5 py-0.5 font-mono text-ui-meta text-ink-2">
-              {environment?.slug ?? box.environment}
-            </span>
-          )}
-          {olderConfig(box, environment) && (
-            <span
-              title="Its environment has newer configuration; apply it from the environment page"
-              className="rounded-[2px] border border-warn px-2.5 py-0.5 font-mono text-ui-meta text-warn"
+    <div className="w-full space-y-6">
+      <div>
+        <button type="button" onClick={onBack} className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink">
+          <ArrowLeft className="h-4 w-4" />
+          Boxes
+        </button>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-mono text-ui-title leading-none font-medium tracking-[-0.01em] break-all text-ink">{box.id}</h1>
+            {box.environment && (
+              <span className="rounded-[2px] border border-line-2 px-2.5 py-0.5 font-mono text-ui-meta text-ink-2">
+                {environment?.slug ?? box.environment}
+              </span>
+            )}
+            {olderConfig(box, environment) && (
+              <span
+                title="Its environment has newer configuration; apply it from the environment page"
+                className="rounded-[2px] border border-warn px-2.5 py-0.5 font-mono text-ui-meta text-warn"
+              >
+                older config
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionMenu
+              trigger={
+                <>
+                  <Plug className="h-5 w-5 text-ink-2" />
+                  Connect
+                  <ChevronDown className="h-5 w-5 text-ink-2" />
+                </>
+              }
             >
-              older config
-            </span>
-          )}
-          {creating && (
-            <span className="rounded-[2px] border border-warn px-2.5 py-0.5 font-mono text-ui-meta text-warn">
-              creating
-            </span>
-          )}
-          {!isRunning && !creating && (
-            <span className="rounded-[2px] border border-line-2 bg-sleep-bg px-2.5 py-0.5 font-mono text-ui-meta text-sleep">
-              {box.state}
-            </span>
-          )}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-5 font-mono text-ui-body text-ink-2">
-          {box.uid && <span>{box.uid}</span>}
-          {box.branch && <span>{box.branch}</span>}
-          {box.class && <span className="text-ink-3">{box.class}</span>}
+              {editors.map((e) => (
+                <ActionItem key={e.name} icon={<ExternalLink />} label={`Open in ${e.name}`} href={e.url(`${box.id}.hutch`)} />
+              ))}
+              <Separator className="my-1.5 h-px bg-line-2" />
+              <ActionItem icon={<Copy />} label="Copy SSH command" hint={sshCommand} onAction={() => void copyCommand(sshCommand)} />
+              <ActionItem
+                icon={<Copy />}
+                label="Copy SSH setup command"
+                hint="hutch ssh-config, once on your computer"
+                onAction={() => void copyCommand("hutch ssh-config")}
+              />
+              <ActionItem
+                icon={<Copy />}
+                label="Copy hutch local command"
+                hint="Brings its work to your checkout, then it sleeps"
+                disabled={creating}
+                onAction={() => void copyCommand(`hutch local ${box.id}`)}
+              />
+            </ActionMenu>
+            <ActionMenu label="More actions" trigger={<More className="h-5 w-5 text-ink-2" />}>
+              <ActionItem icon={<Terminal />} label="Run command" disabled={settingUp} onAction={onOpenExec} />
+              <ActionItem icon={<GitFork />} label="Fork" disabled={creating} onAction={onOpenFork} />
+              {!box.kind && <ActionItem icon={<Camera />} label="Save snapshot" disabled={creating} onAction={onOpenSaveSnapshot} />}
+              <Separator className="my-1.5 h-px bg-line-2" />
+              <ActionItem icon={<Trash2 />} label="Delete permanently..." danger onAction={onOpenDelete} />
+            </ActionMenu>
+            <button
+              type="button"
+              disabled={settingUp}
+              onClick={() => onOpenConsole()}
+              className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4 leading-none disabled:opacity-40"
+            >
+              <Terminal className="h-5 w-5 shrink-0" />
+              Console
+            </button>
+          </div>
         </div>
       </div>
 
       {!!box.warnings?.length && (
-        <div role="status" className="mb-6 rounded-[2px] border border-warn px-4 py-3">
+        <div role="status" className="rounded-[2px] border border-warn px-4 py-3">
           <div className="text-ui-body text-ink">This box has problems</div>
           <ul className="mt-1 space-y-1 font-mono text-ui-meta break-words text-ink-2">
             {box.warnings.map((w) => (
@@ -273,189 +339,62 @@ export function BoxDetailPage({
         </div>
       )}
 
-      <div className="mb-7 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={settingUp}
-          onClick={() => onOpenConsole()}
-          className={`${isRunning ? "ui-button-primary" : "ui-button-secondary"} inline-flex items-center gap-2 px-4 disabled:opacity-40`}
-        >
-          <Terminal className="h-5 w-5" />
-          Console
-        </button>
-        <ActionButton icon={<Send className="h-5 w-5" />} label="Prompt" disabled={settingUp} onClick={onOpenPrompt} />
-        {hasGit && (
-          <ActionButton
-            icon={<FileDiff className="h-5 w-5" />}
-            label="Git"
-            badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
-            disabled={settingUp}
-            onClick={onOpenGit}
-          />
-        )}
-        <ActionButton icon={<Folder className="h-5 w-5" />} label="Files" disabled={settingUp} onClick={onOpenFiles} />
-        <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:ml-0">
-          <ActionMenu
-            trigger={
-              <>
-                <Plug className="h-5 w-5 text-ink-2" />
-                Connect
-                <ChevronDown className="h-5 w-5 text-ink-2" />
-              </>
-            }
-          >
-            {editors.map((e) => (
-              <ActionItem key={e.name} icon={<ExternalLink />} label={`Open in ${e.name}`} href={e.url(`${box.id}.hutch`)} />
-            ))}
-            <Separator className="my-1.5 h-px bg-line-2" />
-            <ActionItem icon={<Copy />} label="Copy SSH command" hint={sshCommand} onAction={() => void copyCommand(sshCommand)} />
-            <ActionItem
-              icon={<Copy />}
-              label="Copy SSH setup command"
-              hint="hutch ssh-config, once on your computer"
-              onAction={() => void copyCommand("hutch ssh-config")}
-            />
-            <ActionItem
-              icon={<Copy />}
-              label="Copy hutch local command"
-              hint="Brings its work to your checkout, then it sleeps"
-              disabled={creating}
-              onAction={() => void copyCommand(`hutch local ${box.id}`)}
-            />
-          </ActionMenu>
-          {isRunning && (
-            <ActionButton
-              icon={busy === "sleep" ? <LineSpinner /> : <Moon className="h-5 w-5" />}
-              label={busy === "sleep" ? "Sleeping..." : "Sleep"}
-              disabled={busy !== null || creating}
-              onClick={() => void runAction("sleep", onSleep)}
-            />
-          )}
-          <ActionMenu label="More actions" trigger={<More className="h-5 w-5 text-ink-2" />}>
-            <ActionItem icon={<Terminal />} label="Run command" disabled={settingUp} onAction={onOpenExec} />
-            <ActionItem icon={<GitFork />} label="Fork" disabled={creating} onAction={onOpenFork} />
-            {!box.kind && <ActionItem icon={<Camera />} label="Save snapshot" disabled={creating} onAction={onOpenSaveSnapshot} />}
-            <ActionItem icon={<Sliders />} label="Resize" disabled={creating} onAction={onOpenResize} />
-            <ActionItem icon={<Server />} label="Move" disabled={creating} onAction={onOpenMove} />
-            <Separator className="my-1.5 h-px bg-line-2" />
-            <ActionItem icon={<Trash2 />} label="Delete permanently..." danger onAction={onOpenDelete} />
-          </ActionMenu>
-        </div>
-      </div>
-
-      {creating && (
-        <div className="mb-5 rounded-[2px] border border-line-2 bg-surface px-4 py-3 text-ui-body text-ink">
-          <span className="font-medium">Box is still being created.</span>{" "}
-          <span className="text-ink-2">
-            {settingUp
-              ? "Hutch is setting it up. Only delete works until then."
-              : "on-create.sh is running. Terminals, commands, files and ports work; the rest waits until it ends."}
-          </span>
-        </div>
-      )}
-
-      {/* Asleep state banner (non-waking) */}
-      {!isRunning && !creating && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-sleep-bg px-4 py-3">
-          <div className="text-ui-body text-ink">
-            <span className="font-medium">Box is {box.state}.</span>{" "}
-            <span className="text-ink-2">
-              Showing cached metadata{box.generation ? ` from save gen ${box.generation}` : ""}. This page doesn't wake it; Console, Prompt and Run command do.
-            </span>
+      <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 pr-2.5 pl-5">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2.5 text-ui-section font-medium text-ink">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${creating ? "bg-warn-dot animate-working" : boxStateDot(box.state)}`} />
+              <span className="capitalize">{creating ? "creating" : box.state}</span>
+            </h2>
+            <div className="mt-1 font-mono text-ui-meta text-ink-3">
+              {box.vcpus} vCPU, {(box.mem_mib / 1024).toFixed(0)} GB · {box.machine || box.worker || "local"}
+              {box.expires && ` · deleted ${shortDate(box.expires)}`}
+            </div>
+            {stateNote && <p className="mt-1 text-ui-meta text-ink-2">{stateNote}</p>}
           </div>
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => void runAction("wake", onWake)}
-            className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-45"
-          >
-            {busy === "wake" ? <LineSpinner /> : <Play className="h-5 w-5" />}
-            {busy === "wake" ? "Waking..." : "Wake box"}
-          </button>
-        </div>
-      )}
-
-      {/* 2-row 5-column metadata summary grid */}
-      <div className="mb-5 rounded-[2px] bg-surface p-5">
-        <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
-          <MetaItem label="State">
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`h-1.5 w-1.5 rounded-full ${boxStateDot(box.state)}`} />
-              {box.state}
-            </span>
-          </MetaItem>
-          <MetaItem label="Created">
-            {box.created ? new Date(box.created).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
-          </MetaItem>
-          {box.expires && (
-            <MetaItem label="Expires">
-              {new Date(box.expires).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-            </MetaItem>
-          )}
-          <MetaItem label="Type" mono>
-            {box.image || "base"} · {box.vcpus} vCPU / {(box.mem_mib / 1024).toFixed(0)} GB
-          </MetaItem>
-          <MetaItem label="Saved" mono>
-            {box.generation ? `gen ${box.generation}${box.uploaded ? " · bucket" : ""}` : "none"}
-          </MetaItem>
-          <MetaItem label="Network" mono>
-            {box.egress || "open"} · {box.inbound || "proxy"}
-          </MetaItem>
-
-          <MetaItem label="Machine" mono>
-            {box.machine || box.worker || "local"}
-          </MetaItem>
-          {box.profile && (
-            <MetaItem label="Profile" mono>
-              {profiles.length > 1 && box.kind !== "template" ? (
-                <PixelSelect
-                  ariaLabel="Credential profile"
-                  value={box.profile}
-                  onChange={(v) => {
-                    if (busy === null && v !== box.profile) void changeProfile(v);
-                  }}
-                  options={profiles.map((p) => ({ value: p.name, label: p.name }))}
-                />
+          {!creating && (
+            <div className="flex items-center max-sm:-ml-3">
+              {isRunning ? (
+                <ActionButton icon={busy === "sleep" ? <LineSpinner /> : <Moon />} disabled={busy !== null} onClick={() => void runAction("sleep", onSleep)}>
+                  {busy === "sleep" ? "Sleeping..." : "Sleep"}
+                </ActionButton>
               ) : (
-                box.profile
+                <ActionButton icon={busy === "wake" ? <LineSpinner /> : <Play />} disabled={busy !== null} onClick={() => void runAction("wake", onWake)}>
+                  {busy === "wake" ? "Waking..." : "Wake"}
+                </ActionButton>
               )}
-            </MetaItem>
+            </div>
           )}
-          {box.github && (
-            <MetaItem label="GitHub" mono>
-              {box.github}
-            </MetaItem>
-          )}
-          <MetaItem label="Workspace" mono>
-            {(box.added || box.removed) ? (
-              <span>
-                <span className="text-ok">+{box.added ?? 0}</span>{" "}
-                <span className="text-err">-{box.removed ?? 0}</span> · {box.changes ?? 0} files
-              </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 pr-2.5 pl-5">
+          <div className="min-w-0 font-mono text-ui-meta text-ink-3">
+            {hasGit ? (
+              <>
+                <span className="break-all text-ink-2">{box.branch || "no branch"}</span>
+                {work && ` · ${work}`}
+              </>
             ) : (
-              `${box.changes ?? 0} files · ${box.unpushed ?? 0} unpushed`
+              "No repository"
             )}
-          </MetaItem>
-          <MetaItem label="SSH" mono>
-            <button type="button" onClick={() => void copyCommand(sshCommand)} className="truncate hover:underline">
-              {sshCommand}
-            </button>
-          </MetaItem>
-          <MetaItem label="Threads">
-            {threads.length}
-            {unreadCount > 0 && <span className="ml-1.5 text-accent">· {unreadCount} unread</span>}
-          </MetaItem>
-          <MetaItem label="Auth broker">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-ok-dot" />
-              sealed (0 guest secrets)
-            </span>
-          </MetaItem>
+          </div>
+          <div className="flex flex-wrap items-center max-sm:-ml-3">
+            <ActionButton icon={<Send />} disabled={settingUp} onClick={onOpenPrompt}>
+              Prompt
+            </ActionButton>
+            {hasGit && (
+              <ActionButton icon={<FileDiff />} disabled={settingUp} onClick={onOpenGit}>
+                Git
+              </ActionButton>
+            )}
+            <ActionButton icon={<Folder />} disabled={settingUp} onClick={onOpenFiles}>
+              Files
+            </ActionButton>
+          </div>
         </div>
       </div>
 
       {toRestart.length > 0 && (
-        <div className="mb-5 rounded-[2px] border border-line-2 bg-surface px-5 py-3">
+        <div className="rounded-[2px] border border-line-2 bg-surface px-5 py-3">
           <p className="text-ui-body text-ink-2">
             These agents keep the login they started with, which no longer works, until they&apos;re restarted. Each one
             opens its conversation picker in a new terminal{isRunning ? "" : ", waking the box"}.
@@ -478,277 +417,235 @@ export function BoxDetailPage({
         </div>
       )}
 
-      {/* Threads card */}
-      <div className="mb-5 rounded-[2px] bg-surface">
-        <div className="ui-card-header max-sm:flex-wrap">
-          <div className="flex items-center gap-2 text-ui-section font-medium">
-            <Terminal className="h-5 w-5 text-ink-2" />
-            Threads
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {availableAgents.map((ag) => (
-              <button
-                key={ag}
-                type="button"
-                onClick={() => void (async () => {
-                  const th = await onNewThread(ag);
-                  if (th) onOpenConsole({ thread: th.n, shell: false });
-                })()}
-                className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5"
+      <PageTabs label="Box sections" tabs={TABS} active={TABS.find(([id]) => id === tab)?.[0] ?? "overview"} onChange={onTab}>
+        <TabSection id="overview">
+          <div className="rounded-[2px] bg-surface">
+            <div className="ui-card-header pr-2.5">
+              <h2 className="text-ui-section font-medium text-ink">Threads</h2>
+              <ActionMenu
+                disabled={settingUp}
+                trigger={
+                  <>
+                    <Plus className="h-5 w-5 text-ink-2" />
+                    New thread
+                    <ChevronDown className="h-5 w-5 text-ink-2" />
+                  </>
+                }
               >
-                <AgentIcon agent={ag} className="h-4 w-4 text-ink-2" />
-                {agentNames[ag] || ag}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => void (async () => {
-                const th = await onNewThread();
-                if (th) onOpenConsole({ thread: th.n, shell: false });
-              })()}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-3.5"
-            >
-              <Terminal className="h-5 w-5 text-ink-2" />
-              Shell
-            </button>
-          </div>
-        </div>
-        <div className="divide-y-2 divide-bg">
-          {threads.length === 0 ? (
-            <div className="flex items-center justify-between px-5 py-3.5 text-ui-body text-ink-3">
-              <span>No active threads yet.</span>
-              <button
-                type="button"
-                onClick={() => void (async () => {
-                  const th = await onNewThread();
-                  if (th) onOpenConsole({ thread: th.n });
-                })()}
-                className="text-ui-meta text-ink hover:underline"
-              >
-                Open shell ›
-              </button>
+                {availableAgents.map((ag) => (
+                  <ActionItem key={ag} icon={<AgentIcon agent={ag} />} label={agentNames[ag] || ag} onAction={() => void newThread(ag)} />
+                ))}
+                {availableAgents.length > 0 && <Separator className="my-1.5 h-px bg-line-2" />}
+                <ActionItem icon={<Terminal />} label="Shell" onAction={() => void newThread()} />
+              </ActionMenu>
             </div>
-          ) : (
-            threads.map((th) => (
-              <div key={th.n}>
-              <div className="flex min-h-15 w-full items-center hover:bg-surface-2">
-              <button
-                type="button"
-                onClick={() => onOpenConsole({ thread: th.n, shell: false })}
-                className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-5 pr-3 text-left"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="font-mono text-ui-meta text-ink-3">#{th.n}</span>
-                  {th.agent ? (
-                    <AgentIcon agent={th.agent} className="h-6 w-6 text-ink-2" />
-                  ) : (
-                    <Terminal className="h-6 w-6 text-ink-3" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="truncate text-ui-body font-medium text-ink">
-                      {th.title || th.agent || "shell"}
+            <div className="divide-y-2 divide-bg">
+              {threads.length === 0 ? (
+                <div className="px-5 py-4 text-ui-body text-ink-3">No threads yet.</div>
+              ) : (
+                threads.map((th) => (
+                  <button
+                    key={th.n}
+                    type="button"
+                    onClick={() => onOpenConsole({ thread: th.n, shell: false })}
+                    className="flex min-h-15 w-full items-center justify-between gap-3 px-5 py-3 text-left hover:bg-surface-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="font-mono text-ui-meta text-ink-3">#{th.n}</span>
+                      {th.agent ? (
+                        <AgentIcon agent={th.agent} className="h-6 w-6 text-ink-2" />
+                      ) : (
+                        <Terminal className="h-6 w-6 text-ink-3" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate text-ui-body font-medium text-ink">
+                          {th.title || th.agent || "shell"}
+                        </div>
+                        {th.agent && <div className="font-mono text-ui-meta text-ink-3">{th.agent}</div>}
+                      </div>
                     </div>
-                    {th.agent && <div className="font-mono text-ui-meta text-ink-3">{th.agent}</div>}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
-                  <span className="inline-flex items-center gap-1.5 font-mono text-ui-meta text-ink-2">
-                    {th.state === "working" || th.state === "verifying" ? (
-                      <Spinner className={th.state === "verifying" ? "text-warn-dot" : "text-accent"} />
-                    ) : (
-                      <span className={`h-1.5 w-1.5 rounded-full ${threadStateDot(th.state)}`} />
-                    )}
-                    {th.state || "idle"}
-                  </span>
-                  {th.unread && (
-                    <span className="rounded-[2px] border border-accent-line bg-accent-bg px-1.5 py-0.5 font-mono text-ui-caption text-accent-ink">
-                      unread
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1 text-ui-meta font-medium text-ink">
-                    Attach
-                    <ChevronRight className="h-5 w-5 text-ink-3" />
-                  </span>
-                </div>
-              </button>
-              {th.agent && (
-                <button
-                  type="button"
-                  onClick={() => setReplyTo((cur) => (cur === th.n ? null : th.n))}
-                  aria-expanded={replyTo === th.n}
-                  title={`Type a message into #${th.n} without attaching`}
-                  className={`mr-3 inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border px-4 text-ui-body ${
-                    replyTo === th.n
-                      ? "border-accent-line bg-accent-bg text-ink"
-                      : "border-line-2 text-ink hover:border-line-strong"
-                  }`}
-                >
-                  <Send className="h-4 w-4 text-ink-2" />
-                  Reply
-                </button>
-              )}
-              </div>
-              {replyTo === th.n && (
-                <ThreadReply box={box} thread={th} onNotify={onNotify} onDone={() => setReplyTo(null)} />
-              )}
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-
-      {/* Live 3-way Network Card */}
-      <div className="mb-5">
-        <NetworkCard key={box.id} box={box} onNotify={onNotify} onUpdated={onRefresh} />
-      </div>
-
-      {/* Listening ports + Box-scoped API keys side by side */}
-      <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="flex flex-col rounded-[2px] bg-surface">
-          <div className="ui-card-header">
-            <div className="flex items-center gap-2 text-ui-section font-medium">
-              <Plug className="h-5 w-5 text-ink-2" />
-              Listening ports
-            </div>
-            <span className="font-mono text-ui-meta text-ink-3">
-              {isRunning ? `${ports.length} open` : "asleep"}
-            </span>
-          </div>
-          <div className="flex-1 divide-y-2 divide-bg">
-            {ports.length === 0 ? (
-              <div className="px-5 py-5 text-ui-body text-ink-3">
-                {isRunning ? "No listening TCP ports detected." : "Wake the box to inspect listening ports."}
-              </div>
-            ) : (
-              ports.map((p) => (
-                <div key={p.port}>
-                  <div className="flex items-center justify-between gap-2 px-5 py-3">
-                    <div>
-                      <span className="font-mono text-ui-body font-medium text-ink">:{p.port}</span>
-                      <span className="ml-2 font-mono text-ui-meta text-ink-3">
-                        {p.loopback ? "127.0.0.1 · loopback" : "0.0.0.0"}
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-ui-meta text-ink-2">
+                        {th.state === "working" || th.state === "verifying" ? (
+                          <Spinner className={th.state === "verifying" ? "text-warn-dot" : "text-accent"} />
+                        ) : (
+                          <span className={`h-1.5 w-1.5 rounded-full ${threadStateDot(th.state)}`} />
+                        )}
+                        {th.state || "idle"}
+                      </span>
+                      {th.unread && (
+                        <span className="rounded-[2px] border border-accent-line bg-accent-bg px-1.5 py-0.5 font-mono text-ui-caption text-accent-ink">
+                          unread
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 text-ui-meta font-medium text-ink">
+                        Attach
+                        <ChevronRight className="h-5 w-5 text-ink-3" />
                       </span>
                     </div>
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <button
-                        type="button"
-                        aria-label={`Copy forward command for port ${p.port}`}
-                        onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
-                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
-                      >
-                        <Copy className="h-4 w-4" />
-                        Copy forward
-                      </button>
-                      <button
-                        type="button"
-                        disabled={box.inbound === "locked"}
-                        onClick={() => void handleOpenPreview(p.port)}
-                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-40"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                        Preview
-                      </button>
-                      <button
-                        type="button"
-                        disabled={box.inbound === "locked" || !previewListen}
-                        title={box.inbound === "locked" ? "Inbound is locked" : undefined}
-                        aria-label={`Share port ${p.port}`}
-                        onClick={() => setSharing(sharing === p.port ? null : p.port)}
-                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-40"
-                      >
-                        <Send className="h-4 w-4" />
-                        Share
-                      </button>
-                    </div>
-                  </div>
-                  {sharing === p.port && (
-                    <PortShareForm
-                      boxId={box.id}
-                      port={p.port}
-                      onCreated={(sh) => setShares((prev) => [...prev, sh])}
-                      onClose={() => setSharing(null)}
-                      onNotify={onNotify}
-                    />
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-          <ShareList
-            boxId={box.id}
-            shares={shares}
-            onRevoked={(id) => setShares((prev) => prev.filter((sh) => sh.id !== id))}
-            onNotify={onNotify}
-          />
-          <div className="border-t border-line px-5 py-2.5 text-ui-meta text-ink-3">
-            {previewListen
-              ? `Previews open on isolated origin (${previewListen}) so box apps cannot call /v1 with your session.`
-              : "Set api.preview_listen in hutch.toml to isolate port previews on a dedicated origin."}
-          </div>
-        </div>
-
-        <div className="flex flex-col rounded-[2px] bg-surface">
-          <div className="ui-card-header">
-            <div className="flex items-center gap-2 text-ui-section font-medium">
-              <KeyRound className="h-5 w-5 text-ink-2" />
-              API keys for this box
-            </div>
-            <button
-              type="button"
-              onClick={onOpenCreateKey}
-              className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5"
-            >
-              <Plus className="h-4 w-4" />
-              Create
-            </button>
-          </div>
-          <div className="flex-1 divide-y-2 divide-bg">
-            {boxKeys.length === 0 ? (
-              <div className="px-5 py-5 text-ui-body text-ink-3">
-                No keys scoped exclusively to <span className="font-mono">{box.id}</span>.
-              </div>
-            ) : (
-              boxKeys.map((tok) => (
-                <div key={tok.id} className="flex items-center justify-between gap-2 px-5 py-3">
-                  <div className="min-w-0">
-                    <div className="truncate font-mono text-ui-body font-medium text-ink">{tok.name}</div>
-                    <div className="mt-0.5 flex flex-wrap gap-1">
-                      {tok.scopes.map((sc) => (
-                        <span
-                          key={sc}
-                          className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-ui-caption text-ink-2"
-                        >
-                          {sc}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleRevokeKey(tok)}
-                    className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg"
-                  >
-                    Revoke
                   </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-[2px] bg-surface">
+            <div className="ui-card-header">
+              <h2 className="text-ui-section font-medium text-ink">Listening ports</h2>
+            </div>
+            <div className="divide-y-2 divide-bg">
+              {ports.length === 0 ? (
+                <div className="px-5 py-4 text-ui-body text-ink-3">
+                  {isRunning ? "Nothing is listening." : "Wake the box to see its ports."}
                 </div>
-              ))
+              ) : (
+                ports.map((p) => (
+                  <div key={p.port}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 py-1.5 pr-2.5 pl-5">
+                      <div className="font-mono text-ui-meta text-ink-3">
+                        <span className="mr-2.5 text-ui-body font-medium text-ink">:{p.port}</span>
+                        {p.loopback ? "127.0.0.1" : "0.0.0.0"}
+                      </div>
+                      <div className="flex items-center max-sm:-ml-3">
+                        <ActionButton icon={<ExternalLink />} disabled={box.inbound === "locked"} onClick={() => void handleOpenPreview(p.port)}>
+                          Preview
+                        </ActionButton>
+                        <ActionButton
+                          icon={<Send />}
+                          disabled={box.inbound === "locked" || !previewListen}
+                          onClick={() => setSharing(sharing === p.port ? null : p.port)}
+                        >
+                          Share
+                        </ActionButton>
+                        <IconButton
+                          icon={<Copy />}
+                          label={`Copy forward command for port ${p.port}`}
+                          onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
+                        />
+                      </div>
+                    </div>
+                    {sharing === p.port && (
+                      <PortShareForm
+                        boxId={box.id}
+                        port={p.port}
+                        onCreated={(sh) => setShares((prev) => [...prev, sh])}
+                        onClose={() => setSharing(null)}
+                        onNotify={onNotify}
+                      />
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            <ShareList
+              boxId={box.id}
+              shares={shares}
+              onRevoked={(id) => setShares((prev) => prev.filter((sh) => sh.id !== id))}
+              onNotify={onNotify}
+            />
+            {ports.length > 0 && (box.inbound === "locked" || !previewListen) && (
+              <div className="border-t-2 border-bg px-5 py-2.5 text-ui-meta text-ink-3">
+                {box.inbound === "locked"
+                  ? "Previews and share links are off while inbound is locked, in the Network tab."
+                  : "To share ports, set api.preview_listen in hutch.toml."}
+              </div>
             )}
           </div>
-        </div>
-      </div>
 
-      {/* Asleep-only cached console card */}
-      {!isRunning && (
-        <div className="rounded-[2px] bg-surface">
-          <div className="ui-card-header text-ui-section font-medium">
-            <span>Last console output (cached)</span>
-            <span className="font-mono text-ui-meta text-ink-3">non-waking read</span>
+          {!isRunning && !creating && (
+            <FoldingCard id="last-console" title="Last console output">
+              <pre className="max-h-60 overflow-auto p-5 font-mono text-ui-meta leading-5 text-ink-2">{cachedConsole || "None was kept."}</pre>
+            </FoldingCard>
+          )}
+        </TabSection>
+        <TabSection id="network">
+          <NetworkCard box={box} onNotify={onNotify} onUpdated={onRefresh} />
+        </TabSection>
+        <TabSection id="settings">
+          <div className="rounded-[2px] bg-surface">
+            <div className="ui-card-header">
+              <h2 className="text-ui-section font-medium text-ink">Settings</h2>
+            </div>
+            <div className="divide-y-2 divide-bg">
+              {box.profile && box.kind !== "template" && profiles.length > 1 && (
+                <SettingRow title="Credential profile" help="Its agents use this profile's logins.">
+                  <PixelSelect
+                    ariaLabel="Credential profile"
+                    value={box.profile}
+                    onChange={(v) => {
+                      if (busy === null && v !== box.profile) void changeProfile(v);
+                    }}
+                    options={profiles.map((p) => ({ value: p.name, label: p.name }))}
+                    className="max-w-[280px]"
+                  />
+                </SettingRow>
+              )}
+              <SettingRow title="Size" help={`${box.vcpus} vCPU, ${(box.mem_mib / 1024).toFixed(0)} GB of memory`}>
+                <button type="button" disabled={creating} onClick={onOpenResize} className="ui-button-secondary px-4 disabled:opacity-45">
+                  Resize...
+                </button>
+              </SettingRow>
+              <SettingRow title="Machine" help={`Runs on ${box.machine || box.worker || "local"}`}>
+                <button type="button" disabled={creating} onClick={onOpenMove} className="ui-button-secondary px-4 disabled:opacity-45">
+                  Move...
+                </button>
+              </SettingRow>
+            </div>
           </div>
-          <pre className="max-h-60 overflow-auto p-4 font-mono text-ui-meta leading-5 text-ink-2">
-            {cachedConsole || "No serial console log captured."}
-          </pre>
-        </div>
-      )}
+
+          <div className="rounded-[2px] bg-surface">
+            <div className="ui-card-header pr-2.5">
+              <h2 className="text-ui-section font-medium text-ink">API keys for this box</h2>
+              <ActionButton icon={<Plus />} onClick={onOpenCreateKey}>
+                Create
+              </ActionButton>
+            </div>
+            <div className="divide-y-2 divide-bg">
+              {boxKeys.length === 0 ? (
+                <div className="px-5 py-5 text-ui-body text-ink-3">
+                  No keys scoped exclusively to <span className="font-mono">{box.id}</span>.
+                </div>
+              ) : (
+                boxKeys.map((tok) => (
+                  <div key={tok.id} className="flex items-center justify-between gap-2 px-5 py-3">
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-ui-body font-medium text-ink">{tok.name}</div>
+                      <div className="mt-0.5 flex flex-wrap gap-1">
+                        {tok.scopes.map((sc) => (
+                          <span
+                            key={sc}
+                            className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-ui-caption text-ink-2"
+                          >
+                            {sc}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeKey(tok)}
+                      className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg"
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <FoldingCard id="box-details" title="Details" startOpen>
+            <dl className="grid gap-x-4 gap-y-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
+              {details.map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-ui-meta text-ink-3">{label}</dt>
+                  <dd className="mt-1 font-mono text-ui-body break-all text-ink">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </FoldingCard>
+        </TabSection>
+      </PageTabs>
     </div>
   );
 }
@@ -760,108 +657,3 @@ const editors = [
   { name: "Cursor", url: (h: string) => `cursor://vscode-remote/ssh-remote+${h}/workspace` },
   { name: "Zed", url: (h: string) => `zed://ssh/${h}/workspace` },
 ];
-
-function ActionMenu({ label, trigger, children }: { label?: string; trigger: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <MenuTrigger>
-      <Button
-        {...(label ? { "aria-label": label } : {})}
-        className="inline-flex h-11 cursor-pointer items-center gap-2.5 rounded-[2px] border border-transparent px-3 text-ui-body text-ink outline-none hover:border-line-2 hover:bg-surface-2 data-focus-visible:border-accent-line aria-expanded:border-line-2 aria-expanded:bg-surface-2"
-      >
-        {trigger}
-      </Button>
-      <Popover placement="bottom end" offset={4} className="min-w-56 border border-line-2 bg-bg text-ink shadow-lg outline-none">
-        <Menu className="py-1.5 outline-none">{children}</Menu>
-      </Popover>
-    </MenuTrigger>
-  );
-}
-
-function ActionItem({
-  icon,
-  label,
-  hint,
-  href,
-  disabled = false,
-  danger = false,
-  onAction,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  hint?: string;
-  href?: string;
-  disabled?: boolean;
-  danger?: boolean;
-  onAction?: () => void;
-}) {
-  return (
-    <MenuItem
-      textValue={label}
-      isDisabled={disabled}
-      {...(href ? { href } : {})}
-      {...(onAction ? { onAction } : {})}
-      className={`flex min-h-11 cursor-pointer items-center gap-3 px-4 py-2 text-ui-body outline-none select-none data-disabled:cursor-default data-disabled:opacity-40 [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 ${
-        danger ? "text-err data-focused:bg-err-bg" : "text-ink data-focused:bg-surface-2 [&>svg]:text-ink-2"
-      }`}
-    >
-      {icon}
-      <span>
-        {label}
-        {hint && <span className="block text-ui-meta text-ink-3">{hint}</span>}
-      </span>
-    </MenuItem>
-  );
-}
-
-function ActionButton({
-  icon,
-  label,
-  badge,
-  disabled,
-  title,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  badge?: string | undefined;
-  disabled?: boolean | undefined;
-  title?: string | undefined;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
-      className="inline-flex h-11 items-center gap-2.5 rounded-[2px] border border-transparent px-4 text-ui-body text-ink hover:border-line-2 hover:bg-surface-2 disabled:opacity-40"
-    >
-      <span className="text-ink-2">{icon}</span>
-      <span>{label}</span>
-      {badge && (
-        <span className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-ui-meta text-ink-2">
-          {badge}
-        </span>
-      )}
-    </button>
-  );
-}
-
-function MetaItem({
-  label,
-  mono,
-  children,
-}: {
-  label: string;
-  mono?: boolean | undefined;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <div className="text-ui-meta text-ink-3">{label}</div>
-      <div className={`mt-1.5 truncate text-ui-body text-ink ${mono ? "font-mono text-ui-body" : ""}`}>
-        {children}
-      </div>
-    </div>
-  );
-}

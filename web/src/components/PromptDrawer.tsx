@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, Disclosure, DisclosurePanel } from "react-aria-components";
+import { AgentIcon, PixelChevronRight as ChevronRight, PixelClose as X, PixelPlay as Play, PixelSliders as Sliders, PixelStop as Square } from "./PixelIcons";
 import { useProfileModels } from "../lib/hooks";
 import { EffortSelect, ModelPicker, ProviderSelect } from "./ModelFields";
 import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
 import { SidePanel } from "./SidePanel";
+import { Spinner } from "./Loading";
+import { runSteps, type RunStep } from "../lib/run";
 import { api, type Autonomy, type Box, type HeadlessEvent, errText } from "../lib/api";
 
 interface PromptDrawerProps {
@@ -33,16 +36,21 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const streamEndRef = useRef<HTMLDivElement>(null);
-
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const steps = useMemo(() => runSteps(events), [events]);
+  // New steps scroll into view, unless you scrolled up to read.
+  const scroller = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
   useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [events]);
+    const el = scroller.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [steps, running, error]);
 
   const stopRun = () => {
     abortRef.current?.abort();
     abortRef.current = null;
     setRunning(false);
+    setEvents((prev) => [...prev, { type: "stopped", text: "Stopped." }]);
   };
 
   const handleRun = async (wake = false) => {
@@ -53,10 +61,9 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    setEvents((prev) => [
-      ...prev,
-      { type: "prompt", text: `${agentChoice || "default agent"}: ${text}` },
-    ]);
+    atEnd.current = true;
+    setEvents((prev) => [...prev, { type: "prompt", text }]);
+    setPrompt("");
 
     try {
       await api.runPromptStream(
@@ -81,11 +88,13 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           },
         },
       );
-      setPrompt("");
       onBoxUpdated();
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
+        setEvents((prev) => [...prev, { type: "exit" }]);
         setError(errText(err, "Run failed"));
+        // To try again, unless another was typed meanwhile.
+        setPrompt((typed) => typed || text);
       }
     } finally {
       abortRef.current = null;
@@ -95,132 +104,109 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
 
   const asleep = box.state !== "running";
 
+  const chosen = [provider, model, effort, autonomy, dir.trim()].filter(Boolean).length;
+
   return (
-    <SidePanel label={`Headless run in ${box.id}`} onClose={onClose} className="w-[600px]">
-      <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-        <div>
-          <div className="text-ui-body font-semibold">
-            Headless run · <span className="font-mono">{box.id}</span>
-          </div>
-          <div className="font-mono text-ui-meta text-ink-3">
-            POST /v1/boxes/{box.id}/run {sessionId ? `· session ${sessionId.slice(0, 10)}` : ""}
-          </div>
+    <SidePanel label={`Prompt an agent in ${box.id}`} onClose={onClose} className="w-[min(720px,80vw)]">
+      <div className="flex h-11 shrink-0 items-stretch justify-between border-b border-line">
+        <div className="flex min-w-0 items-center gap-2 px-3 font-mono text-ui-body">
+          <h2 className="font-medium text-ink">Prompt</h2>
+          <span className="truncate text-ui-meta text-ink-3">{box.id}</span>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex ui-button-secondary items-center gap-1 px-4"
-        >
-          <X className="h-4 w-4" />
-          Close
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5 px-1.5">
+          {events.length > 0 && !running && (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionId("");
+                setEvents([]);
+                setError(null);
+              }}
+              className="h-8 rounded-[2px] px-2.5 text-ui-meta text-ink-2 hover:bg-surface-2 hover:text-ink"
+            >
+              Start over
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            title="Close"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-err-bg hover:text-err"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
-      {/* Streamed timeline */}
-      <div className="flex-1 space-y-2.5 overflow-auto p-5">
-        {asleep && (
-          <div className="rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
-            Box <span className="font-mono text-ink">{box.id}</span> is currently <span className="text-sleep">{box.state}</span>. Running a prompt will wake it first.
-          </div>
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+        className="min-h-0 flex-1 space-y-3 overflow-auto p-3"
+      >
+        {steps.length === 0 && (
+          <p className="text-ui-body text-ink-3">
+            Give an agent a task and follow each step here. To talk with it in a terminal, start a thread instead.
+          </p>
         )}
-
-        {events.length === 0 && (
-          <div className="rounded-[2px] border border-line px-4 py-6 text-center text-ui-body text-ink-3">
-            One-shot structured agent run. Tool calls, outputs, and token usage stream live below.
-          </div>
-        )}
-
-        {events.map((ev, idx) => (
-          <div key={idx} className="rounded-[2px] border border-line bg-surface p-3">
-            <div className="mb-1 flex items-center justify-between font-mono text-ui-caption text-ink-3">
-              <span>
-                {ev.type}
-                {ev.tool ? ` · ${ev.tool}` : ""}
-              </span>
-              {ev.is_error && <span className="text-err">error</span>}
-              {ev.exit_code !== undefined && (
-                <span className={ev.exit_code === 0 ? "text-ok" : "text-err"}>exit {ev.exit_code}</span>
-              )}
-            </div>
-            {ev.text && (
-              <div className={`whitespace-pre-wrap text-ui-body ${ev.type === "thinking" ? "italic text-ink-3" : "text-ink"}`}>
-                {ev.text}
-              </div>
-            )}
-            {ev.input !== undefined && (
-              <pre className="mt-1 overflow-x-auto font-mono text-ui-meta text-ink-2">
-                {typeof ev.input === "string" ? ev.input : JSON.stringify(ev.input, null, 2)}
-              </pre>
-            )}
-            {ev.output && (
-              <pre className="mt-1 max-h-48 overflow-auto font-mono text-ui-meta text-ink-2">{ev.output}</pre>
-            )}
-            {ev.error && <div className="text-ui-meta text-err">{ev.error}</div>}
-            {ev.usage && (
-              <div className="mt-1 font-mono text-ui-caption text-ink-3">
-                in {ev.usage.input_tokens ?? 0} · out {ev.usage.output_tokens ?? 0}
-                {ev.usage.cost_usd !== undefined ? ` · $${ev.usage.cost_usd.toFixed(4)}` : ""}
-              </div>
-            )}
-          </div>
+        {steps.map((step, i) => (
+          <Step key={i} step={step} />
         ))}
-
-        {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
-            {error}
+        {running && (
+          <div role="status" className="flex items-center gap-2 text-ui-meta text-ink-3">
+            <Spinner className="text-accent" />
+            {asleep ? "Waking the box..." : "Working..."}
           </div>
         )}
-        <div ref={streamEndRef} />
+        {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
       </div>
 
-      {/* Composer */}
-      <div className="border-t border-line bg-surface p-4">
-        <div className="mb-2.5 grid grid-cols-2 gap-2">
-          <PixelSelect
-            ariaLabel="Agent"
-            value={agentChoice}
-            onChange={(v) => {
-              setAgent(v);
-              setModel("");
-              setProvider("");
-            }}
-            icon={<AgentIcon agent={agent} />}
-            options={[{ value: "", label: "default agent" }, ...agents.map(a => ({ value: a.name, label: a.display_name || a.name }))]}
-          />
-          <PixelSelect
-            ariaLabel="Autonomy"
-            value={autonomy}
-            onChange={setAutonomy}
-            icon={<Shield />}
-            options={[
-              { value: "", label: "autonomy: default" },
-              { value: "full", label: "autonomy: full" },
-              { value: "ask", label: "autonomy: ask" },
-            ]}
-          />
-          <ProviderSelect
-            from={offers}
-            agent={agent}
-            value={provider}
-            onChange={(v) => {
-              setProvider(v);
-              setModel("");
-            }}
-          />
-          <ModelPicker key={`${agent} ${provider}`} from={offers} agent={agent} provider={provider} value={model} placeholder="model (default)" onChange={setModel} />
-          <EffortSelect levels={efforts} value={effort} onChange={setEffort} unset="effort: default" />
-        </div>
-
-        <input
-          type="text"
-          value={dir}
-          onChange={(e) => setDir(e.target.value)}
-          placeholder="working dir (default: /workspace)"
-          className="ui-input mb-2.5 w-full"
-        />
-
+      <div className="shrink-0 space-y-3 border-t border-line bg-surface p-3">
+        {optionsOpen && (
+          <div id="prompt-options" className="grid grid-cols-2 gap-3">
+            <Field label="Provider">
+              <ProviderSelect
+                from={offers}
+                agent={agent}
+                value={provider}
+                onChange={(v) => {
+                  setProvider(v);
+                  setModel("");
+                }}
+              />
+            </Field>
+            <Field label="Model">
+              <ModelPicker key={`${agent} ${provider}`} from={offers} agent={agent} provider={provider} value={model} onChange={setModel} />
+            </Field>
+            {efforts.length > 0 && (
+              <Field label="Reasoning effort">
+                <EffortSelect levels={efforts} value={effort} onChange={setEffort} />
+              </Field>
+            )}
+            <Field label="Autonomy">
+              <PixelSelect
+                ariaLabel="Autonomy"
+                value={autonomy}
+                onChange={setAutonomy}
+                options={[
+                  { value: "", label: "Default" },
+                  { value: "full", label: "Full" },
+                  { value: "ask", label: "Ask" },
+                ]}
+              />
+            </Field>
+            <Field label="Folder">
+              <input type="text" aria-label="Folder" value={dir} onChange={(e) => setDir(e.target.value)} placeholder="/workspace" className="ui-input w-full" />
+            </Field>
+          </div>
+        )}
         <textarea
           rows={3}
+          autoFocus
+          aria-label="Prompt"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
@@ -229,50 +215,106 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               void handleRun(asleep);
             }
           }}
-          placeholder="Describe a task to run headlessly inside this box (Ctrl/Cmd+Enter to run)..."
-          className="ui-textarea mb-2.5 w-full resize-none"
+          placeholder={sessionId ? "Reply to the agent" : asleep ? "What should the agent do? Running it wakes the box." : "What should the agent do?"}
+          className="ui-textarea block w-full resize-none"
         />
-
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-ui-caption text-ink-3">
-            {sessionId ? "Continues active session" : "Fresh session"}
-          </span>
-          <div className="flex items-center gap-2">
-            {sessionId && !running && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSessionId("");
-                  setEvents([]);
-                }}
-                className="ui-button-secondary px-4"
-              >
-                Reset
-              </button>
-            )}
-            {running ? (
-              <button
-                type="button"
-                onClick={stopRun}
-                className="inline-flex ui-button items-center gap-1.5 border border-err-line bg-err-bg px-4 text-err"
-              >
-                <Square className="h-4 w-4" />
-                Stop
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!prompt.trim()}
-                onClick={() => void handleRun(asleep)}
-                className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-40"
-              >
-                <Play className="h-4 w-4" />
-                {asleep ? "Wake & run" : "Run"}
-              </button>
-            )}
-          </div>
+        <div className="flex items-center gap-2">
+          <PixelSelect
+            ariaLabel="Agent"
+            value={agentChoice}
+            onChange={(v) => {
+              setAgent(v);
+              setModel("");
+              setProvider("");
+              // A session is one agent's: another starts its own.
+              setSessionId("");
+            }}
+            icon={<AgentIcon agent={agent} />}
+            options={[{ value: "", label: "Default agent" }, ...agents.map((a) => ({ value: a.name, label: a.display_name || a.name }))]}
+            className="max-w-[200px]"
+          />
+          <button
+            type="button"
+            aria-expanded={optionsOpen}
+            aria-controls="prompt-options"
+            onClick={() => setOptionsOpen((v) => !v)}
+            className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-[2px] border px-3 text-ui-body text-ink-2 hover:border-line-2 hover:bg-bg hover:text-ink ${optionsOpen ? "border-line-2 bg-bg" : "border-transparent"}`}
+          >
+            <Sliders className="h-5 w-5" />
+            <span className="max-sm:sr-only">Options</span>
+            {chosen > 0 && <span className="font-mono text-ui-meta text-accent-ink">{chosen}</span>}
+          </button>
+          {running ? (
+            <button type="button" onClick={stopRun} className="ml-auto inline-flex ui-button shrink-0 items-center gap-2 border border-err-line bg-err-bg px-4 text-err">
+              <Square className="h-4 w-4" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              title="⌘/Ctrl+Enter"
+              disabled={!prompt.trim()}
+              onClick={() => void handleRun(asleep)}
+              className="ml-auto inline-flex ui-button-primary shrink-0 items-center gap-2 border border-cta px-4 disabled:opacity-40"
+            >
+              <Play className="h-4 w-4" />
+              {asleep ? "Wake and run" : "Run"}
+            </button>
+          )}
         </div>
       </div>
     </SidePanel>
   );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <div className="mb-1 text-ui-meta text-ink-3">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+function Step({ step }: { step: RunStep }) {
+  switch (step.kind) {
+    case "prompt":
+      return <div className="rounded-[2px] bg-surface-2 px-3 py-2 text-ui-body break-words whitespace-pre-wrap text-ink">{step.text}</div>;
+    case "text":
+      return <div className="text-ui-body break-words whitespace-pre-wrap text-ink">{step.text}</div>;
+    case "stopped":
+      return <div className="text-ui-meta text-ink-3">{step.text}</div>;
+    case "thinking":
+      return <div className="text-ui-meta break-words whitespace-pre-wrap text-ink-3 italic">{step.text}</div>;
+    case "error":
+      return <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta break-words whitespace-pre-wrap text-err">{step.text}</div>;
+    case "end":
+      return (
+        <div className="font-mono text-ui-caption text-ink-3">
+          {step.tokensIn.toLocaleString()} tokens in, {step.tokensOut.toLocaleString()} out
+          {step.cost > 0 && `, $${step.cost.toFixed(4)}`}
+        </div>
+      );
+    case "tool":
+      return (
+        <Disclosure className="rounded-[2px] bg-surface font-mono text-ui-meta">
+          <Button
+            slot="trigger"
+            className="group inset-focus flex min-h-9 w-full cursor-pointer items-center gap-2 px-3 text-left text-ink-2 outline-none hover:bg-surface-2 hover:text-ink"
+          >
+            <ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-aria-expanded:rotate-90" />
+            <span className="min-w-0 flex-1 truncate">{step.label}</span>
+            {step.state === "failed" && <span className="shrink-0 text-err">failed</span>}
+            {step.state === "stopped" && <span className="shrink-0 text-ink-3">stopped</span>}
+            {step.state === "running" && <Spinner className="text-accent" />}
+          </Button>
+          <DisclosurePanel>
+            <pre className="max-h-64 overflow-auto border-t-2 border-bg px-3 py-2 break-words whitespace-pre-wrap text-ink-2">
+              {step.input && <span className="mb-2 block text-ink">{step.input}</span>}
+              {step.output?.trim() || (step.state === "running" ? "Running..." : "No output.")}
+            </pre>
+          </DisclosurePanel>
+        </Disclosure>
+      );
+  }
 }

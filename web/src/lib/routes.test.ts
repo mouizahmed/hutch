@@ -7,6 +7,7 @@ test("every route round-trips through its path", () => {
     { page: "boxes" },
     { page: "box", id: "dev-1" },
     { page: "box", id: "a/b c?" },
+    { page: "box", id: "dev-1", tab: "network" },
     { page: "git", id: "dev-1" },
     { page: "git", id: "dev-1", wt: "wt/feature x" },
     { page: "git", id: "dev-1", file: "src/app.ts" },

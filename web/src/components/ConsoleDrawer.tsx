@@ -14,17 +14,8 @@ import {
 import { api, type Box, type Thread, errText } from "../lib/api";
 import { useProfileAgents } from "../lib/hooks";
 import { LineSpinner } from "./Loading";
+import { OpenTab, OpenTabs } from "./OpenTabs";
 import { SidePanel, TERMINAL_WIDTH } from "./SidePanel";
-
-/** As a tab's ref while it's the selected one, scrolls it into view. */
-const showTab = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
-
-/** A plain wheel scrolls the row sideways. Shift and trackpads already do; Ctrl zooms. */
-const wheelSideways = (e: React.WheelEvent<HTMLElement>) => {
-  if (e.shiftKey || e.ctrlKey || e.deltaX) return;
-  // Some browsers count lines, not pixels.
-  e.currentTarget.scrollLeft += e.deltaY * (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
-};
 
 interface ConsoleDrawerProps {
   box: Box;
@@ -750,59 +741,30 @@ export function ConsoleDrawer({
         </div>
 
         <div className={`${threads.length > 0 || canSerial ? "flex" : "hidden md:flex"} h-11 min-w-0 flex-1 items-stretch border-line max-md:order-last max-md:col-span-2 max-md:border-t`}>
-          {/* Horizontal scrollable flush tabs */}
-          <div onWheel={wheelSideways} className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+          <OpenTabs label="Threads">
             {threads.map((th: Thread) => {
               const active = selectedThread === th.n;
               const label = th.title || th.agent || "thread";
               // A thread started in a worktree says which.
               const where = th.dir?.match(/\/\.hutch\/worktrees\/([^/]+)$/)?.[1];
-              const isClosing = closingThread === th.n;
               return (
-                <div
+                <OpenTab
                   key={th.n}
-                  ref={active ? showTab : undefined}
-                  role="tab"
-                  aria-selected={active}
-                  title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""} (middle-click to close)`}
-                  onClick={() => setSelectedThread(th.n)}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      void handleCloseThread(th.n);
-                    }
-                  }}
-                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-ui-meta transition ${
-                    active
-                      ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
-                      : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                  } ${isClosing ? "opacity-45" : ""}`}
+                  name={`thread #${th.n}`}
+                  title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""}`}
+                  active={active}
+                  closing={closingThread === th.n}
+                  onSelect={() => setSelectedThread(th.n)}
+                  onClose={() => void handleCloseThread(th.n)}
                 >
                   <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
                   <span className="max-w-[150px] truncate">{label}</span>
                   {where && <span className="max-w-[90px] truncate text-ui-caption text-ink-3">@{where}</span>}
                   {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
-                  <button
-                    type="button"
-                    disabled={isClosing}
-                    title={`Close thread #${th.n}`}
-                    aria-label={`Close thread #${th.n}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleCloseThread(th.n);
-                    }}
-                    className={`ml-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] transition ${
-                      active
-                        ? "text-ink-2 hover:bg-err-bg hover:text-err"
-                        : "text-ink-3 opacity-60 group-hover:opacity-100 hover:bg-err-bg hover:text-err"
-                    }`}
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
+                </OpenTab>
               );
             })}
-          </div>
+          </OpenTabs>
 
           {/* Serial console: pinned, admin only, never wakes the box */}
           {canSerial && (

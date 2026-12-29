@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { PixelChevronRight as ChevronRight } from "./PixelIcons";
 import { api, type GitRepo } from "../lib/api";
 import { buildPatch, parseDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine } from "../lib/diff";
@@ -53,6 +53,8 @@ type TextCache = Map<string, Promise<string | null>>;
  * previews for images, and (with staging) hunk and line staging.
  */
 export function DiffViewer({
+  title,
+  actions,
   text,
   truncated,
   repo,
@@ -60,6 +62,9 @@ export function DiffViewer({
   staging,
   onFileAction,
 }: {
+  /** What the diff is of, before its counts, and buttons beside the layout switch. */
+  title?: string | undefined;
+  actions?: ReactNode;
   text: string;
   truncated?: boolean | undefined;
   /** With versions: where to read whole files and images from. */
@@ -107,13 +112,16 @@ export function DiffViewer({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto font-mono text-ui-meta leading-5">
-      <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-1.5">
-        <span className="min-w-0 text-ui-meta text-ink-3">
+      <div className="sticky top-0 z-20 flex h-10 items-center justify-between gap-3 border-b-2 border-bg bg-surface px-3">
+        <span className="min-w-0 truncate text-ui-meta text-ink-3">
+          {title && <span className="mr-3 text-ink">{title}</span>}
           {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"} · <span className="text-[var(--add-text)]">+{added}</span>{" "}
           <span className="text-[var(--del-text)]">−{removed}</span>
           {truncated && <span className="ml-2 font-sans text-warn">· cut at 2 MB; open a file for its own diff</span>}
-          {staging && <span className="ml-2 hidden font-sans md:inline">· click changed lines to pick them, shift-click for a range</span>}
+          {staging && <span className="ml-2 hidden font-sans xl:inline">· click changed lines to pick them, shift-click for a range</span>}
         </span>
+        <div className="flex shrink-0 items-center gap-3 font-sans text-ui-meta">
+        {actions}
         <div role="radiogroup" aria-label="Diff layout" className="inline-flex shrink-0 overflow-hidden rounded-[2px] border border-line-2 font-sans">
           {(["unified", "split"] as const).map((l) => (
             <button
@@ -128,14 +136,15 @@ export function DiffViewer({
             </button>
           ))}
         </div>
+        </div>
       </div>
       {autoFolded.size > 0 && (
-        <div className="border-b border-line bg-surface-2 px-3.5 py-1.5 font-sans text-ui-meta text-ink-2">
+        <div className="border-b border-line bg-surface-2 px-3 py-1.5 font-sans text-ui-meta text-ink-2">
           A big diff: the first files are open, the other {autoFolded.size} are folded. Click a file to open it.
         </div>
       )}
       {parsed.preamble.trim() && (
-        <pre className="border-b border-line px-4 py-2 whitespace-pre text-ink-2">{parsed.preamble}</pre>
+        <pre className="border-b border-line px-3 py-2 whitespace-pre text-ink-2">{parsed.preamble}</pre>
       )}
       {parsed.files.map((f, idx) => {
         const key = `${idx}:${f.newPath || f.oldPath}`;
@@ -145,7 +154,7 @@ export function DiffViewer({
             <button
               type="button"
               onClick={() => setCollapsed((c) => ({ ...c, [key]: !(c[key] ?? autoFolded.has(idx)) }))}
-              className="sticky top-[41px] z-10 flex w-full items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-left font-sans"
+              className="sticky top-10 z-10 flex w-full items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-left font-sans"
             >
               <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
               <span className="min-w-0 flex-1 truncate font-mono text-ui-meta text-ink">
@@ -155,7 +164,7 @@ export function DiffViewer({
                 <span className="shrink-0 rounded-[2px] border border-line-2 px-1.5 text-ui-caption text-ink-2">{f.status}</span>
               )}
               {onFileAction && f.status !== "deleted" && (
-                <span className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+                <span className="flex shrink-0 gap-3" onClick={(e) => e.stopPropagation()}>
                   {(["blame", "history"] as const).map((v) => (
                     <span
                       key={v}
@@ -168,7 +177,7 @@ export function DiffViewer({
                           onFileAction(f.newPath || f.oldPath, v);
                         }
                       }}
-                      className="rounded-[2px] border border-line-2 px-1.5 text-ui-caption text-ink-2 hover:border-line-strong hover:text-ink"
+                      className="text-ui-caption text-ink-2 hover:text-ink"
                     >
                       {v === "blame" ? "Blame" : "History"}
                     </span>
@@ -193,7 +202,7 @@ export function DiffViewer({
           </section>
         );
       })}
-      {truncated && <div className="px-4 py-2 font-sans text-warn">Diff cut at 2 MB.</div>}
+      {truncated && <div className="px-3 py-2 font-sans text-warn">Diff cut at 2 MB.</div>}
     </div>
   );
 }
@@ -314,10 +323,10 @@ function FileBody({
   const path = file.newPath || file.oldPath;
   if (file.binary || (file.hunks.length === 0 && IMAGE.test(path))) {
     if (repo && versions && IMAGE.test(path)) return <ImageCompare file={file} repo={repo} versions={versions} />;
-    return <div className="px-4 py-3 font-sans text-ui-meta text-ink-3">Binary file; not shown.</div>;
+    return <div className="px-3 py-3 font-sans text-ui-meta text-ink-3">Binary file; not shown.</div>;
   }
   if (file.hunks.length === 0) {
-    return <div className="px-4 py-3 font-sans text-ui-meta text-ink-3">No content changes (a rename or mode change).</div>;
+    return <div className="px-3 py-3 font-sans text-ui-meta text-ink-3">No content changes (a rename or mode change).</div>;
   }
   // Partial staging works on changed lines of a file that exists on both sides.
   const canStage = !!staging && file.status === "modified";
@@ -370,7 +379,7 @@ function FileBody({
         const label = n ? `${n} line${n === 1 ? "" : "s"}` : "hunk";
         return (
           <div key={hi}>
-            <div className="flex items-center gap-3 bg-[var(--hunk-bg)] pr-2 pl-4 text-[var(--hunk-text)]">
+            <div className="flex items-center gap-3 bg-[var(--hunk-bg)] px-3 text-[var(--hunk-text)]">
               <span className="min-w-0 flex-1 truncate">{h.header}</span>
               {staging && canStage && (
                 <span className="sticky right-2 flex shrink-0 gap-1 py-0.5 font-sans">
@@ -436,7 +445,7 @@ function FileBody({
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-4 py-2 text-left font-sans text-ui-meta text-ink-2 hover:text-ink"
+          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-3 py-2 text-left font-sans text-ui-meta text-ink-2 hover:text-ink"
         >
           Showing {FILE_LINE_CAP.toLocaleString()} of {totalLines.toLocaleString()} lines. Show all
         </button>
@@ -479,7 +488,7 @@ function UnifiedRow({
   onPick?: ((range: boolean) => void) | undefined;
 }) {
   if (line.kind === "note") {
-    return <div className="pl-[104px] text-ink-3 italic">{line.text}</div>;
+    return <div className="pl-28 text-ink-3 italic">{line.text}</div>;
   }
   const mark = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
   return (
