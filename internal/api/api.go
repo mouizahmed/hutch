@@ -920,8 +920,8 @@ type CredentialProfile struct {
 	Default bool   `json:"default,omitempty"`
 	// DefaultAgent runs in its boxes when a thread or run names none (empty:
 	// claude); Models is each agent's model when one names none, by agent.
-	DefaultAgent string            `json:"default_agent,omitempty"`
-	Models       map[string]string `json:"models,omitempty"`
+	DefaultAgent     string            `json:"default_agent,omitempty"`
+	Models           map[string]string `json:"models,omitempty"`
 	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
 	Created          time.Time         `json:"created"`
 }
@@ -937,11 +937,11 @@ type CredentialProfilesResult struct {
 // where nil leaves a field as it is and "" clears it, and update takes Rename.
 // Models and ReasoningEfforts change only the agents they name; "" removes one's.
 type ProfileParams struct {
-	Name         string            `json:"name"`
-	CopyFrom     string            `json:"copy_from,omitempty"`
-	Rename       string            `json:"rename,omitempty"`
-	DefaultAgent *string           `json:"default_agent,omitempty"`
-	Models       map[string]string `json:"models,omitempty"`
+	Name             string            `json:"name"`
+	CopyFrom         string            `json:"copy_from,omitempty"`
+	Rename           string            `json:"rename,omitempty"`
+	DefaultAgent     *string           `json:"default_agent,omitempty"`
+	Models           map[string]string `json:"models,omitempty"`
 	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
 }
 
@@ -1913,15 +1913,15 @@ type MachineLogsParams struct {
 }
 
 type RunParams struct {
-	ID       string          `json:"id"`
-	Agent    string          `json:"agent,omitempty"`
-	Prompt   string          `json:"prompt"`
-	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
-	Model    string          `json:"model,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	SessionID       string `json:"session_id,omitempty"`
-	Dir             string `json:"dir,omitempty"`
-	Provider        string `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
+	ID              string          `json:"id"`
+	Agent           string          `json:"agent,omitempty"`
+	Prompt          string          `json:"prompt"`
+	Autonomy        agents.Autonomy `json:"autonomy,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	SessionID       string          `json:"session_id,omitempty"`
+	Dir             string          `json:"dir,omitempty"`
+	Provider        string          `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
 }
 
 // APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.

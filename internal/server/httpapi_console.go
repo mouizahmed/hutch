@@ -1179,7 +1179,7 @@ type agentInfo struct {
 	Threads       int      `json:"threads"`
 	// DefaultModel is the credential profile's model for the agent when a
 	// thread or run gives none. Empty for the agent's own default.
-	DefaultModel string `json:"default_model,omitempty"`
+	DefaultModel  string `json:"default_model,omitempty"`
 	DefaultEffort string `json:"default_effort,omitempty"`
 	// Default marks the profile's default agent, which runs when none is given.
 	Default bool `json:"default,omitempty"`

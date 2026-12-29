@@ -321,9 +321,9 @@ func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 }
 
 type createThreadOpts struct {
-	Agent string `json:"agent"`
-	Cmd   string `json:"cmd"`
-	Model string `json:"model"`
+	Agent           string `json:"agent"`
+	Cmd             string `json:"cmd"`
+	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	Provider        string `json:"provider"`
 	Prompt          string `json:"prompt"`
