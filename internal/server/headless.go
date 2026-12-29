@@ -69,10 +69,6 @@ func (s *Server) prepareRun(ctx context.Context, p api.RunParams) (api.RunParams
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
 		return p, rpc.Errorf(rpc.Invalid, "%w", err)
 	}
-	p.ReasoningEffort = strings.TrimSpace(p.ReasoningEffort)
-	if err := checkEffortWord(p.ReasoningEffort); err != nil {
-		return p, err
-	}
 	p.ReasoningEffort, err = s.threadEffort(ctx, s.boxProfile(p.ID), p.Agent, p.Provider, p.Model, p.ReasoningEffort, p.SessionID != "")
 	return p, err
 }

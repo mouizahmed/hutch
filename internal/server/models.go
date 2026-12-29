@@ -142,6 +142,10 @@ func (s *Server) fillModelList(ctx context.Context, l *api.ModelList, src *model
 // and a refusal when the model is known not to take it. resumed is a session
 // being continued, whose model is its own.
 func (s *Server) threadEffort(ctx context.Context, profile, agent, provider, model, asked string, resumed bool) (string, error) {
+	asked = strings.TrimSpace(asked)
+	if err := checkEffortWord(asked); err != nil {
+		return "", err
+	}
 	prof, err := s.resolveProfile(profile)
 	if err != nil {
 		return "", err

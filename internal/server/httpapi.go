@@ -707,7 +707,7 @@ func checkThreadFields(at, agent, cmd, model, provider, effort string) error {
 	if strings.TrimSpace(cmd) != "" && strings.TrimSpace(agent+model+provider+effort) != "" {
 		return fmt.Errorf("%scmd runs a command, not an agent: it can't be combined with %sagent, %smodel, %sprovider or %sreasoning_effort", at, at, at, at, at)
 	}
-	return checkEffortWord(strings.TrimSpace(effort))
+	return nil
 }
 
 // requestLogins defaults non-admin tokens to no logins, and requires logins

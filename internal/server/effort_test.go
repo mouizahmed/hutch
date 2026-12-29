@@ -304,6 +304,10 @@ func TestUnsupportedReasoningEffort(t *testing.T) {
 	if rec := post(t, s, "/v1/boxes/b1/threads", `{"cmd":"bash","reasoning_effort":"low"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("cmd with an effort: %d %s", rec.Code, rec.Body)
 	}
+	// The level goes onto a command line, so it is one word.
+	if _, err := s.startThread(t.Context(), api.ThreadParams{Box: "b1", Agent: "codex", ReasoningEffort: "low --yolo"}, false); rpc.KindOf(err) != rpc.Invalid {
+		t.Errorf("two words: %v", err)
+	}
 	// OpenCode names the effort in the model, so it can't take one without.
 	if err := run(t, s, api.RunParams{Agent: "opencode", ReasoningEffort: "high"}); rpc.KindOf(err) != rpc.Invalid {
 		t.Errorf("opencode without a model: %v", err)

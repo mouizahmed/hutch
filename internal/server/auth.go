@@ -474,10 +474,13 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 		environment = e.ID
 	}
 	prof, _, err := s.pickProfile(p.Profile, p.Box, environment)
-	if err != nil {
-		return err
+	if err == nil {
+		prof, err = s.resolveProfile(prof)
 	}
-	if prof, err = s.resolveProfile(prof); err != nil {
+	if err != nil {
+		if p.Provider == "" && p.ReasoningEffort == "" {
+			return nil // refused where the profile is used, with its status
+		}
 		return err
 	}
 	agent := p.Agent

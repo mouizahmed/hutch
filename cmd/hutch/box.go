@@ -960,13 +960,15 @@ func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent
 		{"Template", plan.Template},
 		{"Size", plan.Size},
 		{"Agent", agentName},
-		{"Reasoning effort", cmp.Or(plan.ReasoningEffort, "the agent's own")},
 		{"Autonomy", string(plan.Autonomy)},
 		{"Logins", logins},
 		{"Profile", cmp.Or(plan.Profile, "none")},
 		{"GitHub", cmp.Or(plan.GitHub, "none")},
 		{"Egress", egress},
 		{"Private targets", allow},
+	}
+	if plan.ReasoningEffort != "" {
+		rows = append(rows, [2]string{"Reasoning effort", plan.ReasoningEffort})
 	}
 	if plan.Inbound == api.InboundLocked {
 		rows = append(rows, [2]string{"Inbound", string(plan.Inbound)})
