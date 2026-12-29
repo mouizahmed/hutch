@@ -419,7 +419,6 @@ func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfilePa
 	return nil
 }
 
-// profileEffort is the reasoning effort a profile gives agent, or "".
 func (s *Server) profileEffort(profile, agent string) string {
 	if c, err := s.profileCatalog(); err == nil {
 		if i := c.find(profile); i >= 0 {

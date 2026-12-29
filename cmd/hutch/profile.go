@@ -43,7 +43,6 @@ func (f *profileFields) apply(c *cobra.Command, p *api.ProfileParams) error {
 	return err
 }
 
-// byAgent reads a repeated flag's agent=value pairs; nil when it wasn't given.
 func byAgent(flag, want string, given []string) (map[string]string, error) {
 	var out map[string]string
 	for _, g := range given {

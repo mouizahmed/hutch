@@ -266,7 +266,6 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 			continue
 		}
 		own, note := s.agentModels(a)
-		// What the agent itself says its models take, whoever lists them.
 		levels := own
 		source := "agent"
 		if a.ModelsFrom != nil {
@@ -702,7 +701,6 @@ func tagModels(lines, agents []string) []api.Model {
 	return out
 }
 
-// withEfforts gives models the levels lines name for them.
 func withEfforts(models []api.Model, agent string, lines []string) []api.Model {
 	named := map[string][]string{}
 	for _, m := range tagModels(lines, []string{agent}) {

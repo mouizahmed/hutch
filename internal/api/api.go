@@ -922,7 +922,6 @@ type CredentialProfile struct {
 	// claude); Models is each agent's model when one names none, by agent.
 	DefaultAgent string            `json:"default_agent,omitempty"`
 	Models       map[string]string `json:"models,omitempty"`
-	// ReasoningEfforts is, likewise, each agent's reasoning effort.
 	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
 	Created          time.Time         `json:"created"`
 }
@@ -943,7 +942,6 @@ type ProfileParams struct {
 	Rename       string            `json:"rename,omitempty"`
 	DefaultAgent *string           `json:"default_agent,omitempty"`
 	Models       map[string]string `json:"models,omitempty"`
-	// ReasoningEfforts is each agent's reasoning effort, as Models.
 	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
 }
 
@@ -1920,7 +1918,6 @@ type RunParams struct {
 	Prompt   string          `json:"prompt"`
 	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
 	Model    string          `json:"model,omitempty"`
-	// ReasoningEffort is as ThreadParams'.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	SessionID       string `json:"session_id,omitempty"`
 	Dir             string `json:"dir,omitempty"`

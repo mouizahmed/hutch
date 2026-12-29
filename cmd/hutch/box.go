@@ -185,7 +185,6 @@ checkout is unchanged.`,
 			if err != nil {
 				return err
 			}
-			// Refused before there's a box: the provider and the reasoning effort.
 			if agent.cmd == "" {
 				p := threadParams(cmp.Or(workFrom, from), agent, args)
 				p.Profile, p.Environment = profile, ref

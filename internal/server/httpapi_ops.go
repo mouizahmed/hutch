@@ -324,7 +324,6 @@ type createThreadOpts struct {
 	Agent string `json:"agent"`
 	Cmd   string `json:"cmd"`
 	Model string `json:"model"`
-	// ReasoningEffort is how hard the model thinks, as GET /v1/models lists it.
 	ReasoningEffort string `json:"reasoning_effort"`
 	Provider        string `json:"provider"`
 	Prompt          string `json:"prompt"`
