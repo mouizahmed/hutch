@@ -130,6 +130,7 @@ hutch fork <box or snapshot> [flags]
 | --- | --- |
 | `--branch <string>` | a copy's branch in an environment (default: hutch/ and its name) |
 | `--cpu <int>` | vCPUs (default: a copy's source's; with `--image`, your size.cpu, else the default template's or 4) |
+| `--detach` | print the operation's ID and don't wait for it |
 | `--json` | print as JSON |
 | `--memory <string>` | memory, like 8G (default: a copy's source's; with `--image`, your size.memory, else the default template's or 8G) |
 | `--name <string>` | the new box's name (default: a copy has its source's plus -fork- and four hex digits; others are generated, like quiet-fox) |
@@ -175,6 +176,7 @@ hutch move <box> [flags]
 
 | Flag | |
 | --- | --- |
+| `--detach` | print the operation's ID and don't wait for it |
 | `--to <string>` | machine to move to (default: the scheduler's choice) |
 
 ### hutch network
@@ -211,6 +213,7 @@ hutch new ["<prompt>"] [flags]
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--count <int>` | make this many boxes, at most 20; with `--name` x they are x-1, x-2 and so on (default `1`) |
 | `--cpu <int>` | vCPUs (default: a copy's source's; with `--image`, your size.cpu, else the default template's or 4) |
+| `--detach` | print the operation's ID and don't wait for it |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
 | `--from <string>` | box to copy, running or asleep, as hutch fork does, or snapshot to start from (default: this environment's template; outside an environment, the base image) |
@@ -300,6 +303,7 @@ hutch resize <box> [flags]
 | Flag | |
 | --- | --- |
 | `--cpu <int>` | vCPUs |
+| `--detach` | print the operation's ID and don't wait for it |
 | `--disk <string>` | disk, like 100G (only grows) |
 | `--memory <string>` | memory, like 16G |
 
@@ -442,8 +446,12 @@ hutch snapshot rm <name>
 Save a box as it is now; a running one runs on.
 
 ```text
-hutch snapshot save <box> <name>
+hutch snapshot save <box> <name> [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--detach` | print the operation's ID and don't wait for it |
 
 ### hutch status
 
@@ -824,6 +832,7 @@ hutch template build [flags]
 | Flag | |
 | --- | --- |
 | `--cpu <int>` | vCPUs of the template and its boxes, instead of hutch.toml's |
+| `--detach` | print the operation's ID and don't wait for it |
 | `--disk <string>` | disk of the template and its boxes, like 50G, instead of hutch.toml's |
 | `--env <string>` | environment ID or slug (default: this repository) |
 | `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |
@@ -840,6 +849,7 @@ hutch template publish [flags]
 | Flag | |
 | --- | --- |
 | `--cpu <int>` | vCPUs of the template and its boxes, instead of hutch.toml's |
+| `--detach` | print the operation's ID and don't wait for it |
 | `--disk <string>` | disk of the template and its boxes, like 50G, instead of hutch.toml's |
 | `--env <string>` | environment ID or slug (default: this repository) |
 | `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |

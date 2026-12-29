@@ -199,17 +199,17 @@ func (c *Client) Resume(ctx context.Context) error {
 }
 
 // CreateSnapshot writes all of the VM's memory or, with diff, the pages dirtied
-// since boot or the last snapshot.
-func (c *Client) CreateSnapshot(ctx context.Context, diff bool, statePath, memPath string) error {
+// since boot or the last snapshot. Its files needn't be on disk yet when it answers.
+func (c *Client) CreateSnapshot(ctx context.Context, version string, diff bool, statePath, memPath string) error {
 	kind := "Full"
 	if diff {
 		kind = "Diff"
 	}
-	return c.do(ctx, http.MethodPut, "/snapshot/create", map[string]string{
-		"snapshot_type": kind,
-		"snapshot_path": statePath,
-		"mem_file_path": memPath,
-	})
+	body := map[string]any{"snapshot_type": kind, "snapshot_path": statePath, "mem_file_path": memPath}
+	if version >= "v1.17" { // the first that can leave out the sync
+		body["sync_snapshot_files"] = false
+	}
+	return c.do(ctx, http.MethodPut, "/snapshot/create", body)
 }
 
 func (c *Client) LoadSnapshot(ctx context.Context, statePath, memPath string) error {

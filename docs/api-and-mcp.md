@@ -138,14 +138,31 @@ Saving needs what forking the box needs: `boxes:write`, and for a box with login
 
 ### Long operations
 
-A move, a resize, a template build or publish, an environment's setup, and `hutch new` run on `hutchd`'s own lifetime, not their caller's: a closed tab, a dropped connection or Ctrl-C stops following the operation, and it carries on. Each is recorded with an `id`, its `kind`, its `box` if it has one, its `state` (`running`, `done`, `failed`, `canceled`, or `interrupted` when `hutchd` stopped before it finished), `started`, `ended`, `error`, and its `result` once done. A batch of boxes (`create_boxes`) has `progress` while it runs, and a `result` when canceled too.
+A move, a resize, a template build or publish, an environment's setup, creating or forking a box and saving a snapshot run on `hutchd`'s own lifetime, not their caller's: a closed tab, a dropped connection or Ctrl-C stops following the operation, and it carries on. Each is recorded with an `id`, its `kind`, its `box` if it has one, its `state` (`running`, `done`, `failed`, `canceled`, or `interrupted` when `hutchd` stopped before it finished), `started`, `ended`, `error`, and its `result` once done. A batch of boxes (`create_boxes`) has `progress` while it runs, and a `result` when canceled too.
 
 - A streamed operation's first event is `{"type":"operation","id":"op-..."}`, then `log` events, then `done` or `error`. A JSON response has the same `id` in its `operation` field.
+- A call waits for its operation unless it asks not to; see [Starting without waiting](#starting-without-waiting).
 - `GET /v1/operations` lists the running ones, or with `?all=1` the ended ones still kept too. They're kept for 24 hours. An environment's template work (setup, template box, build, publish, doctor) is kept by number instead, the newest 20 per environment; `?environment=<id>` lists only that. `GET /v1/operations/{id}` reads one. With `Accept: text/event-stream` it follows one again: the last 256 KiB of its output, then what it prints, then `done` with its result or `error`. Each `log` event has the time (`at`) it was printed. An environment's template work keeps its output across a `hutchd` restart, sealed in the database with the user key; other operations' output is lost then.
 - `POST /v1/operations/{id}/cancel` cancels a running one through its own cancel path, as the stop does, and answers with it once it has stopped (409 if it isn't running).
-- Reading needs `boxes:read` and cancelling `boxes:write`. A token restricted to boxes sees only operations on them.
+- Reading needs `boxes:read` and cancelling `boxes:write`. A token restricted to boxes or an environment sees the operations it started and those on what it can reach.
 - `hutchd` stopping (a restart, `hutch machine upgrade`) refuses new operations with 503 `unavailable` ("hutchd is restarting; try again in a moment"), waits up to 5 minutes for the running ones, then cancels the rest and gives them 30 seconds to stop. `hutch machine upgrade` waits for running operations first.
 - The CLI has `hutch operations`, `hutch operations --env <environment>`, `hutch operations <id>` (`--log` for its output) and `hutch operations cancel <id>`; MCP has `hutch_list_operations` and `hutch_get_operation`.
+
+#### Starting without waiting
+
+- **`/v1`**: send `Prefer: respond-async` (RFC 7240) to any route that runs an operation. It answers `202` with `{"operation": "op-..."}` (and `environment` when it registered one) and `Preference-Applied: respond-async`. Follow it with `GET /v1/operations/{id}`: once done, its `result` is what the waiting call would have answered, including a box's `thread_error` and `withheld`.
+- **MCP**: `wait: false` on `hutch_create_box`, `hutch_create_boxes`, `hutch_fork_box` and `hutch_save_snapshot`, then `hutch_get_operation`. The other tools that run an operation never wait.
+- **CLI**: `--detach` on `hutch new`, `fork`, `move`, `resize`, `snapshot save`, `template build` and `template publish` prints the operation's ID alone on stdout and exits once it has begun. Follow it with `hutch operations <id> --log`.
+
+```bash
+curl -sX POST $HUTCH_API_URL/v1/boxes -H "Authorization: Bearer $HUTCH_API_TOKEN" \
+  -H "Prefer: respond-async" -d '{"environment": "web"}'
+# {"operation": "op-9f2c..."}
+```
+
+A create, fork, batch or snapshot is refused at once, with the status a waiting call gets, for anything found before the box has its place on a machine: a missing scope, a bad or taken name, no template, no machine big enough. A batch checks every name before the first box; what fails one box is in the result, as when waiting. What fails later fails the operation. Resizes, moves and template work check the request, the token, and that the box or environment exists before they answer; the rest, such as a move's target machine, fails the operation.
+
+With an `Idempotency-Key`, a repeat while the work runs answers with the same operation. After it succeeded, a repeat answers with a new operation that is already done, with the first call's result and `Idempotent-Replayed: true`. After it failed, a repeat tries again. Either way only one box is made.
 
 ### Running commands
 

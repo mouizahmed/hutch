@@ -363,12 +363,16 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string,
 		writeErr(w, err)
 		return
 	}
-	if r.Context().Value(startOnly{}) != nil {
+	if async := respondAsync(r); async || r.Context().Value(startOnly{}) != nil {
 		var started opDoneHTTPResponse
 		if len(known) > 0 {
 			started = known[0]
 		}
 		started.Operation = op.info.ID
+		if async {
+			writeAccepted(w, started)
+			return
+		}
 		writeJSON(w, http.StatusAccepted, started)
 		return
 	}

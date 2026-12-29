@@ -7,7 +7,8 @@ usage: scripts/test-machine.sh <name> firecracker|gvisor [run]   make one, from 
        scripts/test-machine.sh <name> install                   put the checkout's hutch, hutchd and hutch-guest on it
        scripts/test-machine.sh <name> test <pattern> [VAR=value]...   run the checkout's tests on it
        scripts/test-machine.sh <name> delete
-HUTCH_TEST_REGION (eastus2) and HUTCH_TEST_HOURS (3), after which it deletes itself, change the defaults.
+HUTCH_TEST_REGION (eastus2), HUTCH_TEST_SIZE (Standard_F2alds_v7) and HUTCH_TEST_HOURS (3), after which it
+deletes itself, change the defaults.
 USAGE
   exit 2
 }
@@ -73,7 +74,7 @@ az network nsg rule create -g "$group" --nsg-name ssh -n ssh --priority 100 --ac
   --source-address-prefixes "$me" --destination-port-ranges 22 -o none
 ip=$(az network public-ip create -g "$group" -n machine --sku Standard --query publicIp.ipAddress -o tsv)
 # Azure says a machine is made about a minute after it answers.
-az vm create -g "$group" -n machine --image Canonical:ubuntu-26_04-lts:server:latest --size Standard_F2alds_v7 \
+az vm create -g "$group" -n machine --image Canonical:ubuntu-26_04-lts:server:latest --size "${HUTCH_TEST_SIZE:-Standard_F2alds_v7}" \
   --admin-username tester --ssh-key-values "$dir/key.pub" --nsg ssh --public-ip-address machine --no-wait -o none
 cat >"$dir/ssh" <<SSH
 Host machine

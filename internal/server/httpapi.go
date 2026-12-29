@@ -892,8 +892,11 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeJSON(w, http.StatusOK, plan)
 		return
 	}
-	resp, status, replayed, err := s.createBoxIdempotent(r.Context(), tok, idempotencyKeyFromHeader(r), req)
+	resp, status, replayed, err := s.createBoxIdempotent(detachable(r), tok, idempotencyKeyFromHeader(r), req)
 	if err != nil {
+		if writeStarted(w, err) {
+			return
+		}
 		if errors.Is(err, errIdempotencyMismatch) {
 			writeJSONErrorCode(w, status, "idempotency_mismatch", err.Error())
 			return
@@ -919,10 +922,8 @@ func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key
 	if req.Environment != "" || req.From != "" || req.WorkFrom != "" {
 		kind = api.OpFork
 	}
-	return idempotentOp(ctx, s, kind, strings.TrimSpace(req.ID), func(ctx context.Context) (createBoxHTTPResponse, int, bool, error) {
-		return idempotent(s, tok, idemCreateBox, key, req, func() (createBoxHTTPResponse, int, error) {
-			return s.createBoxWithThread(ctx, tok, req)
-		})
+	return idempotentOp(ctx, s, kind, strings.TrimSpace(req.ID), idemRequest{tok, idemCreateBox, key, req}, func(ctx context.Context) (createBoxHTTPResponse, int, error) {
+		return s.createBoxWithThread(ctx, tok, req)
 	})
 }
 

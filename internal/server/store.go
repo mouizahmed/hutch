@@ -323,7 +323,8 @@ CREATE TABLE IF NOT EXISTS operations (
 	error          TEXT NOT NULL DEFAULT '',
 	result         TEXT NOT NULL DEFAULT '',
 	environment_id TEXT NOT NULL DEFAULT '',
-	output         BLOB
+	output         BLOB,
+	owner          TEXT NOT NULL DEFAULT ''
 );
 -- The lead's embedded Tailscale node (tailnet.go): a row means it's on. The
 -- auth key and the node's own state (its keys) are sealed with the store's

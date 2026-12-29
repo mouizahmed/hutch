@@ -43,7 +43,7 @@ func (s *Server) createBatch(ctx context.Context, b batchCreate, follow *rpc.Out
 		return none, http.StatusBadRequest, false, rpc.Errorf(rpc.Invalid, "count is 1 to %d", api.MaxBoxBatch)
 	}
 	var again bool
-	op, err := s.startOp(api.OpCreateBoxes, "", func(opCtx context.Context, out *rpc.Out) (any, error) {
+	op, joined, err := s.startKeyed(ctx, api.OpCreateBoxes, "", idemRequest{b.tok, idemCreateBoxes, b.key, b.req}, func(opCtx context.Context, out *rpc.Out) (any, error) {
 		opCtx = keepLoginLimit(opCtx, ctx)
 		rec, status, replayed, err := idempotentKept(s, b.tok, idemCreateBoxes, b.key, b.req, func(keep func(batchRecord)) (batchRecord, int, error) {
 			return s.makeBatch(opCtx, b, out, keep)
@@ -57,11 +57,25 @@ func (s *Server) createBatch(ctx context.Context, b batchCreate, follow *rpc.Out
 		// Canceled, it still says what it made.
 		return rec.BoxBatch, opCtx.Err()
 	})
+	var se statusError
+	if errors.As(err, &se) {
+		return none, se.status, false, se.err
+	}
 	if err != nil {
 		return none, 0, false, err
 	}
 	var v any
-	if follow != nil {
+	if detached(ctx) {
+		err = op.started(ctx, joined)
+		var started *opStarted
+		if errors.As(err, &started) {
+			select {
+			case <-op.done:
+				started.replayed = joined || again
+			default:
+			}
+		}
+	} else if follow != nil {
 		v, err = op.await(ctx, follow)
 	} else {
 		select {
@@ -74,7 +88,6 @@ func (s *Server) createBatch(ctx context.Context, b batchCreate, follow *rpc.Out
 	if made, ok := v.(api.BoxBatch); ok {
 		return made, 0, again, nil
 	}
-	var se statusError
 	if errors.As(err, &se) {
 		return none, se.status, false, se.err
 	}
@@ -202,8 +215,9 @@ func (s *Server) httpCreateBoxes(w http.ResponseWriter, r *http.Request, tok *ap
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, status, replayed, err := s.createBoxes(r.Context(), tok, idempotencyKeyFromHeader(r), req)
+	res, status, replayed, err := s.createBoxes(detachable(r), tok, idempotencyKeyFromHeader(r), req)
 	switch {
+	case writeStarted(w, err):
 	case errors.Is(err, errIdempotencyMismatch):
 		writeJSONErrorCode(w, status, "idempotency_mismatch", err.Error())
 	case err != nil && status != 0:
@@ -230,7 +244,7 @@ func (s *Server) boxBatch(ctx context.Context, params json.RawMessage, out *rpc.
 	if p.Fork != nil {
 		source = p.Fork.Source
 	}
-	res, _, _, err := s.createBatch(ctx, batchCreate{
+	b := batchCreate{
 		count: p.Count, prefix: p.Name,
 		source: source,
 		create: func(ctx context.Context, name string, out *rpc.Out) (api.BatchedBox, error) {
@@ -271,6 +285,35 @@ func (s *Server) boxBatch(ctx context.Context, params json.RawMessage, out *rpc.
 			}
 			return res, nil
 		},
-	}, out)
-	return res, err
+	}
+	if !p.Detach {
+		res, _, _, err := s.createBatch(ctx, b, out)
+		return res, err
+	}
+	var err error
+	if ctx = detach(ctx); p.Count == 1 {
+		// One box, named exactly, as POST /v1/boxes makes it.
+		kind := api.OpBoot
+		if p.Fork != nil {
+			kind = api.OpFork
+		}
+		_, _, _, err = idempotentOp(ctx, s, kind, p.Name, idemRequest{}, func(ctx context.Context) (createBoxHTTPResponse, int, error) {
+			one, err := b.create(ctx, p.Name, rpc.NewOutWriters(io.Discard, io.Discard))
+			if err != nil {
+				return createBoxHTTPResponse{}, 0, err
+			}
+			resp := createBoxHTTPResponse{Box: s.enrichBox(*one.Box), Thread: one.Thread, ThreadError: one.ThreadError}
+			if one.Thread != nil {
+				resp.Threads = append(resp.Threads, *one.Thread)
+			}
+			return resp, 0, nil
+		})
+	} else {
+		_, _, _, err = s.createBatch(ctx, b, nil)
+	}
+	var started *opStarted
+	if errors.As(err, &started) {
+		return api.OperationStarted{Operation: started.id}, nil
+	}
+	return nil, err
 }

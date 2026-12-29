@@ -85,6 +85,10 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return err
 	}
+	return c.send(req, out)
+}
+
+func (c *Client) send(req *http.Request, out any) error {
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)

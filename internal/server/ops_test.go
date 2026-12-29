@@ -501,13 +501,13 @@ func TestIdempotentOpOutlivesItsCaller(t *testing.T) {
 	ctx, hangUp := context.WithCancel(t.Context())
 	errc := make(chan error, 1)
 	go func() {
-		_, _, _, err := idempotentOp(ctx, s, api.OpBoot, "nb", func(ctx context.Context) (string, int, bool, error) {
+		_, _, _, err := idempotentOp(ctx, s, api.OpBoot, "nb", idemRequest{}, func(ctx context.Context) (string, int, error) {
 			close(entered)
 			select {
 			case <-release:
-				return "made", http.StatusCreated, false, nil
+				return "made", http.StatusCreated, nil
 			case <-ctx.Done():
-				return "", 0, false, ctx.Err()
+				return "", 0, ctx.Err()
 			}
 		})
 		errc <- err
@@ -526,8 +526,8 @@ func TestIdempotentOpOutlivesItsCaller(t *testing.T) {
 	waitState(t, op, api.OperationDone)
 
 	denied := errors.New("forbidden")
-	_, status, _, err := idempotentOp(t.Context(), s, api.OpFork, "x", func(context.Context) (string, int, bool, error) {
-		return "", http.StatusForbidden, false, denied
+	_, status, _, err := idempotentOp(t.Context(), s, api.OpFork, "x", idemRequest{}, func(context.Context) (string, int, error) {
+		return "", http.StatusForbidden, denied
 	})
 	if status != http.StatusForbidden || !errors.Is(err, denied) {
 		t.Fatalf("got %d, %v; want 403 and the error", status, err)

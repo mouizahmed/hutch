@@ -160,6 +160,13 @@ type Operation struct {
 	// the endpoint that started it answers with: for a move, resize or environment
 	// operation, that endpoint's done event.
 	Result json.RawMessage `json:"result,omitempty"`
+	// Owner is the token that started it, which may always read it.
+	Owner string `json:"-"`
+}
+
+// OperationStarted answers a caller that asked not to wait.
+type OperationStarted struct {
+	Operation string `json:"operation"`
 }
 
 // Check is one hutch doctor result: Status ok, warn, or fail, with a fix for the others.
@@ -2200,4 +2207,7 @@ type BoxBatchParams struct {
 	Boot   *BootParams   `json:"boot,omitempty"`
 	Fork   *ForkParams   `json:"fork,omitempty"`
 	Thread *ThreadParams `json:"thread,omitempty"`
+	// Detach answers with the operation's ID once it has begun. A Count of 1 then
+	// makes one box, named Name as it is.
+	Detach bool `json:"detach,omitempty"`
 }

@@ -104,6 +104,7 @@ type Server struct {
 	starting int
 
 	creatingNames sync.Map // names reserved before a create has room to start
+	idemStart     sync.Mutex
 	// queued counts boxes waiting in placeWait for room.
 	queued atomic.Int32
 	// wakes holds each box's wake in progress, which every caller waits on; parked

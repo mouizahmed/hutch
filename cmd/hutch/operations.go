@@ -48,6 +48,33 @@ func callOperation(ctx context.Context, sess *yamux.Session, method string, para
 	return err
 }
 
+const detachHelp = "print the operation's ID and don't wait for it"
+
+// printStarted is all a --detach command prints: the ID alone on stdout, for a script.
+func printStarted(id string) {
+	fmt.Println(id)
+	fmt.Fprintf(os.Stderr, "follow it: hutch operations %s --log\n", id)
+}
+
+func v1Start(ctx context.Context, sess *yamux.Session, path string, in any) error {
+	id, err := client.V1(sess).Start(ctx, path, in)
+	if err != nil {
+		return v1Error(err)
+	}
+	printStarted(id)
+	return nil
+}
+
+func startBoxes(ctx context.Context, sess *yamux.Session, p api.BoxBatchParams) error {
+	p.Detach = true
+	var started api.OperationStarted
+	if err := rpc.Call(ctx, sess, api.BoxNewBatch, p, &started); err != nil {
+		return err
+	}
+	printStarted(started.Operation)
+	return nil
+}
+
 // createError is how a create failed, with its operation, which has the name
 // hutchd gave a box given none.
 type createError struct {
