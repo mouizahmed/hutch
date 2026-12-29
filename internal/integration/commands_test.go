@@ -256,6 +256,24 @@ until [ $i -lt 99 ] || [ -e /tmp/saved ]; do sleep 0.1; done; done`)
 		}
 	})
 
+	t.Run("what it started ends with it", func(t *testing.T) {
+		// Agents give the commands they run a session of their own.
+		var got struct {
+			TimedOut bool `json:"timed_out"`
+		}
+		mustV1(t, "POST", "/v1/boxes/"+id+"/exec", map[string]any{"command": "( setsid sleep 604 & ); setsid sleep 605 & wait", "timeout": 3}, &got)
+		if !got.TimedOut {
+			t.Error("the command didn't reach its time limit")
+		}
+		if n := inBox(t, id, "pgrep -cf '[s]leep 605' || true"); n != "0" {
+			t.Error("a command started by the one that was killed still runs")
+		}
+		if n := inBox(t, id, "pgrep -cf '[s]leep 604' || true"); n != "1" {
+			t.Error("a server that had left the command was killed with it")
+		}
+		inBox(t, id, "pkill -f '[s]leep 604'")
+	})
+
 	t.Run("cold boot", func(t *testing.T) {
 		c := detach(t, id, "sleep 603")
 		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
