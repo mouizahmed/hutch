@@ -171,7 +171,7 @@ With an `Idempotency-Key`, a repeat while the work runs answers with the same op
 `POST /v1/boxes/{id}/exec` takes `command` (run with `sh -lc`) or `argv`, plus:
 
 - `dir` and `user` (default `dev`).
-- `timeout`: seconds, default **300**, at most **3600**. When it passes, the command's whole process group is killed and the response has `"timed_out": true` and `exit_code` 124 (as `timeout(1)`), with the output so far. A value outside 1–3600 is `invalid`. Waking an asleep box doesn't count against it.
+- `timeout`: seconds, default **300**, at most **3600**. When it passes, the command and every process it started are killed, except one already detached from it (such as a server whose parent has exited), and the response has `"timed_out": true` and `exit_code` 124 (as `timeout(1)`), with the output so far. A value outside 1–3600 is `invalid`. Waking an asleep box doesn't count against it.
 - `env`: a map of variables set for this command only.
 - `stdin`: a string sent as the command's input.
 - `detach`: `true` returns `202` with a command at once, instead of holding the request.

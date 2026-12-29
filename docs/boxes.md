@@ -102,7 +102,7 @@ Model requests from a box go through the keys proxy, which counts them per box a
 
 ## What a save or a sleep does to a command
 
-A command belongs to its box, not to the connection that started it. It ends when it finishes, its time limit passes, or whoever ran it cancels it or goes away. This covers `hutch exec` and `hutch run`, `/v1` and MCP, detached commands, agent runs, `on-create.sh` and template builds.
+A command belongs to its box, not to the connection that started it. It ends when it finishes, its time limit passes, or whoever ran it cancels it or goes away, and the processes it was running end with it. This covers `hutch exec` and `hutch run`, `/v1` and MCP, detached commands, agent runs, `on-create.sh` and template builds.
 
 | While it runs | What happens |
 | --- | --- |
