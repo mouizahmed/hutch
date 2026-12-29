@@ -1122,6 +1122,10 @@ func (s *store) event(boxID, kind, msg string) {
 	}
 }
 
+func (s *store) sealCommand(boxID string, argv []string) string {
+	return string(s.userKey.Seal("event/"+boxID, []byte(strings.Join(argv, " "))))
+}
+
 // execer is what changes rows: writeDB, or a transaction.
 type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)

@@ -1765,3 +1765,37 @@ func TestReadingABoxDoesNotReachItsPorts(t *testing.T) {
 		}
 	}
 }
+
+// A token limited to some boxes gets their events and the machines' alone.
+func TestBoxLimitedTokenEvents(t *testing.T) {
+	s := newTestServer(t)
+	tok := &api.APIToken{Scopes: []string{"admin"}, Boxes: []string{"a"}}
+	about := func(box string) []api.Event {
+		th := &api.Thread{Box: box, N: 1}
+		return []api.Event{
+			{Type: api.EventBox, Box: &api.Box{ID: box}},
+			{Type: api.EventBoxRemoved, ID: box},
+			{Type: api.EventThread, Thread: th},
+			{Type: api.EventThreadRemoved, ID: box, N: 1},
+			{Type: api.EventAlert, Thread: th},
+			{Type: api.EventFinished, Thread: th, Finished: &api.Finished{}},
+			{Type: api.EventUsage, ID: box},
+			{Type: api.EventOperation, Operation: &api.Operation{Box: box}},
+		}
+	}
+	for _, e := range about("a") {
+		if !s.eventAllowed(e, tok) {
+			t.Errorf("%s of its box refused", e.Type)
+		}
+	}
+	for _, e := range append(about("b"), api.Event{Type: api.EventUpgrade, Upgrade: &api.UpgradeEvent{}}) {
+		if s.eventAllowed(e, tok) {
+			t.Errorf("%s of what it can't reach allowed", e.Type)
+		}
+	}
+	for _, typ := range []api.EventType{api.EventSynced, api.EventWorker, api.EventWorkerRemoved, api.EventMachineThreshold} {
+		if !s.eventAllowed(api.Event{Type: typ}, tok) {
+			t.Errorf("%s refused", typ)
+		}
+	}
+}

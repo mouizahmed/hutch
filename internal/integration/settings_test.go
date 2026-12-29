@@ -233,6 +233,11 @@ func TestEnvironmentSettings(t *testing.T) {
 				removeBox(t, box)
 			}
 		}
+		// Blocked, it still reaches what it's allowed.
+		s.must("PATCH", "/v1/boxes/"+source+"/network", map[string]any{"egress": "deny"}, nil)
+		if code, err := reach(source); err != nil || code != "200" {
+			t.Errorf("a blocked box doesn't reach its allowed target (%q, %v)", code, err)
+		}
 	}
 	// Control: a box that no setting allows the target can't reach it.
 	control := id("control")

@@ -172,6 +172,7 @@ func allowRules(allow []string) string {
 				continue
 			}
 			fmt.Fprintf(&rules, "-A FORWARD -i tap0 -d %s/32 -p tcp --dport %d -j ACCEPT\n", addr, portNum)
+			fmt.Fprintf(&rules, "-A FORWARD ! -i tap0 -s %s/32 -p tcp --sport %d -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT\n", addr, portNum)
 		}
 	}
 	return rules.String()
@@ -193,11 +194,13 @@ func inRanges(addr netip.Addr, prefixes []netip.Prefix) bool {
 func buildFilterRules(allow []string, egress keys.EgressMode) string {
 	var b strings.Builder
 	b.WriteString("*filter\n")
-	// What the box sends on a connection it opened is judged packet by packet, so
-	// a tighter policy reaches the connections already open.
+	b.WriteString(allowRules(allow))
+	// A connection the box opened is judged per packet, both ways, so a tighter policy reaches it.
+	if egress.Restricted() {
+		b.WriteString("-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j DROP\n")
+	}
 	b.WriteString("-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
 	b.WriteString("-A FORWARD -i tap0 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT\n")
-	b.WriteString(allowRules(allow))
 	if egress.Restricted() {
 		b.WriteString("-A FORWARD -i tap0 -j DROP\n")
 	} else {

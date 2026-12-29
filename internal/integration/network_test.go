@@ -3,9 +3,12 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -106,7 +109,10 @@ func TestNetworkPolicy(t *testing.T) {
 	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"open"}`, nil)
 	reaches(t, call, id, "opened while running", "open", reachesAll)
 
-	// Connections open when the policy tightens are cut with the rest.
+	// Connections open when the policy tightens are cut, both ways.
+	addr, speak := talker(t)
+	inBox(t, id, `nohup bash -c 'exec 3<>/dev/tcp/`+addr+`; cat <&3 >/tmp/pushed' >/dev/null 2>&1 &
+timeout 30 sh -c 'until [ -s /tmp/pushed ]; do sleep 1; done'`)
 	inBox(t, id, `cat >/tmp/held.sh <<'EOF'
 if [ $1 = direct ]; then exec 3<>/dev/tcp/example.com/80
 else exec 3<>/dev/tcp/169.254.0.21/3128; printf 'CONNECT example.com:80 HTTP/1.1\r\nHost: example.com:80\r\n\r\n' >&3; while read -r l <&3 && [ ${#l} -gt 1 ]; do :; done; fi
@@ -121,6 +127,10 @@ timeout 30 sh -c 'until [ -e /tmp/ready-direct ] && [ -e /tmp/ready-proxy ]; do 
 	held := inBox(t, id, `touch /tmp/go; sleep 10; for how in direct proxy; do echo "$how before=$(grep -c 200 /tmp/held-$how) after=$(grep -c HTTP /tmp/after-$how)"; done`)
 	if want := "direct before=1 after=0\nproxy before=1 after=0"; strings.TrimSpace(held) != want {
 		t.Errorf("connections held open across deny: %q, want %q", held, want)
+	}
+	speak()
+	if got := inBox(t, id, `sleep 5; cat /tmp/pushed`); got != "hello" {
+		t.Errorf("a server sent into a blocked box over a connection opened before: %q", got)
 	}
 	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"open"}`, nil)
 
@@ -151,6 +161,37 @@ timeout 30 sh -c 'until [ -e /tmp/ready-direct ] && [ -e /tmp/ready-proxy ]; do 
 		reaches(t, call, name, "copy by "+c.way, "deny", reachesNone)
 		mustV1(t, "DELETE", "/v1/boxes/"+name+"?force=true", nil, nil)
 	}
+}
+
+// talker serves on a public address of its own: it greets who connects, and
+// says more when speak is called. addr is as bash's /dev/tcp takes it.
+func talker(t *testing.T) (addr string, speak func()) {
+	t.Helper()
+	const ns, ip, port, word = "hutch-talker", "198.51.100.2", "18556", "/run/hutch-talker"
+	const script = `import os, socket, threading, time
+def talk(c):
+    c.sendall(b"hello\n")
+    while not os.path.exists("` + word + `"):
+        time.sleep(0.1)
+    c.sendall(b"more\n")
+    time.sleep(3600)
+s = socket.create_server(("` + ip + `", ` + port + `))
+while True:
+    threading.Thread(target=talk, args=(s.accept()[0],), daemon=True).start()
+`
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "ssh", os.Getenv("HUTCH_MACHINE"), "sudo sh -c 'systemctl stop "+ns+"; ip netns del "+ns+"; rm -f "+word+"'").CombinedOutput()
+		if err != nil {
+			t.Errorf("remove the talker: %v: %s", err, out)
+		}
+	})
+	remote(t, "sh", "-c", quoteRemote("ip netns add "+ns+" && ip link add htalk0 type veth peer name htalk1 netns "+ns+
+		" && ip addr add 198.51.100.1/24 dev htalk0 && ip link set htalk0 up && ip -n "+ns+" addr add "+ip+"/24 dev htalk1 && ip -n "+ns+" link set htalk1 up && ip -n "+ns+" route add default via 198.51.100.1"))
+	remote(t, "systemd-run", "--quiet", "--unit", ns, "--collect", "ip", "netns", "exec", ns, "python3", "-c", quoteRemote(script))
+	remote(t, "timeout", "30", "bash", "-c", quoteRemote("until exec 3<>/dev/tcp/"+ip+"/"+port+"; do sleep 1; done 2>/dev/null"))
+	return ip + "/" + port, func() { remote(t, "touch", word) }
 }
 
 // outsideService tries an outside host for as long as the box lives, directly
