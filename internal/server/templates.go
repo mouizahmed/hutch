@@ -1249,13 +1249,13 @@ func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref
 
 // It returns the source's base (empty: the default branch).
 func (s *Server) branchFork(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
-	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", gitShell + `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
+	base, err := s.gitSetup(ctx, w, box, dir, gitShell+`git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
 git switch -q --no-track -C "$1"
-echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"`, "sh", branch, base}}, &out, stderr); err != nil {
+echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"`, nil, stderr, branch, base)
+	if err != nil {
 		return "", fmt.Errorf("branch %s: %w", branch, err)
 	}
-	return strings.TrimSpace(out.String()), nil
+	return base, nil
 }
 
 func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api.Peaks {
