@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "./lib/dialogs";
 import { modalOpen } from "./lib/modals";
-import { type Message, notify, toasts } from "./lib/toasts";
+import { type Message, notify, offerUpdate, toasts } from "./lib/toasts";
 import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
@@ -654,6 +654,8 @@ export function App() {
       setSseLive(live);
       // The stream starts with the ones still running.
       if (live) {
+        // An upgrade restarts hutchd, which ends the stream.
+        void offerUpdate();
         setOperations([]);
         for (const id of watched.current.keys()) void watchOp(id);
       }
@@ -1152,7 +1154,10 @@ export function App() {
           {route.page === "box" &&
             (activeBox ? (
               <BoxDetailPage
+                key={activeBox.id}
                 box={withMachine(activeBox)}
+                tab={route.tab}
+                onTab={(tab) => navigate({ page: "box", id: route.id, tab })}
                 previewListen={session?.preview_listen}
                 onBack={() => navigate({ page: "boxes" })}
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
@@ -1190,32 +1195,13 @@ export function App() {
                   </div>
                 ) : (
                   <div role="status" aria-label="Loading box" className="space-y-6">
-                    <div>
-                      <div className="flex h-[30px] items-center">
-                        <SkeletonLine width="200px" className="h-[18px]" />
+                    <SkeletonLine width="200px" className="h-[18px]" />
+                    {["70%", "62%", "48%"].map((width) => (
+                      <div key={width} className="space-y-3 rounded-[2px] bg-surface p-5">
+                        <SkeletonLine width="140px" className="h-[13px]" />
+                        <SkeletonLine width={width} className="h-[11px] opacity-70" />
                       </div>
-                      <div className="mt-2 flex h-[18px] items-center gap-4">
-                        <SkeletonLine width="110px" className="h-[11px] opacity-70" />
-                        <SkeletonLine width="80px" className="h-[11px] opacity-70" />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-3">
-                      {[96, 110, 88, 84, 72, 82].map((w, i) => (
-                        <SkeletonLine key={i} width={`${w}px`} className="h-11" />
-                      ))}
-                    </div>
-                    <div className="grid gap-5 lg:grid-cols-2">
-                      <div className="space-y-3 rounded-[2px] bg-surface p-5">
-                        <SkeletonLine width="30%" className="h-[13px]" />
-                        <SkeletonLine width="75%" className="h-[11px] opacity-70" />
-                        <SkeletonLine width="55%" className="h-[11px] opacity-70" />
-                      </div>
-                      <div className="space-y-3 rounded-[2px] bg-surface p-5">
-                        <SkeletonLine width="35%" className="h-[13px]" />
-                        <SkeletonLine width="65%" className="h-[11px] opacity-70" />
-                        <SkeletonLine width="45%" className="h-[11px] opacity-70" />
-                      </div>
-                    </div>
+                    ))}
                   </div>
                 )}
               </div>

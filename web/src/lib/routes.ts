@@ -1,6 +1,6 @@
 export type Route =
   | { page: "boxes" }
-  | { page: "box"; id: string }
+  | { page: "box"; id: string; tab?: string | undefined }
   | { page: "git"; id: string; wt?: string | undefined; file?: string | undefined }
   | { page: "files"; id: string }
   | { page: "machines" }
@@ -18,7 +18,7 @@ export type Route =
 /** Each page's path; :id is the page's id. The query parameters a page takes. */
 const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "file" | "tab")[] }> = {
   boxes: { path: "boxes" },
-  box: { path: "boxes/:id" },
+  box: { path: "boxes/:id", query: ["tab"] },
   git: { path: "boxes/:id/git", query: ["wt", "file"] },
   files: { path: "boxes/:id/files" },
   machines: { path: "machines" },

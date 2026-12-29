@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   PixelArrowLeft as ArrowLeft,
+  PixelChevronDown as ChevronDown,
   PixelChevronRight as ChevronRight,
-  PixelClose as X,
+  PixelDownload as Download,
   PixelFileDiff as FileIcon,
   PixelFolder as Folder,
   PixelList as ListIcon,
-  PixelPlay as Play,
+  PixelPencil as Pencil,
   PixelPlus as Plus,
   PixelRefresh as RefreshCw,
   PixelTrash as Trash2,
+  PixelUpload as Upload,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile, errText } from "../lib/api";
-import { LineSpinner, Loading } from "./Loading";
+import { Loading } from "./Loading";
+import { ActionItem, ActionMenu } from "./Menus";
+import { OpenTab, OpenTabs } from "./OpenTabs";
+import { WakeGate } from "./WakeGate";
 
 interface DirState {
   entries: WorkspaceEntry[];
@@ -101,7 +106,6 @@ export function FileBrowser({
     | { kind: "rename"; entry: WorkspaceEntry }
     | null
   >(null);
-  const [waking, setWaking] = useState(false);
   const [dropping, setDropping] = useState(false);
   const uploadInput = useRef<HTMLInputElement>(null);
 
@@ -452,54 +456,56 @@ export function FileBrowser({
     };
   }, [isRunning, box.id]);
 
+  const folder = `/workspace${selectedDir && `/${selectedDir}`}`;
   const activeFile = files.find((f) => f.path === active) ?? null;
 
   if (!isRunning) {
     return (
       <div className="w-full">
         <Header box={box} onBack={onBack} />
-        <div className="rounded-[2px] border border-line-2 bg-sleep-bg p-8 text-center">
-          <div className="text-ui-body font-medium text-ink">
-            {box.id} is {box.state}
-          </div>
-          <p className="mx-auto mt-1.5 max-w-md text-ui-body text-ink-2">
-            Files are read from the running box. Opening this page doesn't wake it.
-            {files.length > 0 && ` ${files.length} open file(s) are kept here until you come back.`}
-          </p>
-          <button
-            type="button"
-            disabled={waking}
-            onClick={() => void (async () => {
-              setWaking(true);
-              try {
-                await onWake();
-              } finally {
-                setWaking(false);
-              }
-            })()}
-            className="mt-4 inline-flex ui-button-primary items-center gap-2 px-4 disabled:opacity-50"
-          >
-            {waking ? <LineSpinner /> : <Play className="h-4 w-4" />}
-            {waking ? "Waking..." : "Wake to open files"}
-          </button>
-        </div>
+        <WakeGate box={box} action="Wake and open files" onWake={onWake}>
+          Files are read from the running box.
+          {files.length > 0 && ` ${files.length} open file${files.length === 1 ? " is" : "s are"} kept here until you come back.`}
+        </WakeGate>
       </div>
     );
   }
 
   return (
-    <div className="flex h-[calc(100dvh-120px)] min-h-[420px] w-full flex-col">
+    <div className="flex h-[calc(100dvh-6rem)] min-h-[420px] w-full flex-col lg:h-[calc(100dvh-4rem)]">
       <Header box={box} onBack={onBack}>
-        <button
-          type="button"
-          onClick={() => setTreeOpen((v) => !v)}
-          className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-4 text-ink hover:bg-surface-2 md:hidden"
+        {files.length > 0 && (
+          <button type="button" onClick={() => setTreeOpen((v) => !v)} className="inline-flex ui-button-secondary items-center gap-2 px-4 md:hidden">
+            <ListIcon className="h-5 w-5" />
+            {treeOpen ? "Editor" : "All files"}
+          </button>
+        )}
+        <ActionMenu
+          bordered
+          trigger={
+            <>
+              <Plus className="h-5 w-5 text-ink-2" />
+              New
+              <ChevronDown className="h-5 w-5 text-ink-2" />
+            </>
+          }
         >
-          <ListIcon className="h-4 w-4" />
-          {treeOpen ? "Editor" : "Files"}
-        </button>
+          <ActionItem icon={<FileIcon />} label="File" hint={`In ${folder}`} onAction={() => setDialog({ kind: "new-file", dir: selectedDir })} />
+          <ActionItem icon={<Folder />} label="Folder" hint={`In ${folder}`} onAction={() => setDialog({ kind: "new-folder", dir: selectedDir })} />
+          <ActionItem icon={<Upload />} label="Upload files" hint="Or drop them on the list" onAction={() => uploadInput.current?.click()} />
+        </ActionMenu>
+        <input
+          ref={uploadInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            void uploadFiles(Array.from(e.target.files ?? []), selectedDir);
+            e.target.value = "";
+          }}
+        />
       </Header>
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-[2px] border border-line bg-surface">
+      <div className="flex min-h-0 flex-1 gap-[2px]">
         {/* Tree */}
         <div
           onDragOver={(e) => {
@@ -516,46 +522,22 @@ export function FileBrowser({
             setDropping(false);
             void uploadFiles(Array.from(e.dataTransfer.files), selectedDir);
           }}
-          className={`${treeOpen ? "flex" : "hidden"} w-full min-w-0 flex-col border-r border-line md:flex md:w-[300px] md:shrink-0 ${
-            dropping ? "bg-accent-bg" : ""
+          className={`${treeOpen ? "flex" : "hidden"} w-full min-w-0 flex-col rounded-[2px] md:flex md:w-[320px] md:shrink-0 ${
+            dropping ? "bg-accent-bg" : "bg-surface"
           }`}
         >
-          <div className="flex items-center justify-between gap-1 border-b border-line px-3 py-2">
-            <span className="truncate font-mono text-ui-meta text-ink-3">/workspace/{selectedDir}</span>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <IconBtn title="New file" onClick={() => setDialog({ kind: "new-file", dir: selectedDir })}>
-                <Plus className="h-5 w-5" />
-              </IconBtn>
-              <IconBtn title="New folder" onClick={() => setDialog({ kind: "new-folder", dir: selectedDir })}>
-                <Folder className="h-5 w-5" />
-              </IconBtn>
-              <input
-                ref={uploadInput}
-                type="file"
-                multiple
-                hidden
-                onChange={(e) => {
-                  void uploadFiles(Array.from(e.target.files ?? []), selectedDir);
-                  e.target.value = "";
-                }}
-              />
-              <button
-                type="button"
-                title={`Upload files to /workspace/${selectedDir} (or drop them here)`}
-                onClick={() => uploadInput.current?.click()}
-                className="inline-flex h-7 items-center rounded-[2px] px-2 text-ui-meta text-ink-2 hover:bg-surface-2 hover:text-ink"
-              >
-                Upload
-              </button>
-              <IconBtn
-                title="Refresh"
-                onClick={() => {
-                  for (const p of expanded) void loadDir(p);
-                }}
-              >
-                <RefreshCw className="h-5 w-5" />
-              </IconBtn>
-            </div>
+          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b-2 border-bg pr-1.5 pl-3">
+            <span title="New files and uploads go here" className="truncate font-mono text-ui-meta text-ink-2">
+              {folder}
+            </span>
+            <IconBtn
+              title="Refresh"
+              onClick={() => {
+                for (const p of expanded) void loadDir(p);
+              }}
+            >
+              <RefreshCw className="h-5 w-5" />
+            </IconBtn>
           </div>
           <div className="min-h-0 flex-1 overflow-auto py-1">
             <TreeLevel
@@ -575,41 +557,26 @@ export function FileBrowser({
         </div>
 
         {/* Editor */}
-        <div className={`${treeOpen ? "hidden md:flex" : "flex"} min-w-0 flex-1 flex-col`}>
-          <div className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-line">
-            {files.map((f) => {
-              const isDirty = f.buffer !== f.original;
-              const isActive = f.path === active;
-              return (
-                <div
-                  key={f.path}
-                  role="tab"
-                  aria-selected={isActive}
-                  title={f.path}
-                  onClick={() => setActive(f.path)}
-                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1 pl-3 font-mono text-ui-meta ${
-                    isActive
-                      ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
-                      : "text-ink-2 hover:bg-surface-2"
-                  }`}
-                >
-                  <span className="max-w-[180px] truncate">{baseName(f.path)}</span>
-                  {isDirty && <span className="h-1.5 w-1.5 rounded-full bg-accent" title="Unsaved" />}
-                  <button
-                    type="button"
-                    aria-label={`Close ${f.path}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeFile(f.path);
-                    }}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-ink-3 hover:bg-surface-3 hover:text-ink"
+        <div className={`${treeOpen ? "hidden md:flex" : "flex"} min-w-0 flex-1 flex-col rounded-[2px] bg-surface`}>
+          {files.length > 0 && (
+            <div className="flex h-10 shrink-0 border-b-2 border-bg">
+              <OpenTabs label="Open files">
+                {files.map((f) => (
+                  <OpenTab
+                    key={f.path}
+                    name={f.path}
+                    title={f.path}
+                    active={f.path === active}
+                    onSelect={() => setActive(f.path)}
+                    onClose={() => closeFile(f.path)}
                   >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                    <span className="max-w-[180px] truncate">{baseName(f.path)}</span>
+                    {f.buffer !== f.original && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unsaved" />}
+                  </OpenTab>
+                ))}
+              </OpenTabs>
+            </div>
+          )}
           {activeFile ? (
             <EditorPane
               key={activeFile.path}
@@ -626,10 +593,7 @@ export function FileBrowser({
               updated={updated === activeFile.path}
             />
           ) : (
-            <div className="flex flex-1 items-center justify-center p-6 text-center text-ui-body text-ink-3">
-              Open a file from <span className="mx-1 font-mono">/workspace</span>. Edits save straight to the box, and a
-              save never overwrites a file an agent changed since you opened it.
-            </div>
+            <p className="p-3 text-ui-body text-ink-3">Open a file to edit it. Saving never overwrites what an agent changed since you opened it.</p>
           )}
         </div>
       </div>
@@ -654,28 +618,29 @@ export function FileBrowser({
 
 function Header({ box, onBack, children }: { box: Box; onBack: () => void; children?: React.ReactNode | undefined }) {
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink">
-          <ArrowLeft className="h-5 w-5" />
-          {box.id}
-        </button>
-        <span className="text-ui-section font-semibold text-ink">Files</span>
-        {box.branch && <span className="truncate font-mono text-ui-meta text-ink-3">{box.branch}</span>}
+    <>
+      <button type="button" onClick={onBack} className="mb-3 inline-flex shrink-0 items-center gap-1.5 self-start text-ui-body text-ink-2 hover:text-ink">
+        <ArrowLeft className="h-4 w-4" />
+        {box.id}
+      </button>
+      <div className="mb-6 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-4">
+        <h1 className="font-mono text-ui-title leading-none font-medium tracking-[-0.01em] text-ink">Files</h1>
+        <div className="flex items-center gap-2">{children}</div>
       </div>
-      {children}
-    </div>
+    </>
   );
 }
 
-function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+const rowButton = "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-ink-2";
+
+function IconBtn({ title, danger = false, onClick, children }: { title: string; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+      className={`${rowButton} ${danger ? "hover:bg-err-bg hover:text-err" : "hover:bg-surface-3 hover:text-ink"}`}
     >
       {children}
     </button>
@@ -708,7 +673,7 @@ function TreeLevel({
   downloadURL: (p: string) => string;
 }) {
   const d = dirs[path];
-  const pad = { paddingLeft: `${10 + depth * 14}px` };
+  const pad = { paddingLeft: `${8 + depth * 14}px` };
   if (!d || (d.loading && d.entries.length === 0)) {
     return (
       <div style={pad} className="py-1">
@@ -742,8 +707,8 @@ function TreeLevel({
           <div key={e.path}>
             <div
               style={pad}
-              className={`group flex h-7 items-center gap-1.5 pr-1.5 text-ui-meta ${
-                isActive ? "bg-accent-bg text-ink" : selectedDir === e.path ? "bg-surface-2" : "hover:bg-surface-2"
+              className={`group flex h-8 items-center gap-1.5 pr-1.5 text-ui-meta ${
+                isActive ? "bg-surface-3 text-ink" : selectedDir === e.path ? "bg-surface-2" : "hover:bg-surface-2"
               } ${gitDir ? "opacity-50" : ""}`}
             >
               <button
@@ -756,40 +721,25 @@ function TreeLevel({
                 {dirLike ? (
                   <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
                 ) : (
-                  <span className="w-3.5 shrink-0" />
+                  <span className="w-5 shrink-0" />
                 )}
                 {dirLike ? <Folder className="h-5 w-5 shrink-0 text-ink-2" /> : <FileIcon className="h-5 w-5 shrink-0 text-ink-3" />}
                 <span className={`truncate font-mono ${e.type === "symlink" ? "italic" : ""}`}>{e.name}</span>
               </button>
-              {!dirLike && e.type === "file" && <span className="shrink-0 font-mono text-ui-caption text-ink-3 group-hover:hidden">{fmtSize(e.size)}</span>}
+              {!dirLike && e.type === "file" && <span className="shrink-0 pr-1.5 font-mono text-ui-caption text-ink-3 group-focus-within:hidden group-hover:hidden max-sm:hidden">{fmtSize(e.size)}</span>}
               {!gitDir && (
-                <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                <span className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex max-sm:flex">
                   {e.type === "file" && (
-                    <a
-                      href={downloadURL(e.path)}
-                      download={e.name}
-                      title="Download"
-                      className="inline-flex h-6 items-center rounded-[2px] px-1 font-mono text-ui-caption text-ink-2 hover:bg-surface-3 hover:text-ink"
-                    >
-                      ↓
+                    <a href={downloadURL(e.path)} download={e.name} title="Download" aria-label={`Download ${e.path}`} className={`${rowButton} hover:bg-surface-3 hover:text-ink`}>
+                      <Download className="h-5 w-5" />
                     </a>
                   )}
-                  <button
-                    type="button"
-                    title="Rename"
-                    onClick={() => onRename(e)}
-                    className="inline-flex h-6 items-center rounded-[2px] px-1 font-mono text-ui-caption text-ink-2 hover:bg-surface-3 hover:text-ink"
-                  >
-                    mv
-                  </button>
-                  <button
-                    type="button"
-                    title="Delete"
-                    onClick={() => onDelete(e)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err"
-                  >
+                  <IconBtn title="Rename" onClick={() => onRename(e)}>
+                    <Pencil className="h-5 w-5" />
+                  </IconBtn>
+                  <IconBtn title="Delete" danger onClick={() => onDelete(e)}>
                     <Trash2 className="h-5 w-5" />
-                  </button>
+                  </IconBtn>
                 </span>
               )}
             </div>
@@ -885,11 +835,11 @@ function EditorPane({
   };
 
   if (file.loading) {
-    return <div className="flex-1 p-5 text-ui-body text-ink-3">Reading {file.path}...</div>;
+    return <div className="flex-1 p-3 text-ui-body text-ink-3">Reading {file.path}...</div>;
   }
   if (file.error) {
     return (
-      <div className="flex-1 p-5">
+      <div className="flex-1 p-3">
         <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{file.error}</div>
         <button type="button" onClick={onReload} className="mt-3 text-ui-meta text-ink hover:underline">
           Try again
@@ -919,7 +869,7 @@ function EditorPane({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {file.conflict && (
-        <div className="border-b border-warn bg-surface-2 px-4 py-2.5 text-ui-meta text-ink">
+        <div className="border-b-2 border-bg bg-surface-2 p-3 text-ui-meta text-ink">
           <div className="mb-2">
             {file.conflict.deleted
               ? `${file.path} was deleted in the box since you opened it.`
@@ -929,7 +879,7 @@ function EditorPane({
             <button
               type="button"
               onClick={() => void copyText(toBox(file.buffer, file.crlf)).then(() => onNotify("Copied your version"))}
-              className="ui-button border border-line-2 bg-bg px-4 hover:border-line-strong"
+              className="ui-button-secondary px-4"
             >
               Copy my version
             </button>
@@ -938,7 +888,7 @@ function EditorPane({
               onClick={() => {
                 if (window.confirm("Discard your edits and load the box's version?")) onReload();
               }}
-              className="ui-button border border-line-2 bg-bg px-4 hover:border-line-strong"
+              className="ui-button-secondary px-4"
             >
               Load theirs (discard mine)
             </button>
@@ -958,7 +908,7 @@ function EditorPane({
         <div
           ref={gutterRef}
           aria-hidden
-          className="hidden w-12 shrink-0 overflow-hidden border-r border-line bg-surface-2 py-3 pr-2 text-right font-mono text-ui-meta leading-[20px] text-ink-3 select-none sm:block"
+          className="hidden w-12 shrink-0 overflow-hidden bg-surface py-3 pr-2 text-right font-mono text-ui-meta leading-[20px] text-ink-3 select-none sm:block"
         >
           {Array.from({ length: lines }, (_, i) => (
             <div key={i}>{i + 1}</div>
@@ -978,26 +928,17 @@ function EditorPane({
           autoCorrect="off"
           wrap="off"
           aria-label={`Edit ${file.path}`}
-          className="min-h-0 flex-1 resize-none bg-bg p-3 font-mono text-ui-meta leading-[20px] text-ink outline-none [tab-size:4]"
+          className="min-h-0 flex-1 resize-none bg-surface p-3 font-mono text-ui-meta leading-[20px] text-ink outline-none! [tab-size:4]"
         />
       </div>
-      <div className="flex items-center justify-between gap-3 border-t border-line px-3.5 py-1.5 font-mono text-ui-caption text-ink-3">
-        <span className="truncate">
-          {file.path} · {lines} lines{file.crlf ? " · CRLF" : ""}
-          {meta?.mode ? ` · ${meta.mode}` : ""}
+      <div className="flex min-h-10 shrink-0 items-center justify-between gap-3 border-t-2 border-bg px-3 text-ui-meta text-ink-2">
+        <span className="truncate font-mono text-ink-3">
+          {file.path} · {lines} line{lines === 1 ? "" : "s"}
+          {file.crlf ? " · CRLF" : ""}
         </span>
-        <div className="flex shrink-0 items-center gap-2">
-          {updated ? (
-            <span className="text-ok">updated from the box</span>
-          ) : (
-            <span
-              title={live ? "Live: changes in the box show up within a few seconds" : "Paused after ten idle minutes; click anywhere to resume"}
-              className="inline-flex items-center gap-1"
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-ok-dot" : "bg-ink-3"}`} />
-              {live ? "live" : "paused"}
-            </span>
-          )}
+        <div className="flex shrink-0 items-center gap-3">
+          {updated && <span className="text-ok">updated from the box</span>}
+          {!live && <span title="Click anywhere to resume">paused after ten idle minutes</span>}
           <a
             href={`/boxes/${encodeURIComponent(boxId)}/git?file=${encodeURIComponent(file.path)}`}
             onClick={(e) => {
@@ -1029,9 +970,10 @@ function EditorPane({
             type="button"
             disabled={!dirty || file.saving || !!file.conflict}
             onClick={() => onSave(false)}
-            className="h-6 rounded-[2px] bg-cta px-2.5 font-sans text-ui-meta font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+            title="⌘/Ctrl+S"
+            className="h-7 rounded-[2px] bg-cta px-3 font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
           >
-            {file.saving ? "Saving..." : dirty ? "Save ⌘S" : "Saved"}
+            {file.saving ? "Saving..." : dirty ? "Save" : "Saved"}
           </button>
         </div>
       </div>

@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runSteps, toolLabel } from "./run.ts";
+
+const command = "/bin/bash -lc 'ls && cat a.txt'";
+
+test("a tool call and its result are one step, with its command and output", () => {
+  // What Codex sends: the call twice, then its result, among events about itself.
+  const steps = runSteps([
+    { type: "prompt", text: "look" },
+    { type: "stderr", text: "Reading additional input from stdin.\n" },
+    { type: "session", session_id: "s1" },
+    { type: "text" },
+    { type: "text", text: "I'll look." },
+    { type: "tool_use", tool_name: "command_execution", tool_id: "item_2", tool_input: { command } },
+    { type: "tool_use", tool_name: "command_execution", tool_id: "item_2", tool_input: { command } },
+    { type: "tool_result", tool_name: "command_execution", tool_id: "item_2", tool_output: "a.txt\nhi", exit_code: 0 },
+    { type: "result", usage: { input_tokens: 10, output_tokens: 2 } },
+    { type: "exit", exit_code: 0 },
+  ]);
+  assert.deepEqual(steps, [
+    { kind: "prompt", text: "look" },
+    { kind: "text", text: "I'll look." },
+    { kind: "tool", id: "item_2", label: "ls && cat a.txt", input: "ls && cat a.txt", output: "a.txt\nhi", state: "done" },
+    { kind: "end", tokensIn: 10, tokensOut: 2, cost: 0 },
+  ]);
+});
+
+test("the next run's tool IDs are its own", () => {
+  const run = (out: string) => [
+    { type: "prompt", text: "go" },
+    { type: "tool_use", tool_name: "Read", tool_id: "1", tool_input: { file_path: "a.go" } },
+    { type: "tool_result", tool_id: "1", tool_output: out },
+  ];
+  assert.deepEqual(
+    runSteps([...run("one"), ...run("two")]).flatMap((s) => (s.kind === "tool" ? [s.output] : [])),
+    ["one", "two"],
+  );
+});
+
+test("a result's text shows only when nothing else was said, and steps' usage adds up", () => {
+  const usage = { input_tokens: 5, output_tokens: 1, cost_usd: 0.5 };
+  assert.deepEqual(runSteps([{ type: "result", text: "Done", usage }, { type: "result", text: "Done", usage }]), [
+    { kind: "text", text: "Done" },
+    { kind: "end", tokensIn: 10, tokensOut: 2, cost: 1 },
+  ]);
+});
+
+test("a failed run says why once", () => {
+  assert.deepEqual(runSteps([{ type: "stderr", text: "no login\n" }, { type: "exit", exit_code: 1 }]), [{ kind: "error", text: "no login" }]);
+  assert.deepEqual(runSteps([{ type: "error", text: "refused" }, { type: "exit", exit_code: 1 }]), [{ kind: "error", text: "refused" }]);
+});
+
+test("a run that's over leaves no call running", () => {
+  const call = { type: "tool_use", tool_name: "Bash", tool_id: "1", tool_input: { command: "sleep 9" } };
+  const states = (end: string) => runSteps([call, { type: end, text: "Stopped" }]).flatMap((s) => (s.kind === "tool" ? [s.state] : []));
+  assert.deepEqual(states("text"), ["running"]);
+  assert.deepEqual(states("stopped"), ["stopped"]);
+  assert.deepEqual(states("exit"), ["stopped"]);
+});
+
+test("a tool call is named by what it's about", () => {
+  assert.equal(toolLabel("Read", { file_path: "src/app.ts" }), "Read src/app.ts");
+  assert.equal(toolLabel("file_change", [{ path: "a" }]), "file change");
+  assert.equal(toolLabel("command_execution", { command: "/bin/bash -lc ls" }), "ls");
+  assert.equal(toolLabel("command_execution", { command: `/bin/bash -lc "echo 'x'"` }), "echo 'x'");
+  assert.equal(toolLabel("command_execution", { command: "/bin/bash -lc 'echo '\\''x'\\'''" }), "/bin/bash -lc 'echo '\\''x'\\'''");
+});

@@ -80,12 +80,12 @@ export function MergeEditor({
     }
   };
 
-  const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0";
-  if (error && !file) return <div className={`${frame} p-6 text-ui-body text-err`}>{error}</div>;
-  if (!file) return <div className={`${frame} p-6 text-ui-body text-ink-3`}>Reading {path}...</div>;
+  const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] bg-surface lg:max-h-none lg:min-h-0";
+  if (error && !file) return <div className={`${frame} p-3 text-ui-body text-err`}>{error}</div>;
+  if (!file) return <div className={`${frame} p-3 text-ui-body text-ink-3`}>Reading {path}...</div>;
   if (blocks.length === 0) {
     return (
-      <div className={`${frame} p-6 text-ui-body text-ink-2`}>
+      <div className={`${frame} p-3 text-ui-body text-ink-2`}>
         No conflict markers left in {path}. If it's ready, mark it resolved.
         <div className="mt-3">
           <button
@@ -103,7 +103,7 @@ export function MergeEditor({
   let b = 0;
   return (
     <div className={frame}>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-3.5 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-3 py-2">
         <span className="min-w-0 truncate font-mono text-ui-meta text-ink">
           {path} · {decided}/{blocks.length} conflict{blocks.length === 1 ? "" : "s"} decided
         </span>
@@ -121,7 +121,7 @@ export function MergeEditor({
           </button>
         </span>
       </div>
-      {error && <div className="shrink-0 border-b border-err-line bg-err-bg px-3.5 py-2 text-ui-meta text-err">{error}</div>}
+      {error && <div className="shrink-0 border-b border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
       <div className="min-h-0 flex-1 overflow-auto font-mono text-ui-meta leading-5">
         {segments.map((s, si) => {
           if (s.kind === "text") {

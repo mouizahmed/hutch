@@ -17,7 +17,7 @@ hutch forward <box>               # every port it listens on, as each one starts
 
 Each forward is a listener on your computer's loopback, and lasts until you press Ctrl-C. If a local port is taken, that forward fails; give another with `<port>:<local port>`. With no ports, Hutch watches the box and forwards each new port at the same number, trying again when a local port frees up.
 
-The web console's Listening ports card lists what the box listens on, with a preview link for each port, and a share link for someone else (see [Share a port](#share-a-port)).
+The Listening ports card on a box's page in the web console lists what the box listens on, with a preview link for each port, and a share link for someone else (see [Share a port](#share-a-port)).
 
 Run `hutch preview <box> 3000` for a one-time link for your own browser. Open it within two minutes. If the preview listener is on the remote machine's loopback, run the SSH tunnel printed by the command before opening the link.
 
@@ -111,7 +111,7 @@ Hutch reaches a box's ports through TCP port 1024 in the box, which is Hutch's o
 
 To restrict outbound traffic to a list of domains, set `network.egress = "allowlist"` and list them in `network.domains`: direct outbound traffic is dropped, and the HTTPS proxy allows only those domains, the hosts of granted logins, and `network.allow`. `network.egress = "deny"` allows only granted login hosts and `network.allow`. A template build is the one time such a box is online: see [the network during a build](templates.md#the-network-during-a-build). See the [security model](security.md).
 
-Run `hutch network <box>` to see an existing box's policy, or change it as you would in the console's Network card. For example, `hutch network <box> --egress allowlist --domains example.com,github.com --inbound locked` allows those outbound domains and turns off inbound port access. The command prints the applied policy and whether it takes effect live or on wake or reconnect.
+Run `hutch network <box>` to see an existing box's policy, or change it as you would in the box's Network tab in the console. For example, `hutch network <box> --egress allowlist --domains example.com,github.com --inbound locked` allows those outbound domains and turns off inbound port access. The command prints the applied policy and whether it takes effect live or on wake or reconnect.
 
 ### Git in a limited box
 

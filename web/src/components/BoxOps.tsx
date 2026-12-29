@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   PixelClose as X,
-  PixelSend as Send,
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
 import { SidePanel } from "./SidePanel";
 import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { api, APIError, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
+import { api, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Worker, errText } from "../lib/api";
 import { useBackground } from "../lib/dialogs";
 import { LineSpinner } from "./Loading";
 
@@ -641,78 +640,5 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
         </div>
       </form>
     </SidePanel>
-  );
-}
-
-/** Types a message into an agent's terminal, as hutch send does (paste, then Enter). */
-export function ThreadReply({
-  box,
-  thread,
-  onNotify,
-  onDone,
-}: {
-  box: Box;
-  thread: Thread;
-  onNotify: (msg: string) => void;
-  onDone: () => void;
-}) {
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ref = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    ref.current?.focus();
-  }, []);
-
-  const send = async () => {
-    const text = msg.trim();
-    if (!text || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.sendToThread(box.id, thread.n, text, box.state !== "running");
-      onNotify(`Sent to ${box.id}/${thread.n}`);
-      setMsg("");
-      onDone();
-    } catch (err) {
-      setError(err instanceof APIError && err.code === "thread_exited" ? err.message : errText(err, "Failed to send"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="space-y-2 bg-surface-2 px-5 py-3">
-      <div className="flex gap-2">
-        <textarea
-          ref={ref}
-          rows={2}
-          value={msg}
-          onChange={(e) => setMsg(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            } else if (e.key === "Escape") {
-              onDone();
-            }
-          }}
-          placeholder={`Message #${thread.n} ${thread.title || thread.agent || ""} (Enter sends, Shift+Enter for a new line)`}
-          className="ui-textarea min-h-[44px] flex-1 resize-y"
-        />
-        <button
-          type="button"
-          disabled={busy || !msg.trim()}
-          onClick={() => void send()}
-          className="inline-flex items-center gap-1.5 self-end rounded-[2px] bg-cta px-3 py-2 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
-        >
-          <Send className="h-4 w-4" />
-          {busy ? "Sending" : "Send"}
-        </button>
-      </div>
-      {box.state !== "running" && <WakeNote box={box} />}
-      <ErrorNote msg={error} />
-    </div>
   );
 }

@@ -63,18 +63,22 @@ The Boxes page lists every box by environment, with its state and what its termi
 
 **Run once** runs one command in a new box, from the `base` image unless you name another, and shows its output, errors and exit code when it ends. The box is deleted then, or when you close the dialog. To copy files in, or set the box's size or network, use [`hutch run`](boxes.md) or `POST /v1/run`.
 
-Opening a box shows:
+A box's page has its state and work at the top, then three tabs: **Overview** (its terminals and listening ports), **Network** and **Settings** (its profile, size, machine and API keys). From it you use:
 
-- **Terminals.** Each terminal opens in the console drawer, attached to the same terminal as `hutch attach`. Typing wakes a sleeping box. A terminal keeps running when you close the tab.
+- **Terminals.** **New thread** starts an agent or a shell. Each terminal opens in the console drawer, attached to the same terminal as `hutch attach`. Typing wakes a sleeping box. A terminal keeps running when you close the tab.
+- **Prompt.** Gives an agent a task and shows each step: what it says, the commands it runs with their output, and the tokens used. Reply to go on with the same conversation; it's lost when you close the panel. **Stop** ends the agent and the commands it was running. **Options** has the provider, model, reasoning effort, autonomy and folder.
 - **Git.** The box's checkout: staged, unstaged, untracked, and conflicted files, the commits not yet pushed, each file's diff, and the task diff against the base. You can stage, unstage, or discard a whole file or one hunk, commit, fetch, pull, and push. See [review and deliver work](git.md).
-- **Files.** The box's files, to read and edit. The Upload button, or dropping files on the tree, puts files from your computer into the selected folder, up to 32 MiB each; one that already exists is replaced only after you confirm. For larger files, use `hutch cp`.
-- **Network.** The box's egress policy and inbound mode, and the ports it listens on, with a preview link for each. Edits you haven't applied stay when the box changes, and the card says so if its network was changed somewhere else. In the CLI, use `hutch network <box>` to manage policy and `hutch preview <box> <port>` to get a link. See [ports, SSH, and editors](networking.md).
+- **Files.** The box's files, to read and edit. **New** → **Upload files**, or dropping files on the list, puts files from your computer into the selected folder, up to 32 MiB each; one that already exists is replaced only after you confirm. For larger files, use `hutch cp`.
+- **Ports.** What the box listens on, with a preview link for each.
+- **Network.** The box's egress policy and inbound mode. Edits you haven't applied stay when the box changes, and the card says so if its network was changed somewhere else. In the CLI, use `hutch network <box>` to manage policy and `hutch preview <box> <port>` to get a link. See [ports, SSH, and editors](networking.md).
 - **Save snapshot.** Keeps the box as it is under a name, to [start other boxes from](boxes.md#snapshots). A sleeping box stays asleep, and a running one runs on.
 - **Profile.** The [credential profile](agents.md#credential-profiles) its logins come from. With more than one profile you can [move the box to another](agents.md#move-a-box-to-another-profile); the page then names the terminals whose agents need a restart, with a button for each.
 - **Connect.** Open the box in VS Code, Cursor, or Zed, or copy the SSH or [`hutch local`](handoff.md) command.
-- **Actions.** Sleep and wake; **⋯** has the rest: run a command, fork, save a snapshot, resize, move, and delete.
+- **Actions.** Sleep and wake; **⋯** has run a command, fork, save a snapshot, and delete. Resize and move are in Settings.
 
 Leave the fork's name and branch empty and it is named `<source>-fork-` and four hex digits, on `hutch/<name>`. A fork is made on the source's machine. A fork of an environment's box stays in the environment: it starts its own branch (the name you give, else `hutch/<name>`) from the source's work, uncommitted changes included, opens pull requests against the same base, and is backed up on its own. **Remove after**, like `1h` or `2d`, deletes the fork when that has passed.
+
+After an upgrade, a console that was already open says so and offers **Reload**; until then it runs the version it was opened with.
 
 Creating, forking, moving, resizing, saving a snapshot, deleting, opening a pull request, and building or publishing a template go on in the background: the dialog closes, a message says how it ends, and a new box is listed as `creating` meanwhile. If it fails, **Show** brings the dialog back as you left it; **View log** opens the output of a move, a resize or template work.
 

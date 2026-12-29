@@ -4,19 +4,22 @@ import { PixelTrash as Trash2 } from "./PixelIcons";
 export function ActionButton({
   icon,
   danger = false,
+  disabled = false,
   onClick,
   children,
 }: {
   icon: ReactNode;
   danger?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border border-transparent px-3 text-ui-body leading-none font-medium text-ink-2 transition-colors [&>svg]:h-6 [&>svg]:w-6 ${
+      className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border border-transparent px-3 text-ui-body leading-none font-medium text-ink-2 transition-colors disabled:pointer-events-none disabled:opacity-40 [&>svg]:h-6 [&>svg]:w-6 ${
         danger ? "hover:border-err-line hover:bg-err-bg hover:text-err" : "hover:border-line-2 hover:bg-bg hover:text-ink"
       }`}
     >

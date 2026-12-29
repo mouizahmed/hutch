@@ -1,20 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { api, errText, type Environment, type EnvironmentGitHubAccount } from "../lib/api";
 import { useAction, useProfiles } from "../lib/hooks";
 import { PixelSelect } from "./PixelSelect";
-
-function Row({ title, help, warning, children }: { title: string; help: string; warning?: string | undefined; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5">
-      <div className="min-w-0 flex-1 basis-60">
-        <div className="text-ui-body font-medium text-ink">{title}</div>
-        <p className="mt-0.5 text-ui-meta text-ink-3">{help}</p>
-        {warning && <p className="mt-0.5 text-ui-meta text-warn">{warning}</p>}
-      </div>
-      {children}
-    </div>
-  );
-}
+import { SettingRow } from "./Sections";
 
 /** A name typed over, saved with its own button; a refusal is shown under it. */
 function TextRow({ title, help, value, onSave }: { title: string; help: string; value: string; onSave: (next: string) => Promise<void> }) {
@@ -22,7 +10,7 @@ function TextRow({ title, help, value, onSave }: { title: string; help: string; 
   const { busy, error, setError, run } = useAction();
   const next = typed ?? value;
   return (
-    <Row title={title} help={help}>
+    <SettingRow title={title} help={help}>
       <form
         className="flex w-full max-w-[280px] gap-2"
         onSubmit={(e) => {
@@ -54,7 +42,7 @@ function TextRow({ title, help, value, onSave }: { title: string; help: string; 
           {error}
         </p>
       )}
-    </Row>
+    </SettingRow>
   );
 }
 
@@ -132,7 +120,7 @@ export function SettingsCard({
         <TextRow title="Name" help="What the console calls it." value={environment.name ?? slug} onSave={(name) => rename({ name })} />
         <TextRow title="Slug" help="Its short name in commands and box names. It can't change while the environment has boxes or snapshots." value={slug} onSave={(next) => rename({ slug: next })} />
         {!environment.isolated && (
-          <Row
+          <SettingRow
             title="GitHub account"
             help="Boxes clone, push and commit as this account."
             warning={
@@ -164,10 +152,10 @@ export function SettingsCard({
               ]}
               className="max-w-[280px]"
             />
-          </Row>
+          </SettingRow>
         )}
         {!environment.isolated && profiles.length > 1 && (
-          <Row title="Credential profile" help="New boxes and builds take its logins. Existing boxes keep theirs.">
+          <SettingRow title="Credential profile" help="New boxes and builds take its logins. Existing boxes keep theirs.">
             <PixelSelect
               ariaLabel="Credential profile"
               value={profile}
@@ -180,9 +168,9 @@ export function SettingsCard({
               ]}
               className="max-w-[280px]"
             />
-          </Row>
+          </SettingRow>
         )}
-        <Row title="Isolated" help="For untrusted code: no logins, GitHub access or synced config, and no network by default.">
+        <SettingRow title="Isolated" help="For untrusted code: no logins, GitHub access or synced config, and no network by default.">
           <input
             type="checkbox"
             aria-label="Isolated"
@@ -190,12 +178,12 @@ export function SettingsCard({
             disabled={saving}
             onChange={(e) => setIsolated(e.target.checked)}
           />
-        </Row>
-        <Row title="Delete environment" help="With its templates, recipe, secrets and history. Its repositories aren't touched.">
+        </SettingRow>
+        <SettingRow title="Delete environment" help="With its templates, recipe, secrets and history. Its repositories aren't touched.">
           <button type="button" onClick={onDelete} className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90">
             Delete...
           </button>
-        </Row>
+        </SettingRow>
       </div>
     </div>
   );

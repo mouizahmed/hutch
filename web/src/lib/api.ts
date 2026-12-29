@@ -1175,16 +1175,17 @@ export interface HeadlessEvent {
   type: string;
   session_id?: string;
   text?: string;
-  tool?: string;
-  input?: unknown;
-  output?: string;
+  tool_name?: string;
+  tool_id?: string;
+  tool_input?: unknown;
+  tool_output?: string;
   is_error?: boolean;
   exit_code?: number;
   error?: string;
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
-    cache_read_tokens?: number;
+    cache_read?: number;
     cost_usd?: number;
   };
 }
@@ -1396,12 +1397,6 @@ class HutchAPI {
     );
   }
 
-  sendToThread(boxId: string, n: number, message: string, wake = false) {
-    return this.request<{ sent: boolean }>(
-      `/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/send${wake ? "?wake=1" : ""}`,
-      { method: "POST", body: JSON.stringify({ message }) },
-    );
-  }
   /** Starts an exited agent thread again in its own session (hutch attach does this first). */
   resumeThread(boxId: string, n: number) {
     return this.request<{ resumed: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/resume`, {
