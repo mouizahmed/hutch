@@ -145,5 +145,6 @@ try {
   for (const p of pending.values()) clearTimeout(p.timeout);
   http.closeAllConnections();
   await new Promise(resolve => http.close(resolve));
-  await rm(home, { recursive: true, force: true });
+  // Codex may still be writing its plugins there.
+  await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
