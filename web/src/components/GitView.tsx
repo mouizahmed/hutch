@@ -431,7 +431,14 @@ function GitCheckout({
               onDelete={deleteBranch}
             />
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-ui-meta text-ink-3">
-              <span title={status.upstream ? `Pushes to ${status.upstream}` : undefined}>{sync}</span>
+              <span
+                title={box.github ? "The GitHub account this box commits and pushes as" : "Without one, this box can't push to GitHub"}
+                className={`inline-flex items-center gap-1.5 ${box.github ? "text-ink-2" : "text-warn"}`}
+              >
+                <GitHub className="h-4 w-4" />
+                {box.github ?? "no GitHub account"}
+              </span>
+              <span title={status.upstream ? `Pushes to ${status.upstream}` : undefined}>· {sync}</span>
               {!live && <span title="Click anywhere to resume">· paused after ten idle minutes</span>}
               {pr ? (
                 <PRChip pr={pr} />
