@@ -98,7 +98,7 @@ func TestBuildFilterRulesAllowlistAndOpen(t *testing.T) {
 // A restricted box hears nothing on a connection it opened, but from allowed targets.
 func TestBuildFilterRulesCutBothWays(t *testing.T) {
 	const drop = "-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j DROP\n"
-	const answer = "-A FORWARD ! -i tap0 -s 1.1.1.1/32 -p tcp --sport 443 -j ACCEPT\n"
+	const answer = "-A FORWARD ! -i tap0 -s 1.1.1.1/32 -p tcp --sport 443 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT\n"
 	for _, mode := range []string{"deny", "allowlist"} {
 		rules := buildFilterRules([]string{"1.1.1.1:443"}, keys.EgressMode(mode))
 		allowed, cut, open := strings.Index(rules, answer), strings.Index(rules, drop), strings.Index(rules, "-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT")

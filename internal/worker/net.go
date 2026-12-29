@@ -172,7 +172,7 @@ func allowRules(allow []string) string {
 				continue
 			}
 			fmt.Fprintf(&rules, "-A FORWARD -i tap0 -d %s/32 -p tcp --dport %d -j ACCEPT\n", addr, portNum)
-			fmt.Fprintf(&rules, "-A FORWARD ! -i tap0 -s %s/32 -p tcp --sport %d -j ACCEPT\n", addr, portNum)
+			fmt.Fprintf(&rules, "-A FORWARD ! -i tap0 -s %s/32 -p tcp --sport %d -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT\n", addr, portNum)
 		}
 	}
 	return rules.String()
