@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/url"
@@ -167,6 +168,9 @@ func testMachine(t *testing.T) (asked func() []any) {
 			return api.Box{ID: p.ID, State: api.BoxRunning}, nil
 		}),
 		api.BoxThreadOp: rpc.Typed(func(_ context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {
+			if p.ID == "no-terminal" {
+				return nil, errors.New("this machine is handing the lead to another: try again in a minute")
+			}
 			record(p)
 			return &guestproto.ThreadStatus{N: 1}, nil
 		}),

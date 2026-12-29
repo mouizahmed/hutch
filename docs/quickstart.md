@@ -23,7 +23,7 @@ ssh <ssh-host> sudo -n true && echo ready
 hutch setup <ssh-host>
 ```
 
-Setup checks the machine, installs the runtimes and `hutchd`, and builds the default image, which takes a few minutes. `/var/lib/hutch` must be XFS with reflink: setup proposes a blank disk to format, or an image file, and asks before it formats anything. Read that prompt carefully.
+Setup checks the machine, installs the runtimes and `hutchd`, and builds the default image. The whole setup takes 6 to 8 minutes on a machine with 2 vCPUs. `/var/lib/hutch` must be XFS with reflink: setup proposes a blank disk to format, or an image file, and asks before it formats anything. Read that prompt carefully.
 
 It then offers a backup bucket. Without one, losing the machine loses its boxes; with one, save the recovery passphrase somewhere you can reach without the machine. You can add one later with `hutch machine bucket`; see [backups and recovery](backups.md).
 

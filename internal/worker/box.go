@@ -669,7 +669,7 @@ func (w *Worker) saveError(b *Box, err error) error {
 	if w.Alive(b) {
 		return err
 	}
-	return fmt.Errorf("%w; box %q died during the save: its programs ended, and it starts again from its disk", err, b.ID)
+	return rpc.Errorf(rpc.Conflict, "box %q's VM died: its programs ended, and it starts again from its disk; try again once it's running: %w", b.ID, err)
 }
 
 // SetNetwork updates a box's outbound egress policy (open | deny | allowlist),

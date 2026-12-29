@@ -45,7 +45,7 @@ A box's backups are sealed with its environment's key; a box outside an environm
 
 ### Garbage collection
 
-Every `gc.interval` (24 hours), the machine deletes old backups and the chunks nothing uses any more. Chunks younger than `gc.grace` (24 hours) are never deleted, so a sweep can't race an upload. A cleanup that's due also runs a few minutes after `hutchd` starts, so a machine that restarts often still gets one, and `hutch doctor` warns after three intervals without a finished one. To run it now:
+Every `gc.interval` (24 hours), the machine deletes old backups and the chunks nothing uses any more. Chunks younger than `gc.grace` (24 hours) are never deleted, so a sweep can't race an upload. A cleanup that falls due also runs a few minutes after `hutchd` starts, and one already overdue by more than that runs as it starts, so a machine that restarts often still gets one, and `hutch doctor` warns after three intervals without a finished one. To run it now:
 
 ```sh
 hutch machine gc

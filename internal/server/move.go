@@ -75,8 +75,11 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		if err != nil {
 			return r, err
 		}
-		if !slices.ContainsFunc(ws, func(w api.Worker) bool { return !w.Gone && w.ID != src.id }) {
-			return r, rpc.Errorf(rpc.Invalid, "there is no other machine to move %s to: add one with hutch machine add <ssh-host>", id)
+		if !slices.ContainsFunc(ws, func(w api.Worker) bool {
+			cfg, err := s.settingsOn(w.ID)
+			return !w.Gone && w.ID != src.id && (err != nil || cfg.Bool("machine.run_boxes"))
+		}) {
+			return r, rpc.Errorf(rpc.Invalid, "there is no other machine to move %s to: add one with hutch machine add <ssh-host>, or set machine.run_boxes on one that only coordinates", id)
 		}
 	}
 	if o.to == src.id || o.to == src.info.Name {

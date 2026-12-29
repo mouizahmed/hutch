@@ -299,6 +299,11 @@ func (s *store) deleteAPIToken(id string) error {
 	return nil
 }
 
+func (s *store) deleteExpiredTokens(now time.Time) error {
+	_, err := s.exec(`DELETE FROM api_tokens WHERE expires < ?`, now.UTC())
+	return err
+}
+
 func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 	tok, err := scanAPIToken(s.readDB.QueryRow(
 		`SELECT id, name, scopes, boxes, environment, profiles, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,

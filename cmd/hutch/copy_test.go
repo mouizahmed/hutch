@@ -5,6 +5,7 @@ package main
 import (
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -77,5 +78,13 @@ func TestSizeFlags(t *testing.T) {
 	}
 	if _, err := (&sizeFlags{memory: "1024"}).memMiB(); err == nil {
 		t.Error("--memory 1024 was taken without a unit")
+	}
+}
+
+func TestNewSaysHowToStartAnAgentThatDidNotStart(t *testing.T) {
+	testMachine(t)
+	_, err := runHutch(t, "new", "--image", "ubuntu", "--name", "no-terminal", "--cmd", "bash")
+	if err == nil || !strings.Contains(err.Error(), "agent didn't start") || !strings.Contains(err.Error(), "hutch terminal no-terminal") {
+		t.Fatalf("new = %v, want that the agent didn't start and how to start it", err)
 	}
 }

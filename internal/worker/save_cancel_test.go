@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/mouizahmed/hutch/internal/firecracker"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func TestSaveGivenUpOnResumesTheVM(t *testing.T) {
@@ -51,5 +53,20 @@ func TestSaveGivenUpOnResumesTheVM(t *testing.T) {
 	}
 	if n := patches.Load(); n != 2 {
 		t.Fatalf("%d changes of the VM's state, want paused and resumed", n)
+	}
+}
+
+func TestSaveOfABoxWhoseVMDiedSaysSo(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	b := &Box{ID: "x", State: Running}
+	if err := os.MkdirAll(w.boxDir(b.ID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.save(b); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.Checkpoint(t.Context(), b.ID)
+	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "VM died") {
+		t.Fatalf("save = %v, want a conflict that says the VM died", err)
 	}
 }

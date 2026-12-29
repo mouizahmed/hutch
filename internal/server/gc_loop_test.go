@@ -81,6 +81,19 @@ func TestCleanupRunsDailyAcrossRestarts(t *testing.T) {
 	})
 }
 
+func TestOverdueCleanupDoesNotWaitForALongerStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &cleanupBucket{Mem: bucket.NewMem()}
+		dir := t.TempDir()
+		restarted(t, dir, b, time.Hour, 1, (*Server).gcLoop)
+		time.Sleep(25 * time.Hour)
+		restarted(t, dir, b, time.Minute, 3, (*Server).gcLoop)
+		if b.sweeps != 2 {
+			t.Fatalf("%d cleanups, want the overdue one despite restarts every minute", b.sweeps)
+		}
+	})
+}
+
 func TestCleanupCutByRestartsFinishes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := &cleanupBucket{Mem: bucket.NewMem(), delay: 20 * time.Minute}

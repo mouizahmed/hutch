@@ -43,7 +43,7 @@ hutch config set --on <machine> machine.run_boxes false   # coordinate only
 
 A lead that only coordinates needn't meet the box requirements (KVM, kernel 6.1, XFS): set it up with `hutch setup <ssh-host> --no-boxes`, then add machines that run the boxes.
 
-Machine-layer keys set with `--machine` apply to every machine; `--on` overrides one. A box waking on a machine at `machine.max_boxes` moves to another of its class after `placement.move_queued_after`. `hutch ls` shows each box's machine.
+Machine-layer keys set with `--machine` apply to every machine; `--on` overrides one. A box waking on a machine at `machine.max_boxes` moves to another of its class after `placement.move_queued_after`. `hutch ls` shows each box's machine. A move without `--to` is refused when no other machine runs boxes.
 
 A box that is moving can still be used. Until the destination starts restoring it, `wake`, `sleep`, `rm` (and a `--ttl` running out) cancel the move, and the box stays where it was; anything that wakes it, like a shell, does the same. After that they wait for the move to finish. A resize, a copy and a drain wait for it, and a second move is refused.
 
