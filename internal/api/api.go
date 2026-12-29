@@ -1414,7 +1414,10 @@ type Crash struct {
 }
 
 type BoxReport struct {
-	Box        Box                   `json:"box"`
+	Box Box `json:"box"`
+	// NoAnswer is a box that runs but didn't say what's in it, as one being put
+	// to sleep: that Threads and Git are empty means nothing.
+	NoAnswer   bool                  `json:"no_answer,omitempty"`
 	Threads    []ThreadState         `json:"threads,omitempty"`
 	LastActive time.Time             `json:"last_active"`
 	Git        *guestproto.GitStatus `json:"git,omitempty"`

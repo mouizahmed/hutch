@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -99,6 +100,20 @@ func TestIdleTimeSurvivesARestart(t *testing.T) {
 	m.seen[b.ID].sleepAfter = time.Now()
 	if _, idle := m.checkBox(t.Context(), b); !idle {
 		t.Fatal("a box idle for an hour is awake after its first checks")
+	}
+}
+
+// A box being put to sleep, say, runs and says nothing: not that it has no threads.
+func TestABoxThatDoesntAnswerIsReportedAsThat(t *testing.T) {
+	w, b := runningBox(t, 0, time.Hour)
+	m := newMonitor(w, &uploader{})
+	if r, _ := m.checkBox(t.Context(), b); r.NoAnswer {
+		t.Error("a box that answered is reported as one that didn't")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if r, idle := m.checkBox(ctx, b); !r.NoAnswer || idle {
+		t.Errorf("no answer: %t, idle: %t", r.NoAnswer, idle)
 	}
 }
 

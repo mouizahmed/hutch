@@ -134,3 +134,33 @@ func TestNativeThreadsV4UsesBoxThreadOp(t *testing.T) {
 		}
 	}
 }
+
+func TestABoxThatDoesntAnswerKeepsItsThreads(t *testing.T) {
+	s := newTestServer(t)
+	testBox(t, s)
+	b, err := s.store.box("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(r api.BoxReport) int {
+		t.Helper()
+		r.Box = b
+		if _, err := s.workerMux(b.Worker)[api.WorkerReport](t.Context(), mustJSON(api.Report{Boxes: []api.BoxReport{r}}), nil); err != nil {
+			t.Fatal(err)
+		}
+		now, err := s.store.box("b1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(now.Threads)
+	}
+	if n := report(api.BoxReport{Threads: []api.ThreadState{{N: 1, Agent: "claude", State: api.ThreadWaiting}}}); n != 1 {
+		t.Fatalf("%d threads", n)
+	}
+	if n := report(api.BoxReport{NoAnswer: true}); n != 1 {
+		t.Error("a box that didn't answer lost its threads")
+	}
+	if n := report(api.BoxReport{}); n != 0 {
+		t.Error("a box whose last thread closed still lists it")
+	}
+}

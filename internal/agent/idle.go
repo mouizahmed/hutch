@@ -473,7 +473,7 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	if err != nil {
 		// A box we can't inspect is never put to sleep.
 		a.lastActive = now
-		r.LastActive = now
+		r.LastActive, r.NoAnswer = now, true
 		return r, false
 	}
 	r.Git = st.Git

@@ -785,6 +785,9 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				if w != nil && known && br.Box.Creating != "" && prev.Creating == "" {
 					go s.tellCreated(context.WithoutCancel(ctx), br.Box.ID)
 				}
+				if br.NoAnswer {
+					continue
+				}
 				s.mu.Lock()
 				alerts, verify, finished := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {
