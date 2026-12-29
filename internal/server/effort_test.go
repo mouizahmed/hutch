@@ -49,10 +49,18 @@ func effortServer(t *testing.T) (*Server, *launched) {
 	t.Helper()
 	s := newTestServer(t)
 	l := &launched{}
-	serveWorkerWithStreams(t, s, "w1", api.Worker{Name: "host"}, rpc.Mux{
+	serveWorkerWithStreams(t, s, "w1", api.Worker{Name: "host", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
 		api.BoxExec: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return rpc.ExitCode(0), nil
+		},
+		// A box that should have been refused is made, and counted.
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			if err := rpc.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			return api.Box{ID: p.ID, State: "running", Image: p.Image}, nil
 		},
 		api.BoxThreadOp: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.ThreadOpParams
