@@ -167,6 +167,7 @@ func testMachine(t *testing.T) (asked func() []any) {
 			return api.Box{ID: p.ID, State: api.BoxRunning}, nil
 		}),
 		api.BoxThreadOp: rpc.Typed(func(_ context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {
+			record(p)
 			return &guestproto.ThreadStatus{N: 1}, nil
 		}),
 	}

@@ -452,6 +452,7 @@ export interface CreateThreadOptions {
   agent?: string | undefined;
   cmd?: string | undefined;
   model?: string | undefined;
+  reasoning_effort?: string | undefined;
   provider?: string | undefined;
   prompt?: string | undefined;
   rows?: number | undefined;
@@ -514,6 +515,7 @@ export interface BoxPlan {
   agent?: string;
   cmd?: string;
   model?: string;
+  reasoning_effort?: string;
   provider?: string;
   autonomy?: Autonomy;
   logins: string[];
@@ -981,11 +983,19 @@ export interface CredentialProfile {
   created: string;
 }
 
-/** A change to a profile: fields left out stay; "" clears one, and a model's "" removes it. */
+/** A change to a profile: fields left out stay; "" clears one, and a model's or effort's "" removes it. */
 interface CredentialProfileUpdate {
   rename?: string | undefined;
   default_agent?: string | undefined;
   models?: Record<string, string> | undefined;
+  reasoning_efforts?: Record<string, string> | undefined;
+}
+
+export interface ModelEntry {
+  id: string;
+  agents: string[];
+  /** The levels each agent takes it at; none means unknown. */
+  reasoning_efforts?: Record<string, string[]>;
 }
 
 export interface ModelList {
@@ -995,13 +1005,13 @@ export interface ModelList {
   agents: string[];
   source: "agent" | "catalog" | "provider" | "adapter";
   note?: string;
-  models: Array<{ id: string; agents: string[] }>;
+  models: ModelEntry[];
 }
 
 export interface ModelProvider {
   name: string;
   label?: string;
-  models: Array<{ id: string; agents: string[] }> | null;
+  models: ModelEntry[] | null;
 }
 
 export interface AgentInfo {
@@ -1013,6 +1023,8 @@ export interface AgentInfo {
   threads: number;
   /** The credential profile's model for it when a thread or run gives none. */
   default_model?: string;
+  /** Its reasoning effort, likewise. */
+  default_effort?: string;
   /** The credential profile's default agent, which runs when none is given. */
   default?: boolean;
   display_name?: string;
@@ -2012,7 +2024,7 @@ class HutchAPI {
   // Stream POST /v1/boxes/{id}/run (SSE over fetch ReadableStream).
   async runPromptStream(
     boxId: string,
-    body: { prompt: string; agent?: string | undefined; model?: string | undefined; provider?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
+    body: { prompt: string; agent?: string | undefined; model?: string | undefined; reasoning_effort?: string | undefined; provider?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
     opts: { wake?: boolean | undefined; signal?: AbortSignal | undefined; onEvent: (ev: HeadlessEvent) => void },
   ): Promise<void> {
     const resp = await fetch(`/v1/boxes/${encodeURIComponent(boxId)}/run${opts.wake ? "?wake=1" : ""}`, {

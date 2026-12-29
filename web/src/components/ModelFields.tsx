@@ -138,3 +138,9 @@ export function ModelPicker({
     </ComboBox>
   );
 }
+
+/** A reasoning effort of the model's levels; "" is the default. Nothing when it lists none. */
+export function EffortSelect({ levels, value, onChange, ariaLabel = "Reasoning effort", unset = "Default" }: { levels: string[]; value: string; onChange: (effort: string) => void; ariaLabel?: string; unset?: string }) {
+  if (levels.length === 0) return null;
+  return <PixelSelect ariaLabel={ariaLabel} value={value} onChange={onChange} options={[{ value: "", label: unset }, ...levels.map((l) => ({ value: l, label: l }))]} />;
+}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
 import { useProfileModels } from "../lib/hooks";
-import { ModelPicker, ProviderSelect } from "./ModelFields";
+import { EffortSelect, ModelPicker, ProviderSelect } from "./ModelFields";
+import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
 import { SidePanel } from "./SidePanel";
 import { api, type Autonomy, type Box, type HeadlessEvent, errText } from "../lib/api";
@@ -20,6 +21,9 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const agent = agentChoice || ((agents.find((a) => a.default) ?? agents[0])?.name ?? "");
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
+  const [effortChoice, setEffort] = useState("");
+  const efforts = modelEfforts(offers, agent, provider, model);
+  const effort = keptEffort(efforts, effortChoice);
   // "" asks for nothing: your setting and the environment's decide.
   const [autonomy, setAutonomy] = useState<Autonomy | "">("");
   const [dir, setDir] = useState("");
@@ -60,8 +64,9 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         {
           prompt: text,
           // A model or provider is one of the menus' agent, so that one is named.
-          agent: agentChoice || (model || provider ? agent : undefined),
+          agent: agentChoice || (model || provider || effort ? agent : undefined),
           model: model || undefined,
+          reasoning_effort: effort || undefined,
           provider: provider || undefined,
           autonomy: autonomy || undefined,
           dir: dir.trim() || undefined,
@@ -203,6 +208,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             }}
           />
           <ModelPicker key={`${agent} ${provider}`} from={offers} agent={agent} provider={provider} value={model} placeholder="model (default)" onChange={setModel} />
+          <EffortSelect levels={efforts} value={effort} onChange={setEffort} unset="effort: default" />
         </div>
 
         <input

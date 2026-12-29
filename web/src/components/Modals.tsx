@@ -7,7 +7,8 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { AgentIcon, PixelBox as BoxIcon, PixelFolder as Folder } from "./PixelIcons";
-import { ModelPicker, ProviderSelect } from "./ModelFields";
+import { EffortSelect, ModelPicker, ProviderSelect } from "./ModelFields";
+import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
 import { Section, Sections } from "./Sections";
 import { copyText } from "../lib/clipboard";
@@ -169,6 +170,7 @@ export function CreateBoxModal({
   const [agentChoice, setAgent] = useState("");
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
+  const [effortChoice, setEffort] = useState("");
   const [cmd, setCmd] = useState("bash");
   const [prompt, setPrompt] = useState("");
   const { hidden, error, setError, run } = useBackground(onClose);
@@ -250,6 +252,8 @@ export function CreateBoxModal({
   // The terminal's agent when none is chosen: hutchd's pick, the menus' best guess.
   const defaultAgent = planKnown ? planDefaults.agent : "";
   const agent = chosenAgent || defaultAgent || (agents[0] ?? "");
+  const efforts = modelEfforts(offers, agent, provider, model.trim());
+  const effort = keptEffort(efforts, effortChoice);
   const inherited =
     sourceType === "box" ? boxes.find((b) => b.id === copyOf)?.egress : planKnown ? (planDefaults.egress as keyof typeof EGRESS) : undefined;
   const shownEgress = egress || inherited;
@@ -263,8 +267,9 @@ export function CreateBoxModal({
     if (start === "agent") {
       thread = {
         // A model or provider is one of the menus' agent, so that one is named.
-        agent: chosenAgent || (model.trim() || provider.trim() ? agent : undefined),
+        agent: chosenAgent || (model.trim() || provider.trim() || effort ? agent : undefined),
         model: model.trim() || undefined,
+        reasoning_effort: effort || undefined,
         provider: provider.trim() || undefined,
         prompt: prompt.trim() || undefined,
       };
@@ -336,7 +341,7 @@ export function CreateBoxModal({
                 ["Start", `warm, from the template version${plan.class ? ` (${plan.class})` : ""}`],
                 ["Template", plan.template],
                 ["Size", plan.size],
-                ["Terminal", plan.cmd ? `command: ${plan.cmd}` : plan.agent ? `${plan.agent}${plan.model ? ` · ${plan.model}` : ""}${plan.provider ? ` · ${plan.provider}` : ""}` : "none"],
+                ["Terminal", plan.cmd ? `command: ${plan.cmd}` : plan.agent ? `${plan.agent}${plan.model ? ` · ${plan.model}` : ""}${plan.reasoning_effort ? ` · ${plan.reasoning_effort}` : ""}${plan.provider ? ` · ${plan.provider}` : ""}` : "none"],
                 ["Autonomy", plan.autonomy || "-"],
                 ["Logins", plan.logins.join(", ") || "none"],
                 ["Profile", plan.profile || "-"],
@@ -480,7 +485,7 @@ export function CreateBoxModal({
             </div>
             {start === "agent" && (
               <div className="space-y-2">
-                <div className="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)] gap-3 sm:grid-cols-[4fr_5fr_6fr]">
+                <div className={`grid gap-3 ${efforts.length ? "grid-cols-2 sm:grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)_minmax(0,4fr)]" : "grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)]"}`}>
                   <div>
                     <label className={label}>Agent</label>
                     <PixelSelect
@@ -512,6 +517,12 @@ export function CreateBoxModal({
                     <span className={label}>Model</span>
                     <ModelPicker key={`${agent} ${provider}`} from={offers} agent={agent} provider={provider} value={model} onChange={setModel} />
                   </div>
+                  {efforts.length > 0 && (
+                    <div>
+                      <span className={label}>Effort</span>
+                      <EffortSelect levels={efforts} value={effort} onChange={setEffort} />
+                    </div>
+                  )}
                 </div>
                 <textarea
                   rows={1}
