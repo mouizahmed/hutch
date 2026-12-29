@@ -703,11 +703,11 @@ func (req createBoxHTTPRequest) checkFields() error {
 
 // checkThreadFields refuses what a terminal running a command would ignore.
 // Its prompt isn't: it titles the terminal.
-func checkThreadFields(at, agent, cmd, model, provider string) error {
-	if strings.TrimSpace(cmd) != "" && strings.TrimSpace(agent+model+provider) != "" {
-		return fmt.Errorf("%scmd runs a command, not an agent: it can't be combined with %sagent, %smodel or %sprovider", at, at, at, at)
+func checkThreadFields(at, agent, cmd, model, provider, effort string) error {
+	if strings.TrimSpace(cmd) != "" && strings.TrimSpace(agent+model+provider+effort) != "" {
+		return fmt.Errorf("%scmd runs a command, not an agent: it can't be combined with %sagent, %smodel, %sprovider or %sreasoning_effort", at, at, at, at, at)
 	}
-	return nil
+	return checkEffortWord(strings.TrimSpace(effort))
 }
 
 // requestLogins defaults non-admin tokens to no logins, and requires logins
@@ -1169,6 +1169,7 @@ type runHTTPRequest struct {
 	Prompt    string `json:"prompt"`
 	Agent     string `json:"agent"`
 	Model     string `json:"model"`
+	Effort    string `json:"reasoning_effort"`
 	Autonomy  string `json:"autonomy"`
 	SessionID string `json:"session_id"`
 	Dir       string `json:"dir"`
@@ -1273,8 +1274,10 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		Autonomy:  agents.Autonomy(req.Autonomy),
 		Model:     req.Model,
 		SessionID: req.SessionID,
-		Dir:       req.Dir,
-		Provider:  req.Provider,
+
+		ReasoningEffort: req.Effort,
+		Dir:             req.Dir,
+		Provider:        req.Provider,
 	}
 
 	wantsSSE := req.Stream || strings.Contains(r.Header.Get("Accept"), "text/event-stream")
@@ -1288,7 +1291,8 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		return
 	}
 
-	if _, err := s.store.box(p.ID); err != nil {
+	// Refusals are answered before the stream starts, with their status.
+	if _, err := s.prepareRun(r.Context(), p); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -1522,7 +1526,7 @@ func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api
 		return
 	}
 	p.Box = r.PathValue("id")
-	if err := checkThreadFields("", p.Agent, p.Cmd, p.Model, p.Provider); err != nil {
+	if err := checkThreadFields("", p.Agent, p.Cmd, p.Model, p.Provider, p.ReasoningEffort); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1802,7 +1806,7 @@ func (b *tokenMCPBackend) ListProfiles(ctx context.Context) ([]mcpserver.Profile
 		if b.s.allowProfile(ctx, p.Name) != nil {
 			continue
 		}
-		out = append(out, mcpserver.ProfileInfo{Name: p.Name, Default: p.Default, DefaultAgent: b.s.profileDefaultAgent(p.Name), Models: p.Models})
+		out = append(out, mcpserver.ProfileInfo{Name: p.Name, Default: p.Default, DefaultAgent: b.s.profileDefaultAgent(p.Name), Models: p.Models, ReasoningEfforts: p.ReasoningEfforts})
 	}
 	return out, nil
 }

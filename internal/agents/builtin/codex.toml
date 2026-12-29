@@ -12,6 +12,7 @@ headless        = "codex exec --json {prompt}"
 headless_resume = "codex exec resume {session_id} --json {prompt}"
 headless_format = "codex-jsonl"
 model       = "--model {model}"
+reasoning_effort = "-c model_reasoning_effort={effort}"
 # Codex takes an OpenAI-protocol provider from its config, not OPENAI_BASE_URL;
 # the keys proxy swaps the placeholder in OPENAI_API_KEY for the real key.
 # ChatGPT's apps are tools for OpenAI's models: another provider would get every description in each request.
@@ -20,8 +21,8 @@ models      = ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-luna"]
 # The template has no sign-in, so this is Codex's bundled list; a superseded
 # model (upgrade set) may be one a ChatGPT sign-in no longer runs. Signed in,
 # Codex lists the account's own.
-list_models = "codex debug models | node -e 'for (const m of JSON.parse(require(\"fs\").readFileSync(0, \"utf8\")).models) if (m.visibility === \"list\" && !m.upgrade) console.log(m.slug)'"
-sign_in_list_models = "codex debug models | node -e 'for (const m of JSON.parse(require(\"fs\").readFileSync(0, \"utf8\")).models) if (m.visibility === \"list\") console.log(m.slug)'"
+list_models = "codex debug models | node -e 'for (const m of JSON.parse(require(\"fs\").readFileSync(0, \"utf8\")).models) if (m.visibility === \"list\" && !m.upgrade) console.log(m.slug + \"\\t\" + (m.supported_reasoning_levels ?? []).map((l) => l.effort))'"
+sign_in_list_models = "codex debug models | node -e 'for (const m of JSON.parse(require(\"fs\").readFileSync(0, \"utf8\")).models) if (m.visibility === \"list\") console.log(m.slug + \"\\t\" + (m.supported_reasoning_levels ?? []).map((l) => l.effort))'"
 sessions    = "~/.codex/sessions/**/*.jsonl"
 credentials = [{ file = "~/.codex/auth.json", secrets = ["access_token", "refresh_token", "id_token", "OPENAI_API_KEY"] }]
 hosts       = ["chatgpt.com", "openai.com"]

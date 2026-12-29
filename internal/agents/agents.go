@@ -68,6 +68,11 @@ type Adapter struct {
 	// OpenCode 2's TUI joins a background server, already running in a box, that
 	// read its config before this thread's model was chosen.
 	ModelEnvFlags []string `toml:"model_env_flags"`
+	// ReasoningEffort is the arguments that set the reasoning effort, with
+	// {effort}, or "#{effort}" for an agent that takes it at the end of the
+	// model's name. ListModels may follow a model with a tab and the levels it
+	// takes, comma-separated.
+	ReasoningEffort string `toml:"reasoning_effort"`
 	// ProviderArgs, by protocol, are the arguments that point the agent at a
 	// custom provider (hutch new --provider), with {name} and {base_url}, for an
 	// agent that doesn't take the provider's base URL from its environment.
@@ -414,8 +419,11 @@ func parse(source string, data []byte) (*Adapter, error) {
 	if len(a.ModelEnvFlags) > 0 && a.ModelEnv == "" {
 		return nil, fmt.Errorf("%s: model_env_flags needs model_env", source)
 	}
-	if m := a.ModelsFrom; m != nil && (len(m.Agents) == 0 || m.Prefix == "" || a.ListModels != "" || a.Model == "") {
-		return nil, fmt.Errorf("%s: models_from needs agents and prefix, and model; not with list_models", source)
+	if m := a.ModelsFrom; m != nil && (len(m.Agents) == 0 || m.Prefix == "" || a.Model == "") {
+		return nil, fmt.Errorf("%s: models_from needs agents and prefix, and model", source)
+	}
+	if e := a.ReasoningEffort; e != "" && (!strings.Contains(e, "{effort}") || a.EffortInModel() && a.Model == "") {
+		return nil, fmt.Errorf("%s: reasoning_effort needs {effort}, like \"--effort {effort}\", or \"#{effort}\" with model", source)
 	}
 	if len(a.Models) > 0 && a.Model == "" {
 		return nil, fmt.Errorf("%s: models needs model, the arguments that choose one", source)
@@ -577,6 +585,28 @@ func (s Set) Sorted() []*Adapter {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// EffortInModel reports whether a's reasoning effort is part of the model's
+// name, so it can't be set without one.
+func (a *Adapter) EffortInModel() bool { return strings.HasPrefix(a.ReasoningEffort, "#") }
+
+// Effort is model and the arguments that start a at a reasoning effort.
+func (a *Adapter) Effort(model, effort string) (string, []string) {
+	switch {
+	case effort == "":
+		return model, nil
+	case a.EffortInModel():
+		if model != "" {
+			model += strings.ReplaceAll(a.ReasoningEffort, "{effort}", effort)
+		}
+		return model, nil
+	}
+	var flags []string
+	for _, f := range strings.Fields(a.ReasoningEffort) {
+		flags = append(flags, strings.ReplaceAll(f, "{effort}", effort))
+	}
+	return model, flags
 }
 
 // ProviderFlags are the agent's arguments for a custom provider of protocol, or

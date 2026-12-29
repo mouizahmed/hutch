@@ -214,16 +214,26 @@ func (s *Server) loginClaudeAgent(ctx context.Context, w *workerConn, box, profi
 
 // openCodeProviderLaunch gives an endpoint its own integration so OpenCode
 // uses its wire protocol and key even with a native ChatGPT login present.
-func openCodeProviderLaunch(name, model string, rec *authRecord, placeholder string) providerLaunch {
+func openCodeProviderLaunch(name, model, effort string, rec *authRecord, placeholder string) providerLaunch {
 	integration := "hutch-" + name
 	id := integration + "/" + model
+	// OpenCode refuses a variant its config doesn't define.
+	configured, entry := id, map[string]any{}
+	if effort != "" {
+		setting := "reasoningEffort"
+		if rec.Protocol == "anthropic" {
+			setting = "effort"
+		}
+		configured += "#" + effort
+		entry["variants"] = []any{map[string]any{"id": effort, "settings": map[string]string{setting: effort}}}
+	}
 	config, _ := json.Marshal(map[string]any{
-		"model": id,
+		"model": configured,
 		"providers": map[string]any{
 			integration: map[string]any{
 				"package":  "@opencode/ai/providers/" + rec.Protocol + "-compatible",
 				"settings": map[string]string{"baseURL": rec.BaseURL, "apiKey": placeholder},
-				"models":   map[string]any{model: map[string]any{}},
+				"models":   map[string]any{model: entry},
 			},
 		},
 	})

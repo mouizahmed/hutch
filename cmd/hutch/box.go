@@ -185,8 +185,9 @@ checkout is unchanged.`,
 			if err != nil {
 				return err
 			}
-			if agent.provider != "" {
-				p := threadParams("", agent, args)
+			// Refused before there's a box: the provider and the reasoning effort.
+			if agent.cmd == "" {
+				p := threadParams(cmp.Or(workFrom, from), agent, args)
 				p.Profile, p.Environment = profile, ref
 				if err := rpc.Call(ctx, sess, api.CheckProvider, p, nil); err != nil {
 					return err
@@ -629,22 +630,24 @@ func mib(m int) string {
 }
 
 type agentFlags struct {
-	agent, cmd, model, provider string
+	agent, cmd, model, effort, provider string
 }
 
 func (a *agentFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the environment's default_agent, else the credential profile's)")
 	c.Flags().StringVar(&a.cmd, "cmd", "", "run any terminal command instead of an agent")
 	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own)")
+	c.Flags().StringVar(&a.effort, "reasoning-effort", "", "how hard the model thinks, as hutch models lists its levels (default: the credential profile's for the agent, else the agent's own)")
 	c.Flags().StringVar(&a.provider, "provider", "", "built-in or custom provider (see hutch auth status)")
 	c.MarkFlagsMutuallyExclusive("agent", "cmd")
 	c.MarkFlagsMutuallyExclusive("model", "cmd")
+	c.MarkFlagsMutuallyExclusive("reasoning-effort", "cmd")
 	c.MarkFlagsMutuallyExclusive("provider", "cmd")
 }
 
 // threadParams is a thread as the flags ask for it; hutchd fills in the rest.
 func threadParams(box string, a agentFlags, args []string) api.ThreadParams {
-	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider}
+	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, ReasoningEffort: a.effort, Provider: a.provider}
 	if len(args) > 0 {
 		p.Prompt = args[0]
 	}
@@ -918,9 +921,12 @@ func newBoxes(ctx context.Context, sess *yamux.Session, p api.BoxBatchParams, as
 }
 
 func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent agentFlags, asked bool) error {
-	var plan api.Plan
+	var plan struct {
+		api.Plan
+		ReasoningEffort string `json:"reasoning_effort"`
+	}
 	ask := map[string]any{"dry_run": true, "id": p.ID, "environment": p.Environment, "work_from": p.WorkFrom, "from_worktree": p.FromWorktree, "worker": p.Worker, "profile": p.Profile,
-		"thread": map[string]string{"agent": agent.agent, "cmd": agent.cmd, "model": agent.model, "provider": agent.provider}}
+		"thread": map[string]string{"agent": agent.agent, "cmd": agent.cmd, "model": agent.model, "reasoning_effort": agent.effort, "provider": agent.provider}}
 	if err := v1Do(ctx, sess, http.MethodPost, "/v1/boxes", ask, &plan); err != nil {
 		return err
 	}
@@ -954,6 +960,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent
 		{"Template", plan.Template},
 		{"Size", plan.Size},
 		{"Agent", agentName},
+		{"Reasoning effort", cmp.Or(plan.ReasoningEffort, "the agent's own")},
 		{"Autonomy", string(plan.Autonomy)},
 		{"Logins", logins},
 		{"Profile", cmp.Or(plan.Profile, "none")},

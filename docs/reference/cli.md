@@ -222,6 +222,7 @@ hutch new ["<prompt>"] [flags]
 | `--on <string>` | the machine to make it on (hutch machine lists them), where it queues while that machine is full; a copy is made only where its source is |
 | `--profile <string>` | credential profile of the new box's logins, default agent and model (default: a copy's source's, else the environment's, else the default profile) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
+| `--reasoning-effort <string>` | how hard the model thinks, as hutch models lists its levels (default: the credential profile's for the agent, else the agent's own) |
 | `--ttl <string>` | remove the new box after this long, running or asleep, with its backups (like 1h or 2d); a copy never takes its source's |
 | `--work-from <string>` | running environment box whose branch and uncommitted Git work the new box starts with |
 
@@ -343,6 +344,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the default profile) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
+| `--reasoning-effort <string>` | how hard the model thinks, as hutch models lists its levels (default: the box's credential profile's for the agent, else the agent's own) |
 | `--resume <string>` | resume an existing headless agent session ID |
 
 ### hutch send
@@ -473,6 +475,7 @@ Also: `thread`.
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
+| `--reasoning-effort <string>` | how hard the model thinks, as hutch models lists its levels (default: the credential profile's for the agent, else the agent's own) |
 
 ### hutch terminal rename
 
@@ -1010,7 +1013,7 @@ hutch auth profile list [flags]
 
 Create a credential profile.
 
-`--copy-from` copies another profile's API keys, custom providers, default agent and models. OAuth logins are never copied, so two profiles don't share a refresh token: sign in to them with hutch login `<agent>` `--profile` `<name>`.
+`--copy-from` copies another profile's API keys, custom providers, default agent, models and reasoning efforts. OAuth logins are never copied, so two profiles don't share a refresh token: sign in to them with hutch login `<agent>` `--profile` `<name>`.
 
 ```text
 hutch auth profile new <name> [flags]
@@ -1018,9 +1021,10 @@ hutch auth profile new <name> [flags]
 
 | Flag | |
 | --- | --- |
-| `--copy-from <string>` | copy this profile's API keys, custom providers, default agent and models (not its OAuth logins) |
+| `--copy-from <string>` | copy this profile's API keys, custom providers, default agent, models and reasoning efforts (not its OAuth logins) |
 | `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
 | `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
+| `--reasoning-effort <stringArray>` | an agent's reasoning effort when a thread names none, as agent=level; agent= removes it (repeatable) |
 
 ### hutch auth profile rename
 
@@ -1040,7 +1044,7 @@ hutch auth profile rm <name>
 
 ### hutch auth profile set
 
-Set a credential profile's default agent or models.
+Set a credential profile's default agent, models or reasoning efforts.
 
 ```text
 hutch auth profile set <name> [flags]
@@ -1051,6 +1055,7 @@ hutch auth profile set <name> [flags]
 | `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
 | `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
 | `--provider <stringArray>` | an agent default provider, as agent=provider[:sign-in\|:key] (repeatable) |
+| `--reasoning-effort <stringArray>` | an agent's reasoning effort when a thread names none, as agent=level; agent= removes it (repeatable) |
 
 ### hutch auth provider
 

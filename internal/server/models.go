@@ -19,6 +19,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Model lists (models.list, GET /v1/models, hutch models, hutch_list_models):
@@ -103,27 +104,7 @@ func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResu
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ids, err := s.cachedProviderModels(ctx, src)
-			l := &lists[i]
-			if err != nil {
-				if l.Source != "catalog" {
-					l.Source = "adapter"
-				}
-				l.Note = src.protocol + " model list unavailable: " + err.Error()
-				return
-			}
-			l.Source, l.Note = "provider", ""
-			if l.Kind == "provider" {
-				// The adapters' models are agents' own names, not a gateway's.
-				l.Models = tagModels(ids, l.Agents)
-				return
-			}
-			// After a login's list come the aliases its agent defines.
-			then := l.Models
-			if src.then != nil {
-				then = src.then
-			}
-			l.Models = append(tagModels(ids, l.Agents), then...)
+			s.fillModelList(ctx, &lists[i], src)
 		}()
 	}
 	wg.Wait()
@@ -131,6 +112,115 @@ func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResu
 		lists[i].Models = dedupModels(lists[i].Models)
 	}
 	return api.ModelsResult{Providers: groupModels(lists, set), Lists: lists}, nil
+}
+
+// fillModelList puts src's own models in l, or notes why it can't.
+func (s *Server) fillModelList(ctx context.Context, l *api.ModelList, src *modelSource) {
+	ids, err := s.cachedProviderModels(ctx, src)
+	if err != nil {
+		if l.Source != "catalog" {
+			l.Source = "adapter"
+		}
+		l.Note = src.protocol + " model list unavailable: " + err.Error()
+		return
+	}
+	l.Source, l.Note = "provider", ""
+	if l.Kind == "provider" {
+		// The adapters' models are agents' own names, not a gateway's.
+		l.Models = tagModels(ids, l.Agents)
+		return
+	}
+	// After a login's list come the aliases its agent defines.
+	then := l.Models
+	if src.then != nil {
+		then = src.then
+	}
+	l.Models = append(tagModels(ids, l.Agents), then...)
+}
+
+// threadEffort is the reasoning effort agent starts at: asked, else profile's,
+// and a refusal when the model is known not to take it. resumed is a session
+// being continued, whose model is its own.
+func (s *Server) threadEffort(ctx context.Context, profile, agent, provider, model, asked string, resumed bool) (string, error) {
+	prof, err := s.resolveProfile(profile)
+	if err != nil {
+		return "", err
+	}
+	effort := cmp.Or(asked, s.profileEffort(prof, agent))
+	a := s.adapters()[agent]
+	if effort == "" || a == nil {
+		return effort, nil
+	}
+	if a.ReasoningEffort == "" {
+		return "", rpc.Errorf(rpc.Invalid, "%s has no reasoning effort setting", agent)
+	}
+	var choice providerChoice
+	if provider != "" || model != "" {
+		if choice, err = s.resolveProvider(prof, a, provider, model); err != nil {
+			return "", err
+		}
+	}
+	if choice.native {
+		launch, err := nativeLaunch(a, choice, model)
+		if err != nil {
+			return "", err
+		}
+		model = launch.model
+	}
+	if model == "" {
+		switch {
+		case !a.EffortInModel():
+			return effort, nil
+		case resumed && asked == "":
+			return "", nil
+		}
+		return "", rpc.Errorf(rpc.Invalid, "%s takes a reasoning effort as part of its model: name the model too", agent)
+	}
+	levels, err := s.modelEfforts(ctx, prof, a, choice, model)
+	if err != nil {
+		return "", err
+	}
+	if len(levels) > 0 && !slices.Contains(levels, effort) {
+		return "", rpc.Errorf(rpc.Invalid, "%s model %s doesn't take reasoning effort %q: it takes %s", agent, model, effort, strings.Join(levels, ", "))
+	}
+	return effort, nil
+}
+
+// modelEfforts is the levels model takes when a runs it with choice, as the
+// model lists have them; none when they can't be read.
+func (s *Server) modelEfforts(ctx context.Context, prof string, a *agents.Adapter, choice providerChoice, model string) ([]string, error) {
+	s.keysMu.Lock()
+	lists, sources, err := s.modelListsLocked(prof, s.adapters())
+	s.keysMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	endpoint := choice.id != "" && !choice.native
+	var levels []string
+	for i, l := range lists {
+		if endpoint && l.Name != "provider/"+choice.id || !endpoint && (l.Kind == "provider" || l.Agents[0] != a.Name) {
+			continue
+		}
+		if sources[i] != nil {
+			s.fillModelList(ctx, &l, sources[i])
+		}
+		for _, m := range dedupModels(l.Models) {
+			if endpoint && m.ID == strings.TrimPrefix(model, choice.id+"/") ||
+				!endpoint && (m.ID == model || m.ID == choice.id+"/"+model) {
+				levels = union(levels, m.ReasoningEfforts[a.Name])
+			}
+		}
+	}
+	return levels, nil
+}
+
+// checkEffortWord refuses what isn't one word: the level goes to the agent
+// unchanged, on its command line or in its config.
+func checkEffortWord(effort string) error {
+	if strings.ContainsAny(effort, " \t\r\n,#\"'\\") {
+		return rpc.Errorf(rpc.Invalid, "%q isn't a reasoning effort", effort)
+	}
+	return nil
 }
 
 // modelListsLocked builds every list from what's stored, with the adapter's
@@ -172,16 +262,19 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 			continue
 		}
 		own, note := s.agentModels(a)
+		// What the agent itself says its models take, whoever lists them.
+		levels := own
 		source := "agent"
 		if a.ModelsFrom != nil {
 			own, note = s.catalogModels(set, a)
 			source = "catalog"
 		}
+		tag := func(ids []string) []api.Model { return withEfforts(tagModels(ids, []string{a.Name}), a.Name, levels) }
 		base := func(name, kind string) api.ModelList {
-			l := api.ModelList{Name: name, Kind: kind, Agents: []string{a.Name}, Source: "adapter", Note: note, Models: tagModels(a.Models, []string{a.Name})}
+			l := api.ModelList{Name: name, Kind: kind, Agents: []string{a.Name}, Source: "adapter", Note: note, Models: tag(a.Models)}
 			if len(own) > 0 {
 				l.Source, l.Note = source, ""
-				l.Models = append(tagModels(own, l.Agents), l.Models...)
+				l.Models = append(tag(own), l.Models...)
 			}
 			return l
 		}
@@ -196,7 +289,8 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 				if label, ok := s.activeSignInLabel(prof, a.Name); ok {
 					if ids := s.storedSignInModels(prof, a.Name, label).IDs; len(ids) > 0 {
 						l.Source, l.Note = "agent", ""
-						l.Models = append(tagModels(ids, l.Agents), tagModels(a.Models, l.Agents)...)
+						// The account's own levels, over the template's.
+						l.Models = append(tagModels(ids, l.Agents), tag(a.Models)...)
 					}
 				}
 				add(l, nil)
@@ -215,7 +309,7 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 					l.Protocol = src.protocol
 					if len(own) > 0 {
 						// The key's own list replaces the catalog's.
-						src.then = tagModels(a.Models, l.Agents)
+						src.then = tag(a.Models)
 					}
 				}
 			}
@@ -348,7 +442,8 @@ func (s *Server) catalogModels(set agents.Set, a *agents.Adapter) ([]string, str
 			continue
 		}
 		var named []string
-		for _, id := range own {
+		for _, line := range own {
+			id, _, _ := strings.Cut(line, "\t")
 			if rest, ok := strings.CutPrefix(id, a.ModelsFrom.Prefix); ok && rest != "" {
 				named = append(named, rest)
 			}
@@ -571,42 +666,79 @@ func (s *Server) runModelList(ctx context.Context, w *workerConn, box, cmd strin
 	return parseModelIDs(stdout.String()), nil
 }
 
-// parseModelIDs reads one model ID a line; a line with spaces is a message,
-// not an ID.
+// parseModelIDs reads one model ID a line, which a tab and the reasoning
+// efforts it takes, comma-separated, may follow; a line with spaces is a
+// message, not an ID.
 func parseModelIDs(out string) []string {
 	ids := []string{}
 	for line := range strings.Lines(out) {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.ContainsAny(line, " \t") && !slices.Contains(ids, line) {
+		id, _, _ := strings.Cut(line, "\t")
+		if line != "" && !strings.ContainsAny(id, " \t") && !slices.Contains(ids, line) {
 			ids = append(ids, line)
 		}
 	}
 	return ids
 }
 
-func tagModels(ids, agents []string) []api.Model {
-	out := make([]api.Model, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, api.Model{ID: id, Agents: agents})
+// tagModels are the models of lines, as parseModelIDs reads them, run by agents.
+func tagModels(lines, agents []string) []api.Model {
+	out := make([]api.Model, 0, len(lines))
+	for _, line := range lines {
+		id, levels, _ := strings.Cut(line, "\t")
+		m := api.Model{ID: id, Agents: agents}
+		if levels != "" {
+			m.ReasoningEfforts = map[string][]string{}
+			for _, a := range agents {
+				m.ReasoningEfforts[a] = strings.Split(levels, ",")
+			}
+		}
+		out = append(out, m)
 	}
 	return out
 }
 
-// dedupModels keeps each ID once, run by every agent any of its entries names.
+// withEfforts gives models the levels lines name for them.
+func withEfforts(models []api.Model, agent string, lines []string) []api.Model {
+	named := map[string][]string{}
+	for _, m := range tagModels(lines, []string{agent}) {
+		named[m.ID] = m.ReasoningEfforts[agent]
+	}
+	for i, m := range models {
+		if levels := named[m.ID]; len(levels) > 0 {
+			models[i].ReasoningEfforts = map[string][]string{agent: levels}
+		}
+	}
+	return models
+}
+
+func union(a, b []string) []string {
+	for _, v := range b {
+		if !slices.Contains(a, v) {
+			a = append(slices.Clip(a), v)
+		}
+	}
+	return a
+}
+
+// dedupModels keeps each ID once, run by every agent any of its entries names,
+// with every level its entries name for each.
 func dedupModels(ms []api.Model) []api.Model {
 	out := []api.Model{}
 	at := map[string]int{}
 	for _, m := range ms {
 		i, ok := at[m.ID]
 		if !ok {
-			at[m.ID] = len(out)
-			out = append(out, api.Model{ID: m.ID, Agents: slices.Clone(m.Agents)})
-			continue
+			i = len(out)
+			at[m.ID] = i
+			out = append(out, api.Model{ID: m.ID})
 		}
-		for _, a := range m.Agents {
-			if !slices.Contains(out[i].Agents, a) {
-				out[i].Agents = append(out[i].Agents, a)
+		out[i].Agents = union(out[i].Agents, m.Agents)
+		for agent, levels := range m.ReasoningEfforts {
+			if out[i].ReasoningEfforts == nil {
+				out[i].ReasoningEfforts = map[string][]string{}
 			}
+			out[i].ReasoningEfforts[agent] = union(out[i].ReasoningEfforts[agent], levels)
 		}
 	}
 	return out
@@ -685,8 +817,12 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 		}
 		var page struct {
 			Data []struct {
-				ID   string `json:"id"`
-				Type string `json:"type"`
+				ID           string `json:"id"`
+				Type         string `json:"type"`
+				Capabilities struct {
+					// Anthropic's: a "supported" flag and one entry a level.
+					Effort map[string]json.RawMessage `json:"effort"`
+				} `json:"capabilities"`
 			} `json:"data"`
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
@@ -708,7 +844,11 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 			if m.Type == "decision" || m.Type == "embedding" {
 				continue
 			}
-			ids = append(ids, m.ID)
+			id := m.ID
+			if levels := supportedEfforts(m.Capabilities.Effort); len(levels) > 0 {
+				id += "\t" + strings.Join(levels, ",")
+			}
+			ids = append(ids, id)
 		}
 		for _, m := range page.Models {
 			ids = append(ids, strings.TrimPrefix(m.Name, "models/"))
@@ -723,6 +863,25 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 		}
 	}
 	return ids, nil
+}
+
+// supportedEfforts is the levels effort marks supported, the usual ones in
+// their order and any other after them.
+func supportedEfforts(effort map[string]json.RawMessage) []string {
+	var levels []string
+	for name, raw := range effort {
+		var level struct {
+			Supported bool `json:"supported"`
+		}
+		if json.Unmarshal(raw, &level) == nil && level.Supported {
+			levels = append(levels, name)
+		}
+	}
+	order := []string{"max", "xhigh", "high", "medium", "low"}
+	slices.SortFunc(levels, func(a, b string) int {
+		return cmp.Or(cmp.Compare(slices.Index(order, b), slices.Index(order, a)), strings.Compare(a, b))
+	})
+	return levels
 }
 
 // groupModels regroups lists by provider. A list belongs to the provider of its

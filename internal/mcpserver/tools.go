@@ -115,7 +115,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_models",
-			Description: "List models grouped by provider, retaining lists by login, and which agents can run each, for the model and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
+			Description: "List models grouped by provider, retaining lists by login, which agents can run each and the reasoning_efforts each takes it at (none means unknown), for the model, reasoning_effort and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -141,7 +141,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_profiles",
-			Description: "List the credential profiles a sandbox can take, for the profile of hutch_create_box, hutch_run_once and hutch_fork_box: each one's name, whether it's the default, and the agent and models it runs when none is named.",
+			Description: "List the credential profiles a sandbox can take, for the profile of hutch_create_box, hutch_run_once and hutch_fork_box: each one's name, whether it's the default, and the agent, models and reasoning efforts it runs when none is named.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		},
 		{
@@ -283,11 +283,12 @@ func toolDefinitions() []toolDefinition {
 						"type":        "object",
 						"description": "Optional terminal to start once the box exists: an agent or a command (cmd cannot be combined with the others).",
 						"properties": map[string]any{
-							"agent":    map[string]any{"type": "string", "description": "Agent to run, such as claude or codex. Defaults to the credential profile's default agent."},
-							"prompt":   map[string]any{"type": "string", "description": "Prompt to start the agent with."},
-							"cmd":      map[string]any{"type": "string", "description": "Command to run instead of an agent."},
-							"model":    map[string]any{"type": "string", "description": "Optional model for the agent."},
-							"provider": map[string]any{"type": "string", "description": "Optional custom provider for the agent. The box is granted it, which requires logins scope."},
+							"agent":            map[string]any{"type": "string", "description": "Agent to run, such as claude or codex. Defaults to the credential profile's default agent."},
+							"prompt":           map[string]any{"type": "string", "description": "Prompt to start the agent with."},
+							"cmd":              map[string]any{"type": "string", "description": "Command to run instead of an agent."},
+							"model":            map[string]any{"type": "string", "description": "Optional model for the agent."},
+							"reasoning_effort": map[string]any{"type": "string", "description": "Optional level for how hard the model thinks, as hutch_list_models lists them for the model."},
+							"provider":         map[string]any{"type": "string", "description": "Optional custom provider for the agent. The box is granted it, which requires logins scope."},
 						},
 						"additionalProperties": false,
 					},
@@ -458,6 +459,10 @@ func toolDefinitions() []toolDefinition {
 					"model": map[string]any{
 						"type":        "string",
 						"description": "Optional model identifier.",
+					},
+					"reasoning_effort": map[string]any{
+						"type":        "string",
+						"description": "Optional level for how hard the model thinks, as hutch_list_models lists them for the model.",
 					},
 					"provider": map[string]any{
 						"type":        "string",

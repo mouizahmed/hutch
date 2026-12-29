@@ -12,10 +12,13 @@ headless        = "agy --output-format json --print={prompt}"
 headless_resume = "agy --conversation {session_id} --output-format json --print={prompt}"
 headless_format = "agy-json"
 model       = "--model {model}"
+reasoning_effort = "--effort {effort}"
 models      = ["gemini-4-neon-high", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"]
-list_models = '''GEMINI_API_KEY=none agy --settings '{"modelProvider":"gemini"}' models | cut -f1'''
+# agy names most models with their level, which is then the only one they take
+# (--model m-high --effort low is refused); without it, the name takes them all.
+list_models = '''GEMINI_API_KEY=none agy --settings '{"modelProvider":"gemini"}' models | cut -f1 | awk '{ id = $1; if (match(id, /-(none|low|medium|high|xhigh|max)$/)) { level = substr(id, RSTART + 1); base = substr(id, 1, RSTART - 1); if (!(base in levels)) bases[++n] = base; levels[base] = levels[base] (levels[base] ? "," : "") level; print id "\t" level } else print id } END { for (i = 1; i <= n; i++) print bases[i] "\t" levels[bases[i]] }''''
 # A Google sign-in offers other models than the Gemini API.
-sign_in_list_models = "agy models | cut -f1"
+sign_in_list_models = '''agy models | cut -f1 | awk '{ id = $1; if (match(id, /-(none|low|medium|high|xhigh|max)$/)) { level = substr(id, RSTART + 1); base = substr(id, 1, RSTART - 1); if (!(base in levels)) bases[++n] = base; levels[base] = levels[base] (levels[base] ? "," : "") level; print id "\t" level } else print id } END { for (i = 1; i <= n; i++) print bases[i] "\t" levels[bases[i]] }''''
 credentials = [{ file = "~/.gemini/antigravity-cli/antigravity-oauth-token", secrets = ["access_token", "refresh_token"] }]
 # On www.googleapis.com only /oauth2/ (agy's userinfo and tokeninfo): that host
 # serves many Google APIs, and the token's cloud-platform scope would reach them.

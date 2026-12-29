@@ -26,6 +26,7 @@ func headlessRunCommand() *cobra.Command {
 	var (
 		agent    string
 		model    string
+		effort   string
 		provider string
 		autonomy string
 		resume   string
@@ -62,14 +63,16 @@ the box too.
 				return runPushed(ctx, sess, push, args, os.Stdout, os.Stderr)
 			}
 			p := api.RunParams{
-				ID:        args[0],
-				Prompt:    args[1],
-				Agent:     agent,
-				Model:     model,
-				Provider:  provider,
-				Autonomy:  agents.Autonomy(autonomy),
-				SessionID: resume,
-				Dir:       dir,
+				ID:     args[0],
+				Prompt: args[1],
+				Agent:  agent,
+				Model:  model,
+
+				ReasoningEffort: effort,
+				Provider:        provider,
+				Autonomy:        agents.Autonomy(autonomy),
+				SessionID:       resume,
+				Dir:             dir,
 			}
 			return executeHeadlessRun(ctx, sess, p, os.Stdout, os.Stderr, jsonOut)
 		}),
@@ -86,6 +89,7 @@ the box too.
 	cmd.MarkFlagsMutuallyExclusive("from", "image")
 	cmd.Flags().StringVar(&agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the environment's default_agent, else the credential profile's)")
 	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: the box's credential profile's for the agent, else the agent's own)")
+	cmd.Flags().StringVar(&effort, "reasoning-effort", "", "how hard the model thinks, as hutch models lists its levels (default: the box's credential profile's for the agent, else the agent's own)")
 	cmd.Flags().StringVar(&provider, "provider", "", "built-in or custom provider (see hutch auth status)")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "", "agent autonomy mode: full or ask (default: your autonomy setting and the environment's)")
 	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID")

@@ -922,7 +922,9 @@ type CredentialProfile struct {
 	// claude); Models is each agent's model when one names none, by agent.
 	DefaultAgent string            `json:"default_agent,omitempty"`
 	Models       map[string]string `json:"models,omitempty"`
-	Created      time.Time         `json:"created"`
+	// ReasoningEfforts is, likewise, each agent's reasoning effort.
+	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
+	Created          time.Time         `json:"created"`
 }
 
 type CredentialProfilesResult struct {
@@ -934,13 +936,15 @@ type CredentialProfilesResult struct {
 // takes CopyFrom (its API keys, custom providers, default agent and models,
 // never OAuth logins); create and update take the defaults,
 // where nil leaves a field as it is and "" clears it, and update takes Rename.
-// Models changes only the agents it names; "" removes one's model.
+// Models and ReasoningEfforts change only the agents they name; "" removes one's.
 type ProfileParams struct {
 	Name         string            `json:"name"`
 	CopyFrom     string            `json:"copy_from,omitempty"`
 	Rename       string            `json:"rename,omitempty"`
 	DefaultAgent *string           `json:"default_agent,omitempty"`
 	Models       map[string]string `json:"models,omitempty"`
+	// ReasoningEfforts is each agent's reasoning effort, as Models.
+	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
 }
 
 // GitHubAccount is a GitHub account hutchd is signed in to, known by its
@@ -1141,6 +1145,9 @@ type ModelList struct {
 type Model struct {
 	ID     string   `json:"id"`
 	Agents []string `json:"agents"`
+	// ReasoningEfforts is the levels the model takes, by agent; none for an
+	// agent means they can't be read.
+	ReasoningEfforts map[string][]string `json:"reasoning_efforts,omitempty"`
 }
 
 type ModelsResult struct {
@@ -1553,8 +1560,10 @@ type ThreadParams struct {
 	Cmd      string          `json:"cmd,omitempty"`
 	Prompt   string          `json:"prompt,omitempty"`
 	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
-	Model    string          `json:"model,omitempty"`    // passed through the adapter's model setting; empty for its default
-	Provider string          `json:"provider,omitempty"` // named custom provider configured via hutch auth provider add
+	Model    string          `json:"model,omitempty"` // passed through the adapter's model setting; empty for its default
+	// ReasoningEffort goes to the agent unchanged; empty for the profile's.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	Provider        string `json:"provider,omitempty"` // named custom provider configured via hutch auth provider add
 	// Profile is the credential profile whose provider and defaults a check
 	// before the box exists uses; a box's own profile wins once it does.
 	Profile string `json:"profile,omitempty"`
@@ -1906,14 +1915,16 @@ type MachineLogsParams struct {
 }
 
 type RunParams struct {
-	ID        string          `json:"id"`
-	Agent     string          `json:"agent,omitempty"`
-	Prompt    string          `json:"prompt"`
-	Autonomy  agents.Autonomy `json:"autonomy,omitempty"`
-	Model     string          `json:"model,omitempty"`
-	SessionID string          `json:"session_id,omitempty"`
-	Dir       string          `json:"dir,omitempty"`
-	Provider  string          `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
+	ID       string          `json:"id"`
+	Agent    string          `json:"agent,omitempty"`
+	Prompt   string          `json:"prompt"`
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
+	Model    string          `json:"model,omitempty"`
+	// ReasoningEffort is as ThreadParams'.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	Dir             string `json:"dir,omitempty"`
+	Provider        string `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
 }
 
 // APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.

@@ -22,28 +22,41 @@ import (
 type profileFields struct {
 	defaultAgent string
 	models       []string
+	efforts      []string
 }
 
 func (f *profileFields) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.defaultAgent, "default-agent", "", "agent its boxes run when a thread names none (empty: claude)")
 	c.Flags().StringArrayVar(&f.models, "model", nil, "an agent's model when a thread names none, as agent=model; agent= removes it (repeatable)")
+	c.Flags().StringArrayVar(&f.efforts, "reasoning-effort", nil, "an agent's reasoning effort when a thread names none, as agent=level; agent= removes it (repeatable)")
 }
 
 func (f *profileFields) apply(c *cobra.Command, p *api.ProfileParams) error {
 	if c.Flags().Changed("default-agent") {
 		p.DefaultAgent = &f.defaultAgent
 	}
-	for _, m := range f.models {
-		agent, model, ok := strings.Cut(m, "=")
-		if !ok || strings.TrimSpace(agent) == "" {
-			return fmt.Errorf("--model %q: want agent=model, like codex=gpt-6.1-sol", m)
-		}
-		if p.Models == nil {
-			p.Models = map[string]string{}
-		}
-		p.Models[strings.TrimSpace(agent)] = strings.TrimSpace(model)
+	var err error
+	if p.Models, err = byAgent("--model", "model, like codex=gpt-6.1-sol", f.models); err != nil {
+		return err
 	}
-	return nil
+	p.ReasoningEfforts, err = byAgent("--reasoning-effort", "level, like codex=high", f.efforts)
+	return err
+}
+
+// byAgent reads a repeated flag's agent=value pairs; nil when it wasn't given.
+func byAgent(flag, want string, given []string) (map[string]string, error) {
+	var out map[string]string
+	for _, g := range given {
+		agent, value, ok := strings.Cut(g, "=")
+		if !ok || strings.TrimSpace(agent) == "" {
+			return nil, fmt.Errorf("%s %q: want agent=%s", flag, g, want)
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[strings.TrimSpace(agent)] = strings.TrimSpace(value)
+	}
+	return out, nil
 }
 
 func boxProfileCommand() *cobra.Command {
@@ -144,7 +157,7 @@ see hutch github.`,
 			if listJSON {
 				return writeJSON(os.Stdout, res)
 			}
-			return writeTable("\tPROFILE\tDEFAULT AGENT\tMODELS", func(w io.Writer) {
+			return writeTable("\tPROFILE\tDEFAULT AGENT\tMODELS\tREASONING", func(w io.Writer) {
 				for _, p := range res.Profiles {
 					star := ""
 					if p.Default {
@@ -154,7 +167,11 @@ see hutch github.`,
 					for _, a := range slices.Sorted(maps.Keys(p.Models)) {
 						models = append(models, a+"="+p.Models[a])
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", star, p.Name, cmp.Or(p.DefaultAgent, "claude"), cmp.Or(strings.Join(models, ", "), "-"))
+					var efforts []string
+					for _, a := range slices.Sorted(maps.Keys(p.ReasoningEfforts)) {
+						efforts = append(efforts, a+"="+p.ReasoningEfforts[a])
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", star, p.Name, cmp.Or(p.DefaultAgent, "claude"), cmp.Or(strings.Join(models, ", "), "-"), cmp.Or(strings.Join(efforts, ", "), "-"))
 				}
 			})
 		}),
@@ -169,8 +186,8 @@ see hutch github.`,
 		Short: "Create a credential profile",
 		Long: `Create a credential profile.
 
---copy-from copies another profile's API keys, custom providers, default agent
-and models. OAuth logins are never copied, so two profiles don't share a
+--copy-from copies another profile's API keys, custom providers, default agent,
+models and reasoning efforts. OAuth logins are never copied, so two profiles don't share a
 refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -186,7 +203,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 			return nil
 		}),
 	}
-	newCmd.Flags().StringVar(&copyFrom, "copy-from", "", "copy this profile's API keys, custom providers, default agent and models (not its OAuth logins)")
+	newCmd.Flags().StringVar(&copyFrom, "copy-from", "", "copy this profile's API keys, custom providers, default agent, models and reasoning efforts (not its OAuth logins)")
 	newFields.register(newCmd)
 
 	var setFields profileFields
@@ -194,7 +211,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 	var setCmd *cobra.Command
 	setCmd = &cobra.Command{
 		Use:   "set <name>",
-		Short: "Set a credential profile's default agent or models",
+		Short: "Set a credential profile's default agent, models or reasoning efforts",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var p api.ProfileParams
@@ -217,11 +234,11 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 				}
 				selections = append(selections, selection{strings.TrimSpace(agent), api.AgentProviderParams{Provider: provider, Credential: credential, Profile: args[0]}})
 			}
-			if p.DefaultAgent == nil && p.Models == nil && len(selections) == 0 {
-				return fmt.Errorf("nothing to set: pass --default-agent, --model or --provider")
+			if p.DefaultAgent == nil && p.Models == nil && p.ReasoningEfforts == nil && len(selections) == 0 {
+				return fmt.Errorf("nothing to set: pass --default-agent, --model, --reasoning-effort or --provider")
 			}
-			if p.DefaultAgent != nil || p.Models != nil {
-				if err := v1Do(ctx, sess, http.MethodPatch, v1Path("credential-profiles", args[0]), map[string]any{"default_agent": p.DefaultAgent, "models": p.Models}, nil); err != nil {
+			if p.DefaultAgent != nil || p.Models != nil || p.ReasoningEfforts != nil {
+				if err := v1Do(ctx, sess, http.MethodPatch, v1Path("credential-profiles", args[0]), map[string]any{"default_agent": p.DefaultAgent, "models": p.Models, "reasoning_efforts": p.ReasoningEfforts}, nil); err != nil {
 					return err
 				}
 			}

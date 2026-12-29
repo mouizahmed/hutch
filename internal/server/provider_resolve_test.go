@@ -51,7 +51,7 @@ func TestResolveProvider(t *testing.T) {
 	ph := providerPlaceholder(t, s, "openrouter")
 
 	// Endpoint path: Claude Code speaks Anthropic's protocol, which OpenRouter has.
-	launch, err := s.threadProvider(ctx, "b1", "claude", "openrouter", "", set)
+	launch, err := s.threadProvider(ctx, "b1", "claude", "openrouter", "", "", set)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,40 +65,40 @@ func TestResolveProvider(t *testing.T) {
 	}
 
 	// Codex speaks OpenAI's.
-	launch, err = s.threadProvider(ctx, "b1", "codex", "openrouter", "", set)
+	launch, err = s.threadProvider(ctx, "b1", "codex", "openrouter", "", "", set)
 	if err != nil || !strings.Contains(strings.Join(launch.args, " "), "https://openrouter.ai/api/v1") || !strings.Contains(strings.Join(launch.env, " "), "OPENAI_API_KEY="+ph) {
 		t.Fatalf("codex = %+v, %v", launch, err)
 	}
 
 	// Pi and OpenCode use OpenRouter's endpoint with the protocol of the model.
-	launch, err = s.threadProvider(ctx, "b1", "pi", "openrouter", "x/y", set)
+	launch, err = s.threadProvider(ctx, "b1", "pi", "openrouter", "x/y", "", set)
 	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "x/y"}) || !strings.Contains(string(launch.files[0].Data), "openai-completions") {
 		t.Fatalf("pi = %+v, %v", launch, err)
 	}
-	launch, err = s.threadProvider(ctx, "b1", "opencode", "openrouter", "x/y", set)
+	launch, err = s.threadProvider(ctx, "b1", "opencode", "openrouter", "x/y", "", set)
 	if err != nil || launch.model != "hutch-openrouter/x/y" || !strings.Contains(strings.Join(launch.env, " "), "openai-compatible") {
 		t.Fatalf("opencode = %+v, %v", launch, err)
 	}
-	launch, err = s.threadProvider(ctx, "b1", "opencode", "openrouter", "gpt", set)
+	launch, err = s.threadProvider(ctx, "b1", "opencode", "openrouter", "gpt", "", set)
 	if err != nil || launch.model != "hutch-openrouter/gpt" {
 		t.Fatalf("opencode = %+v, %v", launch, err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "", set); err == nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "", "", set); err == nil {
 		t.Fatal("opencode with a provider and no model")
 	}
 
 	// Errors name what the agent can use.
 	for _, tc := range []struct{ agent, provider string }{{"claude", "google"}, {"codex", "xai2"}, {"agy", "openrouter"}} {
-		if _, err := s.threadProvider(ctx, "b1", tc.agent, tc.provider, "", set); err == nil {
+		if _, err := s.threadProvider(ctx, "b1", tc.agent, tc.provider, "", "", set); err == nil {
 			t.Fatalf("%s + %s: want an error", tc.agent, tc.provider)
 		}
 	}
-	_, err = s.threadProvider(ctx, "b1", "claude", "google", "", set)
+	_, err = s.threadProvider(ctx, "b1", "claude", "google", "", "", set)
 	if err == nil || !strings.Contains(err.Error(), "usable: anthropic, deepseek, opencode-go, openrouter, vercel") {
 		t.Fatalf("claude + google = %v", err)
 	}
 	// A provider without a key.
-	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", set); err == nil || !strings.Contains(err.Error(), "no vercel API key") {
+	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", "", set); err == nil || !strings.Contains(err.Error(), "no vercel API key") {
 		t.Fatalf("codex + vercel = %v", err)
 	}
 }
@@ -112,26 +112,26 @@ func TestModelPrefixImpliesProvider(t *testing.T) {
 	setKeys(t, s, "openrouter", "anthropic")
 	testBox(t, s, "default:*")
 
-	launch, err := s.threadProvider(ctx, "b1", "pi", "", "openrouter/x/y", set)
+	launch, err := s.threadProvider(ctx, "b1", "pi", "", "openrouter/x/y", "", set)
 	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "x/y"}) {
 		t.Fatalf("prefix alone = %+v, %v", launch, err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "pi", "openrouter", "openrouter/x/y", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "pi", "openrouter", "openrouter/x/y", "", set); err != nil {
 		t.Fatalf("agreeing: %v", err)
 	}
 	for _, agent := range []string{"pi", "opencode"} {
-		_, err = s.threadProvider(ctx, "b1", agent, "anthropic", "openai/gpt-6.1-sol", set)
+		_, err = s.threadProvider(ctx, "b1", agent, "anthropic", "openai/gpt-6.1-sol", "", set)
 		if err == nil || !strings.Contains(err.Error(), "disagrees") {
 			t.Fatalf("%s: err = %v, want a disagreement", agent, err)
 		}
 	}
 	// Through a gateway a vendor prefix is part of the gateway's model ID.
-	launch, err = s.threadProvider(ctx, "b1", "pi", "openrouter", "anthropic/claude-sonnet-5-5", set)
+	launch, err = s.threadProvider(ctx, "b1", "pi", "openrouter", "anthropic/claude-sonnet-5-5", "", set)
 	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "anthropic/claude-sonnet-5-5"}) {
 		t.Fatalf("vendor model via openrouter = %+v, %v", launch, err)
 	}
 	// An agent with one provider has no prefix: Claude Code's model IDs are its own.
-	if _, err := s.threadProvider(ctx, "b1", "claude", "", "anthropic/x", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "claude", "", "anthropic/x", "", set); err != nil {
 		t.Fatalf("claude: %v", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestDefaultProvider(t *testing.T) {
 	setKeys(t, s, "openrouter", "anthropic")
 	testBox(t, s, "default:claude")
 
-	launch, err := s.threadProvider(ctx, "b1", "claude", "", "", set)
+	launch, err := s.threadProvider(ctx, "b1", "claude", "", "", "", set)
 	if err != nil || len(launch.env) != 0 || len(launch.args) != 0 {
 		t.Fatalf("no default: %+v, %v", launch, err)
 	}
@@ -158,12 +158,12 @@ func TestDefaultProvider(t *testing.T) {
 	if got := s.defaultProvider(defaultProfile, "claude"); got != "openrouter" {
 		t.Fatalf("default = %q", got)
 	}
-	launch, err = s.threadProvider(ctx, "b1", "claude", "", "", set)
+	launch, err = s.threadProvider(ctx, "b1", "claude", "", "", "", set)
 	if err != nil || !strings.Contains(strings.Join(launch.env, " "), "ANTHROPIC_BASE_URL=https://openrouter.ai/api") {
 		t.Fatalf("default openrouter: %+v, %v", launch, err)
 	}
 	// --provider wins, and so does the native path.
-	launch, err = s.threadProvider(ctx, "b1", "claude", "anthropic", "", set)
+	launch, err = s.threadProvider(ctx, "b1", "claude", "anthropic", "", "", set)
 	if err != nil || len(launch.env) != 0 {
 		t.Fatalf("--provider anthropic: %+v, %v", launch, err)
 	}
@@ -171,7 +171,7 @@ func TestDefaultProvider(t *testing.T) {
 	if _, err := s.useProvider(ctx, defaultProfile, "pi", "openrouter", ""); err != nil {
 		t.Fatal(err)
 	}
-	launch, err = s.threadProvider(ctx, "b1", "pi", "", "x/y", set)
+	launch, err = s.threadProvider(ctx, "b1", "pi", "", "x/y", "", set)
 	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "x/y"}) {
 		t.Fatalf("pi default: %+v, %v", launch, err)
 	}
@@ -179,7 +179,7 @@ func TestDefaultProvider(t *testing.T) {
 	if err := s.removeProviderKey(ctx, defaultProfile, "openrouter"); err != nil {
 		t.Fatal(err)
 	}
-	launch, err = s.threadProvider(ctx, "b1", "claude", "", "", set)
+	launch, err = s.threadProvider(ctx, "b1", "claude", "", "", "", set)
 	if err != nil || len(launch.env) != 0 {
 		t.Fatalf("stale default: %+v, %v", launch, err)
 	}

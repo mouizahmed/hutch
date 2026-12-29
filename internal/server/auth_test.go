@@ -227,15 +227,15 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	set := agents.Builtin()
 
 	// Incompatible protocol must be refused.
-	if _, err := s.threadProvider(ctx, "b1", "claude", "gwopenai", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, err := s.threadProvider(ctx, "b1", "claude", "gwopenai", "", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for claude+gwopenai, got %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "codex", "gateway", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, err := s.threadProvider(ctx, "b1", "codex", "gateway", "", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for codex+gateway, got %v", err)
 	}
 
 	// Compatible combinations succeed with placeholder only and auto-grant provider to box.
-	launch, err := s.threadProvider(ctx, "b1", "claude", "gateway", "", set)
+	launch, err := s.threadProvider(ctx, "b1", "claude", "gateway", "", "", set)
 	if err != nil || len(launch.args) != 0 {
 		t.Fatalf("claude+gateway: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 
 	// Codex takes the provider from its config: arguments name it, with its base
 	// URL; the key stays a placeholder in OPENAI_API_KEY.
-	launch, err = s.threadProvider(ctx, "b1", "codex", "gwopenai", "", set)
+	launch, err = s.threadProvider(ctx, "b1", "codex", "gwopenai", "", "", set)
 	if err != nil {
 		t.Fatalf("codex+gwopenai: %v", err)
 	}
@@ -262,17 +262,17 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	}
 
 	// OpenCode speaks both anthropic and openai.
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "gwopenai", "gwopenai/anthropic/claude-sonnet", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "gwopenai", "gwopenai/anthropic/claude-sonnet", "", set); err != nil {
 		t.Fatalf("opencode+gwopenai: %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "gateway", "gpt-6", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "gateway", "gpt-6", "", set); err != nil {
 		t.Fatalf("opencode+gateway: %v", err)
 	}
 	// An adapter can leave its protocol list empty and accept either provider.
 	custom := *set["opencode"]
 	custom.Protocols = nil
 	set["custom"] = &custom
-	if _, err := s.threadProvider(ctx, "b1", "custom", "gwopenai", "gpt-6", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "custom", "gwopenai", "gpt-6", "", set); err != nil {
 		t.Fatalf("unrestricted custom adapter: %v", err)
 	}
 }
@@ -1104,7 +1104,7 @@ func TestHeadlessArgvProvider(t *testing.T) {
 	}
 	set := agents.Builtin()
 	p := api.RunParams{ID: "b1", Agent: "codex", Prompt: "hi", Autonomy: agents.AutonomyFull, Model: "openai/gpt-4o-mini", Provider: "gw"}
-	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, set)
+	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, "", set)
 	if err != nil {
 		t.Fatal(err)
 	}

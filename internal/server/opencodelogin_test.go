@@ -154,7 +154,7 @@ func TestOpenCodeClaudeSignIn(t *testing.T) {
 
 	launchOf := func(model string) providerLaunch {
 		t.Helper()
-		launch, err := s.threadProvider(ctx, "b1", "opencode", "anthropic", model, set)
+		launch, err := s.threadProvider(ctx, "b1", "opencode", "anthropic", model, "", set)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +218,7 @@ func TestOpenCodeClaudeSignIn(t *testing.T) {
 			t.Errorf("%q: launch = %+v, want %s", model, l, want)
 		}
 	}
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "anthropic", "gpt-6", set); err == nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "anthropic", "gpt-6", "", set); err == nil {
 		t.Error("a model claude-agent doesn't have")
 	}
 	if !slices.Contains(unused(), "ANTHROPIC_API_KEY") {
@@ -242,7 +242,7 @@ func TestOpenCodeClaudeSignIn(t *testing.T) {
 	}
 	// A box without Claude Code's login can't use it.
 	testBox(t, s, "default:opencode")
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "anthropic", "", set); err == nil || !strings.Contains(err.Error(), "isn't granted") {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "anthropic", "", "", set); err == nil || !strings.Contains(err.Error(), "isn't granted") {
 		t.Fatalf("no claude grant: %v", err)
 	}
 }
