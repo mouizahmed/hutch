@@ -147,8 +147,11 @@ func TestOpenCodeListsGoModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("no node")
+	}
 	cmd := exec.Command("bash", "-o", "pipefail", "-c", Builtin()["opencode"].ListModels)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	out, err := cmd.Output()
 	if err != nil || string(out) != "anthropic/a\tlow,persistent\nopencode-go/kimi-k3\n" {
 		t.Fatalf("list = %q, %v", out, err)
