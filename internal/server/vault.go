@@ -656,7 +656,19 @@ func (s *Server) recur(ctx context.Context, wake <-chan struct{}, wait time.Dura
 }
 
 func (s *Server) gcLoop(ctx context.Context) {
-	s.recur(ctx, nil, s.startWait, func() time.Duration { return s.gcIfDue(ctx) })
+	wait := s.startWait
+	cfg, err := s.settings()
+	last, lerr := s.store.lastGC()
+	if err == nil && lerr == nil {
+		ran := last.finished
+		if ran.IsZero() {
+			ran = last.since
+		}
+		if time.Since(ran) > cfg.Duration("gc.interval")+s.startWait {
+			wait = 0
+		}
+	}
+	s.recur(ctx, nil, wait, func() time.Duration { return s.gcIfDue(ctx) })
 }
 
 func (s *Server) gcIfDue(ctx context.Context) time.Duration {

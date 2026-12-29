@@ -269,7 +269,7 @@ checkout is unchanged.`,
 			}
 			t, err := startThread(ctx, sess, b.ID, agent, args)
 			if err != nil {
-				return fmt.Errorf("box %s created, but its terminal failed: %w", b.ID, err)
+				return fmt.Errorf("box %s was made, but its agent didn't start: %w\n  start it, with the same prompt and agent flags: hutch terminal %s", b.ID, err, b.ID)
 			}
 			fmt.Printf("%s/%d %s started in %s\n", b.ID, t.N, t.Agent, time.Since(start).Round(time.Millisecond))
 			fmt.Printf("  hutch attach %s/%d\n", b.ID, t.N)

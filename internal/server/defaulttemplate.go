@@ -107,7 +107,7 @@ func (s *Server) removeWithin(ctx context.Context, id string, limit time.Duratio
 }
 
 // ensureDefaultTemplate returns w's default template, building it first when
-// there's none or it's out of date. Building takes a minute or two, as an
+// there's none or it's out of date. Building takes several minutes, as an
 // operation that everyone who needs the template follows: a caller that leaves
 // doesn't end it for the others.
 func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out io.Writer) (string, error) {

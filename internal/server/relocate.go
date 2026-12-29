@@ -437,6 +437,12 @@ func (s *Server) sleepOverdue(ctx context.Context) {
 }
 
 func (s *Server) removeExpired(ctx context.Context) {
+	if s.gate.enter() {
+		if err := s.store.deleteExpiredTokens(time.Now()); err != nil {
+			log.Printf("expire tokens: %v", err)
+		}
+		s.gate.leave()
+	}
 	boxes, err := s.store.boxes()
 	if err != nil {
 		return

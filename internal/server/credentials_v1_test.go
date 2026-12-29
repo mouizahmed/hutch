@@ -345,3 +345,24 @@ func TestHTTPLoginScope(t *testing.T) {
 		}
 	}
 }
+
+func TestExpiredTokensAreDeleted(t *testing.T) {
+	s := newTestServer(t)
+	expired, err := s.createSessionToken("console", -time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ttl := range []string{"", "1h"} {
+		if _, err := s.createToken(api.TokenCreateParams{Name: "kept" + ttl, TTL: ttl}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.removeExpired(t.Context())
+	left, err := s.store.listAPITokens()
+	if err != nil || len(left) != 2 || left[0].ID == expired.Token.ID || left[1].ID == expired.Token.ID {
+		t.Fatalf("tokens = %+v, %v: want the expired one gone", left, err)
+	}
+	if _, err := s.authenticateToken(expired.Secret); err == nil {
+		t.Fatal("an expired token was accepted")
+	}
+}

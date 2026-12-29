@@ -322,3 +322,28 @@ func TestPinnedPlacementCapacity(t *testing.T) {
 		t.Fatalf("gVisor oversized cap: %v", err)
 	}
 }
+
+func TestMoveWithNoOtherMachineThatRunsBoxes(t *testing.T) {
+	s := newTestServer(t)
+	for _, id := range []string{"w1", "w2"} {
+		if err := s.store.ensureWorker(id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.store.putConfig(machineDoc("w2"), 0, "machine.run_boxes = false\n"); err != nil {
+		t.Fatal(err)
+	}
+	s.workers["w1"] = &workerConn{id: "w1", info: api.Worker{ID: "w1", Name: "w1"}}
+	if err := s.store.putBox(api.Box{ID: "b", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("b", boxMeta{kind: api.BoxWork, uid: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := s.move(ctx, "b", moveOpts{mode: moveQueued}, io.Discard, io.Discard)
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "no other machine") {
+		t.Fatalf("move = %v, want it refused at once", err)
+	}
+}
