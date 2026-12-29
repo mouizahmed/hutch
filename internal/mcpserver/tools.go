@@ -196,7 +196,7 @@ func toolDefinitions() []toolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"id": map[string]any{"type": "string", "description": "Operation ID from hutch_list_operations."},
+					"id": map[string]any{"type": "string", "description": "Operation ID, from hutch_list_operations or a call that did not wait."},
 				},
 				"required":             []string{"id"},
 				"additionalProperties": false,
@@ -243,6 +243,7 @@ func toolDefinitions() []toolDefinition {
 						"minimum":     1,
 						"description": "Optional disk size in bytes, with image only.",
 					},
+					"wait": waitArg,
 					"idempotency_key": map[string]any{
 						"type":        "string",
 						"maxLength":   255,
@@ -623,6 +624,7 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Credential profile the fork's logins come from. Omit to keep its source's.",
 					},
+					"wait": waitArg,
 					"idempotency_key": map[string]any{
 						"type":        "string",
 						"maxLength":   255,
@@ -713,6 +715,7 @@ func toolDefinitions() []toolDefinition {
 				"box":             map[string]any{"type": "string", "description": "Sandbox ID to save."},
 				"name":            map[string]any{"type": "string", "description": "The snapshot's name, which no sandbox or other snapshot has."},
 				"idempotency_key": map[string]any{"type": "string", "maxLength": 255, "description": "Optional key that makes a retry safe, as hutch_fork_box's."},
+				"wait":            waitArg,
 			}, "box", "name"),
 		},
 		{
@@ -883,6 +886,8 @@ func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*to
 	}
 	return toolJSONResult(profiles, map[string]any{"profiles": profiles}, false), nil
 }
+
+var waitArg = map[string]any{"type": "boolean", "default": true, "description": "False returns the operation's ID as soon as the work has begun; follow it with hutch_get_operation, whose result is what this call would have returned."}
 
 func withCreateBoxes(tools []toolDefinition) []toolDefinition {
 	i := slices.IndexFunc(tools, func(t toolDefinition) bool { return t.Name == "hutch_create_box" })

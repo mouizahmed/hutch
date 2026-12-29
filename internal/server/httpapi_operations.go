@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -17,7 +18,51 @@ func (s *Server) registerOperationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/operations/{id}/give-up", s.withAuth("boxes:write", s.httpOperationCancel(true)))
 }
 
+// detachable is r's context, marked when it asks with Prefer: respond-async
+// (RFC 7240) for the operation's ID rather than its result.
+func detachable(r *http.Request) context.Context {
+	if respondAsync(r) {
+		return detach(r.Context())
+	}
+	return r.Context()
+}
+
+func respondAsync(r *http.Request) bool {
+	for _, header := range r.Header.Values("Prefer") {
+		for _, p := range strings.Split(header, ",") {
+			p, _, _ = strings.Cut(p, ";")
+			if strings.EqualFold(strings.TrimSpace(p), "respond-async") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func writeAccepted(w http.ResponseWriter, body any) {
+	w.Header().Set("Preference-Applied", "respond-async")
+	writeJSON(w, http.StatusAccepted, body)
+}
+
+// writeStarted answers a detached create, and says whether err was that.
+func writeStarted(w http.ResponseWriter, err error) bool {
+	var started *opStarted
+	if !errors.As(err, &started) {
+		return false
+	}
+	if started.replayed {
+		w.Header().Set(idempotentReplayHeader, "true")
+	}
+	writeAccepted(w, api.OperationStarted{Operation: started.id})
+	return true
+}
+
+func ownsOp(tok *api.APIToken, o api.Operation) bool { return o.Owner != "" && o.Owner == tok.ID }
+
 func opVisible(tok *api.APIToken, o api.Operation) bool {
+	if ownsOp(tok, o) {
+		return true
+	}
 	if o.Box != "" {
 		return tok.AllowsBox(o.Box)
 	}
@@ -28,7 +73,7 @@ func (s *Server) opVisibleForToken(tok *api.APIToken, o api.Operation) bool {
 	if !opVisible(tok, o) {
 		return false
 	}
-	if tok.Environment == "" {
+	if tok.Environment == "" || ownsOp(tok, o) {
 		return true
 	}
 	if o.Environment != "" {

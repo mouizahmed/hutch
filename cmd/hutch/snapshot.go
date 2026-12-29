@@ -26,19 +26,25 @@ when it was saved. It stays until you delete it, after the box changes or is gon
 too. Start a box from it with hutch new --from <name>.`,
 		GroupID: "boxes",
 	}
+	var detach bool
 	save := &cobra.Command{
 		Use:   "save <box> <name>",
 		Short: "Save a box as it is now; a running one runs on",
 		Args:  cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			p := api.SnapshotParams{Box: args[0], Name: args[1]}
+			if detach {
+				return v1Start(ctx, sess, "/v1/snapshots", p)
+			}
 			var sn api.Snapshot
-			if err := v1Do(ctx, sess, http.MethodPost, "/v1/snapshots", api.SnapshotParams{Box: args[0], Name: args[1]}, &sn); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPost, "/v1/snapshots", p, &sn); err != nil {
 				return err
 			}
 			fmt.Printf("%s saved from %s, %s\n  hutch new --from %s\n", sn.Name, sn.Box, mib(int(sn.SizeBytes>>20)), sn.Name)
 			return nil
 		}),
 	}
+	save.Flags().BoolVar(&detach, "detach", false, detachHelp)
 	var env string
 	var asJSON bool
 	ls := &cobra.Command{

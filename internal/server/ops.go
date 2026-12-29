@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -74,6 +75,12 @@ type operation struct {
 	// waitingForRoom allows give-up only before initial placement. Guarded by mu.
 	waitingForRoom bool
 
+	// begun is closed once the work is past its refusals: it has a place, or waits.
+	begun     chan struct{}
+	beginOnce sync.Once
+	// idem and fingerprint are the idempotency key it works for. Guarded by idemStart.
+	idem, fingerprint string
+
 	mu      sync.Mutex
 	info    api.Operation
 	err     error // what ended it, as fn returned it: its rpc.Kind survives
@@ -116,6 +123,9 @@ func (s *Server) setOpWaiting(o *operation, what string, waitingForRoom bool) {
 	o.waitingForRoom = waitingForRoom
 	info := o.info
 	o.mu.Unlock()
+	if what != "" {
+		o.beginOnce.Do(func() { close(o.begun) })
+	}
 	s.publishOp(info)
 }
 
@@ -139,7 +149,9 @@ func newOpID() string {
 	return "op-" + hex.EncodeToString(b)
 }
 
-func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
+// startOp starts fn as an operation. by is the token that may read it whatever
+// else it can see.
+func (s *Server) startOp(kind, box string, fn opFunc, by ...*api.APIToken) (*operation, error) {
 	r := s.ops
 	// A stop doesn't wait for what is started again later by itself.
 	waitedFor := kind != api.OpDefaultTemplate && kind != api.OpGC
@@ -158,8 +170,11 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 		return nil, errors.New("this machine is handing the lead to another: try again in a minute")
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	o := &operation{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}),
+	o := &operation{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}), begun: make(chan struct{}),
 		info: api.Operation{ID: newOpID(), Kind: kind, Box: box, Environment: s.templateWorkOf(kind, box), State: api.OperationRunning, Started: time.Now().UTC()}}
+	if len(by) > 0 && by[0] != nil {
+		o.info.Owner = by[0].ID
+	}
 	ctx, err := s.live.begin(ctx, o.info.ID, fmt.Sprintf("operation %s (%s)", o.info.ID, kind), o.info.Environment)
 	if err == nil {
 		err = s.store.putOp(o.info)
@@ -384,42 +399,136 @@ func (s *Server) asOp(kind string, boxOf func(json.RawMessage) string, h rpc.Han
 	}
 }
 
+// begin marks ctx's operation as past its refusals.
+func begin(ctx context.Context) {
+	if o, _ := ctx.Value(opKey{}).(*operation); o != nil {
+		o.beginOnce.Do(func() { close(o.begun) })
+	}
+}
+
+// detachedKey marks a caller that asked for the operation's ID, not its result.
+type detachedKey struct{}
+
+func detach(ctx context.Context) context.Context {
+	return context.WithValue(ctx, detachedKey{}, true)
+}
+
+func detached(ctx context.Context) bool { return ctx.Value(detachedKey{}) != nil }
+
+// opStarted is what a detached caller gets in place of a result.
+type opStarted struct {
+	id       string
+	replayed bool
+}
+
+func (e *opStarted) Error() string { return "started operation " + e.id }
+
+// started answers a detached caller: with what refused the work, if it ended
+// before it began, else with an *opStarted.
+func (o *operation) started(ctx context.Context, repeat bool) error {
+	select {
+	case <-o.begun:
+	case <-o.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-o.begun:
+	default:
+		if _, err := o.outcome(); err != nil {
+			return err
+		}
+	}
+	return &opStarted{o.info.ID, repeat}
+}
+
+// idemRequest is a create's idempotency key and what it stands for.
+type idemRequest struct {
+	tok     *api.APIToken
+	op, key string
+	req     any
+}
+
+// startKeyed is startOp for a create. A detached repeat of a key still being
+// worked on joins that operation instead of starting one.
+func (s *Server) startKeyed(ctx context.Context, kind, box string, c idemRequest, fn opFunc) (_ *operation, joined bool, _ error) {
+	if c.key == "" {
+		o, err := s.startOp(kind, box, fn, c.tok)
+		return o, false, err
+	}
+	fingerprint, err := idemFingerprint(c.op, c.req)
+	if err != nil {
+		return nil, false, err
+	}
+	name := idemName(c.tok, c.op, c.key)
+	s.idemStart.Lock()
+	defer s.idemStart.Unlock()
+	var prior *operation
+	s.ops.mu.Lock()
+	for _, o := range s.ops.ops {
+		if o.idem == name && o.snapshot().State == api.OperationRunning {
+			prior = o
+		}
+	}
+	s.ops.mu.Unlock()
+	if prior != nil && detached(ctx) {
+		if prior.fingerprint != fingerprint {
+			return nil, false, statusError{http.StatusUnprocessableEntity, errIdempotencyMismatch}
+		}
+		return prior, true, nil
+	}
+	o, err := s.startOp(kind, box, fn, c.tok)
+	if err == nil && prior == nil {
+		o.idem, o.fingerprint = name, fingerprint
+	}
+	return o, false, err
+}
+
 // idempotentOp runs an idempotent create as an operation of kind on box, for
 // callers that answer with a result rather than a stream (POST /v1/boxes, MCP).
 // A caller that goes away gets ctx's error and leaves the operation running; its
-// result is still recorded under the idempotency key.
-func idempotentOp[T any](ctx context.Context, s *Server, kind, box string, do func(context.Context) (T, int, bool, error)) (T, int, bool, error) {
-	type outcome struct {
-		res      T
-		status   int
-		replayed bool
-	}
+// result is still recorded under the idempotency key. A detached one gets an
+// *opStarted.
+func idempotentOp[T any](ctx context.Context, s *Server, kind, box string, c idemRequest, do func(context.Context) (T, int, error)) (T, int, bool, error) {
 	var zero T
-	op, err := s.startOp(kind, box, func(opCtx context.Context, _ *rpc.Out) (any, error) {
-		res, status, replayed, err := do(keepLoginLimit(opCtx, ctx))
+	var status int
+	var replayed bool
+	op, joined, err := s.startKeyed(ctx, kind, box, c, func(opCtx context.Context, _ *rpc.Out) (any, error) {
+		res, code, again, err := idempotent(s, c.tok, c.op, c.key, c.req, func() (T, int, error) {
+			return do(keepLoginLimit(opCtx, ctx))
+		})
+		status, replayed = code, again
 		if err != nil {
-			return nil, statusError{status, err}
+			return nil, statusError{code, err}
 		}
-		return outcome{res, status, replayed}, nil
+		return res, nil
 	})
-	if err != nil {
-		return zero, 0, false, err
-	}
-	select {
-	case <-op.done:
-	case <-ctx.Done():
-		return zero, 0, false, ctx.Err()
-	}
-	v, err := op.outcome()
-	if err != nil {
-		var se statusError
-		if errors.As(err, &se) {
-			return zero, se.status, false, se.err
+	if err == nil && detached(ctx) {
+		err = op.started(ctx, joined)
+		var started *opStarted
+		if errors.As(err, &started) {
+			select {
+			case <-op.done:
+				started.replayed = joined || replayed
+			default:
+			}
 		}
-		return zero, 0, false, err
+	} else if err == nil {
+		select {
+		case <-op.done:
+			var v any
+			if v, err = op.outcome(); err == nil {
+				return v.(T), status, replayed, nil
+			}
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 	}
-	o := v.(outcome)
-	return o.res, o.status, o.replayed, nil
+	var se statusError
+	if errors.As(err, &se) {
+		return zero, se.status, false, se.err
+	}
+	return zero, 0, false, err
 }
 
 type statusError struct {
@@ -563,19 +672,19 @@ func (s *store) putOp(o api.Operation) error {
 	if o.Ended != nil {
 		ended = o.Ended.UTC()
 	}
-	_, err := s.writeDB.Exec(`INSERT INTO operations (id, kind, box, environment_id, state, started, ended, error, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.writeDB.Exec(`INSERT INTO operations (id, kind, box, environment_id, state, started, ended, error, result, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET state = excluded.state, ended = excluded.ended, error = excluded.error, result = excluded.result`,
-		o.ID, o.Kind, o.Box, o.Environment, o.State, o.Started.UTC(), ended, o.Error, string(o.Result))
+		o.ID, o.Kind, o.Box, o.Environment, o.State, o.Started.UTC(), ended, o.Error, string(o.Result), o.Owner)
 	return err
 }
 
-const opColumns = `id, kind, box, environment_id, state, started, ended, error, result`
+const opColumns = `id, kind, box, environment_id, state, started, ended, error, result, owner`
 
 func scanOp(r interface{ Scan(...any) error }) (api.Operation, error) {
 	var o api.Operation
 	var ended sql.NullTime
 	var result string
-	if err := r.Scan(&o.ID, &o.Kind, &o.Box, &o.Environment, &o.State, &o.Started, &ended, &o.Error, &result); err != nil {
+	if err := r.Scan(&o.ID, &o.Kind, &o.Box, &o.Environment, &o.State, &o.Started, &ended, &o.Error, &result, &o.Owner); err != nil {
 		return o, err
 	}
 	if ended.Valid {

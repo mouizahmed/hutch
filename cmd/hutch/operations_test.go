@@ -240,3 +240,35 @@ func TestCtrlCGivesUpAQueuedCreate(t *testing.T) {
 		})
 	}
 }
+
+// --detach prints the operation's ID alone on stdout, for a script.
+func TestDetachPrintsTheOperationID(t *testing.T) {
+	sess := testPeer(t, rpc.Mux{api.BoxNewBatch: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+		var p api.BoxBatchParams
+		if err := rpc.Decode(raw, &p); err != nil || !p.Detach {
+			return nil, errors.New("asked to wait")
+		}
+		return api.OperationStarted{Operation: "op-1"}, nil
+	}}, v1Stream(t, answers{"POST /v1/boxes/b/move": func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Prefer") != "respond-async" {
+			http.Error(w, "asked to wait", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"operation":"op-2"}`)
+	}}))
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = write
+	defer func() { os.Stdout = stdout }()
+	created := startBoxes(t.Context(), sess, api.BoxBatchParams{Count: 1})
+	moved := v1Start(t.Context(), sess, "/v1/boxes/b/move", nil)
+	write.Close()
+	printed, _ := io.ReadAll(read)
+	if created != nil || moved != nil || string(printed) != "op-1\nop-2\n" {
+		t.Fatalf("printed %q, errors %v and %v", printed, created, moved)
+	}
+}

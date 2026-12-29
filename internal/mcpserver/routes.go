@@ -398,6 +398,10 @@ func (t RouteTool) request(schema map[string]any, raw json.RawMessage) (method, 
 		header.Set("Idempotency-Key", fmt.Sprint(key))
 		delete(args, "idempotency_key")
 	}
+	if args["wait"] == false {
+		header.Set("Prefer", "respond-async")
+	}
+	delete(args, "wait")
 	if t.pick != nil {
 		op = t.pick(args)
 	}
@@ -454,7 +458,8 @@ func (s *Server) toolRoute(ctx context.Context, t RouteTool, raw json.RawMessage
 	if status >= 300 {
 		return routeError(t.Name, status, reply), nil
 	}
-	if t.answer != nil {
+	// A call that didn't wait is answered with its operation, not the result.
+	if t.answer != nil && header.Get("Prefer") == "" {
 		v, err := t.answer(status, reply)
 		if err == nil {
 			reply, err = json.Marshal(v)

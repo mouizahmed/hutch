@@ -82,6 +82,24 @@ func validIdempotencyKey(key string) error {
 	return nil
 }
 
+func idemFingerprint(op string, req any) (string, error) {
+	raw, err := json.Marshal(struct {
+		Op  string `json:"op"`
+		Req any    `json:"req"`
+	}{op, req})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), err
+}
+
+// idemName is one token's key for one kind of create.
+func idemName(tok *api.APIToken, op, key string) string {
+	owner := ""
+	if tok != nil {
+		owner = tok.ID
+	}
+	return owner + "\x00" + op + "\x00" + key
+}
+
 // Only a successful result is kept, so a call that failed can be retried with its key.
 // With no key it just runs do.
 func idempotent[T any](s *Server, tok *api.APIToken, op, key string, req any, do func() (T, int, error)) (res T, status int, replayed bool, err error) {
@@ -98,21 +116,16 @@ func idempotentKept[T any](s *Server, tok *api.APIToken, op, key string, req any
 	if err := validIdempotencyKey(key); err != nil {
 		return res, http.StatusBadRequest, false, err
 	}
-	raw, err := json.Marshal(struct {
-		Op  string `json:"op"`
-		Req any    `json:"req"`
-	}{op, req})
+	fingerprint, err := idemFingerprint(op, req)
 	if err != nil {
 		return res, 0, false, err
 	}
-	sum := sha256.Sum256(raw)
-	fingerprint := hex.EncodeToString(sum[:])
 	owner := ""
 	if tok != nil {
 		owner = tok.ID
 	}
 
-	unlock := s.idem.lock(owner + "\x00" + op + "\x00" + key)
+	unlock := s.idem.lock(idemName(tok, op, key))
 	defer unlock()
 
 	stored, result, found, err := s.store.idempotencyKey(owner, op, key)

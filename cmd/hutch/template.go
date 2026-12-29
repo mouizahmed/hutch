@@ -228,6 +228,7 @@ func environmentCommands() *cobra.Command {
 type buildFlags struct {
 	env, ref, disk string
 	size           sizeFlags
+	detach         bool
 }
 
 func (f *buildFlags) register(c *cobra.Command) {
@@ -235,6 +236,7 @@ func (f *buildFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.ref, "ref", "", "branch, tag or commit of the repository at /workspace to build (default: the environment's)")
 	f.size.register(c, "vCPUs of the template and its boxes, instead of hutch.toml's", "memory of the template and its boxes, like 8G, instead of hutch.toml's")
 	c.Flags().StringVar(&f.disk, "disk", "", "disk of the template and its boxes, like 50G, instead of hutch.toml's")
+	c.Flags().BoolVar(&f.detach, "detach", false, detachHelp)
 }
 
 func (f *buildFlags) run(ctx context.Context, sess *yamux.Session, route string, out *templateDone) (api.Environment, error) {
@@ -259,6 +261,9 @@ func (f *buildFlags) run(ctx context.Context, sess *yamux.Session, route string,
 	}
 	if note := notBuilt(e, f.ref); note != "" {
 		fmt.Fprintln(os.Stderr, note)
+	}
+	if f.detach {
+		return e, v1Start(ctx, sess, environmentPath(e.ID, route), req)
 	}
 	return e, v1Operation(ctx, sess, environmentPath(e.ID, route), req, out, os.Stdout)
 }
@@ -304,7 +309,7 @@ func templateCommands() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			e, err := buildWith.run(ctx, sess, "template-build", &templateDone{})
-			if err == nil {
+			if err == nil && !buildWith.detach {
 				fmt.Printf("\nLook around: hutch template shell --env %[1]s\nFreeze it:   hutch template publish --env %[1]s\n", e.Slug)
 			}
 			return err
@@ -319,7 +324,7 @@ func templateCommands() *cobra.Command {
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var done templateDone
 			e, err := snapWith.run(ctx, sess, "template-publish", &done)
-			if err == nil {
+			if err == nil && !snapWith.detach {
 				fmt.Printf("New boxes in this environment start from v%d: hutch new --env %s \"<prompt>\"\n", done.Template.Version, e.Slug)
 			}
 			return err
