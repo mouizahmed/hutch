@@ -9,6 +9,7 @@ package integration
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -263,5 +264,73 @@ i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" 
 		p1, p2 := spread(m.pauses)
 		t.Logf("TABLE %s | %s | %s / %s | %d / %d | %d / %d | %s / %s", backend, op,
 			t1.Round(time.Millisecond), t2.Round(time.Millisecond), h1, h2, d1, d2, p1, p2)
+	}
+}
+
+// filledProgram holds as many MB as its argument says. /?s=N on port 19557
+// changes every page of it, and answers how many had something else than the
+// last N; port 19558 echoes for the pause watcher.
+const filledProgram = `const m = Buffer.alloc(process.argv[2] * 2 ** 20, 7), http = require("http"), net = require("net");
+let was = m.readUInt32LE(0);
+net.createServer(c => c.pipe(c)).listen(19558, "0.0.0.0");
+http.createServer((q, r) => {
+  const s = +new URL(q.url, "http://x").searchParams.get("s");
+  let bad = 0;
+  for (let i = 0; i < m.length; i += 4096) { if (m.readUInt32LE(i) !== was) bad++; m.writeUInt32LE(s, i); }
+  was = s;
+  r.end(String(bad));
+}).listen(19557, "127.0.0.1");`
+
+// How long a checkpoint stops a box, by the memory it changed: its first one
+// since it booted, and a later one (HUTCH-432).
+func TestCheckpointPause(t *testing.T) {
+	disposableRuntime(t)
+	backend := os.Getenv("HUTCH_TEST_BACKEND")
+	for held := range strings.SplitSeq(cmp.Or(os.Getenv("HUTCH_TEST_HELD_MB"), "512"), ",") {
+		t.Run(held, func(t *testing.T) {
+			mb, err := strconv.Atoi(held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := fmt.Sprintf("pause-%d-%d", mb, time.Now().Unix())
+			cleanupRuntimeBox(t, id)
+			var b api.Box
+			mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 2, MemMiB: mb + 1024}, &b)
+			inBox(t, id, `printf %s "$1" >filled.js; nohup node filled.js "$2" >/tmp/filled.log 2>&1 </dev/null &
+i=0; until curl -fs 'localhost:19557/?s=1' >/dev/null; do i=$((i+1)); test "$i" -lt 300 || exit 1; sleep 0.2; done`, filledProgram, held)
+			var boxes []api.Box
+			mustCall(t, api.BoxList, struct{}{}, &boxes)
+			i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.ID == id })
+			if i < 0 || boxes[i].ReachIP == "" {
+				t.Fatalf("no address for %s", id)
+			}
+			for n, save := range []string{"first", "later", "later"} {
+				if bad := inBox(t, id, fmt.Sprintf("curl -fsS 'localhost:19557/?s=%d'", n+2)); bad != "0" {
+					t.Fatalf("%s pages of the box's memory changed by themselves", bad)
+				}
+				resumed := watchPause(t, boxes[i].ReachIP)
+				started := time.Now()
+				remote(t, "hutchd", "box", "checkpoint", id)
+				took := time.Since(started)
+				paused := resumed()
+				t.Logf("PAUSE %s %d MB, %s save: paused %s of %s", backend, mb, save, paused, took.Round(time.Millisecond))
+				if limit := 15*time.Second + time.Duration(mb)*10*time.Millisecond; paused > limit {
+					t.Errorf("a checkpoint with %d MB changed paused the box for %s, over %s", mb, paused, limit)
+				}
+			}
+			if high := remote(t, "sudo", "sh", "-c", quoteRemote("cat /sys/fs/cgroup/firecracker/*"+id+"*/memory.high 2>/dev/null || true")); strings.Contains(high, "max") {
+				t.Error("the box's memory limit wasn't put back")
+			}
+			// What was saved is what the box had.
+			mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+			inBox(t, id, "nohup curl -fsS 'localhost:19557/?s=9' >/tmp/bad 2>&1 </dev/null &")
+			bad := ""
+			for end := time.Now().Add(5 * time.Minute); bad == "" && time.Now().Before(end); time.Sleep(time.Second) {
+				bad = inBox(t, id, "cat /tmp/bad")
+			}
+			if bad != "0" {
+				t.Errorf("%q pages of the box's memory are wrong after a sleep", bad)
+			}
+		})
 	}
 }

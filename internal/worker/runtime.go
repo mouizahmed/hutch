@@ -208,7 +208,10 @@ func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) error 
 	return nil
 }
 
-func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume(ctx) }
+func (r microVM) resume(ctx context.Context, b *Box) {
+	r.w.running(b).api.Resume(ctx)
+	r.w.limitMemory(b, true)
+}
 func (r microVM) pause(ctx context.Context, b *Box) error {
 	return r.w.running(b).api.Pause(ctx)
 }

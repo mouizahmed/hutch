@@ -742,6 +742,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm, leaveRunning bo
 		}
 	}
 	w.syncGuest(ctx, b)
+	w.limitMemory(b, false)
 	state, diff, err := m.snapshot(ctx)
 	at, resumed := time.Now().UTC(), false
 	fail := func(err error) error {
@@ -749,6 +750,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm, leaveRunning bo
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
 		b.BaseMem, b.Fresh = "", false
+		defer w.limitMemory(b, true)
 		if resumed {
 			return err
 		}
@@ -788,6 +790,12 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm, leaveRunning bo
 		if err := applyDiff(mem, mem); err != nil {
 			return fail(err)
 		}
+		// Until it's on disk the limit would slow the box down.
+		if leaveRunning {
+			if err := disk.SyncOne(mem); err != nil {
+				return fail(err)
+			}
+		}
 	}
 	if err := os.Rename(state, filepath.Join(gen, "vmstate")); err != nil {
 		return fail(err)
@@ -799,6 +807,9 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm, leaveRunning bo
 		return fail(err)
 	}
 	b.Generation, b.Checkpointed, b.Fresh = b.Generation+1, at, false
+	if leaveRunning {
+		w.limitMemory(b, true)
+	}
 	return nil
 }
 
