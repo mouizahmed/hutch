@@ -281,7 +281,7 @@ func (s *Server) grantsFor(ctx context.Context, creds []string, profile, source,
 	return creds, s.allowGrant(ctx, p)
 }
 
-// noLoginsKey marks a request whose API token lacks the logins scope.
+// noLoginsKey holds why a request may give no box a login.
 type noLoginsKey struct{}
 
 // profileLimitKey holds the ID of the API token a request came with, when the
@@ -293,7 +293,7 @@ type profileLimitKey struct{}
 // without admin no network looser than the box would get on its own.
 func limitLogins(ctx context.Context, tok *api.APIToken) context.Context {
 	if !tok.HasScope("logins") {
-		ctx = context.WithValue(ctx, noLoginsKey{}, true)
+		ctx = context.WithValue(ctx, noLoginsKey{}, errNoLoginsScope)
 	}
 	if !tok.HasScope("admin") {
 		ctx = context.WithValue(ctx, noAdminKey{}, true)
@@ -311,10 +311,8 @@ func keepLoginLimit(ctx, request context.Context) context.Context {
 }
 
 func needLogins(ctx context.Context) error {
-	if lacks, _ := ctx.Value(noLoginsKey{}).(bool); lacks {
-		return errNoLoginsScope
-	}
-	return nil
+	err, _ := ctx.Value(noLoginsKey{}).(error)
+	return err
 }
 
 var errNoLoginsScope = rpc.Errorf(rpc.Forbidden, "forbidden: token lacks logins scope")

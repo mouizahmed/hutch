@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 func TestAllowRulesValidation(t *testing.T) {
@@ -90,5 +92,21 @@ func TestBuildFilterRulesAllowlistAndOpen(t *testing.T) {
 	denyRules := buildFilterRules(nil, "deny")
 	if !strings.Contains(denyRules, "-A FORWARD -i tap0 -j DROP\n") {
 		t.Fatalf("deny rules must drop all direct FORWARD egress:\n%s", denyRules)
+	}
+}
+
+// A restricted box hears nothing on a connection it opened, but from allowed targets.
+func TestBuildFilterRulesCutBothWays(t *testing.T) {
+	const drop = "-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j DROP\n"
+	const answer = "-A FORWARD ! -i tap0 -s 1.1.1.1/32 -p tcp --sport 443 -j ACCEPT\n"
+	for _, mode := range []string{"deny", "allowlist"} {
+		rules := buildFilterRules([]string{"1.1.1.1:443"}, keys.EgressMode(mode))
+		allowed, cut, open := strings.Index(rules, answer), strings.Index(rules, drop), strings.Index(rules, "-A FORWARD ! -i tap0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT")
+		if allowed < 0 || cut < allowed || open < cut {
+			t.Errorf("%s: want the allowed target's answers, then the drop, then the accept:\n%s", mode, rules)
+		}
+	}
+	if rules := buildFilterRules(nil, "open"); strings.Contains(rules, drop) {
+		t.Errorf("open rules drop what answers a box:\n%s", rules)
 	}
 }

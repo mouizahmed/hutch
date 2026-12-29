@@ -241,3 +241,49 @@ func TestAddGrantNeedsLoginsScope(t *testing.T) {
 		}
 	}
 }
+
+// A token limited to some boxes, admin or not, makes them without logins: else
+// it could delete its box and make it again with every one.
+func TestBoxLimitedTokenGivesNoLogins(t *testing.T) {
+	type m = map[string]any
+	for _, scopes := range [][]string{{"admin"}, {"boxes:read", "boxes:write", "exec", "run", "logins"}} {
+		s := newScopeServer(t)
+		tok, err := s.createToken(api.TokenCreateParams{Name: "t", Scopes: scopes, Boxes: []string{"n1", "n2", "bare", "on-default"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := s.grants(t)
+		for _, tc := range []struct {
+			path string
+			body m
+		}{
+			{"/v1/boxes", m{"id": "n1", "image": "ubuntu", "credentials": []string{"*"}}},
+			{"/v1/boxes", m{"id": "n1", "image": "ubuntu", "thread": m{"agent": "claude", "provider": "gw"}}},
+			{"/v1/run", m{"image": "ubuntu", "command": "true", "credentials": []string{"*"}}},
+			{"/v1/boxes/bare/fork", m{"name": "n1", "credentials": []string{"*"}}},
+			{"/v1/boxes/on-default/fork", m{"name": "n1"}},
+			{"/v1/boxes", m{"id": "n1", "from": "on-default"}},
+		} {
+			if status, body := s.post(t, tok.Secret, tc.path, tc.body); status != http.StatusForbidden {
+				t.Errorf("%v: %s %v = %d %s", scopes, tc.path, tc.body, status, body)
+			}
+		}
+		if len(s.made) > 0 || s.grants(t) != before {
+			t.Errorf("%v: refused requests touched %v; grants %s, were %s", scopes, s.made, s.grants(t), before)
+		}
+		for _, tc := range []struct {
+			box, path string
+			body      m
+		}{
+			{"n1", "/v1/boxes", m{"id": "n1", "image": "ubuntu"}},
+			{"n2", "/v1/boxes/bare/fork", m{"name": "n2"}},
+		} {
+			if status, body := s.post(t, tok.Secret, tc.path, tc.body); status != http.StatusCreated {
+				t.Fatalf("%v: %s = %d %s", scopes, tc.path, status, body)
+			}
+			if got, err := s.store.boxCredentials(tc.box); err != nil || len(got) != 0 {
+				t.Errorf("%v: %s's grants = %v, %v; want none", scopes, tc.box, got, err)
+			}
+		}
+	}
+}

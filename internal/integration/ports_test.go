@@ -358,6 +358,8 @@ i=0; until ss -ltn | grep -q ':8000 '; do i=$((i+1)); test "$i" -lt 100 || exit 
 		}
 	}
 	exchange()
+	// A blocked box is still reached every way, open or new.
+	s.must("PATCH", "/v1/boxes/"+id+"/network", map[string]any{"egress": "deny"}, nil)
 	for range 3 {
 		time.Sleep(2 * time.Second)
 		remote(t, "hutchd", "box", "checkpoint", id)

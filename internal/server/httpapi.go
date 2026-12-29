@@ -622,6 +622,8 @@ var errFromWorktree = rpc.Errorf(rpc.Invalid, "from_worktree is a worktree of wo
 
 var errBoxLimited = errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
 
+var errBoxLimitedLogins = rpc.Errorf(rpc.Forbidden, "forbidden: a token limited to some boxes can't give a box logins")
+
 // authorizeWorkFrom runs before looking up the source, including for dry runs.
 func (s *Server) authorizeWorkFrom(tok *api.APIToken, req createBoxHTTPRequest) (int, error) {
 	if !tok.HasScope("boxes:read") || !tok.AllowsBox(req.WorkFrom) {
@@ -711,13 +713,17 @@ func checkThreadFields(at, agent, cmd, model, provider string) error {
 }
 
 // requestLogins defaults non-admin tokens to no logins, and requires logins
-// scope for explicit grants. Unasked, an admin's fork keeps its source's
-// logins, and without a source the server's settle chooses.
-// A fork cannot widen or narrow its source's grants.
+// scope for explicit grants; a token limited to some boxes gets none. Unasked,
+// an admin's fork keeps its source's logins, and without a source the server's
+// settle chooses. A fork cannot widen or narrow its source's grants.
 func (s *Server) requestLogins(tok *api.APIToken, requested []string, source string) ([]string, int, error) {
-	omitted := !tok.HasScope("admin") && requested == nil
+	limited := tok != nil && len(tok.Boxes) > 0
+	omitted := (limited || !tok.HasScope("admin")) && requested == nil
 	if omitted {
 		requested = []string{}
+	}
+	if len(requested) > 0 && limited {
+		return nil, http.StatusForbidden, errBoxLimitedLogins
 	}
 	if len(requested) > 0 && !tok.HasScope("logins") {
 		return nil, http.StatusForbidden, errNoLoginsScope
@@ -749,6 +755,9 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 		}
 	}
 	if err := s.forkLogins(source, requested); err != nil {
+		if omitted && had != nil && limited {
+			return nil, http.StatusForbidden, fmt.Errorf("%w, and %s holds some (%s)", errBoxLimitedLogins, source, strings.Join(unqualifiedGrants(had), ", "))
+		}
 		if omitted && had != nil {
 			return nil, http.StatusForbidden, fmt.Errorf("forbidden: %s holds logins (%s); a token without admin needs the logins scope and credentials naming them", source, strings.Join(unqualifiedGrants(had), ", "))
 		}
@@ -930,6 +939,9 @@ func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key
 // createBoxWithThread creates the box and starts the requested terminal in it,
 // for POST /v1/boxes and hutch_create_box alike.
 func (s *Server) createBoxWithThread(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (createBoxHTTPResponse, int, error) {
+	if tok != nil && len(tok.Boxes) > 0 {
+		ctx = context.WithValue(ctx, noLoginsKey{}, errBoxLimitedLogins)
+	}
 	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req), req.Environment); err != nil {
 		return createBoxHTTPResponse{}, status, err
 	}
@@ -1556,6 +1568,8 @@ func (s *Server) eventAllowed(e api.Event, tok *api.APIToken) bool {
 		return true
 	}
 	switch e.Type {
+	case api.EventSynced:
+		return true
 	case api.EventBox:
 		return e.Box != nil && tok.AllowsEnvironment(e.Box.Environment)
 	case api.EventBoxRemoved:
@@ -1593,10 +1607,13 @@ func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
 		return e.Thread == nil || tok.AllowsBox(e.Thread.Box)
 	case api.EventFinished:
 		return e.Thread != nil && tok.AllowsBox(e.Thread.Box)
+	case api.EventUsage:
+		return tok.AllowsBox(e.ID)
 	case api.EventOperation:
 		return e.Operation != nil && opVisible(tok, *e.Operation)
 	case api.EventUpgrade:
-		return tok.HasScope("admin")
+		// A skipped machine's reason may name any box on it.
+		return tok.HasScope("admin") && len(tok.Boxes) == 0
 	case api.EventMachineThreshold:
 		return true
 	default:
