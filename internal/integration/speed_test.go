@@ -314,7 +314,11 @@ i=0; until curl -fs 'localhost:19557/?s=1' >/dev/null; do i=$((i+1)); test "$i" 
 				took := time.Since(started)
 				paused := resumed()
 				t.Logf("PAUSE %s %d MB, %s save: paused %s of %s", backend, mb, save, paused, took.Round(time.Millisecond))
-				if limit := 15*time.Second + time.Duration(mb)*10*time.Millisecond; paused > limit {
+				limit := 15*time.Second + time.Duration(mb)*10*time.Millisecond
+				if backend == "firecracker" && mb <= 1024 {
+					limit = took / 2 // the box runs on while the rest is written
+				}
+				if paused > limit {
 					t.Errorf("a checkpoint with %d MB changed paused the box for %s, over %s", mb, paused, limit)
 				}
 			}
