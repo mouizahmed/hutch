@@ -43,6 +43,8 @@ type profileUpdateHTTPRequest struct {
 	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes and environments that take the profile move with it"`
 	DefaultAgent *string           `json:"default_agent,omitempty" doc:"Agent its boxes run when a thread names none; empty is claude"`
 	Models       map[string]string `json:"models,omitempty" doc:"Each named agent's model when a thread names none; an empty value removes it"`
+
+	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty" doc:"Each named agent's reasoning effort when a thread names none; an empty value removes it"`
 }
 
 func (s *Server) httpProfileUpdate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -52,7 +54,7 @@ func (s *Server) httpProfileUpdate(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 	prof, err := s.updateProfile(r.Context(), api.ProfileParams{Name: r.PathValue("name"), Rename: body.Rename,
-		DefaultAgent: body.DefaultAgent, Models: body.Models})
+		DefaultAgent: body.DefaultAgent, Models: body.Models, ReasoningEfforts: body.ReasoningEfforts})
 	if err != nil {
 		writeErr(w, err)
 		return

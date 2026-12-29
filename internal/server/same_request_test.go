@@ -752,7 +752,7 @@ var console = map[string][2]string{
 	"post /v1/boxes/{id}/fork":                           {"lib/api.ts|forkBox(|body:", "egress domains credentials"},
 	"patch /v1/boxes/{id}/network":                       {"lib/api.ts|patchNetwork(|body:", ""},
 	"post /v1/boxes/{id}/exec":                           {"lib/api.ts|interface ExecBody", "argv stdin detach"},
-	"post /v1/boxes/{id}/threads":                        {"lib/api.ts|createThread(|body:", "autonomy box environment files model profile provider resume"},
+	"post /v1/boxes/{id}/threads":                        {"lib/api.ts|createThread(|body:", "autonomy box environment files model profile provider reasoning_effort resume"},
 	"patch /v1/boxes/{id}/threads/{n}":                   {"lib/api.ts|renameThread(|JSON.stringify(", ""},
 	"post /v1/boxes/{id}/threads/{n}/send":               {"lib/api.ts|sendToThread(|JSON.stringify(", ""},
 	"put /v1/boxes/{id}/profile":                         {"lib/api.ts|setBoxProfile(|JSON.stringify(", ""},

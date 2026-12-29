@@ -13,7 +13,7 @@ func TestPiProviderLaunch(t *testing.T) {
 		{"anthropic", "anthropic-messages", "claude-sonnet-5-5"},
 		{"openai", "openai-completions", "qwen/qwen3-coder:exacto"},
 	} {
-		launch, err := piProviderLaunch("gateway", tt.model, &authRecord{Protocol: tt.protocol, BaseURL: "https://gateway.example/v1"}, "placeholder")
+		launch, err := piProviderLaunch("gateway", tt.model, "", &authRecord{Protocol: tt.protocol, BaseURL: "https://gateway.example/v1"}, "placeholder")
 		if err != nil {
 			t.Fatal(err)
 		}

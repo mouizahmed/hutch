@@ -46,17 +46,18 @@ func (s *Server) defaultAgent(box string, cfg *config.Config) string {
 	return s.profileDefaultAgent(prof)
 }
 
-func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(headless.Event) error) error {
+// prepareRun is p with the defaults it leaves out filled in, or why it's refused.
+func (s *Server) prepareRun(ctx context.Context, p api.RunParams) (api.RunParams, error) {
 	p.ID = strings.TrimSpace(p.ID)
 	if p.ID == "" {
-		return rpc.Errorf(rpc.Invalid, "box id is required")
+		return p, rpc.Errorf(rpc.Invalid, "box id is required")
 	}
 	if strings.TrimSpace(p.Prompt) == "" {
-		return rpc.Errorf(rpc.Invalid, "prompt is required")
+		return p, rpc.Errorf(rpc.Invalid, "prompt is required")
 	}
 	cfg, err := s.boxSettings(p.ID)
 	if err != nil {
-		return err
+		return p, err
 	}
 	if p.Agent == "" {
 		p.Agent = s.defaultAgent(p.ID, cfg)
@@ -66,9 +67,17 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		p.Model = s.defaultModel(p.ID, p.Agent, p.Provider, p.Model)
 	}
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
-		return rpc.Errorf(rpc.Invalid, "%w", err)
+		return p, rpc.Errorf(rpc.Invalid, "%w", err)
 	}
+	p.ReasoningEffort, err = s.threadEffort(ctx, s.boxProfile(p.ID), p.Agent, p.Provider, p.Model, p.ReasoningEffort, p.SessionID != "")
+	return p, err
+}
 
+func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(headless.Event) error) error {
+	p, err := s.prepareRun(ctx, p)
+	if err != nil {
+		return err
+	}
 	set := s.adapters()
 	b, err := s.store.box(p.ID)
 	if err != nil {
@@ -78,7 +87,7 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	if err != nil {
 		return err
 	}
-	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, set)
+	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, p.ReasoningEffort, set)
 	if err != nil {
 		return err
 	}
@@ -165,7 +174,13 @@ func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLa
 	if err != nil {
 		return nil, err
 	}
-	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, launch.model, p.SessionID, args...)
+	model := launch.model
+	if a := set[p.Agent]; a != nil {
+		var flags []string
+		model, flags = a.Effort(model, p.ReasoningEffort)
+		args = append(slices.Clone(args), flags...)
+	}
+	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, model, p.SessionID, args...)
 	if err != nil {
 		return nil, err
 	}

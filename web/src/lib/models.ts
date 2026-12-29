@@ -1,4 +1,4 @@
-import type { AgentInfo, ModelList, ModelProvider, Provider } from "./api.ts";
+import type { AgentInfo, ModelEntry, ModelList, ModelProvider, Provider } from "./api.ts";
 
 export interface ProfileModels {
   agents: AgentInfo[];
@@ -37,11 +37,27 @@ export function defaultProvider({ agents, providers }: Pick<ProfileModels, "agen
 
 /** The models agent can run through provider, or with none given, through its default. */
 export function agentModels(from: ProfileModels, agent: string, provider: string): string[] {
+  return [...new Set(agentEntries(from, agent, provider).map((m) => m.id))];
+}
+
+/** The reasoning efforts agent takes model at, "" being its default one; none when unknown. */
+export function modelEfforts(from: ProfileModels, agent: string, provider: string, model: string): string[] {
+  // Another provider's default model isn't this one's.
+  const id = model || (provider ? "" : from.agents.find((a) => a.name === agent)?.default_model);
+  return [...new Set(agentEntries(from, agent, provider).flatMap((m) => (m.id === id ? (m.reasoning_efforts?.[agent] ?? []) : [])))];
+}
+
+/** The chosen effort, while the model takes it. */
+export function keptEffort(levels: string[], chosen: string): string {
+  return levels.includes(chosen) ? chosen : "";
+}
+
+function agentEntries(from: ProfileModels, agent: string, provider: string): ModelEntry[] {
   const { models } = from;
   if (!models) return [];
   const via = provider || defaultProvider(from, agent);
   // A gateway's list is its own; an agent's logins are listed together.
   const gateway = models.lists.find((l) => l.name === `provider/${via}` && l.agents.includes(agent));
   const lists = gateway ? [gateway] : provider ? models.providers.filter((p) => p.name === provider) : models.lists.filter((l) => l.kind !== "provider");
-  return [...new Set(lists.flatMap((l) => (l.models ?? []).filter((m) => m.agents.includes(agent)).map((m) => m.id)))];
+  return lists.flatMap((l) => (l.models ?? []).filter((m) => m.agents.includes(agent)));
 }
