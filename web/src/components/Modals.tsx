@@ -485,7 +485,7 @@ export function CreateBoxModal({
             </div>
             {start === "agent" && (
               <div className="space-y-2">
-                <div className={`grid gap-3 ${efforts.length ? "grid-cols-2 sm:grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)_minmax(0,4fr)]" : "grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)]"}`}>
+                <div className={`grid gap-3 ${efforts.length ? "grid-cols-2" : "grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)]"}`}>
                   <div>
                     <label className={label}>Agent</label>
                     <PixelSelect
