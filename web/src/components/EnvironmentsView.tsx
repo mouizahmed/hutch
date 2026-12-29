@@ -338,7 +338,7 @@ export function EnvironmentDetailPage({
           <button
             type="button"
             disabled={templates.length === 0}
-            onClick={() => onNewBoxForEnvironment(environmentId)}
+            onClick={() => onNewBoxForEnvironment(environment.id)}
             title={templates.length === 0 ? "Publish a template version first" : undefined}
             className="inline-flex ui-button-primary items-center gap-1.5 border border-cta px-4 leading-none disabled:opacity-40"
           >
