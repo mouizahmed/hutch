@@ -1924,7 +1924,7 @@ type MachineLogsParams struct {
 }
 
 type RunParams struct {
-	ID              string          `json:"id"`
+	ID              string          `json:"id,omitempty"`
 	Agent           string          `json:"agent,omitempty"`
 	Prompt          string          `json:"prompt"`
 	Autonomy        agents.Autonomy `json:"autonomy,omitempty"`
@@ -1933,6 +1933,12 @@ type RunParams struct {
 	SessionID       string          `json:"session_id,omitempty"`
 	Dir             string          `json:"dir,omitempty"`
 	Provider        string          `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
+}
+
+// DetachedRun is the body that starts a run nobody waits for. Its path names the box.
+type DetachedRun struct {
+	RunParams
+	Detach bool `json:"detach"`
 }
 
 // States of a headless run.

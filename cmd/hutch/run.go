@@ -79,10 +79,8 @@ the box too.
 			}
 			if detach {
 				var r api.Run
-				if err := v1Do(ctx, sess, http.MethodPost, v1Path("boxes", p.ID, "run")+"?wake=1", struct {
-					api.RunParams
-					Detach bool `json:"detach"`
-				}{p, true}, &r); err != nil {
+				p.ID = ""
+				if err := v1Do(ctx, sess, http.MethodPost, v1Path("boxes", args[0], "run")+"?wake=1", api.DetachedRun{RunParams: p, Detach: true}, &r); err != nil {
 					return err
 				}
 				fmt.Println(r.ID)
@@ -177,12 +175,12 @@ following it. Continue one with hutch run <box> "<prompt>" --resume <session>.`,
 // showRun prints a run's events, and the new ones until it ends.
 func showRun(ctx context.Context, sess *yamux.Session, path string, stdout, stderr io.Writer) error {
 	formatter := newHeadlessFormatter(stdout, stderr, false)
-	for shown := 0; ; {
+	for shown, first := 0, true; ; first = false {
 		var r api.Run
 		if err := v1Do(ctx, sess, http.MethodGet, path, nil, &r); err != nil {
 			return err
 		}
-		if shown == 0 {
+		if first {
 			fmt.Fprintf(stderr, "> %s\n", termSafe(r.Prompt))
 		}
 		for ; shown < len(r.Events); shown++ {

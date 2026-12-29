@@ -111,6 +111,8 @@ export function conversationSteps(runs: Run[], events: Partial<Record<string, He
   return runSteps(
     runs.flatMap((r) => {
       const all: HeadlessEvent[] = [{ type: "prompt", text: r.prompt }, ...(events[r.id] ?? [])];
+      // One cut off never said it ended.
+      if (r.state !== "running") all.push({ type: "exit" });
       if (r.state === "stopped") all.push({ type: "stopped", text: r.error ? `Stopped: ${r.error}.` : "Stopped." });
       // The agent's own error says more.
       else if (r.state === "failed" && r.error && !all.some((ev) => ev.type === "error")) all.push({ type: "error", text: r.error });

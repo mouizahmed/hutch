@@ -76,6 +76,9 @@ test("replies are in the conversation they continue, the last used first", () =>
 });
 
 test("a conversation shows how each run ended", () => {
+  const call = { type: "tool_use", tool_name: "Bash", tool_id: "1", tool_input: { command: "sleep 9" } };
+  const cut = (state: Run["state"]) => conversationSteps([run("a", "a", { state })], { a: [call] }).flatMap((s) => (s.kind === "tool" ? [s.state] : []));
+  assert.deepEqual([cut("running"), cut("failed")], [["running"], ["stopped"]]);
   const steps = conversationSteps([run("a", "a", { state: "failed", error: "hutchd restarted while it ran" }), run("a2", "a", { state: "stopped" })], { a: [{ type: "text", text: "hi" }] });
   assert.deepEqual(steps, [
     { kind: "prompt", text: "a" },

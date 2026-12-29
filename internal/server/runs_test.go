@@ -130,7 +130,7 @@ func TestRunsAreKeptAsConversations(t *testing.T) {
 	if code, body := call("POST", "/v1/boxes/b1/run", map[string]any{"prompt": "first", "agent": "claude"}); code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
-	code, body := call("POST", "/v1/boxes/b1/run", map[string]any{"prompt": "second", "agent": "claude", "session_id": "s1", "detach": true})
+	code, body := call("POST", "/v1/boxes/b1/run", api.DetachedRun{RunParams: api.RunParams{Prompt: "second", Agent: "claude", SessionID: "s1"}, Detach: true})
 	if code != http.StatusAccepted {
 		t.Fatalf("detached: %d %s", code, body)
 	}
