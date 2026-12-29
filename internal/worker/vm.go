@@ -4,10 +4,12 @@ package worker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -110,7 +112,7 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 		"--cgroup-version", "2",
 		// A VM holds at most its memory plus the VMM's own: a runaway one is
 		// throttled, not allowed to take the worker's memory.
-		"--cgroup", fmt.Sprintf("memory.high=%d", int64(b.MemMiB+vmmOverheadMiB)<<20),
+		"--cgroup", "memory.high="+memoryHigh(b),
 		// Firecracker 1.x installs its seccomp filter by default (each thread
 		// shows Seccomp: 2): never pass --no-seccomp (TestSeccompOn).
 		"--", "--api-sock", jailAPI, "--log-path", jailLog)
@@ -240,7 +242,7 @@ func (m *vm) snapshot(ctx context.Context) (state, mem string, err error) {
 		return "", "", err
 	}
 	diff := m.box.BaseMem != "" || m.box.Fresh
-	if err := m.api.CreateSnapshot(ctx, diff, jailSnap+"/vmstate", jailSnap+"/mem"); err != nil {
+	if err := m.api.CreateSnapshot(ctx, cmp.Or(m.box.FCVersion, m.w.FCVersion), diff, jailSnap+"/vmstate", jailSnap+"/mem"); err != nil {
 		return "", "", err
 	}
 	return filepath.Join(m.jail, jailSnap, "vmstate"), filepath.Join(m.jail, jailSnap, "mem"), nil
@@ -347,6 +349,21 @@ func killProcesses(cgroup string, pid int, owned bool) {
 	}
 	for i := 0; i < 500 && slices.ContainsFunc(pids, processAlive); i++ {
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func memoryHigh(b *Box) string { return strconv.Itoa((b.MemMiB + vmmOverheadMiB) << 20) }
+
+// limitMemory puts a box's memory limit back, or lifts it for a snapshot: what
+// Firecracker writes counts as the box's until it's on disk, so under the limit
+// the box stays paused for as long as the disk takes.
+func (w *Worker) limitMemory(b *Box, on bool) {
+	high := "max"
+	if on {
+		high = memoryHigh(b)
+	}
+	if err := os.WriteFile(filepath.Join(w.fcCgroup(b.ID), "memory.high"), []byte(high), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("%s: set its memory limit to %s: %v", b.ID, high, err)
 	}
 }
 

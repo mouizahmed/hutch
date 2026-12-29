@@ -22,7 +22,7 @@ These apply to the current release; each guide says where one affects what you'r
 
 - Machines are x86_64 only. The CLI runs on Linux, macOS, and Windows, on amd64 and arm64.
 - Outbound internet from boxes is open unless you [restrict it](networking.md#what-a-box-can-reach).
-- A box that uses much memory stops for seconds while it's [checkpointed](concepts.md#firecracker-and-gvisor).
+- A box that changes gigabytes of memory stops for seconds while it's [checkpointed](concepts.md#firecracker-and-gvisor).
 - A lead that dies isn't replaced automatically: you promote a worker with `hutch machine lead --from-backup`. See [backups and recovery](backups.md#a-lost-lead).
 - On native Windows, `hutch cloud` and `hutch local` move code, but not agent conversations.
 - Without a backup bucket, losing a machine loses its boxes.

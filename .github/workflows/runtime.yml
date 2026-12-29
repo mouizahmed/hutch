@@ -227,7 +227,7 @@ jobs:
             overlaps-*) run='^TestOverlaps$'; export HUTCH_TEST_SHARD="${PART#overlaps-}/3" ;;
             inputs) run='^TestInputs$' ;;
             snapshots) run='^(TestSnapshots|TestSnapshotBatchQueuesAndCancels|TestBadTemplateCanBeReplaced|TestReinstallSameBuild)$' ;;
-            speed) run='^TestSpeed$' ;;
+            speed) run='^(TestSpeed|TestCheckpointPause)$' ;;
             *) run='^TestIdleAndLifetime$' ;;
           esac
           go test -tags runtime -count=1 -timeout 25m -v -run "$run" ./internal/integration

@@ -200,20 +200,18 @@ func (r microVM) restore(ctx context.Context, b *Box, state string) error {
 }
 
 func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) error {
-	m := r.w.running(b)
-	if err := r.w.snapshotGen(ctx, b, m); err != nil || !leaveRunning {
+	if err := r.w.snapshotGen(ctx, b, r.w.running(b), leaveRunning); err != nil || !leaveRunning {
 		return err
 	}
-	if err := m.resume(ctx); err != nil {
-		return fmt.Errorf("resume after checkpoint: %w", err)
-	}
-	r.w.saved(b.ID)
 	// The next diff is relative to this snapshot.
 	b.BaseMem = filepath.Join(r.w.genDir(b.ID, b.Generation), "mem")
 	return nil
 }
 
-func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume(ctx) }
+func (r microVM) resume(ctx context.Context, b *Box) {
+	r.w.running(b).api.Resume(ctx)
+	r.w.limitMemory(b, true)
+}
 func (r microVM) pause(ctx context.Context, b *Box) error {
 	return r.w.running(b).api.Pause(ctx)
 }

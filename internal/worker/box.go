@@ -723,9 +723,10 @@ func (w *Worker) running(b *Box) *vm {
 
 // snapshotGen pauses a running box and writes its next generation: the memory file
 // is the previous one with the diff applied, and the disk is reflinked while the VM
-// is paused, so both match. The VM stays paused. On failure (a full disk, say) what
-// was written is dropped and the VM resumed.
-func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
+// is paused, so both match. With leaveRunning the VM runs on once both are copied,
+// before the diff is applied; else it stays paused. On failure (a full disk, say)
+// what was written is dropped and the VM runs on.
+func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm, leaveRunning bool) error {
 	gen, commit, err := w.stage(b.ID, b.Generation+1)
 	if err != nil {
 		return err
@@ -741,12 +742,18 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 		}
 	}
 	w.syncGuest(ctx, b)
+	w.limitMemory(b, false)
 	state, diff, err := m.snapshot(ctx)
+	at, resumed := time.Now().UTC(), false
 	fail := func(err error) error {
 		os.RemoveAll(gen)
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
 		b.BaseMem, b.Fresh = "", false
+		defer w.limitMemory(b, true)
+		if resumed {
+			return err
+		}
 		// Called off or not, the VM runs on, as after a hutchd killed here.
 		if rerr := m.resume(ctx); rerr != nil {
 			return fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
@@ -756,6 +763,16 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 	}
 	if err != nil {
 		return fail(err)
+	}
+	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
+		return fail(err)
+	}
+	if leaveRunning {
+		if err := m.resume(ctx); err != nil {
+			return fail(fmt.Errorf("resume after checkpoint: %w", err))
+		}
+		resumed = true
+		w.saved(b.ID)
 	}
 	mem := filepath.Join(gen, "mem")
 	if b.BaseMem != "" {
@@ -773,11 +790,14 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 		if err := applyDiff(mem, mem); err != nil {
 			return fail(err)
 		}
+		// Until it's on disk the limit would slow the box down.
+		if leaveRunning {
+			if err := disk.SyncOne(mem); err != nil {
+				return fail(err)
+			}
+		}
 	}
 	if err := os.Rename(state, filepath.Join(gen, "vmstate")); err != nil {
-		return fail(err)
-	}
-	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
 		return fail(err)
 	}
 	if err := w.markUnsynced(gen); err != nil {
@@ -786,7 +806,10 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) error {
 	if err := commit(); err != nil {
 		return fail(err)
 	}
-	b.Generation, b.Checkpointed, b.Fresh = b.Generation+1, time.Now().UTC(), false
+	b.Generation, b.Checkpointed, b.Fresh = b.Generation+1, at, false
+	if leaveRunning {
+		w.limitMemory(b, true)
+	}
 	return nil
 }
 
