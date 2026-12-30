@@ -1081,7 +1081,7 @@ func (s *Server) lookupPR(ctx context.Context, id, branch string) (prAnswer, err
 			a.Error = "unexpected gh output"
 		} else {
 			a.PR = &prStatus{
-				Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, Draft: pr.IsDraft,
+				Number: pr.Number, URL: prURL(pr.URL), State: pr.State, Title: pr.Title, Draft: pr.IsDraft,
 				Base: pr.BaseRefName, Review: pr.ReviewDecision, Checks: summarizeChecks(pr.Checks),
 			}
 		}

@@ -46,19 +46,27 @@ func isCookieAuth(r *http.Request) bool {
 	if tailscaleCaller(r) != nil && r.URL.Query().Get("token") == "" {
 		return true
 	}
-	c, err := sessionCookie(r)
-	return err == nil && strings.TrimSpace(c.Value) != ""
+	return slices.ContainsFunc(r.CookiesNamed(cookieName(sessionCookieName, r)), func(c *http.Cookie) bool { return strings.TrimSpace(c.Value) != "" })
 }
 
 func secureRequest(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-func sessionCookie(r *http.Request) (*http.Cookie, error) {
-	if secureRequest(r) {
-		return r.Cookie(secureSessionCookieName)
+// Another port of this host, such as a box's preview, can add a cookie of the
+// same name on a longer path, which the browser sends first: the one that still
+// signs in wins.
+func (s *Server) sessionCookie(r *http.Request) (*http.Cookie, error) {
+	all := r.CookiesNamed(cookieName(sessionCookieName, r))
+	if len(all) == 0 {
+		return nil, http.ErrNoCookie
 	}
-	return r.Cookie(sessionCookieName)
+	for _, c := range all {
+		if _, err := s.authenticateToken(c.Value); err == nil {
+			return c, nil
+		}
+	}
+	return all[0], nil
 }
 
 // Prevents accidental box wakes from browser views.
@@ -285,7 +293,7 @@ func (s *Server) callerAddress(r *http.Request) string {
 }
 
 func (s *Server) endCookieSession(r *http.Request) {
-	if c, err := sessionCookie(r); err == nil {
+	if c, err := s.sessionCookie(r); err == nil {
 		if tok, err := s.authenticateToken(c.Value); err == nil && tok.Session {
 			if _, err := s.store.deleteSessions(tok.ID); err != nil {
 				log.Printf("end session %s: %v", tok.ID, err)

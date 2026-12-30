@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Run } from "./api.ts";
-import { conversations, conversationSteps, runSteps, toolLabel } from "./run.ts";
+import { conversations, conversationSteps, forgetCommands, runSteps, savedCommandsKey, toolLabel } from "./run.ts";
 
 const command = "/bin/bash -lc 'ls && cat a.txt'";
 
@@ -89,4 +89,12 @@ test("a conversation shows how each run ended", () => {
   ]);
   const own = conversationSteps([run("a", "a", { state: "failed", error: "exit 1" })], { a: [{ type: "error", text: "no login" }] });
   assert.deepEqual(own.slice(1), [{ kind: "error", text: "no login" }]);
+});
+
+test("signing out forgets the command lines typed in boxes, and nothing else", () => {
+  const stored: Record<string, string> = { [savedCommandsKey("dev")]: "[]", "hutch.console.theme": "dark" };
+  Object.defineProperty(stored, "removeItem", { value: (k: string) => Reflect.deleteProperty(stored, k) });
+  Object.defineProperty(globalThis, "localStorage", { value: stored, configurable: true });
+  forgetCommands();
+  assert.deepEqual(Object.keys(stored), ["hutch.console.theme"]);
 });

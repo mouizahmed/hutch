@@ -116,3 +116,22 @@ func TestMCPOAuthDiscoveryRegisterRefreshRevoke(t *testing.T) {
 		t.Fatalf("revoke: saw=%v err=%v", sawRevoke, err)
 	}
 }
+
+// The console and the CLI send a browser to this address.
+func TestMCPSignInPageMustBeHTTPS(t *testing.T) {
+	for _, page := range []string{"javascript://localhost/%0aalert(1)", "file://localhost/etc/passwd", "http://example.com/authorize"} {
+		var srv *httptest.Server
+		srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"authorization_servers":  []string{srv.URL},
+				"authorization_endpoint": page,
+				"token_endpoint":         srv.URL + "/token",
+			})
+		}))
+		_, _, err := DiscoverMCPMetadata(t.Context(), srv.Client(), srv.URL+"/mcp")
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "authorization endpoint") {
+			t.Errorf("%s: err = %v", page, err)
+		}
+	}
+}

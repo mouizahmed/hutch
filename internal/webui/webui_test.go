@@ -84,3 +84,21 @@ func TestSPAPathFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestConsoleContentSecurityPolicy(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	got := map[string]string{}
+	for _, d := range strings.Split(rec.Header().Get("Content-Security-Policy"), ";") {
+		name, value, _ := strings.Cut(strings.TrimSpace(d), " ")
+		got[name] = value
+	}
+	for name, want := range map[string]string{
+		"default-src": "'self'", "script-src": "'self'", "connect-src": "'self'",
+		"frame-ancestors": "'none'", "base-uri": "'none'", "form-action": "'self'",
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+}

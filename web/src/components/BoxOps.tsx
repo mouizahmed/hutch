@@ -9,6 +9,7 @@ import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { api, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Worker, errText } from "../lib/api";
 import { useBackground } from "../lib/dialogs";
+import { savedCommandsKey } from "../lib/run";
 import { LineSpinner, SkeletonText } from "./Loading";
 
 const inputCls = "ui-input w-full";
@@ -368,13 +369,12 @@ interface ExecRun extends ExecResult {
   note?: string;
 }
 
-const savedKey = (box: string) => `hutch.commands.${box}`;
 type SavedRun = { id: string; command: string; dir: string };
 
 /** Detached runs the drawer started, so a reopened drawer can read them again. */
 function loadSaved(box: string): SavedRun[] {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(savedKey(box)) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(savedCommandsKey(box)) ?? "[]");
     return Array.isArray(v) ? (v as SavedRun[]) : [];
   } catch {
     return [];
@@ -383,7 +383,7 @@ function loadSaved(box: string): SavedRun[] {
 
 function saveRuns(box: string, runs: SavedRun[]) {
   try {
-    localStorage.setItem(savedKey(box), JSON.stringify(runs.slice(-10)));
+    localStorage.setItem(savedCommandsKey(box), JSON.stringify(runs.slice(-10)));
   } catch {
     // storage unavailable: the run is still on screen
   }

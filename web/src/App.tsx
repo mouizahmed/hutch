@@ -61,6 +61,7 @@ import {
 import { AddEnvironmentModal } from "./components/AddEnvironmentModal";
 import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
+import { forgetCommands } from "./lib/run";
 import { EnvironmentDetailPage, EnvironmentsPage } from "./components/EnvironmentsView";
 import { SidePanel } from "./components/SidePanel";
 import { SaveSnapshotModal, SnapshotsPage, useSnapshots } from "./components/Snapshots";
@@ -324,7 +325,8 @@ export function App() {
           setSession(s);
           setAuthChecking(false);
         }
-      } catch {
+      } catch (e) {
+        if (e instanceof APIError && e.status === 401) forgetCommands();
         if (!cancelled) {
           setShellHint(writeShellHint(null));
           setSession(null);
@@ -763,6 +765,7 @@ export function App() {
   };
 
   const showSignIn = useCallback(() => {
+    forgetCommands();
     setShellHint(writeShellHint(null));
     setSession(null);
     setBoxes([]);

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,6 +84,8 @@ func (s *Server) watchCI(t api.Thread, dir string, timeout time.Duration) ciResu
 		}
 		return ciResult{}
 	}
+	// gh runs in the box, and this is linked from notifications and events.
+	pr.URL = cmp.Or(prURL(pr.URL), fmt.Sprintf("#%d", pr.Number))
 	r := ciResult{url: pr.URL, head: pr.HeadRefOid}
 	s.mu.Lock()
 	if v := s.verifies[k]; v != nil && v.ciGreen != "" && v.ciGreen == pr.HeadRefOid {

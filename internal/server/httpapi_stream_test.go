@@ -449,6 +449,9 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 		}
 		// A box app trying to overwrite the console's session cookie.
 		http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "evil", Path: "/"})
+		// And to sign it out, or keep its host on HTTPS.
+		w.Header().Set("Clear-Site-Data", `"cookies"`)
+		w.Header().Set("Strict-Transport-Security", "max-age=600")
 		_, _ = io.WriteString(w, "isolated-preview-ok")
 	}))
 	defer guestApp.Close()
@@ -682,8 +685,10 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	if rPv.StatusCode != http.StatusOK || string(pvBody) != "isolated-preview-ok" {
 		t.Fatalf("isolated preview = %d %q", rPv.StatusCode, pvBody)
 	}
-	if rPv.Header.Get("Set-Cookie") != "" {
-		t.Fatalf("a box app set a cookie through the preview: %q", rPv.Header.Get("Set-Cookie"))
+	for _, h := range []string{"Set-Cookie", "Clear-Site-Data", "Strict-Transport-Security"} {
+		if v := rPv.Header.Get(h); v != "" {
+			t.Fatalf("a box app sent %s through the preview: %q", h, v)
+		}
 	}
 	// The grant opens only the port it was issued for: not another port, not
 	// another box (audit 2026-12-09 S2).

@@ -844,6 +844,20 @@ func TestHTTPGitPRCache(t *testing.T) {
 	}
 }
 
+// gh runs in the box, so what it says of a pull request is the box's to choose.
+func TestHTTPGitPRLinksOnlyToTheWeb(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\n" + `echo '{"number":7,"url":"vscode://anything","state":"OPEN"}'` + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	g := newGitBox(t, "feature")
+	if a := readBody[prAnswer](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr", g.token, nil)); a.PR == nil || a.PR.URL != "" {
+		t.Fatalf("pull request = %+v", a.PR)
+	}
+}
+
 func TestHTTPGitWorktrees(t *testing.T) {
 	g := newGitBox(t, "feature")
 	list := func() []gitWorktree {
