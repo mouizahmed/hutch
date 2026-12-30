@@ -503,29 +503,33 @@ type configSetHTTPRequest struct {
 	Value string `json:"value"`
 }
 
-// httpConfigSetUser sets one key of your config: PUT /v1/config/user/{key}.
-func (s *Server) httpConfigSetUser(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[configSetHTTPRequest](r, false)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
+// httpConfigSet sets one key of a config document: PUT /v1/config/user/{key} and /v1/config/machine/{key}.
+func (s *Server) httpConfigSet(name string) func(http.ResponseWriter, *http.Request, *api.APIToken) {
+	return func(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+		p, err := decodeBody[configSetHTTPRequest](r, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		doc, err := s.configSet(r.Context(), name, r.URL.Query().Get("on"), r.PathValue("key"), &p.Value)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, doc)
 	}
-	doc, err := s.configSetUser(r.Context(), r.PathValue("key"), &p.Value)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, doc)
 }
 
-// httpConfigUnsetUser removes one key from your config: DELETE /v1/config/user/{key}.
-func (s *Server) httpConfigUnsetUser(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	doc, err := s.configSetUser(r.Context(), r.PathValue("key"), nil)
-	if err != nil {
-		writeErr(w, err)
-		return
+// httpConfigUnset removes one key from a config document: DELETE of the same paths.
+func (s *Server) httpConfigUnset(name string) func(http.ResponseWriter, *http.Request, *api.APIToken) {
+	return func(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+		doc, err := s.configSet(r.Context(), name, r.URL.Query().Get("on"), r.PathValue("key"), nil)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, doc)
 	}
-	writeJSON(w, http.StatusOK, doc)
 }
 
 func (s *Server) httpKeysIdentity(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

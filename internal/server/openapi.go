@@ -73,6 +73,7 @@ var (
 	wtParam           = q("wt", "A git worktree's path to act in instead of /workspace")
 	repoParam         = q("repo", "The path of the repository to act in, for a box with several; without it, the one at /workspace, else the first. wt takes precedence")
 	pathParam         = q("path", "A path under /workspace")
+	onParam           = q("on", "A machine's name, to change its own config over every machine's")
 )
 
 // opEvents are the event types of a long operation's stream; each event's
@@ -672,6 +673,10 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/config/user/{key}": {
 		"put":    {summary: "Set one key of your config, as hutch config set does, like autonomy (admin)", body: ty[configSetHTTPRequest](), resp: ty[api.ConfigDoc]()},
 		"delete": {summary: "Remove one key from your config, so the layers below it apply (admin)", resp: ty[api.ConfigDoc]()},
+	},
+	"/v1/config/machine/{key}": {
+		"put":    {summary: "Set one key of the machine config, keeping its comments, as hutch config set --machine does (admin)", query: []apiParam{onParam}, body: ty[configSetHTTPRequest](), resp: ty[api.ConfigDoc]()},
+		"delete": {summary: "Remove one key from the machine config (admin)", query: []apiParam{onParam}, resp: ty[api.ConfigDoc]()},
 	},
 	"/v1/config/validate": {
 		"post": {summary: "Validate a configuration document without saving it (admin)", body: ty[configValidateHTTPRequest](), resp: ty[configValidateHTTPResponse]()},

@@ -126,10 +126,27 @@ The Environments page lists each environment and its template: the template box 
 
 Use `hutch env rename <environment> --name <name> --slug <slug>` to change an environment's name or slug from the CLI.
 
+## Config
+
+The Config page has three tabs.
+
+**Settings** lists every [setting](reference/settings.md) by section, with what it does, its default and its limits. Internal tunables, like `threads.echo_window`, are folded under **Internal settings**. Search them, choose an environment or a machine to see the values as they resolve there, or turn on **Changed only**.
+
+- A switch or menu saves at once. A text box saves with **Save** or Enter, and Escape puts it back. Lists are comma-separated. A value the server refuses shows why on the row, and changes nothing.
+- A change goes to your config or the machine config, whichever the setting allows; one in both stays in the layer it's set in. With a machine chosen, a setting that can differ between machines is saved to [that machine's own config](configuration.md).
+- A changed setting says where it's set. **Reset** removes it there.
+- A setting only an environment's `hutch.toml` can hold, or that the chosen environment's already sets, links to that environment.
+- Some apply only after hutchd restarts, and say so.
+- Changing `api.listen` or `api.tailscale_allow` asks first, since it can cut off the page.
+
+**Edit as TOML** edits the machine config, your config and each machine's own, comments and all. **Box identity** lists the hosts that get a signed [box identity](security.md#box-identity).
+
+The API is `GET /v1/config/explain`, and `PUT` and `DELETE` on `/v1/config/user/{key}` and `/v1/config/machine/{key}` (`?on=<machine>` for one machine's own). In the CLI, use `hutch config explain`, `set` and `unset`.
+
 ## Everything else
 
 - **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), the lead's Tailscale node, and the backup bucket with its clean-up. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
 - **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, or star it as the default. The Providers section holds that profile's sign-ins, API keys and custom providers. Agent cards set its default agent and each agent's default provider, model and reasoning effort. Then come your GitHub accounts, which no profile holds: sign in to another, star the main one, and open one to set the name and email of its commits. The **Config** tab is a read-only inspector for the synced user layer pushed by `hutch user sync` (agent config files, MCP servers, fallback Git identity, and `user-setup.sh`). The new-box and new-environment forms pick a profile. See [credential profiles](agents.md#credential-profiles) and [GitHub accounts](agents.md#github-accounts).
-- **Config, Events, and Webhooks:** effective settings by layer (filterable by environment and machine) with fleet, user, and per-machine TOML editors, the hosts that get a signed [box identity](security.md#box-identity), the machine's event log, and the endpoints hutchd posts box events to.
+- **Config, Events, and Webhooks:** every [setting](#config), the machine's event log, and the endpoints hutchd posts box events to.
 
 Forwarding a box's port to your own computer's loopback is a CLI command: `hutch forward`.

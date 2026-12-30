@@ -1,25 +1,12 @@
 import type { ConfigDoc, ConfigSetting, Worker } from "./api";
 
-export type EffectiveLayerFilter =
-  | "all"
-  | "non-default"
-  | "default"
-  | "machine"
-  | "machine-override"
-  | "user"
-  | "environment";
-
 export function isMachineOverrideSetting(s: ConfigSetting): boolean {
   return s.layer === "machine" && Boolean(s.source && s.source !== "machine config");
 }
 
-export function settingLayerLabel(s: ConfigSetting): string {
-  if (isMachineOverrideSetting(s)) return "machine override";
-  return s.layer;
-}
-
-export function formatWithheldValue(v: unknown): string {
-  if (Array.isArray(v)) return v.map((x) => formatWithheldValue(x)).join(", ");
+/** A value as its text box holds it, which the server reads back. */
+export function settingText(v: unknown): string {
+  if (Array.isArray(v)) return v.map((x) => settingText(x)).join(", ");
   if (v === null || v === undefined) return "";
   if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
     return String(v);
@@ -63,26 +50,47 @@ export function partitionMachineOverrides(
   return { withOverride, withoutOverride, allMachines };
 }
 
-export function filterEffectiveSettings(
-  settings: readonly ConfigSetting[],
-  query: string,
-  layerFilter: EffectiveLayerFilter = "all",
-): ConfigSetting[] {
+export interface SettingTarget {
+  layer: "user" | "machine";
+  /** The one machine's own config to write, over every machine's. */
+  on?: string | undefined;
+}
+
+/** Where a change to a setting goes; null when only an environment's recipe can
+ * make it, or does already. machine is the one the page shows, "" for none. */
+export function saveTarget(s: ConfigSetting, machine: string): SettingTarget | null {
+  const layers = s.schema?.layers ?? [];
+  const user = layers.includes("user");
+  const shared = layers.includes("machine");
+  if (s.layer === "environment" || (!user && !shared)) return null;
+  const own = !!machine && !!s.schema?.per_machine;
+  if (shared && (own || s.layer === "machine" || !user)) return { layer: "machine", on: own ? machine : undefined };
+  return { layer: "user" };
+}
+
+/** Where Reset removes a changed setting from: the layer it comes from. */
+export function resetTarget(s: ConfigSetting, machine: string): SettingTarget | null {
+  if (s.layer === "user") return { layer: "user" };
+  if (s.layer !== "machine") return null;
+  return { layer: "machine", on: isMachineOverrideSetting(s) ? machine : undefined };
+}
+
+/** The settings that match, by section, each with its internal ones apart. */
+export function groupSettings(settings: readonly ConfigSetting[], query: string, changedOnly: boolean) {
   const q = query.trim().toLowerCase();
-  return settings.filter((s) => {
-    if (layerFilter === "non-default" && s.layer === "default") return false;
-    if (layerFilter === "default" && s.layer !== "default") return false;
-    if (layerFilter === "machine" && (s.layer !== "machine" || isMachineOverrideSetting(s))) return false;
-    if (layerFilter === "machine-override" && !isMachineOverrideSetting(s)) return false;
-    if (layerFilter === "user" && s.layer !== "user") return false;
-    if (layerFilter === "environment" && s.layer !== "environment") return false;
-    if (!q) return true;
-    const haystack = `${s.key} ${s.display} ${settingLayerLabel(s)} ${s.source ?? ""}`.toLowerCase();
-    return haystack.includes(q);
-  });
+  const sections = new Map<string, { title: string; rows: ConfigSetting[]; internal: ConfigSetting[] }>();
+  for (const s of settings) {
+    if (changedOnly && s.layer === "default") continue;
+    if (q && !`${s.key} ${s.schema?.doc ?? ""} ${settingText(s.value)}`.toLowerCase().includes(q)) continue;
+    const title = s.schema?.section ?? "";
+    const section = sections.get(title) ?? { title, rows: [], internal: [] };
+    sections.set(title, section);
+    (s.schema?.internal ? section.internal : section.rows).push(s);
+  }
+  return [...sections.values()];
 }
 
 /** What an environment asked for and didn't get, one setting to a part; "" when nothing was withheld. */
 export function withheldSummary(withheld?: { key: string; display: string; withheld?: unknown }[]): string {
-  return (withheld ?? []).map((s) => `${s.key} ${formatWithheldValue(s.withheld)} (got ${s.display})`).join("; ");
+  return (withheld ?? []).map((s) => `${s.key} ${settingText(s.withheld)} (got ${s.display})`).join("; ");
 }

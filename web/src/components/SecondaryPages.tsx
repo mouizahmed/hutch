@@ -7,7 +7,6 @@ import { AgentsAuthCards, AgentsTabs, ProvidersSkeleton, type AgentsTab } from "
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal, ModalFrame } from "./Modals";
 import { DataRow, DataTable } from "./DataTable";
-import { PixelSelect } from "./PixelSelect";
 import { Button as AriaButton, Cell, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { TailnetPanel } from "./TailnetPanel";
 import {
@@ -27,7 +26,6 @@ import {
   type Box,
   type BucketInfo,
   type ConfigDoc,
-  type ConfigExplainResult,
   type Configs,
   type DoctorCheck,
   type DoctorResult,
@@ -46,14 +44,9 @@ import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
 import { modelEfforts, type ProfileModels } from "../lib/models";
 import { isBehindLead } from "../lib/fleet";
-import {
-  filterEffectiveSettings,
-  formatWithheldValue,
-  isMachineOverrideSetting,
-  partitionMachineOverrides,
-  settingLayerLabel,
-  type EffectiveLayerFilter,
-} from "../lib/configEffective";
+import { partitionMachineOverrides } from "../lib/configEffective";
+import { PageTabs } from "./PageTabs";
+import { SettingsTab } from "./SettingsTab";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
 import { SkeletonField, SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
@@ -1789,49 +1782,38 @@ export function EventsPage({
   );
 }
 
-type ConfigTarget =
-  | { kind: "effective" }
-  | { kind: "identity" }
-  | { kind: "machine" }
-  | { kind: "user" }
-  | { kind: "on"; machine: string };
+type ConfigTarget = { kind: "machine" } | { kind: "user" } | { kind: "on"; machine: string };
 
-function layerBadgeClass(layer: string, isOverride: boolean): string {
-  if (isOverride) return "border-accent-line bg-accent-bg text-ink";
-  switch (layer) {
-    case "environment":
-      return "border-ok/40 bg-bg text-ok";
-    case "user":
-      return "border-line-strong bg-bg text-ink";
-    case "machine":
-      return "border-warn/50 bg-bg text-warn";
-    default:
-      return "border-line-2 bg-bg text-ink-3";
-  }
-}
+const CONFIG_TABS = [
+  ["settings", "Settings"],
+  ["toml", "Edit as TOML"],
+  ["identity", "Box identity"],
+] as const;
 
-export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
+export function ConfigPage({
+  onNotify,
+  onOpenEnvironment,
+}: {
+  onNotify: (msg: string) => void;
+  /** An environment's setup, or with no id the list of them. */
+  onOpenEnvironment: (id: string) => void;
+}) {
   const [configs, setConfigs] = useState<Configs | null>(null);
   const [identity, setIdentity] = useState<PublicIdentity | null>(null);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [startedOverrides, setStartedOverrides] = useState<string[]>([]);
-  const [target, setTarget] = useState<ConfigTarget>({ kind: "effective" });
+  const [tab, setTab] = useState<(typeof CONFIG_TABS)[number][0]>("settings");
+  const [target, setTarget] = useState<ConfigTarget>({ kind: "machine" });
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [valErrors, setValErrors] = useState<Array<{ line: number; message: string }>>([]);
   const [valOk, setValOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [effectiveEnvironment, setEffectiveEnvironment] = useState("");
-  const [effectiveMachine, setEffectiveMachine] = useState("");
-  const [effectiveQuery, setEffectiveQuery] = useState("");
-  const [effectiveLayer, setEffectiveLayer] = useState<EffectiveLayerFilter>("all");
-  const [explainSeq, setExplainSeq] = useState(0);
 
-  // The file being edited; the other tabs have none.
-  const doc = target.kind === "effective" || target.kind === "identity" ? null : target;
-  const readDoc = (c: Configs, t: NonNullable<typeof doc>) => {
+  const doc = target;
+  const readDoc = (c: Configs, t: ConfigTarget) => {
     if (t.kind === "user") return c.user;
     if (t.kind === "on") return c.on?.[t.machine];
     return c.machine;
@@ -1850,9 +1832,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setIdentity(idInfo);
       setWorkers(workerList);
       setEnvironments(environmentList);
-      if (doc) {
-        setDraft(readDoc(data, doc)?.content ?? "");
-      }
+      setDraft(readDoc(data, doc)?.content ?? "");
       setDirty(false);
       setValErrors([]);
       setValOk(false);
@@ -1864,35 +1844,23 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const loading = loaded.status === "loading";
   const shownError = error ?? (loaded.status === "error" ? loaded.error : null);
 
-  const [explainState, reloadExplain] = useLoad<ConfigExplainResult>(
-    () =>
-      api.explainConfig({
-        environment: effectiveEnvironment,
-        machine: effectiveMachine,
-      }),
-    [effectiveEnvironment, effectiveMachine, explainSeq],
-    "Failed to resolve effective configuration",
-  );
-
   const switchTarget = (next: ConfigTarget, initialContent?: string) => {
     setTarget(next);
     setError(null);
     setValErrors([]);
     setValOk(false);
-    if (next.kind === "effective" || next.kind === "identity") {
-      setDirty(false);
-      return;
-    }
-    if (initialContent !== undefined) {
-      setDraft(initialContent);
-      setDirty(false);
-      return;
-    }
-    if (configs) {
-      setDraft(readDoc(configs, next)?.content ?? "");
-      setDirty(false);
-    }
+    setDraft(initialContent ?? (configs ? readDoc(configs, next)?.content ?? "" : ""));
+    setDirty(false);
   };
+
+  /** The page's copy of a document a save returned. */
+  const keepDoc = (saved: ConfigTarget, updated: ConfigDoc) =>
+    setConfigs((prev) => {
+      if (!prev) return prev;
+      if (saved.kind === "user") return { ...prev, user: updated };
+      if (saved.kind === "on") return { ...prev, on: { ...(prev.on ?? {}), [saved.machine]: updated } };
+      return { ...prev, machine: updated };
+    });
 
   const startMachineOverride = (machineName: string) => {
     if (!machineName) return;
@@ -1902,7 +1870,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   const handleValidate = async () => {
-    if (!doc) return;
     setError(null);
     const name = doc.kind === "user" ? "user" : "machine";
     const on = doc.kind === "on" ? doc.machine : undefined;
@@ -1916,7 +1883,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   const handleSave = async () => {
-    if (!doc) return;
     setSaving(true);
     setError(null);
     const name = doc.kind === "user" ? "user" : "machine";
@@ -1924,16 +1890,10 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     const baseVersion = configs ? readDoc(configs, doc)?.version ?? 0 : 0;
     try {
       const updated = await api.putConfig(name, draft, baseVersion, on);
-      setConfigs((prev) => {
-        if (!prev) return prev;
-        if (doc.kind === "user") return { ...prev, user: updated };
-        if (doc.kind === "on") return { ...prev, on: { ...(prev.on ?? {}), [doc.machine]: updated } };
-        return { ...prev, machine: updated };
-      });
+      keepDoc(doc, updated);
       setDirty(false);
       setValOk(true);
       setValErrors([]);
-      setExplainSeq((n) => n + 1);
       onNotify("Configuration validated and saved");
     } catch (err) {
       setError(errText(err, "Failed to save configuration"));
@@ -1947,15 +1907,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     configs?.on,
     startedOverrides,
   );
-  const allEffectiveSettings = explainState.data?.settings ?? [];
-  const filteredSettings = filterEffectiveSettings(allEffectiveSettings, effectiveQuery, effectiveLayer);
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-ui-title font-medium tracking-[-0.01em]">Config</h1>
         </div>
-        {doc && (
+        {tab === "toml" && (
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -1977,18 +1935,21 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         )}
       </div>
 
+      <div className="mb-4">
+        <PageTabs
+          label="Config sections"
+          tabs={CONFIG_TABS}
+          active={tab}
+          onChange={(next) => {
+            // An unsaved draft is dropped: a setting saved meanwhile would be written over.
+            switchTarget(target);
+            setTab(next);
+          }}
+        />
+      </div>
+
+      {tab === "toml" && (
       <div className="mb-4 flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => switchTarget({ kind: "effective" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body ${
-            target.kind === "effective"
-              ? "border-accent-line bg-accent-bg text-ink"
-              : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-          }`}
-        >
-          Effective
-        </button>
         <button
           type="button"
           onClick={() => switchTarget({ kind: "machine" })}
@@ -2049,18 +2010,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </Popover>
           </MenuTrigger>
         )}
-        <button
-          type="button"
-          onClick={() => switchTarget({ kind: "identity" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body lg:ml-auto ${
-            target.kind === "identity"
-              ? "border-accent-line bg-accent-bg text-ink"
-              : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-          }`}
-        >
-          Box identity
-        </button>
       </div>
+      )}
 
       {shownError && (
         <div className="mb-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
@@ -2068,146 +2019,21 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </div>
       )}
 
-      {target.kind === "identity" ? (
+      {tab === "identity" ? (
         <BoxIdentityPanel
           identity={identity}
           initialUserConfig={configs?.user ?? null}
           loading={loading}
-          onUserConfigUpdated={(updated) => {
-            setConfigs((prev) => (prev ? { ...prev, user: updated } : prev));
-            setExplainSeq((n) => n + 1);
-          }}
+          onUserConfigUpdated={(updated) => keepDoc({ kind: "user" }, updated)}
           onNotify={onNotify}
         />
-      ) : target.kind === "effective" ? (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-end gap-2 rounded-[2px] bg-surface p-4">
-            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[200px] flex-1 gap-1.5 text-ui-meta font-medium text-ink-2">
-              Environment
-              <PixelSelect
-                ariaLabel="Filter by environment"
-                value={effectiveEnvironment}
-                onChange={setEffectiveEnvironment}
-                options={[{ value: "", label: "All (no environment)" }, ...environments.map((p) => ({ value: p.id, label: p.slug }))]}
-              />
-            </label>
-            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[180px] flex-1 gap-1.5 text-ui-meta font-medium text-ink-2">
-              Machine
-              <PixelSelect
-                ariaLabel="Filter by machine"
-                value={effectiveMachine}
-                onChange={setEffectiveMachine}
-                options={[{ value: "", label: "Fleet default (no override)" }, ...allMachines.map((m) => ({ value: m, label: m }))]}
-              />
-            </label>
-            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[150px] gap-1.5 text-ui-meta font-medium text-ink-2">
-              Layer
-              <PixelSelect<EffectiveLayerFilter>
-                ariaLabel="Filter by layer"
-                value={effectiveLayer}
-                onChange={setEffectiveLayer}
-                options={[
-                  { value: "all", label: "All layers" },
-                  { value: "non-default", label: "Non-default" },
-                  { value: "machine", label: "machine" },
-                  { value: "machine-override", label: "machine override" },
-                  { value: "user", label: "user" },
-                  { value: "environment", label: "environment" },
-                  { value: "default", label: "default" },
-                ]}
-              />
-            </label>
-            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[200px] flex-1 gap-1.5 text-ui-meta font-medium text-ink-2">
-              Search
-              <input
-                aria-label="Filter settings"
-                type="text"
-                value={effectiveQuery}
-                onChange={(e) => setEffectiveQuery(e.target.value)}
-                placeholder="Key, value, or source..."
-                className="ui-input"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => void reloadExplain()}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-3.5"
-            >
-              <RefreshCw className={`h-4 w-4 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-          </div>
-
-          {explainState.status === "error" && (
-            <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
-              {explainState.error}
-            </div>
-          )}
-
-          <div className="overflow-x-auto rounded-[2px] bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-bg px-4 py-2.5 text-ui-meta text-ink-2">
-              {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
-                <span className="flex h-[1.5em] items-center">
-                  <SkeletonLine width="172px" />
-                </span>
-              ) : (
-                <span>
-                  Showing <span className="font-mono text-ink">{filteredSettings.length}</span> of{" "}
-                  <span className="font-mono text-ink">{allEffectiveSettings.length}</span> settings
-                </span>
-              )}
-              <div className="flex flex-wrap items-center gap-3 font-mono text-ui-meta text-ink-3">
-                {explainState.data?.environment && <span>environment: {explainState.data.environment}</span>}
-                {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
-              </div>
-            </div>
-            <DataTable
-              label="Settings"
-              columns={[
-                { header: "Key" },
-                { header: "Value" },
-                { header: "Layer" },
-                { header: "Source" },
-              ]}
-              density="compact"
-              bordered={false}
-              loading={explainState.status === "loading" && allEffectiveSettings.length === 0}
-              skeletonRows={8}
-              skeletonRowHeightClass="h-6"
-              empty={filteredSettings.length === 0 ? "No settings match the current filter." : null}
-            >
-              {filteredSettings.map((st) => {
-                const isOverride = isMachineOverrideSetting(st);
-                const withheld = formatWithheldValue(st.withheld);
-                return (
-                  <DataRow key={st.key}>
-                    <Cell className="font-mono text-ui-meta font-medium text-ink">
-                      {st.key}
-                    </Cell>
-                    <Cell className="font-mono text-ui-meta text-ink">
-                      <span>{st.display}</span>
-                      {withheld && (
-                        <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-ui-caption text-warn">
-                          withheld: {withheld}
-                        </span>
-                      )}
-                    </Cell>
-                    <Cell>
-                      <span
-                        className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption ${layerBadgeClass(st.layer, isOverride)}`}
-                      >
-                        {settingLayerLabel(st)}
-                      </span>
-                    </Cell>
-                    <Cell className="font-mono text-ui-meta text-ink-2">
-                      {st.source || st.layer}
-                    </Cell>
-                  </DataRow>
-                );
-              })}
-            </DataTable>
-          </div>
-        </div>
+      ) : tab === "settings" ? (
+        <SettingsTab
+          environments={environments}
+          machines={allMachines}
+          onSaved={({ layer, on }, updated) => keepDoc(on ? { kind: "on", machine: on } : { kind: layer }, updated)}
+          onOpenEnvironment={onOpenEnvironment}
+        />
       ) : (
         <>
           {valErrors.length > 0 && (

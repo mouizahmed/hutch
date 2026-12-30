@@ -390,6 +390,24 @@ type ConfigSetting struct {
 	Layer    string `json:"layer"`
 	Source   string `json:"source,omitempty"`
 	Withheld any    `json:"withheld,omitempty"`
+	// Schema is set by config explain.
+	Schema *ConfigKey `json:"schema,omitempty"`
+}
+
+// ConfigKey is what the schema says of a setting.
+type ConfigKey struct {
+	Doc     string   `json:"doc"`
+	Type    string   `json:"type" doc:"string, bool, int, float, enum, list, duration, size, percent or cron"`
+	Enum    []string `json:"enum,omitempty"`
+	Min     string   `json:"min,omitempty"`
+	Max     string   `json:"max,omitempty"`
+	Default any      `json:"default,omitempty"`
+	Layers  []string `json:"layers" doc:"Where it can be set: machine, user, environment"`
+	Section string   `json:"section" doc:"Its section of the settings reference"`
+	// PerMachine settings can differ between machines.
+	PerMachine bool `json:"per_machine,omitempty"`
+	Internal   bool `json:"internal,omitempty" doc:"A tunable the console folds away"`
+	Restart    bool `json:"restart,omitempty" doc:"A change applies after hutchd restarts"`
 }
 
 // ConfigExplainResult is the effective configuration for an optional environment
@@ -412,14 +430,21 @@ func ConfigSettingOf(s config.Setting) ConfigSetting {
 }
 
 func ExplainConfig(c *config.Config, machine string) ConfigExplainResult {
-	all := c.All()
+	all := c.Explained()
 	out := ConfigExplainResult{
 		Environment: c.EnvironmentID,
 		Machine:     machine,
 		Settings:    make([]ConfigSetting, 0, len(all)),
 	}
 	for _, st := range all {
-		out.Settings = append(out.Settings, ConfigSettingOf(st))
+		s := ConfigSettingOf(st)
+		k := st.Key
+		s.Schema = &ConfigKey{Doc: k.Doc, Type: k.TypeName(), Enum: k.Enum, Min: k.Min, Max: k.Max, Default: k.Default,
+			Section: config.Sections[k.Section()].Title, PerMachine: config.PerMachine(k.Path), Internal: k.Internal, Restart: k.Restart}
+		for _, l := range k.Layers {
+			s.Schema.Layers = append(s.Schema.Layers, l.String())
+		}
+		out.Settings = append(out.Settings, s)
 	}
 	return out
 }

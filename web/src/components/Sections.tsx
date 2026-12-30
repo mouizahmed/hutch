@@ -96,12 +96,12 @@ export function SettingRowsSkeleton({ rows }: { rows: number }) {
 }
 
 /** One setting in a card: what it is on the left, its control on the right. */
-export function SettingRow({ title, help, warning, children }: { title: string; help: string; warning?: string | undefined; children: ReactNode }) {
+export function SettingRow({ title, help, warning, children }: { title: ReactNode; help: ReactNode; warning?: string | undefined; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5">
       <div className="min-w-0 flex-1 basis-60">
         <div className="text-ui-body font-medium text-ink">{title}</div>
-        <p className="mt-0.5 text-ui-meta text-ink-3">{help}</p>
+        <div className="mt-0.5 text-ui-meta text-ink-3">{help}</div>
         {warning && <p className="mt-0.5 text-ui-meta text-warn">{warning}</p>}
       </div>
       {children}
