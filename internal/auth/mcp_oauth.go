@@ -165,7 +165,7 @@ func RefreshMCPToken(ctx context.Context, client *http.Client, tokenURL, refresh
 	if err != nil {
 		return nil, fmt.Errorf("token refresh: %w", err)
 	}
-	return parseTokenResponse(status, body, "token refresh")
+	return parseTokenResponse(status, body, "token refresh", clientID, clientSecret, refreshToken)
 }
 
 func RevokeOAuthToken(ctx context.Context, client *http.Client, revocationURL, token, tokenTypeHint, clientID, clientSecret, authMethod string) error {
