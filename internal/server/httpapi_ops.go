@@ -260,10 +260,6 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 // output live, and keystrokes typed into it (a root login on the console). It
 // never wakes a box; the console is for boxes whose guest is broken.
 func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !sameOriginAllowed(r) {
-		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin websocket rejected")
-		return
-	}
 	id := r.PathValue("id")
 	b, err := s.store.box(id)
 	if err != nil {

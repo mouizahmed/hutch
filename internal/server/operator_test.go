@@ -56,7 +56,7 @@ func TestOperatorOnlyHTTP(t *testing.T) {
 		{"rebound name, with a token", "GET", "evil.example:" + port, []string{"Authorization", "Bearer " + secret}, http.StatusForbidden, "host_forbidden"},
 		{"rebound name, no auth at all", "GET", "evil.example:" + port, nil, http.StatusForbidden, "host_forbidden"},
 		{"operator by token", "GET", "", []string{"Authorization", "Bearer " + secret}, http.StatusOK, ""},
-		{"operator by cookie", "GET", "", []string{"Cookie", cookie}, http.StatusOK, ""},
+		{"operator by cookie", "GET", "", []string{"Cookie", cookie, scriptHeader, "1"}, http.StatusOK, ""},
 		{"operator through localhost", "GET", "localhost:" + port, []string{"Authorization", "Bearer " + secret}, http.StatusOK, ""},
 	} {
 		path := "/v1/boxes"

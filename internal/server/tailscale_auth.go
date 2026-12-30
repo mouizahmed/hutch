@@ -249,14 +249,3 @@ const tailscaleTokenPrefix = "tailscale:"
 func (t *tailscaleIdentity) token() *api.APIToken {
 	return &api.APIToken{ID: tailscaleTokenPrefix + t.String(), Name: "Tailscale: " + t.String(), Scopes: []string{"admin"}, Created: time.Now().UTC()}
 }
-
-// sameSiteBrowserRequest reports whether r could only have come from this
-// origin, or not from a browser at all: what a SameSite=Strict cookie gives
-// the console's session, for requests Tailscale identity signs in.
-func sameSiteBrowserRequest(r *http.Request) bool {
-	switch r.Header.Get("Sec-Fetch-Site") {
-	case "", "same-origin", "none":
-		return sameOriginAllowed(r)
-	}
-	return false
-}

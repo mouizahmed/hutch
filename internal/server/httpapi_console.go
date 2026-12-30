@@ -230,7 +230,7 @@ type signedOutHTTPResponse struct {
 }
 
 func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
-	if !sameOriginAllowed(r) {
+	if !ownOrigin(r) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin session creation is not allowed")
 		return
 	}
@@ -278,7 +278,7 @@ func (s *Server) httpSessionGet(w http.ResponseWriter, r *http.Request, tok *api
 }
 
 func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
-	if !sameOriginAllowed(r) {
+	if !ownOrigin(r) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin sign-out is not allowed")
 		return
 	}

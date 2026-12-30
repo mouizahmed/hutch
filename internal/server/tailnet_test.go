@@ -260,7 +260,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	expect(do(http.MethodGet, net.JoinHostPort(short, "7420"), "/v1/health", nil), http.StatusOK, "health by short name")
 	expect(do(http.MethodGet, "rebound.example.com:7420", "/v1/health", nil), http.StatusForbidden, "health by another name")
 	expect(do(http.MethodGet, tsHost, "/v1/tailnet", nil), http.StatusUnauthorized, "status without signing in")
-	cookie := map[string]string{"Cookie": sessionCookieName + "=" + admin.Secret}
+	cookie := map[string]string{"Cookie": sessionCookieName + "=" + admin.Secret, scriptHeader: "1"}
 	expect(do(http.MethodGet, tsHost, "/v1/tailnet", cookie), http.StatusOK, "status with a session")
 	expect(do(http.MethodPost, tsHost, "/v1/tailnet", map[string]string{"Cookie": cookie["Cookie"], "Origin": "http://evil.example.com"}), http.StatusForbidden, "cross-origin cookie POST")
 	// The same origin gets past the checks, to the handler: already on the tailnet.
@@ -281,7 +281,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 		t.Fatal("the test tailnet gave the peer no login")
 	}
 	setTailscaleAllow(t, s, `["`+strings.ToUpper(login)+`"]`)
-	resp := do(http.MethodGet, tsHost, "/v1/session", nil)
+	resp := do(http.MethodGet, tsHost, "/v1/session", map[string]string{scriptHeader: "1"})
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"auth_method":"tailscale"`) || !strings.Contains(string(body), `"login":"`+login+`"`) {
@@ -407,6 +407,7 @@ func TestSessionCookiePerScheme(t *testing.T) {
 		t.Helper()
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/v1/session", nil)
 		req.AddCookie(c)
+		req.Header.Set(scriptHeader, "1")
 		resp, err := ts.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)

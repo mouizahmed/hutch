@@ -54,14 +54,9 @@ func parseClampedInt(raw string, def, minVal, maxVal int) int {
 // httpAttachBox upgrades GET /v1/boxes/{id}/attach to an RFC 6455 WebSocket
 // bridged to a native v4 thread PTY (or a fresh bash PTY when ?shell=true).
 //
-// Upgrades immediately after auth/origin/noWake checks so any guest connect
-// failure is delivered as a structured {"type":"error"} frame rather than an
-// opaque browser WebSocket handshake failure.
+// Upgrades before it connects to the guest, so that failing is a frame the
+// browser can read, not an opaque handshake failure.
 func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !sameOriginAllowed(r) {
-		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin websocket rejected")
-		return
-	}
 	if !s.checkNoWake(w, r, r.PathValue("id")) {
 		return
 	}
@@ -288,6 +283,9 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid port %q", portStr))
 		return
 	}
+	for h := range apiHeaders {
+		w.Header().Del(h)
+	}
 	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port), true, false)
 }
 
@@ -405,16 +403,32 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 	rp.ServeHTTP(w, r)
 }
 
-func sameOriginAllowed(r *http.Request) bool {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
-		return true
+// ownOrigin is for what a browser signs in by itself, the session cookie and
+// Tailscale identity: whether r is from this origin's own pages or no browser.
+func ownOrigin(r *http.Request) bool {
+	scheme := "http"
+	if secureRequest(r) {
+		scheme = "https"
 	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" {
+	same := func(raw string) bool {
+		u, err := url.Parse(raw)
+		return err == nil && u.Scheme == scheme && strings.EqualFold(u.Host, r.Host)
+	}
+	// "none" is a typed address or a bookmark.
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	if origin := r.Header.Get("Origin"); origin != "" {
+		return same(origin)
+	}
+	// Over plain http a browser marks another site's GET, or a sandboxed box
+	// page's, with at most its Referer. GET /mcp does nothing.
+	if site != "" || scheme == "https" || (r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+		r.Header.Get(scriptHeader) != "" || r.URL.Path == "/mcp" {
+		return true
+	}
+	return same(r.Header.Get("Referer"))
 }
 
 func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

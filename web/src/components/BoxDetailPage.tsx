@@ -176,7 +176,8 @@ export function BoxDetailPage({
   const handleOpenPreview = async (port: number) => {
     try {
       const link = await api.portPreviewLink(box.id, port);
-      window.open(link.url, "_blank", "noopener,noreferrer");
+      // Keeps the Referer: without a preview listener, hutchd needs it over plain http.
+      window.open(link.url, "_blank", "noopener");
     } catch (err) {
       onNotify(errText(err, "Failed to open port preview"));
     }

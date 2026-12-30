@@ -428,7 +428,8 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 	mu.Unlock()
 
 	// 5. Cross-origin WebSocket attach attempt is rejected with 403.
-	reqBadOrigin, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/v1/boxes/web-box/attach?token="+adminSecret, nil)
+	reqBadOrigin, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/v1/boxes/web-box/attach", nil)
+	reqBadOrigin.AddCookie(&http.Cookie{Name: sessionCookieName, Value: adminSecret})
 	reqBadOrigin.Header.Set("Origin", "https://evil.example")
 	rOrigin, err := http.DefaultClient.Do(reqBadOrigin)
 	if err != nil {
@@ -581,6 +582,7 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 		}
 		req, _ := http.NewRequestWithContext(t.Context(), method, apiServer.URL+path, body)
 		req.AddCookie(sessionCookie)
+		req.Header.Set(scriptHeader, "1")
 		if payload != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}

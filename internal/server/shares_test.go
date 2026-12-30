@@ -219,6 +219,7 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.api.URL+p, nil)
 		req.AddCookie(&http.Cookie{Name: shareCookieName, Value: grant})
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: grant})
+		req.Header.Set(scriptHeader, "1")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
