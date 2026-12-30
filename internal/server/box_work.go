@@ -73,7 +73,6 @@ fi
 tar -cf - -C "$d" branch commit bundle staged unstaged files
 `
 
-// The spool may be in memory.
 var maxBoxWork = 1 << 30
 
 // captureBoxWork spools the stream before scheduling the destination, so a

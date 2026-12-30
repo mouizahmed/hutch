@@ -11,7 +11,6 @@ const (
 	keptConsoleBytes = 1 << 20
 )
 
-// The console is written with O_APPEND, so it goes on after what is kept.
 func (w *Worker) TrimConsole(id string) error {
 	f, err := os.OpenFile(w.ConsolePath(id), os.O_RDWR|os.O_APPEND, 0)
 	if errors.Is(err, os.ErrNotExist) {

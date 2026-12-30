@@ -220,7 +220,6 @@ func Plain(err error) string {
 		"it took too long to answer: the machine may be busy or its disk slow; try again, or run hutch doctor")
 }
 
-// Printable keeps text from elsewhere from driving a terminal.
 func Printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {

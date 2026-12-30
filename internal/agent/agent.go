@@ -583,7 +583,6 @@ func followFile(ctx context.Context, path string, offset int64, follow bool, che
 		if !follow {
 			return nil
 		}
-		// A trimmed console log.
 		if at, err := f.Seek(0, io.SeekCurrent); err == nil {
 			if fi, err := f.Stat(); err == nil && fi.Size() < at {
 				if _, err := f.Seek(0, io.SeekStart); err != nil {

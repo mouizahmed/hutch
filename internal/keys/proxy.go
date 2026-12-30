@@ -299,13 +299,11 @@ func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) err
 	return nil
 }
 
-// Each costs the machine memory.
 const (
 	maxBoxConns    = 512
 	maxHeaderBytes = 64 << 10
 )
 
-// A hijacked connection is counted until its handler returns.
 func (h *boxHandler) count(c net.Conn, state http.ConnState) {
 	switch state {
 	case http.StateNew:

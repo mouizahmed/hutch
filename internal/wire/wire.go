@@ -95,7 +95,6 @@ func ReadMax(r io.Reader, v any, maxFrame int) error {
 	return read(r, v, maxFrame, maxFrame)
 }
 
-// ReadJSONMax bounds JSON more: decoding takes many times its size.
 func ReadJSONMax(r io.Reader, v any, maxJSON int) error { return read(r, v, MaxFrame, maxJSON) }
 
 func read(r io.Reader, v any, maxFrame, maxJSON int) error {

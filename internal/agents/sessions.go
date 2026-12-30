@@ -153,7 +153,6 @@ func (a *Adapter) FromBox(rel, dir string) bool {
 	project, _, ok := strings.Cut(rest, "/")
 	for _, d := range []string{dir, "/workspace"} {
 		k := key(d)
-		// Under a subdirectory's key, only transcripts.
 		if ok && (project == k || strings.HasPrefix(project, strings.TrimSuffix(k, "--")+"-") && strings.HasSuffix(rel, ".jsonl")) {
 			return true
 		}
