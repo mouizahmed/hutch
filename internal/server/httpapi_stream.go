@@ -141,14 +141,15 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	if err := wsc.WriteText(readyMsg); err != nil {
 		return
 	}
-	bridgeTerminalWS(wsc, wc, rows, cols)
+	bridgeTerminalWS(r.Context(), wsc, wc, rows, cols)
 }
 
 // bridgeTerminalWS relays a guestproto terminal stream (Input in, Response out)
 // to a browser WebSocket after the stream's first frame was accepted: binary
 // frames are stdin, JSON text frames are resize/stdin/visibility controls, and
-// guest exit/error frames end the socket with a JSON message.
-func bridgeTerminalWS(wsc *ws.Conn, wc net.Conn, rows, cols int) {
+// guest exit/error frames end the socket with a JSON message. It closes both
+// ends when ctx is canceled.
+func bridgeTerminalWS(ctx context.Context, wsc *ws.Conn, wc net.Conn, rows, cols int) {
 	var (
 		writeMu  sync.Mutex
 		wg       sync.WaitGroup
@@ -160,6 +161,13 @@ func bridgeTerminalWS(wsc *ws.Conn, wc net.Conn, rows, cols int) {
 		defer writeMu.Unlock()
 		return wire.Write(wc, in)
 	}
+
+	// The guest's end first, so nothing more typed reaches it.
+	defer context.AfterFunc(ctx, func() {
+		_ = wc.SetDeadline(time.Now())
+		_ = wc.Close()
+		_ = wsc.Close()
+	})()
 
 	stopPing := make(chan struct{})
 	defer close(stopPing)

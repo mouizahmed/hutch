@@ -11,7 +11,7 @@ import {
   PixelSend as Send,
   PixelTerminal as TerminalIcon,
 } from "./PixelIcons";
-import { api, type Box, type Thread, errText } from "../lib/api";
+import { accessDoubted, api, type Box, type Thread, errText } from "../lib/api";
 import { useProfileAgents } from "../lib/hooks";
 import { LineSpinner } from "./Loading";
 import { OpenTab, OpenTabs } from "./OpenTabs";
@@ -446,6 +446,7 @@ function TerminalPane({
         } else {
           reportState("closed", "Disconnected");
         }
+        accessDoubted();
       };
     };
 

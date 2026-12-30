@@ -186,6 +186,41 @@ func matchTailscale(allow []string, who *apitype.WhoIsResponse) (tailscaleIdenti
 	return id, false
 }
 
+// accessRefusal is why tailnetAccess kept a caller out. final is a definite
+// no, not a failure to find out.
+type accessRefusal struct {
+	status    int
+	code, msg string
+	final     bool
+}
+
+func (e *accessRefusal) Error() string { return e.msg }
+
+// tailnetAccess is whether api.tailscale_allow lets a tailnet caller in. id is
+// nil when the allowlist is empty.
+func (s *Server) tailnetAccess(ctx context.Context, viaNode bool, remoteAddr string) (id *tailscaleIdentity, own bool, no *accessRefusal) {
+	cfg, err := s.settings()
+	if err != nil {
+		return nil, false, &accessRefusal{status: http.StatusServiceUnavailable, msg: "can't read api.tailscale_allow: " + err.Error()}
+	}
+	allow := cfg.List("api.tailscale_allow")
+	if len(allow) == 0 {
+		return nil, false, nil
+	}
+	who, own, err := s.whoIs(ctx, viaNode, remoteAddr)
+	if err != nil {
+		return nil, false, &accessRefusal{http.StatusForbidden, "tailscale_unverified",
+			"Tailscale can't say who is calling, and api.tailscale_allow refuses callers it can't identify: " + err.Error(),
+			errors.Is(err, local.ErrPeerNotFound)}
+	}
+	match, ok := matchTailscale(allow, who)
+	if !ok {
+		return nil, false, &accessRefusal{http.StatusForbidden, "tailscale_forbidden",
+			fmt.Sprintf("%s isn't in api.tailscale_allow", match.String()), true}
+	}
+	return &match, own, nil
+}
+
 func (s *Server) tailscaleGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		viaNode, peer := tailnetPeer(r)
@@ -193,30 +228,15 @@ func (s *Server) tailscaleGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		cfg, err := s.settings()
-		if err != nil {
-			writeJSONError(w, http.StatusServiceUnavailable, "can't read api.tailscale_allow: "+err.Error())
+		// Watched from before the check, so a change during it is seen (signIn).
+		r = r.WithContext(context.WithValue(r.Context(), accessSinceKey{}, s.store.accessWatch()))
+		id, own, no := s.tailnetAccess(r.Context(), viaNode, r.RemoteAddr)
+		if no != nil {
+			writeJSONErrorCode(w, no.status, no.code, no.msg)
 			return
 		}
-		allow := cfg.List("api.tailscale_allow")
-		if len(allow) == 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		who, own, err := s.whoIs(r.Context(), viaNode, r.RemoteAddr)
-		if err != nil {
-			writeJSONErrorCode(w, http.StatusForbidden, "tailscale_unverified",
-				"Tailscale can't say who is calling, and api.tailscale_allow refuses callers it can't identify: "+err.Error())
-			return
-		}
-		id, ok := matchTailscale(allow, who)
-		if !ok {
-			writeJSONErrorCode(w, http.StatusForbidden, "tailscale_forbidden",
-				fmt.Sprintf("%s isn't in api.tailscale_allow", id.String()))
-			return
-		}
-		if !own {
-			r = r.WithContext(context.WithValue(r.Context(), tailscaleCallerKey{}, &id))
+		if id != nil && !own {
+			r = r.WithContext(context.WithValue(r.Context(), tailscaleCallerKey{}, id))
 		}
 		next.ServeHTTP(w, r)
 	})

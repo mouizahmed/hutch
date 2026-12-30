@@ -1227,6 +1227,19 @@ export class APIError extends Error {
   }
 }
 
+// Called when a refusal or a lost connection hints that this browser's access
+// ended; only GET /v1/session says whether it did.
+let doubtAccess = () => {};
+export function onAccessDoubt(listener: () => void): () => void {
+  doubtAccess = listener;
+  return () => {
+    doubtAccess = () => {};
+  };
+}
+export function accessDoubted() {
+  doubtAccess();
+}
+
 /** The error a failed response carries: hutchd's {"error", "code"}, or its text. */
 function apiError(resp: Response, text: string): APIError {
   // A proxy's HTML error page is no message.
@@ -1244,6 +1257,7 @@ function apiError(resp: Response, text: string): APIError {
   } catch {
     // not JSON: the text is the message
   }
+  if ((resp.status === 401 || code?.startsWith("tailscale_")) && !resp.url.endsWith("/v1/session")) accessDoubted();
   return new APIError(msg, resp.status, code, deletePlan);
 }
 
@@ -2139,7 +2153,10 @@ class HutchAPI {
   subscribeEvents(onEvent: (ev: SSEEvent) => void, onStatus: (connected: boolean) => void): () => void {
     const es = new EventSource("/v1/events", { withCredentials: true });
     es.onopen = () => onStatus(true);
-    es.onerror = () => onStatus(false);
+    es.onerror = () => {
+      onStatus(false);
+      accessDoubted();
+    };
     const handle = (msg: MessageEvent<string>) => {
       try {
         const ev = parseSSE(msg.data);
