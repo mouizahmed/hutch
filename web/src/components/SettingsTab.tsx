@@ -135,7 +135,8 @@ function Row({ setting: s, machine, environment, onSaved, onOpenEnvironment }: R
       title={<span className="font-mono break-all">{s.key}</span>}
       help={
         <>
-          <p>{schema.doc.charAt(0).toUpperCase() + schema.doc.slice(1)}</p>
+          {/* A sentence's capital, leaving words like vCPUs as they are. */}
+          <p className={/^\S[a-z]*(\s|$)/.test(schema.doc) ? "first-letter:uppercase" : ""}>{schema.doc}</p>
           <p className="mt-0.5">{[fallback && `Default ${fallback}`, range, schema.restart && "Applies after hutchd restarts"].filter(Boolean).join(" · ")}</p>
           {s.layer !== "default" && (
             <p className="mt-1 flex flex-wrap items-center gap-x-2 text-ink-2">
