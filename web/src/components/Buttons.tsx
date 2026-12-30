@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Button } from "react-aria-components";
 import { PixelTrash as Trash2 } from "./PixelIcons";
 
 export function ActionButton({
@@ -44,18 +45,17 @@ export function IconButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
+    <Button
+      onPress={onClick}
+      isDisabled={disabled}
       aria-label={label}
-      title={label}
+      render={(props) => <button {...props} title={label} />}
       className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors disabled:pointer-events-none disabled:opacity-40 [&>svg]:h-6 [&>svg]:w-6 ${
         danger ? "hover:border-err-line hover:bg-err-bg hover:text-err" : "hover:border-line-2 hover:bg-bg hover:text-ink"
       }`}
     >
       {icon}
-    </button>
+    </Button>
   );
 }
 

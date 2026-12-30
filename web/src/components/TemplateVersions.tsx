@@ -1,10 +1,11 @@
 import { environmentURL } from "../lib/environments";
 import { useState } from "react";
+import { Cell } from "react-aria-components";
 import { api, errText, type EnvironmentTemplate } from "../lib/api";
 import { commitSummary, imageName } from "../lib/environments";
 import { useDialog } from "../lib/dialogs";
 import { RemoveButton } from "./Buttons";
-import { DataTable } from "./DataTable";
+import { DataRow, DataTable } from "./DataTable";
 import { DeleteModal, ModalFrame } from "./Modals";
 
 export function TemplateVersions({
@@ -28,6 +29,7 @@ export function TemplateVersions({
         <div className="px-5 py-4 text-ui-body text-ink-3">None yet. Publish makes v1.</div>
       ) : (
         <DataTable
+          label="Template versions"
           columns={[
             { header: "Version" },
             { header: "Recipe" },
@@ -40,21 +42,23 @@ export function TemplateVersions({
           bordered={false}
         >
           {templates.map((t) => (
-            <tr key={t.version} className="h-15 font-mono text-ui-meta whitespace-nowrap text-ink-2 hover:bg-surface-2">
-              <td className="font-medium text-ink">
+            <DataRow key={t.version} className="h-15 font-mono text-ui-meta whitespace-nowrap text-ink-2">
+              <Cell className="font-medium text-ink">
                 v{t.version}
                 {t.in_use && <span className="ml-2 font-normal text-ok">in use</span>}
-              </td>
-              <td>{t.recipe_revision ? `r${t.recipe_revision}` : "—"}</td>
-              <td>{commitSummary(t)}</td>
-              <td>
+              </Cell>
+              <Cell>{t.recipe_revision ? `r${t.recipe_revision}` : "—"}</Cell>
+              <Cell>{commitSummary(t)}</Cell>
+              <Cell>
                 {t.vcpus} vCPU, {(t.mem_mib / 1024).toFixed(0)} GB
-              </td>
-              <td title={t.image}>{imageName(t.image)}</td>
-              <td className="text-right">
+              </Cell>
+              <Cell>
+                <span title={t.image}>{imageName(t.image)}</span>
+              </Cell>
+              <Cell className="text-right">
                 {new Date(t.created).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-              </td>
-              <td className="py-2! text-right">
+              </Cell>
+              <Cell className="py-2! text-right">
                 {!t.in_use && (
                   <span className="inline-flex items-center gap-2">
                     <button type="button" className="ui-button-secondary px-3 font-sans" onClick={() => setUsing(t)}>
@@ -63,8 +67,8 @@ export function TemplateVersions({
                     <RemoveButton label={`Remove template v${t.version}`} onClick={() => setRemoving(t.version)} />
                   </span>
                 )}
-              </td>
-            </tr>
+              </Cell>
+            </DataRow>
           ))}
         </DataTable>
       )}

@@ -133,33 +133,3 @@ export function SkeletonList({ rows = 3, className = "", rowClassName = "px-4 py
     </div>
   );
 }
-
-/** SkeletonRows fills a table body: rows of cells matching the table's row height. */
-export function SkeletonRows({
-  rows = 3,
-  cols,
-  cellClassName = "px-5 py-4",
-  rowHeightClass = "",
-}: {
-  rows?: number | undefined;
-  cols: number;
-  cellClassName?: string | undefined;
-  /** Optional height class on the inner wrapper to match rows with buttons or two lines of text. */
-  rowHeightClass?: string | undefined;
-}) {
-  return (
-    <>
-      {Array.from({ length: rows }, (_, r) => (
-        <tr key={r} aria-hidden>
-          {Array.from({ length: cols }, (_, c) => (
-            <td key={c} className={cellClassName}>
-              <div className={`flex items-center ${c === cols - 1 ? "justify-end" : ""} ${rowHeightClass}`}>
-                <SkeletonLine width={c === cols - 1 ? "40%" : WIDTHS[(r + c * 2) % WIDTHS.length]} />
-              </div>
-            </td>
-          ))}
-        </tr>
-      ))}
-    </>
-  );
-}

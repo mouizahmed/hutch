@@ -27,5 +27,8 @@ export function threadStateDot(state: ThreadState | undefined): string {
   }
 }
 
-/** What a box has that's on no remote, like "3 chg · 2 unpushed"; "" when there's nothing. */
-export const unsavedWork = (b: Box) => [b.changes && `${b.changes} chg`, b.unpushed && `${b.unpushed} unpushed`].filter(Boolean).join(" · ");
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What a box has that's on no remote, like "3 files changed, 2 commits not pushed"; "" when there's nothing. */
+export const unsavedWork = (b: Pick<Box, "changes" | "unpushed">) =>
+  [b.changes && `${count(b.changes, "file")} changed`, b.unpushed && `${count(b.unpushed, "commit")} not pushed`].filter(Boolean).join(", ");
