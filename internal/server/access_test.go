@@ -285,7 +285,7 @@ func TestRevokingAKeyEndsItsOpenRequests(t *testing.T) {
 
 func TestSigningOutEndsTheSessionsOpenRequests(t *testing.T) {
 	rig := newAccessRig(t, time.Hour, time.Hour)
-	session, err := rig.s.createSessionToken("web console session", time.Hour)
+	session, err := rig.s.createSessionToken(nil, time.Hour, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestSigningOutEndsTheSessionsOpenRequests(t *testing.T) {
 
 func TestExpiryEndsOpenRequests(t *testing.T) {
 	rig := newAccessRig(t, 20*time.Millisecond, time.Hour)
-	session, err := rig.s.createSessionToken("web console session", 3*time.Second)
+	session, err := rig.s.createSessionToken(nil, 3*time.Second, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

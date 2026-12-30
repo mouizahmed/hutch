@@ -38,7 +38,7 @@ export function browserPushEnv(): PushEnv {
   };
 }
 
-/** A name for this device from its user agent, like "iPhone · Safari". */
+/** A name for a browser from its user agent, like "Safari on iPhone". */
 export function deviceName(ua: string, maxTouchPoints = 0): string {
   let os = "Browser";
   if (/iPhone/.test(ua)) os = "iPhone";
@@ -53,7 +53,7 @@ export function deviceName(ua: string, maxTouchPoints = 0): string {
   else if (/Firefox\/|FxiOS\//.test(ua)) browser = "Firefox";
   else if (/Chrome\/|CriOS\//.test(ua)) browser = "Chrome";
   else if (/Safari\//.test(ua)) browser = "Safari";
-  return browser ? `${os} · ${browser}` : os;
+  return browser ? `${browser} on ${os}` : os;
 }
 
 export function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {

@@ -7,7 +7,7 @@ export type Route =
   | { page: "environments" }
   | { page: "environment"; id: string; tab?: string | undefined }
   | { page: "snapshots" }
-  | { page: "keys" }
+  | { page: "access" }
   | { page: "agents" }
   | { page: "user-layer" }
   | { page: "mcp-callback" }
@@ -25,7 +25,7 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   environments: { path: "environments" },
   environment: { path: "environments/:id", query: ["tab"] },
   snapshots: { path: "snapshots" },
-  keys: { path: "keys" },
+  access: { path: "access" },
   agents: { path: "agents" },
   "user-layer": { path: "user-layer" },
   "mcp-callback": { path: "mcp/callback" },

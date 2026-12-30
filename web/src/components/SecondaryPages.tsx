@@ -9,7 +9,6 @@ import { MakeLeadModal, ModalFrame } from "./Modals";
 import { DataRow, DataTable } from "./DataTable";
 import { PixelSelect } from "./PixelSelect";
 import { Button as AriaButton, Cell, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { PushDevices } from "./PushDevices";
 import { TailnetPanel } from "./TailnetPanel";
 import {
   PixelChevronRight as ChevronRight,
@@ -25,7 +24,6 @@ import {
 } from "./PixelIcons";
 import {
   api,
-  type APIToken,
   type Box,
   type BucketInfo,
   type ConfigDoc,
@@ -34,7 +32,6 @@ import {
   type DoctorCheck,
   type DoctorResult,
   type GCResult,
-  type NotifyTestResult,
   type Environment,
   type PublicIdentity,
   type Webhook,
@@ -1119,142 +1116,6 @@ export function MachinesPage({
   );
 }
 
-export function APIKeysPage({
-  currentTokenId,
-  onCreateKey,
-  onNotify,
-}: {
-  currentTokenId?: string | undefined;
-  onCreateKey: () => void;
-  onNotify: (msg: string) => void;
-}) {
-  const [load, reload] = useLoad(() => api.listTokens(), [], "Failed to load API keys");
-  const tokens = load.data ?? [];
-  const loading = load.status === "loading";
-
-  const handleRevoke = async (tok: APIToken) => {
-    try {
-      await api.deleteToken(tok.id);
-      void reload();
-      onNotify(`Revoked key ${tok.name}`);
-    } catch (err) {
-      onNotify(errText(err, "Failed to revoke key"));
-    }
-  };
-
-  // An MCP client reaches this hutchd through hutch mcp, with one of these keys.
-  const apiURL = window.location.origin;
-  const mcpConfig = JSON.stringify({ mcpServers: { hutch: { command: "hutch", args: ["mcp", "--url", apiURL] } } }, null, 2);
-
-  return (
-    <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-ui-title font-medium tracking-[-0.01em]">API Keys &amp; MCP</h1>
-        </div>
-        <button
-          type="button"
-          onClick={onCreateKey}
-          className="inline-flex ui-button-primary items-center gap-1.5 px-4"
-        >
-          <Plus className="h-4 w-4" />
-          Create key
-        </button>
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-surface px-5 py-2">
-        <div>
-          <h2 className="text-ui-section font-medium">MCP client</h2>
-          <p className="mt-1 text-ui-meta text-ink-2">
-            Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void copyText(mcpConfig).then(() => onNotify("Copied MCP client config"),
-            (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
-          className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
-        >
-          <Copy className="h-4 w-4" />
-          Copy MCP config
-        </button>
-      </div>
-
-
-      <DataTable
-        label="API keys"
-        columns={[
-          { header: "Name" },
-          { header: "Scopes" },
-          { header: "Boxes" },
-          { header: "Profiles" },
-          { header: "Last used" },
-          { header: "Expires" },
-          { header: "", right: true },
-        ]}
-        loading={tokens.length === 0 && loading}
-        empty={tokens.length === 0 ? (load.status === "error" ? load.error : "No API keys created yet.") : null}
-      >
-        {tokens.map((tok) => {
-          const isCurrent = tok.id === currentTokenId;
-          return (
-            <DataRow key={tok.id}>
-              <Cell>
-                <div className="font-mono text-ui-body font-medium text-ink">{tok.name}</div>
-                <div className="font-mono text-ui-caption text-ink-3">
-                  {tok.id} · created {new Date(tok.created).toLocaleDateString()}
-                </div>
-              </Cell>
-              <Cell>
-                <div className="flex flex-wrap gap-1">
-                  {tok.scopes.map((sc) => (
-                    <span
-                      key={sc}
-                      className="rounded-[2px] border border-line-2 bg-bg px-1.5 py-0.5 font-mono text-ui-caption text-ink-2"
-                    >
-                      {sc}
-                    </span>
-                  ))}
-                </div>
-              </Cell>
-              <Cell className="font-mono text-ui-meta text-ink-2">
-                {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
-              </Cell>
-              <Cell className="font-mono text-ui-meta text-ink-2">
-                {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
-              </Cell>
-              <Cell className="text-ui-meta text-ink-2">
-                {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
-              </Cell>
-              <Cell className="text-ui-meta text-ink-2">
-                {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
-              </Cell>
-              <Cell className="text-right">
-                {isCurrent ? (
-                  <span className="inline-block rounded-[2px] border border-line-2 bg-bg px-2 py-0.5 font-mono text-ui-caption text-ink-3">
-                    this session
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleRevoke(tok)}
-                    className="ui-button border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg"
-                  >
-                    Revoke
-                  </button>
-                )}
-              </Cell>
-            </DataRow>
-          );
-        })}
-      </DataTable>
-      <p className="mt-3 font-mono text-ui-meta text-ink-3">
-        Scopes: boxes:read · boxes:write · exec · run · events · logins · admin (admin implies all).
-      </p>
-    </div>
-  );
-}
-
 const webhookEventHelp: Partial<Record<string, string>> = {
   created: "A box is created",
   asleep: "A box goes to sleep",
@@ -1955,11 +1816,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [valErrors, setValErrors] = useState<Array<{ line: number; message: string }>>([]);
   const [valOk, setValOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [testingNotify, setTestingNotify] = useState(false);
-  const [notifyResult, setNotifyResult] = useState<NotifyTestResult | null>(null);
-  const [notifyError, setNotifyError] = useState<string | null>(null);
-  const [pushRefresh, setPushRefresh] = useState(0);
-
   const [effectiveEnvironment, setEffectiveEnvironment] = useState("");
   const [effectiveMachine, setEffectiveMachine] = useState("");
   const [effectiveQuery, setEffectiveQuery] = useState("");
@@ -2074,22 +1930,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setError(errText(err, "Failed to save configuration"));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleTestNotify = async () => {
-    setTestingNotify(true);
-    setNotifyError(null);
-    setNotifyResult(null);
-    try {
-      const res = await api.testNotify();
-      setNotifyResult(res);
-      setPushRefresh((n) => n + 1);
-      onNotify(res.ok ? "Test notification sent" : "Test notification failed; see the result below");
-    } catch (err) {
-      setNotifyError(errText(err, "Failed to send test notification"));
-    } finally {
-      setTestingNotify(false);
     }
   };
 
@@ -2374,73 +2214,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </div>
         </>
       )}
-
-      <div className="mt-6 rounded-[2px] bg-surface p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-ui-section font-medium">Notifications</h2>
-            <p className="mt-0.5 text-ui-body text-ink-2">
-              Send a test event through <code className="font-mono text-ink">notify.command</code> from{" "}
-              <code className="font-mono text-ink">user.toml</code>, when it&apos;s set, and to every device below.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={testingNotify}
-            onClick={() => void handleTestNotify()}
-            className="ui-button-secondary px-4 disabled:opacity-40"
-          >
-            {testingNotify ? "Sending..." : "Send test"}
-          </button>
-        </div>
-
-        {notifyError && (
-          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
-            {notifyError}
-          </div>
-        )}
-
-        {notifyResult && (
-          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-ui-meta">
-            {notifyResult.command ? (
-              <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
-                notify.command exit status: {notifyResult.exit_code}
-                {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
-              </div>
-            ) : (
-              <div className="text-ink-3">notify.command isn&apos;t set.</div>
-            )}
-            <div className={(notifyResult.push.errors?.length ?? 0) > 0 ? "text-err" : "text-ink"}>
-              {notifyResult.push.devices > 0
-                ? `Web Push: sent to ${notifyResult.push.sent} of ${notifyResult.push.devices} device(s)` +
-                  (notifyResult.push.dropped > 0 ? `, dropped ${notifyResult.push.dropped} expired` : "")
-                : "Web Push: no device is subscribed."}
-              {notifyResult.push.errors?.map((e) => (
-                <div key={e} className="break-words">
-                  {e}
-                </div>
-              ))}
-            </div>
-            {notifyResult.stdout && (
-              <div>
-                <div className="text-ink-3">stdout</div>
-                <pre className="mt-0.5 whitespace-pre-wrap break-words text-ink">{notifyResult.stdout}</pre>
-              </div>
-            )}
-            {notifyResult.stderr && (
-              <div>
-                <div className="text-ink-3">stderr</div>
-                <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
-              </div>
-            )}
-            {notifyResult.command && !notifyResult.stdout && !notifyResult.stderr && (
-              <div className="text-ink-3">(no output)</div>
-            )}
-          </div>
-        )}
-
-        <PushDevices onNotify={onNotify} refresh={pushRefresh} />
-      </div>
 
       <div className="mt-6">
         <BoxIdentityPanel

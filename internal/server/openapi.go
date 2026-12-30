@@ -114,7 +114,7 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "OpenAPI 3.1 specification", public: true, resp: ty[map[string]any]()},
 	},
 	"/v1/session": {
-		"post":   {summary: "Exchange a console code or API token for a session cookie (unauthenticated; same-origin only)", public: true, body: ty[sessionHTTPRequest](), resp: ty[sessionHTTPResponse]()},
+		"post":   {summary: "Exchange a console code or API key for a session cookie, replacing the cookie's session (unauthenticated; same-origin only). A code from a caller api.tailscale_allow lets in makes no session", public: true, body: ty[sessionHTTPRequest](), resp: ty[sessionHTTPResponse]()},
 		"get":    {summary: "Read the calling token, how it signed in (with its Tailscale identity), and the preview origin", resp: ty[sessionHTTPResponse]()},
 		"delete": {summary: "End the session and clear its cookie (unauthenticated)", public: true, resp: ty[signedOutHTTPResponse]()},
 	},
@@ -720,8 +720,15 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/user/file": {
 		"get": {summary: "Read one user-layer config file's text; sealed values are not in it (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("path", "The file")}, resp: ty[userFileHTTPResponse]()},
 	},
+	"/v1/sessions": {
+		"get":    {summary: "List the browsers signed in to the console (admin)", resp: ty[[]api.BrowserSession]()},
+		"delete": {summary: "Sign every browser out, the caller's too (admin)", resp: ty[sessionsEndedHTTPResponse]()},
+	},
+	"/v1/sessions/{id}": {
+		"delete": {summary: "Sign one browser out (admin)", resp: ty[sessionsEndedHTTPResponse]()},
+	},
 	"/v1/tokens": {
-		"get":  {summary: "List API tokens", query: []apiParam{q("box", "Only tokens that can reach this box")}, resp: ty[[]api.APIToken]()},
+		"get":  {summary: "List API keys", query: []apiParam{q("box", "Only tokens that can reach this box")}, resp: ty[[]api.APIToken]()},
 		"post": {summary: "Create a scoped API token (optionally restricted to boxes or an environment)", body: ty[api.TokenCreateParams](), status: http.StatusCreated, resp: ty[api.TokenCreateResult]()},
 	},
 	"/v1/tokens/{id}": {

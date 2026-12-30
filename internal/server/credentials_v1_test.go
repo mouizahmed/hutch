@@ -296,7 +296,7 @@ func TestHTTPLoginScope(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated || !grantor.Token.HasScope("logins") {
 		t.Fatalf("create grantor: status=%d token=%+v", resp.StatusCode, grantor.Token)
 	}
-	session, err := s.createSessionToken("console", time.Hour)
+	session, err := s.createSessionToken(nil, time.Hour, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestHTTPLoginScope(t *testing.T) {
 
 func TestExpiredTokensAreDeleted(t *testing.T) {
 	s := newTestServer(t)
-	expired, err := s.createSessionToken("console", -time.Hour)
+	expired, err := s.createSessionToken(nil, -time.Hour, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,8 @@ func TestExpiredTokensAreDeleted(t *testing.T) {
 	}
 	s.removeExpired(t.Context())
 	left, err := s.store.listAPITokens()
-	if err != nil || len(left) != 2 || left[0].ID == expired.Token.ID || left[1].ID == expired.Token.ID {
+	sessions, serr := s.store.listSessions()
+	if err != nil || serr != nil || len(left) != 2 || len(sessions) != 0 {
 		t.Fatalf("tokens = %+v, %v: want the expired one gone", left, err)
 	}
 	if _, err := s.authenticateToken(expired.Secret); err == nil {

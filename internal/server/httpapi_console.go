@@ -169,12 +169,17 @@ func (s *Server) webLogin(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (a
 	s.webCodes[code] = webCodeEntry{expires: exp}
 	previewListen := s.resolvePreviewListenLocked()
 	s.mu.Unlock()
+	cfg, err := s.settings()
+	if err != nil {
+		return nil, err
+	}
 	return api.WebLoginResult{
 		Code:          code,
 		Listen:        listen,
 		PreviewListen: previewListen,
 		ExpiresAt:     exp,
 		TailnetURL:    tailnetURL,
+		Tailscale:     len(cfg.List("api.tailscale_allow")) > 0,
 	}, nil
 }
 
@@ -239,31 +244,104 @@ func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
+	var key *api.APIToken
 	if code := strings.TrimSpace(req.Code); code != "" {
 		if !s.consumeWebCode(code) {
 			writeJSONErrorCode(w, http.StatusUnauthorized, "invalid_code", "login code is invalid or expired")
 			return
 		}
-		res, err := s.createSessionToken("web console session", sessionTokenTTL)
-		if err != nil {
-			writeErr(w, err)
+		// Tailscale already signs this browser in, so it gets no session.
+		if ts := tailscaleCaller(r); ts != nil {
+			s.endCookieSession(r)
+			setSessionCookie(w, r, "", -1)
+			writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: ts.token(), PreviewListen: s.resolvePreviewListen(), AuthMethod: "tailscale", Tailscale: ts})
 			return
 		}
-		setSessionCookie(w, r, res.Secret, int(sessionTokenTTL.Seconds()))
-		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: &res.Token, PreviewListen: s.resolvePreviewListen(), AuthMethod: "session", Tailscale: tailscaleCaller(r)})
-		return
-	}
-	if tokSecret := strings.TrimSpace(req.Token); tokSecret != "" {
-		tok, err := s.authenticateToken(tokSecret)
-		if err != nil {
+	} else if tokSecret := strings.TrimSpace(req.Token); tokSecret != "" {
+		key, err = s.authenticateToken(tokSecret)
+		// A session of a session would outlive signing the first one out.
+		if err != nil || key.Session {
 			writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
 			return
 		}
-		setSessionCookie(w, r, tokSecret, int(sessionTokenTTL.Seconds()))
-		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen(), AuthMethod: "session", Tailscale: tailscaleCaller(r)})
+	} else {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "code or token is required")
 		return
 	}
-	writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "code or token is required")
+	res, err := s.createSessionToken(key, sessionTokenTTL, userAgent(r), s.callerAddress(r))
+	if errors.Is(err, errTokenInvalid) {
+		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
+		return
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	s.endCookieSession(r)
+	setSessionCookie(w, r, res.Secret, int(time.Until(*res.Token.Expires).Seconds()))
+	writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: &res.Token, PreviewListen: s.resolvePreviewListen(), AuthMethod: "session", Tailscale: tailscaleCaller(r)})
+}
+
+func userAgent(r *http.Request) string {
+	ua := r.UserAgent()
+	return strings.ToValidUTF8(ua[:min(len(ua), 300)], "")
+}
+
+func (s *Server) callerAddress(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if viaNode, peer := tailnetPeer(r); peer {
+		if who, _, err := s.whoIs(r.Context(), viaNode, r.RemoteAddr); err == nil {
+			id, _ := matchTailscale(nil, who)
+			return cmp.Or(id.Node, host)
+		}
+	}
+	return host
+}
+
+func (s *Server) endCookieSession(r *http.Request) {
+	if c, err := sessionCookie(r); err == nil {
+		if tok, err := s.authenticateToken(c.Value); err == nil && tok.Session {
+			if _, err := s.store.deleteSessions(tok.ID); err != nil {
+				log.Printf("end session %s: %v", tok.ID, err)
+			}
+		}
+	}
+}
+
+func (s *Server) httpListSessions(w http.ResponseWriter, _ *http.Request, tok *api.APIToken) {
+	all, err := s.store.listSessions()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	live := []api.BrowserSession{}
+	for _, b := range all {
+		if time.Now().Before(b.Expires) {
+			b.Current = b.ID == tok.ID
+			live = append(live, b)
+		}
+	}
+	writeJSON(w, http.StatusOK, live)
+}
+
+type sessionsEndedHTTPResponse struct {
+	Ended int `json:"ended"`
+}
+
+func (s *Server) httpEndSessions(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	id := r.PathValue("id")
+	n, err := s.store.deleteSessions(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if tok.Session && (id == "" || id == tok.ID) {
+		setSessionCookie(w, r, "", -1)
+	}
+	writeJSON(w, http.StatusOK, sessionsEndedHTTPResponse{Ended: n})
 }
 
 func (s *Server) httpSessionGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -282,11 +360,7 @@ func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin sign-out is not allowed")
 		return
 	}
-	if c, err := sessionCookie(r); err == nil && strings.TrimSpace(c.Value) != "" {
-		if tok, err := s.authenticateToken(c.Value); err == nil && tok.Session {
-			_ = s.store.deleteAPIToken(tok.ID)
-		}
-	}
+	s.endCookieSession(r)
 	setSessionCookie(w, r, "", -1)
 	writeJSON(w, http.StatusOK, signedOutHTTPResponse{Authenticated: false})
 }

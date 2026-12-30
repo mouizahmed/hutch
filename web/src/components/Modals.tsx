@@ -1392,7 +1392,7 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
     ["g b", "Go to Boxes"],
     ["g m", "Go to Machines"],
     ["g p", "Go to Environments"],
-    ["g k", "Go to API Keys & MCP"],
+    ["g k", "Go to Access"],
     ["g a", "Go to Agents"],
     ["g l", "Go to Agents · Config"],
     ["g e", "Go to Events"],

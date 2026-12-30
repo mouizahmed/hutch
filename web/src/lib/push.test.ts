@@ -20,10 +20,10 @@ const ipad = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.
 const pixel = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
 test("devices are named from the user agent", () => {
-  assert.equal(deviceName(iphone), "iPhone · Safari");
-  assert.equal(deviceName(ipad, 5), "iPad · Safari");
-  assert.equal(deviceName(ipad, 0), "Mac · Safari");
-  assert.equal(deviceName(pixel), "Android · Chrome");
+  assert.equal(deviceName(iphone), "Safari on iPhone");
+  assert.equal(deviceName(ipad, 5), "Safari on iPad");
+  assert.equal(deviceName(ipad, 0), "Safari on Mac");
+  assert.equal(deviceName(pixel), "Chrome on Android");
   assert.equal(deviceName("curl/8"), "Browser");
   assert.equal(isIOS(iphone, 5), true);
   assert.equal(isIOS(ipad, 5), true);
