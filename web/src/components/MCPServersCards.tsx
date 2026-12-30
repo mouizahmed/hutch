@@ -17,7 +17,7 @@ import {
   errText,
 } from "../lib/api";
 import { type FoundMCPGroup, groupFoundMCPServers, joinArgs, splitArgs } from "../lib/mcp";
-import { SkeletonLine, SkeletonList } from "./Loading";
+import { SkeletonField, SkeletonList } from "./Loading";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
 import { agentLabel } from "./ConsoleDrawer";
@@ -298,25 +298,16 @@ export function MCPServersCards({ profile }: { profile: string }) {
 
       <section className="rounded-[2px] bg-surface">
         <div className="ui-card-header">
-          {!loaded ? (
-            <>
-              <SkeletonLine width="96px" className="h-[14px]" />
-              <SkeletonLine width="116px" className="h-11" />
-            </>
-          ) : (
-            <>
-              <h2 className="text-ui-section font-medium">MCP servers</h2>
-              <button
-                type="button"
-                onClick={() => openForm(null)}
-                aria-label="Add server"
-                title="Add server"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
-              >
-                <Plus className="h-6 w-6" />
-              </button>
-            </>
-          )}
+          <h2 className="text-ui-section font-medium">MCP servers</h2>
+          <button
+            type="button"
+            onClick={() => openForm(null)}
+            aria-label="Add server"
+            title="Add server"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
+          >
+            <Plus className="h-6 w-6" />
+          </button>
         </div>
 
         {adding && (
@@ -422,7 +413,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
         )}
 
         {!loaded ? (
-          <SkeletonList rows={2} />
+          <SkeletonList rows={2} rowClassName="px-5 py-3.5" />
         ) : servers.length === 0 ? (
           <p className="px-5 py-4 text-ui-body text-ink-3">
             No shared MCP servers yet. Add one here or promote one found in your agents below.
@@ -515,28 +506,23 @@ export function MCPServersCards({ profile }: { profile: string }) {
 
       <section className="rounded-[2px] bg-surface">
         <div className="ui-card-header max-sm:px-3">
+          <h2 className="text-ui-section font-medium">Found in your agents</h2>
           {!loaded ? (
-            <>
-              <SkeletonLine width="132px" className="h-[14px]" />
-              <SkeletonLine width="160px" className="h-11" />
-            </>
+            <SkeletonField className="w-36" />
           ) : (
-            <>
-              <h2 className="text-ui-section font-medium">Found in your agents</h2>
-              <div className="w-36">
-                <PixelSelect
-                  ariaLabel="Filter found servers by agent"
-                  value={agentFilter}
-                  onChange={setAgentFilter}
-                  options={[{ value: "", label: "All agents" }, ...agentOptions.map((a) => ({ value: a, label: agentLabel(a) }))]}
-                />
-              </div>
-            </>
+            <div className="w-36">
+              <PixelSelect
+                ariaLabel="Filter found servers by agent"
+                value={agentFilter}
+                onChange={setAgentFilter}
+                options={[{ value: "", label: "All agents" }, ...agentOptions.map((a) => ({ value: a, label: agentLabel(a) }))]}
+              />
+            </div>
           )}
         </div>
 
         {!loaded ? (
-          <SkeletonList rows={3} />
+          <SkeletonList rows={3} rowClassName="px-5 py-3.5" />
         ) : visibleFound.length === 0 ? (
           <p className="px-5 py-4 text-ui-body text-ink-3">No MCP servers found in synced agent configs.</p>
         ) : (

@@ -1,4 +1,5 @@
-import { SkeletonLine } from "./Loading";
+import { SkeletonField, SkeletonIcon, SkeletonLine } from "./Loading";
+import { SkeletonCard } from "./Sections";
 import { useState } from "react";
 import { api, type GitHubAccount } from "../lib/api";
 import { useAction } from "../lib/hooks";
@@ -204,27 +205,21 @@ function AccountRow({
 /** What the GitHub tab looks like while its accounts load. */
 export function GitHubSkeleton() {
   return (
-    <div role="status" aria-label="Loading GitHub accounts" className="rounded-[2px] bg-surface">
-      <div className="ui-card-header">
-        <SkeletonLine width="116px" className="h-[14px]" />
-        <div className="flex items-center gap-2">
-          <SkeletonLine width="72px" className="h-11" />
-          <SkeletonLine width="38.5px" className="h-11" />
-        </div>
-      </div>
-      <div className="divide-y-2 divide-bg">
-        {[0, 1].map((i) => (
-          <div key={i} className="flex items-center justify-between gap-3 px-5 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <SkeletonLine width="24px" className="h-6" />
-              <SkeletonLine width="24px" className="h-6" />
-              <SkeletonLine width={i ? "132px" : "88px"} className="h-[13px]" />
-              <SkeletonLine width="240px" className="h-[11px] opacity-60 max-sm:hidden" />
-            </div>
-            <SkeletonLine width="88px" className="h-11" />
+    <div role="status" aria-label="Loading GitHub accounts">
+      <SkeletonCard title="GitHub accounts" action={<SkeletonField width="84px" />}>
+        <div className="flex items-center justify-between gap-3 px-5 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <SkeletonLine width="20px" className="h-5" />
+            <SkeletonLine width="24px" className="h-6" />
+            <SkeletonLine width="88px" />
+            <SkeletonLine width="240px" className="opacity-60 max-sm:hidden" />
           </div>
-        ))}
-      </div>
+          <div className="flex items-center gap-1">
+            <SkeletonIcon />
+            <SkeletonIcon />
+          </div>
+        </div>
+      </SkeletonCard>
     </div>
   );
 }

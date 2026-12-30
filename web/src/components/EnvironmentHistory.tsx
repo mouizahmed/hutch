@@ -49,6 +49,7 @@ export function HistoryCard({
           columns={[{ header: "Run" }, { header: "Result" }, { header: "Took" }, { header: "Started", right: true }]}
           bordered={false}
           loading={!ops}
+          skeletonRowHeightClass="h-5"
         >
           {past.map((op) => {
             const { title, outcome, bad } = pastOperation(op);

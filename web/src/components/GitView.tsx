@@ -55,7 +55,7 @@ import {
 } from "../lib/api";
 import { WakeGate } from "./WakeGate";
 import { useProfileAgents } from "../lib/hooks";
-import { Loading, SkeletonList, SkeletonText } from "./Loading";
+import { Loading, SkeletonField, SkeletonLine, SkeletonList, SkeletonText } from "./Loading";
 
 /** What the page says while it runs one of these. */
 const WORKING: Partial<Record<string, string>> = { fetch: "fetching...", pull: "pulling...", push: "pushing...", update: "updating...", stash: "stashing..." };
@@ -101,6 +101,50 @@ function letterColor(c: string): string {
   }
 }
 
+
+function BranchSkeleton() {
+  return (
+    <div role="status" aria-label="Loading the branch" className="mb-6 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[2px] bg-surface min-h-[70px] px-5 py-3">
+      <div className="space-y-2.5">
+        <SkeletonLine width="200px" className="h-[14px]" />
+        <SkeletonLine width="260px" className="opacity-60" />
+      </div>
+      <SkeletonLine width="180px" className="opacity-60" />
+    </div>
+  );
+}
+
+/** The page until its box is here. */
+export function GitSkeleton({ id, onBack }: { id: string; onBack: () => void }) {
+  return (
+    <div className="flex w-full flex-col lg:h-[calc(100dvh-4rem)]">
+      <button type="button" onClick={onBack} className="mb-3 inline-flex shrink-0 items-center gap-1.5 self-start text-ui-body text-ink-2 hover:text-ink">
+        <ArrowLeft className="h-4 w-4" />
+        {id}
+      </button>
+      <div className="mb-6 flex shrink-0 items-center justify-between gap-4">
+        <h1 className="font-mono text-ui-title leading-none font-medium tracking-[-0.01em] text-ink">Git</h1>
+        <SkeletonField width="110px" />
+      </div>
+      <BranchSkeleton />
+      <div className="mb-6 shrink-0">
+        <PageTabs
+          label="Git view"
+          tabs={[
+            ["changes", "Changes"],
+            ["history", "History"],
+          ]}
+          active="changes"
+          onChange={() => undefined}
+        />
+      </div>
+      <div className="grid grid-cols-1 gap-[2px] lg:min-h-0 lg:flex-1 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <SkeletonList rows={6} rowClassName="px-3 py-3" className="rounded-[2px] bg-surface" />
+        <SkeletonText lines={8} className="rounded-[2px] bg-surface p-3" />
+      </div>
+    </div>
+  );
+}
 
 /** The Git page of a box: with several repositories, one at a time. */
 export function GitView(props: GitViewProps) {
@@ -152,7 +196,7 @@ function GitCheckout({
   onRepos: (repos: string[]) => void;
 }) {
   // What its credential profile is signed in to.
-  const agents = useProfileAgents(box.profile);
+  const agents = useProfileAgents(box.profile) ?? [];
   // Every git call goes to this checkout: a repository's main one, or a worktree.
   const main = useMemo<GitRepo>(() => (repoPath ? { box: box.id, repo: repoPath } : box.id), [box.id, repoPath]);
   const repo = useMemo<GitRepo>(
@@ -415,6 +459,7 @@ function GitCheckout({
         </div>
       </div>
 
+      {!status && !asleepGate && !error && !noRepo && <BranchSkeleton />}
       {status && (
         <div className="mb-6 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[2px] bg-surface py-3 pr-2.5 pl-5">
           <div className="min-w-0">
@@ -593,7 +638,7 @@ function GitCheckout({
                 <span className="font-medium">All changes</span>
                 <span className="font-mono text-ui-meta text-ink-3">{files.length} file{files.length === 1 ? "" : "s"}</span>
               </button>}
-              {files.length === 0 && !loading && <div className="p-3 text-ui-body text-ink-3">No changes.</div>}
+              {!status ? <SkeletonList rows={6} rowClassName="px-3 py-3" /> : files.length === 0 && <div className="p-3 text-ui-body text-ink-3">No changes.</div>}
               <Group
                 title="Conflicts"
                 pinned
@@ -1108,12 +1153,10 @@ function DiffPane({
   onFileAction: (path: string, view: InspectView) => void;
 }) {
   const [diff, setDiff] = useState<{ text: string; truncated?: boolean | undefined } | null>(null);
-  const [diffLoading, setDiffLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!status || selection.mode === "merge") return;
     let cancelled = false;
-    setDiffLoading(true);
     // git's diff against HEAD leaves new files out, so each is read and added.
     const all = async () => {
       const added = status.files.filter((f) => f.kind === "untracked").slice(0, MAX_NEW_FILES);
@@ -1135,9 +1178,6 @@ function DiffPane({
       })
       .catch((err: unknown) => {
         if (!cancelled) setDiff({ text: `# ${errText(err, "Failed to load diff")}` });
-      })
-      .finally(() => {
-        if (!cancelled) setDiffLoading(false);
       });
     return () => {
       cancelled = true;
@@ -1160,9 +1200,9 @@ function DiffPane({
         : `${selection.path} · ${selection.mode}`;
   return (
     <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] bg-surface lg:max-h-none lg:min-h-0">
-      {diffLoading && !diff ? (
+      {!diff ? (
         <SkeletonText lines={8} className="p-3 font-mono" />
-      ) : diff?.text.trim() ? (
+      ) : diff.text.trim() ? (
         <DiffViewer
           title={title}
           actions={
@@ -1474,7 +1514,7 @@ function WorktreePicker({
                   </>
                 )}
                 {branches === null ? (
-                  <Loading inline className="px-4 py-2" />
+                  <SkeletonText lines={4} label="Loading branches" className="px-4 py-3" />
                 ) : (
                   matches.map((b) => {
                     const there = byAbs(b.worktree);
@@ -1507,7 +1547,7 @@ function WorktreePicker({
             <>
               <div role="menu" className="max-h-[320px] overflow-auto py-1">
                 {worktrees === null ? (
-                  <Loading inline className="px-4 py-2" />
+                  <SkeletonText lines={2} label="Loading worktrees" className="px-4 py-3" />
                 ) : (
                   worktrees.map((w) => {
                     const here = w.main ? !wt : wt === w.path;
@@ -1775,7 +1815,7 @@ function BranchPicker({
           </div>
           <div role="listbox" className="max-h-[280px] overflow-auto py-1">
             {branches === null ? (
-              <Loading inline className="px-3 py-2" />
+              <SkeletonText lines={4} label="Loading branches" className="px-3 py-3" />
             ) : items.length === 0 ? (
               <div className="px-3 py-2 text-ui-meta text-ink-3">No branches match.</div>
             ) : (

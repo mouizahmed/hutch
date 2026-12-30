@@ -66,7 +66,7 @@ export function SettingsCard({
 }) {
   const [accounts, setAccounts] = useState<EnvironmentGitHubAccount[] | null>(null);
   const [saving, setSaving] = useState(false);
-  const profiles = useProfiles(refreshSeq);
+  const profiles = useProfiles(refreshSeq) ?? [];
   useEffect(() => {
     let live = true;
     api.environmentGitHubAccounts(environment.id).then(

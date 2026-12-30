@@ -64,6 +64,7 @@ export function SnapshotTable({
         selection={rows}
         bordered={bordered}
         loading={!load.data && load.status === "loading"}
+        skeletonRowHeightClass="h-7"
         empty={
           shown.length > 0
             ? null
@@ -155,11 +156,14 @@ export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose
 }
 
 export function SnapshotsPage({
+  loaded,
   load,
   environments,
   onNewBox,
   onNotify,
 }: {
+  /** The environments have. */
+  loaded: boolean;
   load: Snapshots;
   environments: Environment[];
   onNewBox: (snapshot: string) => void;
@@ -169,7 +173,7 @@ export function SnapshotsPage({
   const [environment, environmentSelect] = useFilter("All environments", [
     ...environments.map((e) => ({ value: e.id, label: e.slug })),
     { value: NONE, label: "No environment" },
-  ]);
+  ], !loaded);
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">

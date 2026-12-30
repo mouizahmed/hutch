@@ -541,7 +541,7 @@ export function ConsoleDrawer({
   onDeleteThread,
 }: ConsoleDrawerProps) {
   // What its credential profile is signed in to.
-  const availableAgents = useProfileAgents(box.profile);
+  const availableAgents = useProfileAgents(box.profile) ?? [];
   const threads = useMemo(() => box.threads ?? [], [box.threads]);
   const isRunning = box.state === "running";
 

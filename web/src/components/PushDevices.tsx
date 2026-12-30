@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, APIError, errText, type PushDevice } from "../lib/api";
 import { useLoad } from "../lib/hooks";
+import { SkeletonList } from "./Loading";
 import {
   browserPushEnv,
   currentSubscription,
@@ -125,6 +126,7 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
         </div>
       )}
 
+      {!info && load.status === "loading" && <SkeletonList rows={1} rowClassName="px-3.5 py-4" className="mt-3 border border-line bg-bg" />}
       {devices.length > 0 && (
         <ul className="mt-3 divide-y divide-line rounded-[2px] border border-line bg-bg">
           {devices.map((d) => (

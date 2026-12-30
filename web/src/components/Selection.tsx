@@ -5,6 +5,7 @@ import { useLoad } from "../lib/hooks";
 import { count } from "../lib/states";
 import { toasts } from "../lib/toasts";
 import { IconButton } from "./Buttons";
+import { SkeletonText } from "./Loading";
 import { ModalFrame } from "./Modals";
 import { PixelClose as Close } from "./PixelIcons";
 
@@ -85,7 +86,16 @@ export function DeleteManyModal({ targets, one, many, onClose, onDone }: { targe
           void forEach(going, `Deleting ${what}`, `Deleted ${what}`, (t) => api.delete(t.path, t.plan.lost)).then(onDone);
         }}
       >
-        {load.status === "loading" && <p role="status" className="text-ui-meta">Checking what will be deleted…</p>}
+        {load.status === "loading" && (
+          <ul aria-label="Checking what will be deleted" className="max-h-[40vh] divide-y-2 divide-bg overflow-y-auto rounded-[2px] border border-err-line bg-err-bg text-ui-meta break-words">
+            {asked.map(({ name }) => (
+              <li key={name} className="space-y-2 px-3.5 py-2.5">
+                <p className="font-mono text-ink">{name}</p>
+                <SkeletonText lines={1} className="pb-1" />
+              </li>
+            ))}
+          </ul>
+        )}
         {load.status === "error" && <p role="alert" className="text-ui-meta text-err">{load.error}</p>}
         {plans.length > 0 && (
           <ul className="max-h-[40vh] divide-y-2 divide-bg overflow-y-auto rounded-[2px] border border-err-line bg-err-bg text-ui-meta break-words">

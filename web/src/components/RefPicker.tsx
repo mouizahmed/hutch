@@ -10,6 +10,7 @@ import {
 } from "react-aria-components";
 import { api } from "../lib/api";
 import { ComboInput } from "./ComboInput";
+import { SkeletonText } from "./Loading";
 import { PixelCheck as Check, PixelChevronDown as ChevronDown } from "./PixelIcons";
 
 interface Refs {
@@ -123,7 +124,7 @@ export function RefPicker({
           renderEmptyState={() => (
             <div className="px-3 py-2 text-ui-meta text-ink-2">
               {!refs ? (
-                "Loading branches and tags…"
+                <SkeletonText lines={4} label="Loading branches and tags" className="py-1" />
               ) : (
                 <>
                   Use <span className="font-mono break-all text-ink">{shown.trim()}</span> as a commit

@@ -40,15 +40,15 @@ import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { Toasts } from "./components/Toasts";
 import { UserLayerPage } from "./components/UserLayerPage";
-import { BoxDetailPage } from "./components/BoxDetailPage";
+import { BoxDetailPage, BoxSkeleton } from "./components/BoxDetailPage";
 import { BoxesPage } from "./components/BoxList";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { IconButton } from "./components/Buttons";
 import { FleetMenu } from "./components/FleetMenu";
-import { Loading, SkeletonLine } from "./components/Loading";
+import { Loading, SkeletonLine, Spinner } from "./components/Loading";
 import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
-import { FileBrowser } from "./components/FileBrowser";
-import { GitView } from "./components/GitView";
+import { FileBrowser, FilesSkeleton } from "./components/FileBrowser";
+import { GitSkeleton, GitView } from "./components/GitView";
 import {
   AddMachineModal,
   CreateBoxModal,
@@ -950,6 +950,7 @@ export function App() {
     const name = workers.find((w) => w.id === b.worker)?.name;
     return b.machine || !name ? b : { ...b, machine: name };
   };
+  const countSkeleton = <SkeletonLine width="22px" className="h-[11px]" />;
   const sidebarContent = (
     <div className="flex flex-1 flex-col">
       <FleetMenu
@@ -969,21 +970,21 @@ export function App() {
           onClick={() => navigate({ page: "boxes" })}
           icon={<PixelBox className="h-6 w-6" />}
           label="Boxes"
-          right={fleetLoaded ? `${runningCount}/${boxes.length}` : <SkeletonLine width="26px" className="h-[11px]" />}
+          right={fleetLoaded ? `${runningCount}/${boxes.length}` : countSkeleton}
         />
         <NavItem
           active={route.page === "environments" || route.page === "environment"}
           onClick={() => navigate({ page: "environments" })}
           icon={<FolderGit2 className="h-6 w-6" />}
           label="Environments"
-          right={environments.length > 0 ? String(environments.length) : undefined}
+          right={!fleetLoaded ? countSkeleton : environments.length > 0 ? String(environments.length) : undefined}
         />
         <NavItem
           active={route.page === "snapshots"}
           onClick={() => navigate({ page: "snapshots" })}
           icon={<Camera className="h-6 w-6" />}
           label="Snapshots"
-          right={snapshots[0].data?.length ? String(snapshots[0].data.length) : undefined}
+          right={snapshots[0].status === "loading" && !snapshots[0].data ? countSkeleton : snapshots[0].data?.length ? String(snapshots[0].data.length) : undefined}
         />
         <NavItem
           active={route.page === "access"}
@@ -1149,9 +1150,37 @@ export function App() {
             />
           )}
 
+          {/* A box's pages, until it's here */}
+          {(route.page === "box" || route.page === "git" || route.page === "files") &&
+            !activeBox &&
+            (fleetLoaded ? (
+              <div className="w-full">
+                <button
+                  type="button"
+                  onClick={() => navigate({ page: "boxes" })}
+                  className="mb-5 inline-flex items-center gap-2 text-ui-body text-ink-2 hover:text-ink"
+                >
+                  ‹ Boxes
+                </button>
+                <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
+                  Box <span className="font-mono text-ink">{route.id}</span> not found.
+                </div>
+              </div>
+            ) : route.page === "git" ? (
+              <GitSkeleton id={route.id} onBack={() => navigate({ page: "box", id: route.id })} />
+            ) : route.page === "files" ? (
+              <FilesSkeleton id={route.id} onBack={() => navigate({ page: "box", id: route.id })} />
+            ) : (
+              <BoxSkeleton
+                id={route.id}
+                tab={route.tab}
+                onTab={(tab) => navigate({ page: "box", id: route.id, tab })}
+                onBack={() => navigate({ page: "boxes" })}
+              />
+            ))}
+
           {/* Box detail */}
-          {route.page === "box" &&
-            (activeBox ? (
+          {route.page === "box" && activeBox && (
               <BoxDetailPage
                 key={activeBox.id}
                 box={withMachine(activeBox)}
@@ -1179,32 +1208,7 @@ export function App() {
                 onRefresh={() => void loadFleet()}
                 keyRefreshSeq={keyRefreshSeq}
               />
-            ) : (
-              <div className="w-full">
-                <button
-                  type="button"
-                  onClick={() => navigate({ page: "boxes" })}
-                  className="mb-5 inline-flex items-center gap-2 text-ui-body text-ink-2 hover:text-ink"
-                >
-                  ‹ Boxes
-                </button>
-                {fleetLoaded ? (
-                  <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
-                    Box <span className="font-mono text-ink">{route.id}</span> not found.
-                  </div>
-                ) : (
-                  <div role="status" aria-label="Loading box" className="space-y-6">
-                    <SkeletonLine width="200px" className="h-[18px]" />
-                    {["70%", "62%", "48%"].map((width) => (
-                      <div key={width} className="space-y-3 rounded-[2px] bg-surface p-5">
-                        <SkeletonLine width="140px" className="h-[13px]" />
-                        <SkeletonLine width={width} className="h-[11px] opacity-70" />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+          )}
 
           {/* Git sub-page */}
           {route.page === "git" && activeBox && (
@@ -1278,6 +1282,7 @@ export function App() {
 
           {route.page === "snapshots" && (
             <SnapshotsPage
+              loaded={fleetLoaded}
               environments={environments}
               load={snapshots}
               onNewBox={(snapshot) => setOverlay({ kind: "createBox", snapshot })}
@@ -1356,6 +1361,12 @@ export function App() {
                 navigate({ page: tab === "config" ? "user-layer" : "agents" });
               }}
             />
+          )}
+          {route.page === "mcp-callback" && (
+            <div role="status" className="flex items-center gap-2.5 text-ui-body text-ink-2">
+              <Spinner className="text-accent" />
+              Finishing the MCP sign-in...
+            </div>
           )}
           {route.page === "webhooks" && <WebhooksPage onNotify={notify} />}
 

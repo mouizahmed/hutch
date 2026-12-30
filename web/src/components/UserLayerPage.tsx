@@ -12,6 +12,7 @@ import {
 } from "../lib/api";
 import { SkeletonLine, SkeletonText } from "./Loading";
 import { ModalFrame } from "./Modals";
+import { SkeletonCard } from "./Sections";
 import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
 
 function ErrorBox({ error }: { error: string | null }) {
@@ -100,34 +101,29 @@ export function UserLayerPage({
 
       {!view && loading && (
         <div role="status" aria-label="Loading agent config" className="space-y-6">
-          <div className="rounded-[2px] bg-surface">
-            <div className="ui-card-header">
-              <SkeletonLine width="110px" className="h-[13px]" />
+          <SkeletonCard title="Git identity and setup">
+            <div className="divide-y-2 divide-bg">
+              {["Git name", "Git email", "user-setup.sh"].map((name, i) => (
+                <div key={name} className={identityRow}>
+                  <span className="text-ui-meta font-medium text-ink-2">{name}</span>
+                  <span className="flex h-[1.5em] items-center text-ui-body">
+                    <SkeletonLine width={["96px", "168px", "56px"][i]} />
+                  </span>
+                </div>
+              ))}
             </div>
-            <div className="grid gap-4 p-5 sm:grid-cols-2">
-              <div className="space-y-2">
-                <SkeletonLine width="70px" className="h-[11px] opacity-60" />
-                <SkeletonLine width="180px" className="h-[14px]" />
-              </div>
-              <div className="space-y-2">
-                <SkeletonLine width="80px" className="h-[11px] opacity-60" />
-                <SkeletonLine width="220px" className="h-[14px]" />
-              </div>
-            </div>
-          </div>
-          {[0, 1].map((i) => (
-            <div key={i} className="rounded-[2px] bg-surface">
-              <div className="ui-card-header">
-                <SkeletonLine width={i === 0 ? "76px" : "62px"} className="h-[13px]" />
+          </SkeletonCard>
+          {[5, 2].map((files) => (
+            <div key={files} className="rounded-[2px] bg-surface">
+              <div className="ui-card-header justify-start! gap-2.5!">
+                <SkeletonLine width="24px" className="h-6" />
+                <SkeletonLine width="92px" className="h-[14px]" />
               </div>
               <div className="divide-y-2 divide-bg">
-                {[0, 1].map((j) => (
-                  <div key={j} className="flex items-center justify-between gap-3 px-5 py-3.5">
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <SkeletonLine width={j === 0 ? "180px" : "140px"} className="h-[12px]" />
-                      <SkeletonLine width={j === 0 ? "260px" : "210px"} className="h-[11px] opacity-60" />
-                    </div>
-                    <SkeletonLine width="48px" className="h-[12px]" />
+                {Array.from({ length: files }, (_, i) => (
+                  <div key={i} className="flex h-[calc(1.5em+20px)] items-center justify-between gap-3 px-5 text-ui-body">
+                    <SkeletonLine width={i % 2 ? "210px" : "150px"} />
+                    <SkeletonLine width="44px" className="opacity-60" />
                   </div>
                 ))}
               </div>
@@ -243,8 +239,9 @@ function FileList({
   );
 }
 
+const identityRow = "grid items-baseline gap-x-4 gap-y-1 px-5 py-2.5 sm:grid-cols-[150px_1fr]";
+
 function IdentityCard({ view }: { view: UserLayerView }) {
-  const row = "grid items-baseline gap-x-4 gap-y-1 px-5 py-2.5 sm:grid-cols-[150px_1fr]";
   const label = "text-ui-meta font-medium text-ink-2";
   const value = (v: string | undefined) => (
     <span className="min-w-0 truncate font-mono text-ui-body text-ink">{v || <span className="text-ink-3">Not set</span>}</span>
@@ -256,15 +253,15 @@ function IdentityCard({ view }: { view: UserLayerView }) {
         <span className="text-ui-meta text-ink-3">Fallback for boxes without a GitHub account.</span>
       </div>
       <div className="divide-y-2 divide-bg">
-        <div className={row}>
+        <div className={identityRow}>
           <span className={label}>Git name</span>
           {value(view.git_name)}
         </div>
-        <div className={row}>
+        <div className={identityRow}>
           <span className={label}>Git email</span>
           {value(view.git_email)}
         </div>
-        <div className={row}>
+        <div className={identityRow}>
           <span className={label} title="Runs as dev in every new box">user-setup.sh</span>
           {view.user_setup ? (
             <pre className="max-h-64 overflow-auto rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink">

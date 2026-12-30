@@ -56,7 +56,7 @@ import {
 } from "../lib/configEffective";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
-import { SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
+import { SkeletonField, SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
 
 export interface EventRow {
   ts: string;
@@ -186,22 +186,22 @@ function BucketPanel({
         <div className="ui-card-header">
           <div className="flex items-center gap-2.5">
             <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
-            <SkeletonLine width="96px" className="h-[13px]" />
-            <SkeletonLine width="120px" className="h-[13px] opacity-60" />
+            <span className="text-ui-section font-medium text-ink">Backup bucket</span>
+            <SkeletonLine width="96px" />
           </div>
-          <SkeletonLine width="140px" className="h-[11px] opacity-50" />
         </div>
         <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <div key={i} className="space-y-2">
-              <SkeletonLine width="56%" className="h-[11px] opacity-60" />
-              <SkeletonLine width="78%" className="h-[13px]" />
+          {["Provider", "Bucket", "Versioning", "Object Lock", "Last successful upload"].map((name, i) => (
+            <div key={name}>
+              <div className="text-ui-meta text-ink-3">{name}</div>
+              <SkeletonLine width="72%" className="mt-2.5" />
+              {(i === 0 || i === 4) && <SkeletonLine width="86%" className="mt-2.5 mb-1 opacity-60" />}
             </div>
           ))}
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
-          <SkeletonLine width="140px" className="h-[13px]" />
-          <SkeletonLine width="124px" className="h-11" />
+          <div className="text-ui-body font-medium text-ink">Garbage collection</div>
+          <SkeletonField width="148px" />
         </div>
       </div>
     );
@@ -557,6 +557,40 @@ function Sparkline({
   );
 }
 
+/** A machine's last hour on its way. */
+function SparklinesSkeleton() {
+  return (
+    <div role="status" aria-label="Loading metrics" className="grid grid-cols-1 gap-4 border-t border-line px-5 py-3.5 sm:grid-cols-3">
+      {["Load 1m (1h)", "Memory PSI some10 (1h)", "Disk used % (1h)"].map((name) => (
+        <div key={name}>
+          <div className="font-mono text-ui-caption text-ink-3">{name}</div>
+          <SkeletonLine className="mt-1.5 h-12 opacity-40" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SizesSkeleton() {
+  return (
+    <div role="status" aria-label="Loading box sizes">
+      <p className="mt-1 text-ui-body text-ink-3">Estimated additional boxes at full memory use.</p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="rounded-[2px] border border-line p-2.5 text-ui-body">
+            <div className="flex h-[1.5em] items-center">
+              <SkeletonLine width="70%" />
+            </div>
+            <div className="flex h-[1.5em] items-center">
+              <SkeletonLine width="35%" className="opacity-60" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function workerTelemetryKey(w: Worker): string {
   return JSON.stringify([w.online, w.used_mib ?? 0, w.load ?? null, w.mem_pressure ?? null, w.disk ?? null]);
 }
@@ -617,16 +651,14 @@ export function MachinesPage({
           const res = await api.getWorkerMetrics(id);
           return [id, trimMetricWindow(res.samples)] as const;
         } catch {
-          return null;
+          return [id, null] as const;
         }
       }),
     ).then((results) => {
       if (cancelled) return;
       setMetricsByWorker((prev) => {
         const next = { ...prev };
-        for (const r of results) {
-          if (r) next[r[0]] = r[1];
-        }
+        for (const [id, samples] of results) next[id] = samples ?? prev[id] ?? [];
         return next;
       });
     });
@@ -778,7 +810,7 @@ export function MachinesPage({
         </form>
       )}
 
-      {workers.length > 0 && (
+      {(!loaded || workers.length > 0) && (
         <details className="group mb-4 text-ui-body">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Check a custom box size</summary>
           <form
@@ -818,36 +850,29 @@ export function MachinesPage({
             <div className="ui-card-header">
               <div className="flex items-center gap-2.5">
                 <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
-                <SkeletonLine width="96px" className="h-[13px]" />
-                <SkeletonLine width="44px" className="h-[20px] opacity-60" />
-                <SkeletonLine width="120px" className="h-[11px] opacity-50" />
+                <SkeletonLine width="72px" />
+                <SkeletonLine width="38px" className="h-[20px] opacity-60" />
+                <SkeletonLine width="260px" className="opacity-60 max-sm:hidden" />
               </div>
               <div className="flex gap-2">
-                <SkeletonLine width="98px" className="h-11" />
-                <SkeletonLine width="64px" className="h-11" />
-                <SkeletonLine width="68px" className="h-11" />
+                <SkeletonField width="112px" />
+                <SkeletonField width="64px" />
+                <SkeletonField width="70px" />
               </div>
             </div>
             <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-3">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="space-y-2">
-                  <SkeletonLine width="42%" className="h-[11px] opacity-60" />
-                  <SkeletonLine width="78%" className="h-[13px]" />
-                  <SkeletonLine width="60%" className="h-[11px] opacity-60" />
+              {["CPU & boxes", "Memory", "Disk"].map((name) => (
+                <div key={name}>
+                  <div className="text-ui-meta text-ink-3">{name}</div>
+                  <SkeletonLine width="78%" className="mt-2.5" />
+                  <SkeletonLine width="60%" className="mt-3 mb-1 opacity-60" />
                 </div>
               ))}
             </div>
+            <SparklinesSkeleton />
             <div className="border-t border-line px-5 py-4">
-              <SkeletonLine width="72px" className="h-[13px]" />
-              <SkeletonLine width="260px" className="mt-2 h-[11px] opacity-60" />
-              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {[0, 1, 2, 3].map((i) => (
-                  <div key={i} className="space-y-2 rounded-[2px] border border-line p-2.5">
-                    <SkeletonLine width="70%" />
-                    <SkeletonLine width="35%" className="opacity-60" />
-                  </div>
-                ))}
-              </div>
+              <h2 className="text-ui-section font-medium text-ink">Box sizes</h2>
+              <SizesSkeleton />
             </div>
           </div>
         ) : workers.length === 0 ? (
@@ -1019,6 +1044,7 @@ export function MachinesPage({
                     )}
                   </div>
                 </div>
+                {!metricsByWorker[w.id] && w.online && <SparklinesSkeleton />}
                 {samples.length > 0 && (
                   <div className="grid grid-cols-1 gap-4 border-t border-line px-5 py-3.5 sm:grid-cols-3">
                     <div>
@@ -1064,19 +1090,7 @@ export function MachinesPage({
                   {!w.online || !w.mem_mib ? (
                     <p className="mt-2 text-ui-body text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
                   ) : capacity.status !== "error" && !capacity.data ? (
-                    <>
-                      <div className="mt-1 flex h-[18px] items-center">
-                        <SkeletonLine width="260px" className="h-[11px] opacity-60" />
-                      </div>
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                        {[0, 1, 2, 3].map((i) => (
-                          <div key={i} className="space-y-2 rounded-[2px] border border-line p-2.5">
-                            <SkeletonLine width="70%" />
-                            <SkeletonLine width="35%" className="opacity-60" />
-                          </div>
-                        ))}
-                      </div>
-                    </>
+                    <SizesSkeleton />
                   ) : capacity.status !== "error" && capacity.data && (
                     <>
                       <p className="mt-1 text-ui-body text-ink-3">
@@ -1280,7 +1294,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
           { header: "", right: true },
         ]}
         className="mt-4"
-        loading={hooks.length === 0 && load.status === "loading"}
+        loading={load.status === "loading" && !load.data}
         skeletonRows={2}
         empty={hooks.length === 0 ? (load.status === "error" ? load.error : "No webhooks yet.") : null}
       >
@@ -2116,7 +2130,9 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <div className="overflow-x-auto rounded-[2px] bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-bg px-4 py-2.5 text-ui-meta text-ink-2">
               {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
-                <SkeletonLine width="148px" className="h-[12px]" />
+                <span className="flex h-[1.5em] items-center">
+                  <SkeletonLine width="172px" />
+                </span>
               ) : (
                 <span>
                   Showing <span className="font-mono text-ink">{filteredSettings.length}</span> of{" "}
@@ -2140,7 +2156,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               bordered={false}
               loading={explainState.status === "loading" && allEffectiveSettings.length === 0}
               skeletonRows={8}
-              skeletonRowHeightClass="h-5"
+              skeletonRowHeightClass="h-6"
               empty={filteredSettings.length === 0 ? "No settings match the current filter." : null}
             >
               {filteredSettings.map((st) => {

@@ -6,6 +6,7 @@ import { copyText } from "../lib/clipboard";
 import { useLoad } from "../lib/hooks";
 import { deviceName } from "../lib/push";
 import { DataRow, DataTable } from "./DataTable";
+import { SkeletonLine } from "./Loading";
 import { PixelCopy as Copy, PixelPlus as Plus } from "./PixelIcons";
 import { PushDevices } from "./PushDevices";
 
@@ -89,7 +90,8 @@ function Sessions({
           { header: "Ends", className: wide },
           { header: "Actions", srOnly: true, right: true },
         ]}
-        loading={load.status === "loading" && sessions.length === 0}
+        loading={load.status === "loading" && !load.data}
+        skeletonRows={1}
         empty={sessions.length === 0 ? (load.status === "error" ? load.error : "No link or key sign-ins.") : null}
       >
         {sessions.map((s: BrowserSession) => (
@@ -160,7 +162,8 @@ function APIKeys({ onCreateKey, onNotify }: { onCreateKey: () => void; onNotify:
           { header: "Expires", className: wide },
           { header: "Actions", srOnly: true, right: true },
         ]}
-        loading={load.status === "loading" && tokens.length === 0}
+        loading={load.status === "loading" && !load.data}
+        skeletonRows={1}
         empty={tokens.length === 0 ? (load.status === "error" ? load.error : "No API keys.") : null}
       >
         {tokens.map((tok) => {
@@ -239,12 +242,19 @@ function APIKeys({ onCreateKey, onNotify }: { onCreateKey: () => void; onNotify:
 function TailscaleLogins({ tailscale }: { tailscale: TailscaleIdentity | undefined }) {
   const [load] = useLoad(() => api.explainConfig(), [], "Failed to read api.tailscale_allow");
   const allowed = load.data ? tailscaleAllowed(load.data.settings) : [];
-  if (load.status !== "error" && allowed.length === 0) return null;
+  // Signed in through it, there's an entry to come.
+  const loading = !!tailscale && load.status === "loading" && !load.data;
+  if (load.status !== "error" && allowed.length === 0 && !loading) return null;
   return (
     <section>
       <h2 className="mb-3 text-ui-section font-medium">Tailscale</h2>
       <div className="space-y-1 rounded-[2px] bg-surface p-4 text-ui-body break-words text-ink" title="api.tailscale_allow">
         {load.status === "error" && load.error}
+        {loading && (
+          <div role="status" aria-label="Loading Tailscale sign-ins" className="flex h-[1.5em] items-center">
+            <SkeletonLine width="240px" />
+          </div>
+        )}
         {allowed.map((entry) => (
           <div key={entry}>
             {entry}

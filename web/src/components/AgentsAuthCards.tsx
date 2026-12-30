@@ -6,7 +6,8 @@ import { modelEfforts } from "../lib/models";
 import { PageTabs } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
 import { InlineKeyInput } from "./AuthForms";
-import { SkeletonLine } from "./Loading";
+import { SkeletonField, SkeletonIcon, SkeletonLine, SkeletonText } from "./Loading";
+import { SkeletonCard } from "./Sections";
 import { AgentIcon, PixelChevronDown as ChevronDown, PixelChevronRight as ChevronRight, PixelPlus as Plus, PixelStar as Star, PixelStarFilled as StarFilled, PixelTrash as Trash2 } from "./PixelIcons";
 
 export type AgentsTab = "providers" | "github" | "config";
@@ -291,58 +292,52 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
   </div>;
 }
 
-/** What the Providers tab looks like while it loads: the profile bar, the providers and the agents. */
+/** What the Providers tab looks like while it loads. */
 export function ProvidersSkeleton() {
   return (
     <div role="status" aria-label="Loading providers and agents" className="space-y-6">
-      <div className="space-y-3 rounded-[2px] bg-surface px-5 py-3.5">
-        <SkeletonLine width="44px" className="h-[13px]" />
-        <SkeletonLine width="100%" className="h-11" />
-        <div className="flex gap-2">
-          {[0, 1, 2, 3].map((i) => <SkeletonLine key={i} width="44px" className="h-11" />)}
-        </div>
+      <div className="flex flex-wrap items-center gap-2 rounded-[2px] bg-surface px-5 py-3.5">
+        <span className="mr-1 text-ui-section font-medium text-ink">Profile</span>
+        <SkeletonField className="w-full" />
+        {[0, 1, 2, 3].map((i) => <SkeletonIcon key={i} />)}
       </div>
-      <div className="rounded-[2px] bg-surface">
-        <div className="ui-card-header">
-          <SkeletonLine width="72px" className="h-[14px]" />
-          <SkeletonLine width="132px" className="h-11" />
-        </div>
+      <SkeletonCard title="Providers" action={<SkeletonIcon />}>
         <div className="divide-y-2 divide-bg">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
             <div key={i} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="flex items-center gap-2.5">
                 <SkeletonLine width="24px" className="h-6" />
-                <div className="space-y-1.5">
-                  <SkeletonLine width={i % 2 ? "96px" : "120px"} className="h-[13px]" />
-                  <SkeletonLine width="150px" className="h-[11px] opacity-60" />
+                <div className="space-y-2">
+                  <SkeletonLine width={i % 2 ? "96px" : "120px"} />
+                  <SkeletonLine width="150px" className="opacity-60" />
                 </div>
               </div>
               <div className="flex items-center gap-3 max-sm:w-full max-sm:gap-2">
-                <SkeletonLine width="100px" className="h-11 max-sm:flex-1" />
-                {i < 3 && <SkeletonLine width="116px" className="h-11 max-sm:flex-1" />}
+                {i < 4 && <SkeletonField width="208px" className="max-sm:flex-1" />}
+                <SkeletonField width="92px" className="max-sm:flex-1" />
               </div>
             </div>
           ))}
         </div>
-      </div>
-      <div className="rounded-[2px] bg-surface">
-        <div className="ui-card-header">
-          <SkeletonLine width="52px" className="h-[14px]" />
-        </div>
+      </SkeletonCard>
+      <SkeletonCard title="HTTP APIs" action={<SkeletonIcon />}>
+        <SkeletonText lines={1} className="px-5 py-4" />
+      </SkeletonCard>
+      <SkeletonCard title="Agents">
         <div className="divide-y-2 divide-bg">
           {[0, 1, 2, 3, 4].map((i) => (
             <div key={i} className="flex items-center justify-between gap-3 px-5 py-2">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <SkeletonLine width="24px" className="h-6" />
                 <SkeletonLine width="24px" className="h-6" />
-                <SkeletonLine width={i % 2 ? "84px" : "104px"} className="h-[13px]" />
-                <SkeletonLine width="200px" className="h-[11px] opacity-60 max-sm:hidden" />
+                <SkeletonLine width={i % 2 ? "84px" : "104px"} />
+                <SkeletonLine width="200px" className="opacity-60 max-sm:hidden" />
               </div>
-              <SkeletonLine width="44px" className="h-11" />
+              <SkeletonIcon />
             </div>
           ))}
         </div>
-      </div>
+      </SkeletonCard>
     </div>
   );
 }
