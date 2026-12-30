@@ -97,7 +97,7 @@ func (s *LineScanner) Write(chunk []byte) []Event {
 		events = append(events, ParseLine(s.format, line)...)
 		s.buf = s.buf[idx+1:]
 	}
-	// A line without an end is dropped, rather than held however long it gets.
+	// A line without an end is dropped.
 	if len(s.buf) > maxLine {
 		s.buf, s.skip = nil, true
 	}

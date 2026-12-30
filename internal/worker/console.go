@@ -5,8 +5,7 @@ import (
 	"os"
 )
 
-// Root in a box writes its console as fast as it likes, to the machine's disk:
-// past maxConsoleBytes only the last keptConsoleBytes stay.
+// Root in a box fills the machine's disk through its console, unless trimmed.
 const (
 	maxConsoleBytes  = 32 << 20
 	keptConsoleBytes = 1 << 20

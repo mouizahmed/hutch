@@ -9,8 +9,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// Root in a box answers for its guest, so what it says is bounded and made
-// printable here, before the machine keeps or shows any of it.
+// Root in a box answers for its guest: trust nothing it says.
 const (
 	maxReplyJSON = 1 << 20
 	maxThreads   = 256

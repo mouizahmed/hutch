@@ -56,7 +56,6 @@ func TestStatusFromAGuestIsBounded(t *testing.T) {
 	if th.Title != "a[2Jbcd" || strings.ContainsAny(got.Git.Branch, "\x1b\a\n") {
 		t.Fatalf("control characters were kept: %q", th.Title)
 	}
-	// One time that can't be encoded stops the machine's whole report.
 	for _, sec := range []int64{th.Created, th.LastOutput, th.BellAt} {
 		if _, err := json.Marshal(time.Unix(sec, 0)); err != nil {
 			t.Fatal(err)

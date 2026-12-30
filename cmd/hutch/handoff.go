@@ -568,7 +568,6 @@ echo "$branch $(git rev-parse HEAD) $wip"`
 	if len(f) != 3 {
 		return "", "", false, fmt.Errorf("%s: unexpected answer %q", box, out.String())
 	}
-	// Both go into git commands here.
 	if name, err := git(".", "check-ref-format", "--branch", f[0]); err != nil || strings.TrimSpace(name) != f[0] || !objectName.MatchString(f[1]) {
 		return "", "", false, fmt.Errorf("%s: unexpected answer %q", box, out.String())
 	}
