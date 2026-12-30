@@ -58,3 +58,27 @@ func TestFollowFileWakesOnInput(t *testing.T) {
 		t.Fatalf("liveness checked %d times in well under a second", checks)
 	}
 }
+
+func TestFollowFileGoesOnAfterACutShortLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	if err := os.WriteFile(path, []byte("a long first line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	got := make(chan string, 8)
+	go followFile(ctx, path, 0, true, nil, nil, func(b []byte) error { got <- string(b); return nil })
+	for _, want := range []string{"a long first line\n", "new\n"} {
+		select {
+		case s := <-got:
+			if s != want {
+				t.Fatalf("got %q, want %q", s, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %q", want)
+		}
+		if err := os.WriteFile(path, []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
