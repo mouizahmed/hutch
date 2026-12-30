@@ -12,8 +12,6 @@ import {
   PixelLogOut as LogOut,
   PixelMenu as Menu,
   PixelMoon as Moon,
-  PixelPlus as Plus,
-  PixelSearch as Search,
   PixelSend as Send,
   PixelSignal as Activity,
   PixelSliders as SlidersHorizontal,
@@ -41,7 +39,7 @@ import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { Toasts } from "./components/Toasts";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
-import { BoxList } from "./components/BoxList";
+import { BoxesPage } from "./components/BoxList";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { IconButton } from "./components/Buttons";
 import { FleetMenu } from "./components/FleetMenu";
@@ -63,7 +61,7 @@ import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
 import { EnvironmentDetailPage, EnvironmentsPage } from "./components/EnvironmentsView";
 import { SidePanel } from "./components/SidePanel";
-import { SaveSnapshotModal, SnapshotsPage } from "./components/Snapshots";
+import { SaveSnapshotModal, SnapshotsPage, useSnapshots } from "./components/Snapshots";
 import { OperationLogDrawer, type ActiveOperation } from "./components/OperationLog";
 import {
   AgentsPage,
@@ -224,7 +222,6 @@ export function App() {
   // Bumped when the console reaches a new lead: the event stream starts over there.
   const [eventsSeq, setEventsSeq] = useState(0);
 
-  const [boxFilter, setBoxFilter] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box | undefined; thread?: number | undefined }>({ open: false });
@@ -340,6 +337,7 @@ export function App() {
   }, []);
 
   const canLoadFleet = Boolean(session?.authenticated) || (authChecking && optimisticShell);
+  const snapshots = useSnapshots(canLoadFleet, environmentRefreshSeq);
 
   const loadFleet = useCallback(async () => {
     if (!canLoadFleet) return;
@@ -914,17 +912,6 @@ export function App() {
     const name = workers.find((w) => w.id === b.worker)?.name;
     return b.machine || !name ? b : { ...b, machine: name };
   };
-  const filteredBoxes = boxes.filter((b) => {
-    if (!boxFilter.trim()) return true;
-    const q = boxFilter.toLowerCase();
-    return (
-      b.id.toLowerCase().includes(q) ||
-      (b.branch ?? "").toLowerCase().includes(q) ||
-      (b.machine ?? "").toLowerCase().includes(q) ||
-      (environmentsByID.get(b.environment ?? "")?.slug ?? "").toLowerCase().includes(q)
-    );
-  });
-
   const sidebarContent = (
     <div className="flex flex-1 flex-col">
       <FleetMenu
@@ -958,6 +945,7 @@ export function App() {
           onClick={() => navigate({ page: "snapshots" })}
           icon={<Camera className="h-6 w-6" />}
           label="Snapshots"
+          right={snapshots[0].data?.length ? String(snapshots[0].data.length) : undefined}
         />
         <NavItem
           active={route.page === "keys"}
@@ -1112,42 +1100,15 @@ export function App() {
         <main className="flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-7 lg:py-6">
           {/* Boxes list */}
           {route.page === "boxes" && (
-            <div className="w-full">
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-                <h1 className="text-ui-title font-medium tracking-[-0.01em] text-ink">Boxes</h1>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setOverlay({ kind: "runOnce" })} className="ui-button-secondary px-4">
-                    Run once
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOverlay({ kind: "createBox" });
-                    }}
-                    className="inline-flex ui-button-primary items-center gap-2 px-5"
-                  >
-                    <Plus className="h-4 w-4" />
-                    New
-                  </button>
-                </div>
-              </div>
-
-              <div className="mb-5 flex flex-wrap items-center gap-2.5">
-                <div className="relative w-full sm:w-80">
-                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-ink-3" />
-                  <input
-                    type="text"
-                    value={boxFilter}
-                    onChange={(e) => setBoxFilter(e.target.value)}
-                    placeholder="Search name, branch, machine..."
-                    className="ui-field w-full border border-line-2 bg-bg pr-3.5 pl-10 text-ink placeholder-ink-3"
-                  />
-                </div>
-
-              </div>
-
-              <BoxList loaded={fleetLoaded} boxes={filteredBoxes} toCome={boxFilter.trim() ? [] : boxesToCome(operations, boxes)} onOpen={(id) => navigate({ page: "box", id })} />
-            </div>
+            <BoxesPage
+              loaded={fleetLoaded}
+              boxes={boxes}
+              toCome={boxesToCome(operations, boxes)}
+              onOpen={(id) => navigate({ page: "box", id })}
+              onNew={() => setOverlay({ kind: "createBox" })}
+              onRunOnce={() => setOverlay({ kind: "runOnce" })}
+              onChanged={() => void loadFleet()}
+            />
           )}
 
           {/* Box detail */}
@@ -1272,13 +1233,15 @@ export function App() {
               onNewBoxForEnvironment={(pid) => {
                 setOverlay({ kind: "createBox", environment: pid });
               }}
+              onPublish={(e) => void runInBackground("Publishing template", e.slug, environmentURL(e.id, "/template-publish"), {})}
+              onChanged={() => void loadFleet()}
             />
           )}
 
           {route.page === "snapshots" && (
             <SnapshotsPage
               environments={environments}
-              refreshSeq={environmentRefreshSeq}
+              load={snapshots}
               onNewBox={(snapshot) => setOverlay({ kind: "createBox", snapshot })}
               onNotify={notify}
             />
@@ -1292,6 +1255,7 @@ export function App() {
               onTab={(tab) => navigate({ page: "environment", id: route.id, tab })}
               onSlugChanged={(slug) => navigate({ page: "environment", id: slug, tab: "settings" })}
               refreshSeq={environmentRefreshSeq}
+              snapshots={snapshots}
               operations={operations}
               onFollowOperation={(title, subtitle, op) =>
                 // A template box is booted for its shell.

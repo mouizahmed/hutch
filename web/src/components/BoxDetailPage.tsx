@@ -21,7 +21,7 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { boxStateDot, threadStateDot } from "../lib/states";
+import { boxStateDot, threadStateDot, unsavedWork } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
 import { useProfileAgents, useProfiles } from "../lib/hooks";
 import { ActionButton, IconButton } from "./Buttons";
@@ -237,12 +237,6 @@ export function BoxDetailPage({
       : isRunning
         ? null
         : "This page doesn't wake it. Console, Prompt and Run command do.";
-  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-  const lines = box.added || box.removed ? ` (+${box.added ?? 0} -${box.removed ?? 0})` : "";
-  const work = [
-    box.changes && `${count(box.changes, "file")} changed${lines}`,
-    box.unpushed && `${count(box.unpushed, "commit")} not pushed`,
-  ].filter(Boolean).join(", ");
 
   const details = (
     [
@@ -371,7 +365,8 @@ export function BoxDetailPage({
             {hasGit ? (
               <>
                 <span className="break-all text-ink-2">{box.branch || "no branch"}</span>
-                {work && ` · ${work}`}
+                {unsavedWork(box) && ` · ${unsavedWork(box)}`}
+                {(!!box.added || !!box.removed) && ` (+${box.added ?? 0} -${box.removed ?? 0})`}
               </>
             ) : (
               "No repository"

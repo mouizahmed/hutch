@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button, Cell } from "react-aria-components";
 import { api, errText, type Box, type Environment, type EnvironmentDetail, type OperationInfo, type OpStreamEvent } from "../lib/api";
 import { buildRefs, environmentURL, olderConfig, repoSummary, shortRepo } from "../lib/environments";
 import { templateOperation } from "../lib/fleet";
@@ -6,7 +7,7 @@ import { useGitHubLogins, useProfiles } from "../lib/hooks";
 import { NONE } from "../lib/snapshots";
 import { unsavedWork } from "../lib/states";
 import { ActionButton, IconButton, RemoveButton } from "./Buttons";
-import { DataTable } from "./DataTable";
+import { DataRow, DataTable } from "./DataTable";
 import { DriftBanners } from "./EnvironmentDrift";
 import { useFilter } from "./Filter";
 import { HistoryCard } from "./EnvironmentHistory";
@@ -26,12 +27,14 @@ import {
   PixelShield as Shield,
   PixelTerminal as Terminal,
   PixelTools as Tools,
+  PixelTrash as Trash,
 } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { RecipeCard } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
 import { FoldingCard } from "./Sections";
-import { SnapshotTable, useSnapshots } from "./Snapshots";
+import { DeleteManyModal, SelectionBar, type Target, useSelection } from "./Selection";
+import { type Snapshots, SnapshotTable } from "./Snapshots";
 import { TemplateVersions } from "./TemplateVersions";
 
 function IsolatedTag() {
@@ -47,6 +50,8 @@ export function EnvironmentsPage({
   onAddEnvironment,
   onOpenEnvironment,
   onNewBoxForEnvironment,
+  onPublish,
+  onChanged,
 }: {
   /** The first fleet load has come back; until then the list is a skeleton. */
   loaded: boolean;
@@ -55,6 +60,10 @@ export function EnvironmentsPage({
   onAddEnvironment: () => void;
   onOpenEnvironment: (environmentId: string) => void;
   onNewBoxForEnvironment: (environmentId: string) => void;
+  /** Publishes a new template version, from the saved branches. */
+  onPublish: (environment: Environment) => void;
+  /** Several environments were deleted. */
+  onChanged: () => void;
 }) {
   const profiles = useProfiles();
   const logins = useGitHubLogins();
@@ -78,6 +87,10 @@ export function EnvironmentsPage({
       (!github || (e.github || NONE) === github) &&
       (!profile || e.box_profile === profile),
   );
+  const selection = useSelection(shown.map((e) => e.id));
+  const picked = shown.filter((e) => selection.picked.includes(e.id));
+  const publishable = picked.filter((e) => !templateOperation(operations, e.id));
+  const { value: deleting, key: deletingKey, show: setDeleting, close: closeDelete } = useDialog<Target[]>();
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center gap-x-2 gap-y-4">
@@ -95,6 +108,7 @@ export function EnvironmentsPage({
       </div>
 
       <DataTable
+        label="Environments"
         columns={[
           { header: "Environment" },
           { header: "GitHub" },
@@ -103,6 +117,7 @@ export function EnvironmentsPage({
           { header: "Boxes" },
           { header: "Actions", srOnly: true },
         ]}
+        selection={selection.rows}
         loading={!loaded}
         empty={
           environments.length === 0 ? (
@@ -119,17 +134,17 @@ export function EnvironmentsPage({
         }
       >
         {shown.map((e) => (
-          <tr key={e.id} onClick={() => onOpenEnvironment(e.id)} className="cursor-pointer font-mono whitespace-nowrap text-ink-2 hover:bg-surface-2">
-            <td>
+          <DataRow key={e.id} id={e.id} textValue={e.slug} onAction={() => onOpenEnvironment(e.id)} className="font-mono whitespace-nowrap text-ink-2">
+            <Cell>
               <div className="flex items-center gap-2 font-medium text-ink">
                 {e.name || e.slug}
                 {e.isolated && <IsolatedTag />}
               </div>
               <div title={repoSummary(e.repos)} className="mt-0.5 max-w-[420px] truncate text-ui-meta text-ink-3">{repoSummary(e.repos)}</div>
-            </td>
-            <td>{e.github || "—"}</td>
-            {showProfiles && <td>{e.box_profile}</td>}
-            <td>
+            </Cell>
+            <Cell>{e.github || "—"}</Cell>
+            {showProfiles && <Cell>{e.box_profile}</Cell>}
+            <Cell>
               {templateOperation(operations, e.id) ? (
                 <span className="inline-flex items-center gap-2 text-ink">
                   <Spinner className="text-accent" />
@@ -143,29 +158,39 @@ export function EnvironmentsPage({
               ) : (
                 <span className="text-ink-3">none</span>
               )}
-            </td>
-            <td>
+            </Cell>
+            <Cell>
               {e.active_boxes ?? 0}
               {!!e.outdated_boxes && <span className="ml-2 text-ui-meta text-warn">{e.outdated_boxes} outdated</span>}
-            </td>
-            <td className="py-2! text-right">
+            </Cell>
+            <Cell className="py-2! text-right">
               {!!e.version_in_use && (
-                <button
-                  type="button"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    onNewBoxForEnvironment(e.id);
-                  }}
-                  className="inline-flex ui-button-secondary items-center gap-1 px-4"
-                >
+                <Button onPress={() => onNewBoxForEnvironment(e.id)} className="inline-flex ui-button-secondary items-center gap-1 px-4">
                   <Plus className="h-4 w-4" />
                   Box
-                </button>
+                </Button>
               )}
-            </td>
-          </tr>
+            </Cell>
+          </DataRow>
         ))}
       </DataTable>
+
+      <SelectionBar picked={picked.length} onClear={selection.clear}>
+        <ActionButton
+          icon={<Camera />}
+          disabled={publishable.length === 0}
+          onClick={() => {
+            publishable.forEach(onPublish);
+            selection.clear();
+          }}
+        >
+          Publish template
+        </ActionButton>
+        <ActionButton icon={<Trash />} danger onClick={() => setDeleting(picked.map((e) => ({ name: e.slug, path: environmentURL(e.id) })))}>
+          Delete
+        </ActionButton>
+      </SelectionBar>
+      {deleting && <DeleteManyModal key={deletingKey} targets={deleting} one="environment" many="environments" onClose={closeDelete} onDone={onChanged} />}
     </div>
   );
 }
@@ -198,6 +223,7 @@ export function EnvironmentDetailPage({
   onEnvironmentChanged,
   onNotify,
   refreshSeq,
+  snapshots,
 }: {
   environmentId: string;
   /** The section the address names, if any. */
@@ -228,6 +254,7 @@ export function EnvironmentDetailPage({
   onEnvironmentChanged: () => void;
   onNotify: (msg: string) => void;
   refreshSeq: number;
+  snapshots: Snapshots;
 }) {
   const [detail, setDetail] = useState<EnvironmentDetail | null>(null);
   // Without a template there's only its setup to see. It stays while you're here, as builds come and go.
@@ -255,7 +282,6 @@ export function EnvironmentDetailPage({
       setError(errText(e));
     }
   }, [environmentId]);
-  const snapshots = useSnapshots(environmentId, refreshSeq);
   useEffect(() => {
     void load();
   }, [load, refreshSeq]);
@@ -499,7 +525,7 @@ export function EnvironmentDetailPage({
             <TemplateVersions environmentId={environmentId} templates={templates} recipeDigest={detail.recipe_digest} onChanged={changed} onNotify={onNotify} />
           </FoldingCard>
           <FoldingCard id="snapshots" title="Saved snapshots" startOpen>
-            <SnapshotTable load={snapshots} bordered={false} onNewBox={onNewBoxFromSnapshot} onNotify={onNotify} />
+            <SnapshotTable load={snapshots} environment={environment.id} bordered={false} onNewBox={onNewBoxFromSnapshot} onNotify={onNotify} />
           </FoldingCard>
           <HistoryCard environmentId={environmentId} refreshSeq={refreshSeq} running={running?.op.id} onOpen={(title, op) => onFollowOperation(title, environment.slug, op)} />
         </TabSection>

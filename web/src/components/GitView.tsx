@@ -36,6 +36,7 @@ import { MergeEditor } from "./MergeEditor";
 import type { DiffFile } from "../lib/diff";
 import { ago } from "../lib/ago";
 import { copyText } from "../lib/clipboard";
+import { joinMessage, splitMessage } from "../lib/commit";
 import {
   api,
   APIError,
@@ -560,7 +561,11 @@ function GitCheckout({
             {tab === "history" ? (
               <HistoryList
                 repo={repo}
-                refreshKey={status}
+                refreshKey={
+                  status
+                    ? `${status.branch ?? ""}:${status.commit ?? ""}:${status.ahead}:${status.behind}:${status.base_ahead}:${status.base_behind}:${status.operation ?? ""}`
+                    : null
+                }
                 selected={compare ? null : commitSha}
                 onSelect={(sha, auto) => {
                   setCompare(null);
@@ -657,7 +662,7 @@ function GitCheckout({
               />
             </div>
 
-            <CommitBox status={status} staged={groups.staged.length} busy={busy} run={run} />
+            <CommitBox repo={repo} status={status} staged={groups.staged.length} busy={busy} run={run} />
             </>
             )}
           </div>
@@ -978,89 +983,111 @@ function StashList({
 /** CommitBox commits what's staged, or amends or undoes the last commit while it
  * isn't pushed. */
 function CommitBox({
+  repo,
   status,
   staged,
   busy,
   run,
 }: {
+  repo: GitRepo;
   status: GitStatus | null;
   /** How many files are staged. */
   staged: number;
   busy: string | null;
   run: (op: GitAction, body?: Parameters<typeof api.gitAction>[2], done?: string) => Promise<boolean>;
 }) {
-  const [message, setMessage] = useState("");
+  const [summary, setSummary] = useState("");
+  const [description, setDescription] = useState("");
   const [amend, setAmend] = useState(false);
+  // The last commit's message, as amending filled it in.
+  const [filled, setFilled] = useState("");
+  const message = joinMessage(summary, description);
+  // Amending with no message keeps the one it has.
+  const ready = amend ? !!summary.trim() || !message : !!summary.trim() && staged > 0;
+  const clear = () => {
+    setSummary("");
+    setDescription("");
+  };
   const commit = async () => {
-    if (amend) {
-      if (await run("amend", { message }, "Amended the last commit")) {
-        setMessage("");
-        setAmend(false);
-      }
+    if (!ready) return;
+    if (await run(amend ? "amend" : "commit", { message }, amend ? "Amended the last commit" : "Committed")) {
+      clear();
+      setAmend(false);
+    }
+  };
+  const toggleAmend = async (on: boolean) => {
+    setAmend(on);
+    if (!on) {
+      if (message === filled) clear();
       return;
     }
-    if (!message.trim() || staged === 0) return;
-    if (await run("commit", { message }, "Committed")) setMessage("");
+    if (message || !status?.commit) return;
+    try {
+      const last = splitMessage((await api.gitCommit(repo, status.commit)).message);
+      setSummary((typed) => typed || last.summary);
+      setDescription((typed) => typed || last.description);
+      setFilled(joinMessage(last.summary, last.description));
+    } catch {
+      // Left empty, which keeps the message.
+    }
   };
   const undoCommit = () => {
     if (window.confirm(`Undo "${status?.head_subject}"? Its changes stay staged; nothing was pushed, so nothing else changes.`)) {
       void run("undo-commit", {}, "Undid the last commit");
     }
   };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void commit();
+    }
+  };
   return (
-    <div className="shrink-0 rounded-[2px] bg-surface p-3">
+    <div className="shrink-0 space-y-2 rounded-[2px] bg-surface p-3">
+      <input
+        type="text"
+        aria-label="Commit summary"
+        value={summary}
+        onChange={(e) => setSummary(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={amend ? "Summary (empty: keep the message)" : staged ? `Summary of ${staged} staged file${staged === 1 ? "" : "s"}` : "Stage files to commit them"}
+        className="ui-input w-full"
+      />
       <textarea
-        rows={2}
-        value={message}
-        onChange={(e) => setMessage(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            void commit();
-          }
-        }}
-        placeholder={
-          amend ? "New message (empty: keep it)" : staged ? `Message for ${staged} staged file${staged === 1 ? "" : "s"}` : "Stage files to commit them"
-        }
+        rows={3}
+        aria-label="Commit description"
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder="Description (optional)"
         className="ui-textarea block w-full"
       />
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-ui-meta text-ink-2">
-          {status?.head_unpushed && !status.operation && (
-            <>
-              <label className="flex items-center gap-2" title="Add what's staged to the last commit, or change its message">
-                <input
-                  type="checkbox"
-                  checked={amend}
-                  onChange={(e) => {
-                    setAmend(e.target.checked);
-                    if (e.target.checked && !message.trim()) setMessage(status.head_subject ?? "");
-                  }}
-                />
-                Amend
-              </label>
-              <button
-                type="button"
-                disabled={busy !== null}
-                title={`Undo "${status.head_subject}"; its changes stay staged`}
-                onClick={undoCommit}
-                className="hover:text-ink disabled:opacity-45"
-              >
-                Undo last commit
-              </button>
-            </>
-          )}
+      {status?.head_unpushed && !status.operation && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1 text-ui-meta text-ink-2">
+          <label className="flex items-center gap-2" title="Add what's staged to the last commit, or change its message">
+            <input type="checkbox" checked={amend} disabled={busy !== null} onChange={(e) => void toggleAmend(e.target.checked)} />
+            Amend
+          </label>
+          <button
+            type="button"
+            disabled={busy !== null}
+            title={`Undo "${status.head_subject}"; its changes stay staged`}
+            onClick={undoCommit}
+            className="hover:text-ink disabled:opacity-45"
+          >
+            Undo last commit
+          </button>
         </div>
-        <button
-          type="button"
-          title="⌘/Ctrl+Enter"
-          disabled={busy !== null || !!status?.operation || (!amend && (!message.trim() || staged === 0))}
-          onClick={() => void commit()}
-          className="ui-button-primary h-9! shrink-0 border border-cta px-4 disabled:opacity-40"
-        >
-          {busy === "commit" || busy === "amend" ? "Saving..." : amend ? "Amend" : "Commit"}
-        </button>
-      </div>
+      )}
+      <button
+        type="button"
+        title="⌘/Ctrl+Enter"
+        disabled={busy !== null || !!status?.operation || !ready}
+        onClick={() => void commit()}
+        className="ui-button-primary block w-full truncate border border-cta px-4 disabled:opacity-40"
+      >
+        {busy === "commit" || busy === "amend" ? "Saving..." : amend ? "Amend last commit" : status?.branch ? `Commit to ${status.branch}` : "Commit"}
+      </button>
     </div>
   );
 }
@@ -1890,7 +1917,7 @@ function HistoryList({
   onCancelCompare,
 }: {
   repo: GitRepo;
-  refreshKey: unknown;
+  refreshKey: string | null;
   selected: string | null;
   /** auto: the list chose its newest commit itself, not the user. */
   onSelect: (sha: string, auto?: boolean) => void;
@@ -1906,7 +1933,12 @@ function HistoryList({
   // Which branch's history: "" is the current one; others are for cherry-picking from.
   const [ref, setRef] = useState("");
   const [branches, setBranches] = useState<GitBranch[]>([]);
+  const lastBranchKey = useRef<{ repo: GitRepo; key: string | null } | null>(null);
   useEffect(() => {
+    const prev = lastBranchKey.current;
+    lastBranchKey.current = { repo, key: refreshKey };
+    // Avoid re-fetching when the first status arrives for the same repo.
+    if (prev && prev.repo === repo && prev.key === null && refreshKey !== null) return;
     api
       .gitBranches(repo)
       .then(setBranches)
@@ -1918,11 +1950,17 @@ function HistoryList({
   selectedRef.current = selected;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const lastLogTarget = useRef<{ repo: GitRepo; ref: string; key: string | null } | null>(null);
   useEffect(() => {
+    const prev = lastLogTarget.current;
+    const switched = !prev || prev.repo !== repo || prev.ref !== ref;
+    lastLogTarget.current = { repo, ref, key: refreshKey };
+    // When the initial status arrives for the same repo/ref, don't cancel or double-fetch the initial log.
+    if (!switched && prev.key === null && refreshKey !== null) return;
     let cancelled = false;
     const selectedAtStart = selectedRef.current;
     const onSelectAtStart = onSelectRef.current;
-    setCommits(null);
+    if (switched) setCommits(null);
     api
       .gitLog(repo, 0, 50, undefined, ref || undefined)
       .then((r) => {

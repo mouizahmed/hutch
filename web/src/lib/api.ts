@@ -1365,8 +1365,8 @@ class HutchAPI {
       return this.request<Deleted>(`${path}?force=true`, { method: "DELETE" });
     }
   }
-  listSnapshots(environment?: string) {
-    return this.request<Snapshot[]>(`/v1/snapshots${environment ? `?environment=${encodeURIComponent(environment)}` : ""}`);
+  listSnapshots() {
+    return this.request<Snapshot[]>("/v1/snapshots");
   }
   saveSnapshot(box: string, name: string) {
     return this.request<Snapshot>("/v1/snapshots", { method: "POST", body: JSON.stringify({ box, name }) });

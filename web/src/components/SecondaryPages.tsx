@@ -6,9 +6,9 @@ import { MCPServersCards } from "./MCPServersCards";
 import { AgentsAuthCards, AgentsTabs, ProvidersSkeleton, type AgentsTab } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal, ModalFrame } from "./Modals";
-import { DataTable } from "./DataTable";
+import { DataRow, DataTable } from "./DataTable";
 import { PixelSelect } from "./PixelSelect";
-import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { Button as AriaButton, Cell, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { PushDevices } from "./PushDevices";
 import { TailnetPanel } from "./TailnetPanel";
 import {
@@ -1182,6 +1182,7 @@ export function APIKeysPage({
 
 
       <DataTable
+        label="API keys"
         columns={[
           { header: "Name" },
           { header: "Scopes" },
@@ -1197,14 +1198,14 @@ export function APIKeysPage({
         {tokens.map((tok) => {
           const isCurrent = tok.id === currentTokenId;
           return (
-            <tr key={tok.id} className="hover:bg-surface-2">
-              <td>
+            <DataRow key={tok.id}>
+              <Cell>
                 <div className="font-mono text-ui-body font-medium text-ink">{tok.name}</div>
                 <div className="font-mono text-ui-caption text-ink-3">
                   {tok.id} · created {new Date(tok.created).toLocaleDateString()}
                 </div>
-              </td>
-              <td>
+              </Cell>
+              <Cell>
                 <div className="flex flex-wrap gap-1">
                   {tok.scopes.map((sc) => (
                     <span
@@ -1215,20 +1216,20 @@ export function APIKeysPage({
                     </span>
                   ))}
                 </div>
-              </td>
-              <td className="font-mono text-ui-meta text-ink-2">
+              </Cell>
+              <Cell className="font-mono text-ui-meta text-ink-2">
                 {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
-              </td>
-              <td className="font-mono text-ui-meta text-ink-2">
+              </Cell>
+              <Cell className="font-mono text-ui-meta text-ink-2">
                 {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
-              </td>
-              <td className="text-ui-meta text-ink-2">
+              </Cell>
+              <Cell className="text-ui-meta text-ink-2">
                 {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
-              </td>
-              <td className="text-ui-meta text-ink-2">
+              </Cell>
+              <Cell className="text-ui-meta text-ink-2">
                 {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
-              </td>
-              <td className="text-right">
+              </Cell>
+              <Cell className="text-right">
                 {isCurrent ? (
                   <span className="inline-block rounded-[2px] border border-line-2 bg-bg px-2 py-0.5 font-mono text-ui-caption text-ink-3">
                     this session
@@ -1242,8 +1243,8 @@ export function APIKeysPage({
                     Revoke
                   </button>
                 )}
-              </td>
-            </tr>
+              </Cell>
+            </DataRow>
           );
         })}
       </DataTable>
@@ -1410,6 +1411,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
       </div>
 
       <DataTable
+        label="Webhooks"
         columns={[
           { header: "URL" },
           { header: "Events" },
@@ -1422,14 +1424,14 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
         empty={hooks.length === 0 ? (load.status === "error" ? load.error : "No webhooks yet.") : null}
       >
         {hooks.map((h) => (
-          <tr key={h.id} className="hover:bg-surface-2">
-            <td>
+          <DataRow key={h.id}>
+            <Cell>
               <div className="break-all font-mono text-ui-body text-ink">{h.url}</div>
               <div className="font-mono text-ui-caption text-ink-3">{h.id}</div>
-            </td>
-            <td className="font-mono text-ui-meta text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
-            <td className={`text-ui-meta ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
-            <td className="whitespace-nowrap text-right">
+            </Cell>
+            <Cell className="font-mono text-ui-meta text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</Cell>
+            <Cell className={`text-ui-meta ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</Cell>
+            <Cell className="whitespace-nowrap text-right">
               <button
                 type="button"
                 disabled={busy === h.id}
@@ -1446,8 +1448,8 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
               >
                 Remove
               </button>
-            </td>
-          </tr>
+            </Cell>
+          </DataRow>
         ))}
       </DataTable>
       <p className="mt-3 font-mono text-ui-meta text-ink-3">
@@ -1894,6 +1896,7 @@ export function EventsPage({
       </div>
 
       <DataTable
+        label="Events"
         columns={[
           { header: "Time" },
           { header: "Type" },
@@ -1903,16 +1906,16 @@ export function EventsPage({
         empty={filtered.length === 0 ? "Waiting for fleet events..." : null}
       >
         {filtered.map((ev, i) => (
-          <tr key={i} className="hover:bg-surface-2">
-            <td className="font-mono text-ui-meta text-ink-3">{ev.ts}</td>
-            <td>
+          <DataRow key={i}>
+            <Cell className="font-mono text-ui-meta text-ink-3">{ev.ts}</Cell>
+            <Cell>
               <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
                 {ev.type}
               </span>
-            </td>
-            <td className="font-mono text-ui-meta text-ink">{ev.subject}</td>
-            <td className="text-ui-meta text-ink-2">{ev.detail}</td>
-          </tr>
+            </Cell>
+            <Cell className="font-mono text-ui-meta text-ink">{ev.subject}</Cell>
+            <Cell className="text-ui-meta text-ink-2">{ev.detail}</Cell>
+          </DataRow>
         ))}
       </DataTable>
     </div>
@@ -2286,6 +2289,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               </div>
             </div>
             <DataTable
+              label="Settings"
               columns={[
                 { header: "Key" },
                 { header: "Value" },
@@ -2303,29 +2307,29 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 const isOverride = isMachineOverrideSetting(st);
                 const withheld = formatWithheldValue(st.withheld);
                 return (
-                  <tr key={st.key} className="hover:bg-surface-2">
-                    <td className="font-mono text-ui-meta font-medium text-ink">
+                  <DataRow key={st.key}>
+                    <Cell className="font-mono text-ui-meta font-medium text-ink">
                       {st.key}
-                    </td>
-                    <td className="font-mono text-ui-meta text-ink">
+                    </Cell>
+                    <Cell className="font-mono text-ui-meta text-ink">
                       <span>{st.display}</span>
                       {withheld && (
                         <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-ui-caption text-warn">
                           withheld: {withheld}
                         </span>
                       )}
-                    </td>
-                    <td>
+                    </Cell>
+                    <Cell>
                       <span
                         className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption ${layerBadgeClass(st.layer, isOverride)}`}
                       >
                         {settingLayerLabel(st)}
                       </span>
-                    </td>
-                    <td className="font-mono text-ui-meta text-ink-2">
+                    </Cell>
+                    <Cell className="font-mono text-ui-meta text-ink-2">
                       {st.source || st.layer}
-                    </td>
-                  </tr>
+                    </Cell>
+                  </DataRow>
                 );
               })}
             </DataTable>

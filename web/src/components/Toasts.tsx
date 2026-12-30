@@ -9,7 +9,7 @@ export function Toasts() {
     <ToastRegion
       queue={toasts}
       aria-label="Messages"
-      className="fixed right-5 bottom-5 z-60 flex w-[min(420px,calc(100vw-40px))] flex-col-reverse gap-2 outline-none"
+      className="fixed right-5 bottom-5 z-60 flex max-xl:in-[body:has(#selection-bar)]:bottom-20 w-[min(420px,calc(100vw-40px))] flex-col-reverse gap-2 outline-none"
     >
       {({ toast }) => {
         const { text, running, action } = toast.content;

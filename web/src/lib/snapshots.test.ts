@@ -22,6 +22,14 @@ test("the environment filter has everything, one environment, and none", () => {
   assert.deepEqual(names(NONE), ["b"]);
 });
 
+test("the search matches a snapshot's name and its box", () => {
+  const all = [snap("before-upgrade", { box: "warm-newt" }), snap("clean", { environment: "env_1", box: "calm-fox" }), snap("bare")];
+  const names = (typed: string, environment = "") => filterSnapshots(all, environment, typed).map((s) => s.name);
+  assert.deepEqual(names(" UPGRADE "), ["before-upgrade"]);
+  assert.deepEqual(names("fox"), ["clean"]);
+  assert.deepEqual(names("newt", "env_1"), []);
+});
+
 test("snapshot sizes use MiB and GiB", () => {
   assert.equal(snapshotSize(snap("a").size_bytes), "5 MiB");
   assert.equal(snapshotSize(1536 * 1024 ** 2), "1.5 GiB");

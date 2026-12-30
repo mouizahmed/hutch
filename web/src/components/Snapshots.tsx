@@ -1,30 +1,41 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Button, Cell } from "react-aria-components";
 import { api, type Box, type Environment, type Snapshot } from "../lib/api";
 import { useEnvironmentName } from "../lib/environmentNames";
 import { useBackground, useDialog } from "../lib/dialogs";
 import type { Message } from "../lib/toasts";
 import { useLoad } from "../lib/hooks";
 import { filterSnapshots, NONE, snapshotSize } from "../lib/snapshots";
-import { RemoveButton } from "./Buttons";
-import { DataTable } from "./DataTable";
-import { useFilter } from "./Filter";
+import { ActionButton, RemoveButton } from "./Buttons";
+import { DataRow, DataTable } from "./DataTable";
+import { SearchInput, useFilter } from "./Filter";
 import { DeleteModal, ModalFrame } from "./Modals";
+import { PixelTrash as Trash } from "./PixelIcons";
+import { DeleteManyModal, SelectionBar, type Target, useSelection } from "./Selection";
 
-export function useSnapshots(environment?: string, refreshSeq?: number) {
-  return useLoad(() => api.listSnapshots(environment), [environment, refreshSeq], "Failed to load snapshots");
+/** Every snapshot, loading until ready: signed in, that is. */
+export function useSnapshots(ready: boolean, refreshSeq: number) {
+  return useLoad(() => (ready ? api.listSnapshots() : new Promise<Snapshot[]>(() => {})), [ready, refreshSeq], "Failed to load snapshots");
 }
+
+export type Snapshots = ReturnType<typeof useSnapshots>;
+
+const snapshotURL = (name: string) => `/v1/snapshots/${encodeURIComponent(name)}`;
 
 export function SnapshotTable({
   load: [load, reload],
   environment,
+  typed = "",
   showEnvironment = false,
   bordered = true,
   onNewBox,
   onNotify,
 }: {
-  load: ReturnType<typeof useSnapshots>;
+  load: Snapshots;
   /** The environment filter: "" is all. */
-  environment?: string;
+  environment: string;
+  /** What's searched for. */
+  typed?: string;
   showEnvironment?: boolean;
   bordered?: boolean;
   onNewBox: (snapshot: string) => void;
@@ -32,11 +43,16 @@ export function SnapshotTable({
 }) {
   const environmentName = useEnvironmentName();
   const { value: deleting, key: deletingKey, show: setDeleting, close: closeDelete } = useDialog<Snapshot>();
-  const shown = filterSnapshots(load.data ?? [], environment ?? "");
+  // One deleted from the CLI sends no event.
+  useEffect(() => void reload(), [reload]);
+  const shown = filterSnapshots(load.data ?? [], environment, typed);
+  const { picked, rows, clear } = useSelection(shown.map((s) => s.name));
+  const { value: deletingMany, key: deletingManyKey, show: setDeletingMany, close: closeDeleteMany } = useDialog<Target[]>();
   return (
     <>
       {load.status === "error" && <div role="alert" className="px-5 py-3 text-ui-body text-err">{load.error}</div>}
       <DataTable
+        label="Snapshots"
         columns={[
           { header: "Name" },
           ...(showEnvironment ? [{ header: "Environment" }] : []),
@@ -45,30 +61,43 @@ export function SnapshotTable({
           { header: "Size" },
           { header: "Actions", srOnly: true },
         ]}
+        selection={rows}
         bordered={bordered}
         loading={!load.data && load.status === "loading"}
-        empty={shown.length === 0 ? `No saved snapshots. Save one from a box's page.${showEnvironment ? " Template versions are on each environment's page." : ""}` : null}
+        empty={
+          shown.length > 0
+            ? null
+            : showEnvironment && load.data?.length
+              ? "No snapshots match."
+              : `No saved snapshots. Save one from a box's page.${showEnvironment ? " Template versions are on each environment's page." : ""}`
+        }
       >
         {shown.map((s) => (
-          <tr key={s.name} className="font-mono text-ui-meta whitespace-nowrap text-ink-2 hover:bg-surface-2">
-            <td className="max-w-[44vw] truncate font-medium text-ink sm:max-w-none" title={s.name}>
-              {s.name}
-            </td>
-            {showEnvironment && <td>{s.environment ? environmentName(s.environment) : "—"}</td>}
-            <td>{s.box || "—"}</td>
-            <td>{new Date(s.created).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
-            <td>{snapshotSize(s.size_bytes)}</td>
-            <td className="py-2! text-right">
+          <DataRow key={s.name} id={s.name} textValue={s.name} className="font-mono text-ui-meta whitespace-nowrap text-ink-2">
+            <Cell className="max-w-[44vw] truncate font-medium text-ink sm:max-w-none">
+              <span title={s.name}>{s.name}</span>
+            </Cell>
+            {showEnvironment && <Cell>{s.environment ? environmentName(s.environment) : "—"}</Cell>}
+            <Cell>{s.box || "—"}</Cell>
+            <Cell>{new Date(s.created).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</Cell>
+            <Cell>{snapshotSize(s.size_bytes)}</Cell>
+            <Cell className="py-2! text-right">
               <span className="inline-flex items-center gap-2">
-                <button type="button" className="ui-button-secondary px-3 font-sans" onClick={() => onNewBox(s.name)}>
+                <Button className="ui-button-secondary px-3 font-sans" onPress={() => onNewBox(s.name)}>
                   New box
-                </button>
+                </Button>
                 <RemoveButton label={`Delete snapshot ${s.name}`} onClick={() => setDeleting(s)} />
               </span>
-            </td>
-          </tr>
+            </Cell>
+          </DataRow>
         ))}
       </DataTable>
+      <SelectionBar picked={picked.length} onClear={clear}>
+        <ActionButton icon={<Trash />} danger onClick={() => setDeletingMany(picked.map((name) => ({ name, path: snapshotURL(name) })))}>
+          Delete
+        </ActionButton>
+      </SelectionBar>
+      {deletingMany && <DeleteManyModal key={deletingManyKey} targets={deletingMany} one="snapshot" many="snapshots" onClose={closeDeleteMany} onDone={() => void reload()} />}
       {deleting && (
         <DeleteSnapshotModal
           key={deletingKey}
@@ -86,7 +115,7 @@ export function SnapshotTable({
 
 function DeleteSnapshotModal({ snapshot, onClose, onDeleted }: { snapshot: Snapshot; onClose: () => void; onDeleted: () => void }) {
   const { name } = snapshot;
-  return <DeleteModal name={name} path={`/v1/snapshots/${encodeURIComponent(name)}`} onDeleted={onDeleted} onClose={onClose} />;
+  return <DeleteModal name={name} path={snapshotURL(name)} onDeleted={onDeleted} onClose={onClose} />;
 }
 
 export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose: () => void; onSaved: (snapshot: Snapshot) => Message }) {
@@ -126,29 +155,31 @@ export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose
 }
 
 export function SnapshotsPage({
+  load,
   environments,
-  refreshSeq,
   onNewBox,
   onNotify,
 }: {
+  load: Snapshots;
   environments: Environment[];
-  refreshSeq: number;
   onNewBox: (snapshot: string) => void;
   onNotify: (msg: string) => void;
 }) {
-  const load = useSnapshots(undefined, refreshSeq);
-  const all = load[0].data ?? [];
+  const [typed, setTyped] = useState("");
   const [environment, environmentSelect] = useFilter("All environments", [
-    ...environments.filter((e) => all.some((s) => s.environment === e.id)).map((e) => ({ value: e.id, label: e.slug })),
-    ...(all.some((s) => !s.environment) ? [{ value: NONE, label: "None" }] : []),
+    ...environments.map((e) => ({ value: e.id, label: e.slug })),
+    { value: NONE, label: "No environment" },
   ]);
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-ui-title font-medium tracking-[-0.01em]">Snapshots</h1>
-        {environmentSelect}
+        <div className="grid grid-cols-2 gap-2 max-sm:w-full lg:flex">
+          <SearchInput label="Search snapshots" value={typed} onChange={setTyped} />
+          {environmentSelect}
+        </div>
       </div>
-      <SnapshotTable load={load} environment={environment} showEnvironment onNewBox={onNewBox} onNotify={onNotify} />
+      <SnapshotTable load={load} environment={environment} typed={typed} showEnvironment onNewBox={onNewBox} onNotify={onNotify} />
     </div>
   );
 }
