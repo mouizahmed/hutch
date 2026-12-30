@@ -54,11 +54,11 @@ var gvisorSHA256 = map[string]string{
 	"aarch64": "bc76435fe7ca56f918d9a61aa27013989fee26d5731ee0ed82b99bb1241faa20",
 }
 
-const buildkitVersion = "v0.34.0"
+const buildkitVersion = "v0.35.2"
 
 var buildkitSHA256 = map[string]string{
-	"x86_64":  "14813b1fb2a40082114e6d386c6fc5e7dd5298176ce7ee1a18bc33e73e109ac3",
-	"aarch64": "0619ca3e3205a32ea2beb115e0242136e4a0716cc1917ba0ceaa4ef4d52382c9",
+	"x86_64":  "4c4f173e211d644cc02b04f6af5701d570888edcc28509e2b2835fa1cff49b67",
+	"aarch64": "57def7822b3159b49843bcce41adde80f5622d0f28352acd5779a082b6ab9eb1",
 }
 
 const hutchdUnit = `[Unit]

@@ -3,8 +3,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(mkdir -p "$1" && cd "$1" && pwd)"
-v=6.1.155
-sha=c29387aeee085fbcbd91236224b9df805063bac43615e75cea2c6b29604a5c73
+v=6.1.196
+sha=b344a808ebdd09b5fe3395c21f26b11db7579f3d424e2688e49b75d93d202e5c
 builder=ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/hutch"

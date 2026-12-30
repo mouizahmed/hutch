@@ -18,14 +18,14 @@ RUN n=0; until apt-get -o Acquire::Retries=3 update; do \
 # Downloads that stall are retried rather than waited on (nodejs.org does, at times).
 RUN set -e; fetch() { curl -fsSL --retry 5 --retry-all-errors --speed-limit 50000 --speed-time 20 -o "$3" "$1"; echo "$2  $3" | sha256sum -c --quiet; }; \
     case "$TARGETARCH" in \
-      amd64) node=x64 nodesum=6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 \
-             uv=x86_64 uvsum=b0828fc4cdc47d65951e94b5f0a15a5364420e8dcd88723f3b21e7a2eb30bbc3 ;; \
-      arm64) node=arm64 nodesum=dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e \
-             uv=aarch64 uvsum=281ca6cf43f4e26e35474839ad4861be86de42af2682f74134460f5b2071b96d ;; \
+      amd64) node=x64 nodesum=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 \
+             uv=x86_64 uvsum=fc144c577172cbfa374cba6d7c5495007e9d176cc8eea57b028797e8cce817d5 ;; \
+      arm64) node=arm64 nodesum=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 \
+             uv=aarch64 uvsum=3dbbf7b37a9d0af4522ac710a56b76217ee99679f4aded4b1ceb6f72ee37d825 ;; \
     esac; \
-    fetch https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-$node.tar.xz $nodesum /tmp/node.tar.xz; \
+    fetch https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-$node.tar.xz $nodesum /tmp/node.tar.xz; \
     tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE'; \
-    fetch https://github.com/astral-sh/uv/releases/download/0.13.0/uv-$uv-unknown-linux-musl.tar.gz $uvsum /tmp/uv.tar.gz; \
+    fetch https://github.com/astral-sh/uv/releases/download/0.13.17/uv-$uv-unknown-linux-musl.tar.gz $uvsum /tmp/uv.tar.gz; \
     tar -xzf /tmp/uv.tar.gz -C /tmp && install -m755 /tmp/uv-$uv-unknown-linux-musl/uv /tmp/uv-$uv-unknown-linux-musl/uvx /usr/local/bin/; \
     rm -rf /tmp/*
 
