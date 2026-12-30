@@ -127,8 +127,8 @@ func (p EgressPolicy) tunnelName(host, port string, allow []string) string {
 }
 
 // namedFor reads conn's opening bytes and returns it whole if they are SSH's, or
-// a TLS handshake that asks for name. A server that fronts many sites would
-// otherwise serve any of them over a tunnel opened for one.
+// a TLS handshake that asks for name: the address it reaches may serve other
+// names too, which the policy doesn't allow.
 func namedFor(conn net.Conn, name string) (io.Reader, error) {
 	var seen bytes.Buffer
 	in := io.TeeReader(conn, &seen)

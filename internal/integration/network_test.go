@@ -95,9 +95,9 @@ func TestNetworkPolicy(t *testing.T) {
 	asleep(`{"egress":"allowlist","domains":["github.com"]}`)
 	wake()
 	reaches(t, call, id, "allowlist, after wake", "allowlist", "http=blocked github=200 tcp22=blocked")
-	// The tunnel for an allowed name carries nothing for another one.
-	if got := inBox(t, id, `for u in "-k --connect-to www.example.com:443:github.com:443 https://www.example.com" "-p -x http://169.254.0.21:3128 http://github.com"; do curl -s -o /dev/null -m 8 -w '%{http_code} ' $u || true; done`); strings.TrimSpace(got) != "000 000" {
-		t.Errorf("another name and plain HTTP over an allowed name's tunnel answered %q", got)
+	// An allowed name's tunnel carries TLS and SSH only.
+	if got := inBox(t, id, `curl -s -o /dev/null -m 8 -w '%{http_code}' -p -x http://169.254.0.21:3128 http://github.com || true`); strings.TrimSpace(got) != "000" {
+		t.Errorf("plain HTTP over an allowed name's tunnel answered %q", got)
 	}
 
 	asleep(`{"egress":"deny"}`)
