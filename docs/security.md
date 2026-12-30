@@ -26,7 +26,7 @@ A limited policy says which hosts a box connects to, not where data ends up. The
 
 With `deny`, no `network.allow` and `credentials: []`, none of these apply.
 
-The machine exposes SSH. Forwarding a box service uses a listener on your own computer and that SSH connection. [Share links](networking.md#share-a-port) open one box port to anyone who has the link, on the preview listener. [Previews](networking.md#preview-addresses) give each box an address of its own, so one box's page can't read another's; share links are all on one origin, where each opened link has a secret path instead, and what the apps store in the browser is shared.
+The machine exposes SSH. Forwarding a box service uses a listener on your own computer and that SSH connection. [Share links](networking.md#share-a-port) open one box port to anyone who has the link, on the preview listener. [Previews](networking.md#preview-addresses) give each box an address of its own, so one box's page can't read another's; share links are all on one origin, where each opened link has a secret path instead, and what the apps store in the browser is shared. Cookies ignore ports, so Hutch drops the headers by which a box app could set them, clear them or keep its host on HTTPS, and a cookie a box page sets itself can't sign you out of the console. Signing out of the console also forgets the commands you ran in boxes from it.
 
 ## Credentials
 

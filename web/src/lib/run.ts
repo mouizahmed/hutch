@@ -6,6 +6,18 @@ export type RunStep =
   | { kind: "tool"; id?: string | undefined; label: string; input?: string | undefined; output?: string | undefined; state: "running" | "done" | "failed" | "stopped" }
   | { kind: "end"; tokensIn: number; tokensOut: number; cost: number };
 
+/** Where a box's detached commands are remembered, so a reopened drawer can read them. */
+export const savedCommandsKey = (box: string) => `hutch.commands.${box}`;
+
+/** Signing out leaves none of the command lines typed here in the browser. */
+export function forgetCommands() {
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(savedCommandsKey(""))) localStorage.removeItem(k);
+  } catch {
+    // storage unavailable: nothing was saved
+  }
+}
+
 /** The command an agent's own shell wrapper runs, when its quoting is plain. */
 const unwrap = (command: string) => {
   const m = /^\/bin\/(?:ba|z)?sh -lc (?:'([^']*)'|"([^"\\$`]*)"|([^\s'"\\]+))$/.exec(command);

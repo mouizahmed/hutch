@@ -226,6 +226,7 @@ func TestVerifyCI(t *testing.T) {
 	var (
 		mu     sync.Mutex
 		head   = "sha1"
+		link   = "https://github.com/o/r/pull/7"
 		pr     = true
 		checks []string // bucket per poll; the last repeats
 		polls  int
@@ -249,7 +250,7 @@ func TestVerifyCI(t *testing.T) {
 					_ = out.Stderr([]byte("no pull requests found for branch \"fix\"\n"))
 					return rpc.ExitCode(1), nil
 				}
-				_ = out.Stdout([]byte(`{"number":7,"state":"OPEN","url":"https://github.com/o/r/pull/7","headRefOid":"` + head + `"}`))
+				_ = out.Stdout([]byte(`{"number":7,"state":"OPEN","url":"` + link + `","headRefOid":"` + head + `"}`))
 			case strings.HasPrefix(cmd, "gh pr checks 7"):
 				polls++
 				if onPoll != nil {
@@ -367,10 +368,17 @@ func TestVerifyCI(t *testing.T) {
 
 	// Fails and isn't pushed: the agent is told to push, then you're told once when attempts run out.
 	set("sha3", "fail")
+	// gh in the box says where the pull request is: only a web address is passed on.
+	mu.Lock()
+	link = "vscode://anything"
+	mu.Unlock()
 	round()
 	round()
 	if len(sent) != 3 || !strings.Contains(sent[2], "still sha3") || !strings.Contains(sent[2], "fix 2 of 2") {
 		t.Fatalf("sent = %q", sent)
+	}
+	if strings.Contains(sent[2], "vscode:") || !strings.Contains(sent[2], "pull request #7") {
+		t.Fatalf("a link that isn't to the web was passed on: %q", sent[2])
 	}
 	if a := alerts(); a != 0 {
 		t.Fatalf("alerts = %d", a)

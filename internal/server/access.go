@@ -53,7 +53,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, query bool) (*ap
 	if r.Context().Value(cliCaller{}) != nil {
 		return tok, r, func() {}
 	}
-	secret, _ := requestSecret(r, query)
+	secret, _ := s.requestSecret(r, query)
 	byIdentity := strings.HasPrefix(tok.ID, tailscaleTokenPrefix)
 	ctx, end := context.WithCancel(r.Context())
 	go s.watchAccess(ctx, end, changed, func() (bool, error) { return s.checkAccess(ctx, r, secret, byIdentity) })

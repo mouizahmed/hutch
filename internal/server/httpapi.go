@@ -402,7 +402,7 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 	if tok, ok := r.Context().Value(cliCaller{}).(*api.APIToken); ok {
 		return tok
 	}
-	secret, fromCookie := requestSecret(r, query)
+	secret, fromCookie := s.requestSecret(r, query)
 	ts := tailscaleCaller(r)
 	if secret == "" && ts == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
@@ -427,9 +427,9 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 
 // requestSecret is the token r brings, and whether it came as the cookie. query
 // allows ?token=, for browser WebSockets and previews, which can't set headers.
-func requestSecret(r *http.Request, query bool) (secret string, fromCookie bool) {
+func (s *Server) requestSecret(r *http.Request, query bool) (secret string, fromCookie bool) {
 	secret = bearerSecret(r)
-	if c, err := sessionCookie(r); secret == "" && err == nil {
+	if c, err := s.sessionCookie(r); secret == "" && err == nil {
 		secret, fromCookie = strings.TrimSpace(c.Value), true
 	}
 	if secret == "" && query {

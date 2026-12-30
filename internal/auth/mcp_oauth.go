@@ -45,7 +45,7 @@ type RegisteredClient struct {
 
 func checkMCPURL(raw, label string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
-	if err != nil || (u.Scheme != "https" && u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || u.Hostname() == "" {
+	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost")) || u.Hostname() == "" {
 		return nil, fmt.Errorf("%s %q must be an https:// URL", label, raw)
 	}
 	return u, nil
@@ -102,6 +102,10 @@ func DiscoverMCPMetadata(ctx context.Context, client *http.Client, endpointURL s
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("no OAuth authorization-server metadata found for %s: %w", prm.AuthorizationServers[0], err)
+	}
+	// The browser is sent here, by the console or by hutch mcp login.
+	if _, err := checkMCPURL(asm.AuthorizationEndpoint, "authorization endpoint"); err != nil {
+		return nil, nil, err
 	}
 	return prm, asm, nil
 }

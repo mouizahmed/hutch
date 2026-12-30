@@ -292,3 +292,22 @@ func TestSessionAddressIsTheTailscaleDeviceName(t *testing.T) {
 		t.Fatalf("known device: %q", got)
 	}
 }
+
+// A box's preview shares the console's host, so it can add a cookie of the
+// console's name, which the browser then sends first.
+func TestAnotherCookieOfTheSameNameDoesNotSignYouOut(t *testing.T) {
+	rig := newAccessRig(t, time.Hour, time.Hour)
+	b := &consoleBrowser{url: rig.url, agent: "b"}
+	b.signIn(t, "code", loginCode(t, rig.s))
+	real := *b.cookie
+	b.cookie.Value = "planted; " + real.Name + "=" + real.Value
+	if code, body := b.do(t, http.MethodGet, "/v1/session", ""); code != http.StatusOK {
+		t.Fatalf("with a second cookie: %d %s", code, body)
+	}
+	if code, body := b.do(t, http.MethodDelete, "/v1/session", ""); code != http.StatusOK {
+		t.Fatalf("sign out: %d %s", code, body)
+	}
+	if _, err := rig.s.authenticateToken(real.Value); err == nil {
+		t.Fatal("signing out left the session")
+	}
+}

@@ -379,10 +379,11 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			// The box never gets the browser's cookies, and must not set them:
-			// browsers share cookies across ports, so it could overwrite the
-			// console's.
+			// The box never gets the browser's cookies. These three reach every
+			// port of a host, so the console too.
 			resp.Header.Del("Set-Cookie")
+			resp.Header.Del("Clear-Site-Data")
+			resp.Header.Del("Strict-Transport-Security")
 			if consoleOrigin {
 				resp.Header.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads")
 			} else if resp.Header.Get("Cross-Origin-Resource-Policy") == "" {
