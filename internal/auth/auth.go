@@ -428,7 +428,7 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 	if err != nil {
 		return nil, err
 	}
-	return parseTokenResponse(resp.StatusCode, body, "token exchange")
+	return parseTokenResponse(resp.StatusCode, body, "token exchange", cfg.ClientID, cfg.ClientSecret, sess.Verifier, form.Get("code"))
 }
 
 func doFormPOST(ctx context.Context, client *http.Client, endpoint string, form url.Values, clientID, clientSecret, authMethod string) (int, []byte, error) {
@@ -456,7 +456,9 @@ func doFormPOST(ctx context.Context, client *http.Client, endpoint string, form 
 	return resp.StatusCode, body, err
 }
 
-func parseTokenResponse(status int, body []byte, op string) (*Token, error) {
+// parseTokenResponse reads a token endpoint's answer. Its error says none of the
+// secrets that were sent: a server may say the request back, and errors are logged.
+func parseTokenResponse(status int, body []byte, op, clientID, clientSecret string, sent ...string) (*Token, error) {
 	var p struct {
 		AccessToken      string `json:"access_token"`
 		RefreshToken     string `json:"refresh_token"`
@@ -469,6 +471,16 @@ func parseTokenResponse(status int, body []byte, op string) (*Token, error) {
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return nil, fmt.Errorf("parse %s response (%d): %w", op, status, err)
+	}
+	if clientSecret != "" {
+		sent = append(sent, clientSecret, base64.StdEncoding.EncodeToString([]byte(clientID+":"+clientSecret)))
+	}
+	for _, secret := range sent {
+		if secret == "" {
+			continue
+		}
+		hide := strings.NewReplacer(secret, "[redacted]", url.QueryEscape(secret), "[redacted]")
+		p.Error, p.ErrorDescription = hide.Replace(p.Error), hide.Replace(p.ErrorDescription)
 	}
 	if p.Error == "invalid_grant" {
 		if p.ErrorDescription != "" {

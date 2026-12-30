@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -40,7 +41,12 @@ func SendURL(ctx context.Context, method, u, key string, header http.Header, bod
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	return send(urlClient, req, key)
+	resp, err := send(urlClient, req, key)
+	// The URL's query is what grants access, and errors are logged.
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
+		ue.URL, _, _ = strings.Cut(ue.URL, "?")
+	}
+	return resp, err
 }
 
 func (u *URLs) url(m map[string]string, op, key string) (string, error) {

@@ -353,6 +353,10 @@ func sendPush(ctx context.Context, client *http.Client, k *ecdsa.PrivateKey, sub
 	req.Header.Set("Authorization", auth)
 	resp, err := client.Do(req)
 	if err != nil {
+		// The endpoint's path is the device's secret, and errors are logged.
+		if ue := (*url.Error)(nil); errors.As(err, &ue) {
+			ue.URL = u.Scheme + "://" + u.Host
+		}
 		return 0, err
 	}
 	defer resp.Body.Close()
