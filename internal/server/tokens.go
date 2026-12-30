@@ -168,23 +168,26 @@ func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, er
 	return api.TokenCreateResult{Token: tok, Secret: secret}, nil
 }
 
-func (s *Server) createSessionToken(name string, ttl time.Duration) (api.TokenCreateResult, error) {
+func (s *Server) createSessionToken(key *api.APIToken, ttl time.Duration, browser, address string) (api.TokenCreateResult, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	exp := now.Add(ttl)
-	tok := api.APIToken{
-		ID:      "tok_" + randomHex(6),
-		Name:    name,
-		Scopes:  []string{"admin"},
-		Session: true,
-		Created: now,
-		Expires: &exp,
+	keyID := ""
+	if key != nil {
+		keyID = key.ID
+		if key.Expires != nil && key.Expires.Before(exp) {
+			exp = *key.Expires
+		}
 	}
 	secret := "ht_" + randomHex(16)
 	hash := hashSecret(secret)
-	if err := s.store.createAPIToken(tok, hash); err != nil {
+	if err := s.store.createSession("tok_"+randomHex(6), hash, keyID, now, exp, browser, address); err != nil {
 		return api.TokenCreateResult{}, err
 	}
-	return api.TokenCreateResult{Token: tok, Secret: secret}, nil
+	tok, err := s.store.lookupAPITokenByHash(hash)
+	if err != nil {
+		return api.TokenCreateResult{}, err
+	}
+	return api.TokenCreateResult{Token: *tok, Secret: secret}, nil
 }
 
 func (s *Server) authenticateToken(secret string) (*api.APIToken, error) {
@@ -231,19 +234,33 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if tok.Expires != nil {
 		expires = sql.NullTime{Time: tok.Expires.UTC(), Valid: true}
 	}
-	var sessInt int
-	if tok.Session {
-		sessInt = 1
-	}
-	write := s.execOnDisk
-	if tok.Session {
-		write = s.exec
-	}
-	_, err = write(
-		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, environment, profiles, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Environment, profiles, tok.Created.UTC(), expires, sessInt,
+	_, err = s.execOnDisk(
+		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, environment, profiles, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Environment, profiles, tok.Created.UTC(), expires,
 	)
 	return err
+}
+
+// createSession copies a key's limits in the statement that stores the session,
+// so a key revoked or a profile renamed meanwhile can't leave it with more.
+func (s *store) createSession(id, hash, key string, created, expires time.Time, browser, address string) error {
+	if key == "" {
+		_, err := s.exec(
+			`INSERT INTO api_tokens (id, name, hash, scopes, created, expires, session, browser, address) VALUES (?, 'web console session', ?, '["admin"]', ?, ?, 1, ?, ?)`,
+			id, hash, created, expires, browser, address)
+		return err
+	}
+	res, err := s.exec(
+		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, environment, profiles, created, expires, session, parent, browser, address)
+		SELECT ?, name, ?, scopes, boxes, environment, profiles, ?, ?, 1, id, ?, ? FROM api_tokens WHERE id = ? AND NOT session`,
+		id, hash, created, expires, browser, address, key)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errTokenInvalid
+	}
+	return nil
 }
 
 func scanAPIToken(row rowScanner) (api.APIToken, error) {
@@ -282,14 +299,40 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 }
 
 func (s *store) listAPITokens() ([]api.APIToken, error) {
-	return queryAll(s.readDB, `SELECT id, name, scopes, boxes, environment, profiles, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
+	return queryAll(s.readDB, `SELECT id, name, scopes, boxes, environment, profiles, created, expires, last_used, session FROM api_tokens WHERE NOT session ORDER BY created, id`,
 		func(rows *sql.Rows) (api.APIToken, error) {
 			return scanAPIToken(rows)
 		})
 }
 
+func (s *store) listSessions() ([]api.BrowserSession, error) {
+	return queryAll(s.readDB, `SELECT id, browser, address, created, expires, last_used FROM api_tokens WHERE session ORDER BY created, id`,
+		func(rows *sql.Rows) (api.BrowserSession, error) {
+			var b api.BrowserSession
+			var lastUsed sql.NullTime
+			err := rows.Scan(&b.ID, &b.UserAgent, &b.Address, &b.Created, &b.Expires, &lastUsed)
+			if lastUsed.Valid {
+				b.LastUsed = &lastUsed.Time
+			}
+			return b, err
+		})
+}
+
+func (s *store) deleteSessions(id string) (int, error) {
+	res, err := s.execOnDisk(`DELETE FROM api_tokens WHERE session AND (? = '' OR id = ?)`, id, id)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 && id != "" {
+		return 0, rpc.Errorf(rpc.NotFound, "no session %q", id)
+	}
+	s.accessChanged()
+	return int(n), nil
+}
+
 func (s *store) deleteAPIToken(id string) error {
-	res, err := s.execOnDisk(`DELETE FROM api_tokens WHERE id = ?`, id)
+	res, err := s.execOnDisk(`DELETE FROM api_tokens WHERE id = ? OR parent = ?`, id, id)
 	if err != nil {
 		return err
 	}

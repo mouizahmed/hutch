@@ -302,7 +302,7 @@ func TestSecretWritesSync(t *testing.T) {
 			return err
 		})
 		write("token", func() error { return st.createAPIToken(api.APIToken{ID: "t"}, "h") })
-		write("session", func() error { return st.createAPIToken(api.APIToken{ID: "s", Session: true}, "s") })
+		write("session", func() error { return st.createSession("s", "s", "", time.Now(), time.Now(), "", "") })
 		write("environment-removed", func() error {
 			_, err := st.decide(func(tx *sql.Tx) ([]intent, error) { return nil, deleteEnvironmentIn(tx, "env_a") })
 			return err

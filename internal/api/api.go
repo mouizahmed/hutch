@@ -1982,6 +1982,17 @@ type APIToken struct {
 	LastUsed    *time.Time `json:"last_used,omitempty"`
 }
 
+// BrowserSession is a browser signed in to the console.
+type BrowserSession struct {
+	ID        string     `json:"id"`
+	UserAgent string     `json:"user_agent"`
+	Address   string     `json:"address" doc:"The Tailscale name of the device that signed in, else the address its connection came from"`
+	Created   time.Time  `json:"created" doc:"When it signed in"`
+	LastUsed  *time.Time `json:"last_used,omitempty"`
+	Expires   time.Time  `json:"expires"`
+	Current   bool       `json:"current,omitempty" doc:"The session making this request"`
+}
+
 // HasScope reports whether the token grants scope ("admin" implies all scopes).
 func (t *APIToken) HasScope(scope string) bool {
 	if t == nil {
@@ -2107,6 +2118,7 @@ type WebLoginResult struct {
 	ExpiresAt     time.Time `json:"expires_at"`
 	// TailnetURL is the console on the lead's tailnet node, when it's running.
 	TailnetURL string `json:"tailnet_url,omitempty"`
+	Tailscale  bool   `json:"tailscale,omitempty"`
 }
 
 const (

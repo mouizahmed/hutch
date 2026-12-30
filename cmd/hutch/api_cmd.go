@@ -176,8 +176,76 @@ func apiCommands() *cobra.Command {
 	}
 
 	tokenCmd.AddCommand(tokenCreateCmd, tokenListCmd, tokenRmCmd)
-	apiCmd.AddCommand(statusCmd, tokenCmd)
+	apiCmd.AddCommand(statusCmd, tokenCmd, browserCommands())
 	return apiCmd
+}
+
+func browserCommands() *cobra.Command {
+	sessionCmd := &cobra.Command{
+		Use:   "session",
+		Short: "List and sign out the browsers signed in to the console",
+	}
+
+	var listJSON bool
+	lsCmd := &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List signed-in browsers",
+		Args:    cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var sessions []api.BrowserSession
+			if err := v1Do(ctx, sess, http.MethodGet, "/v1/sessions", nil, &sessions); err != nil {
+				return err
+			}
+			if listJSON {
+				return writeJSON(os.Stdout, sessions)
+			}
+			if len(sessions) == 0 {
+				fmt.Println("No browser is signed in.")
+				return nil
+			}
+			return writeTable("ID\tADDRESS\tSIGNED IN\tLAST USED\tENDS\tBROWSER", func(w io.Writer) {
+				for _, b := range sessions {
+					lastUsed := "-"
+					if b.LastUsed != nil {
+						lastUsed = ago(*b.LastUsed)
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\tin %s\t%s\n",
+						b.ID, b.Address, ago(b.Created), lastUsed, time.Until(b.Expires).Round(time.Minute), b.UserAgent)
+				}
+			})
+		}),
+	}
+	lsCmd.Flags().BoolVar(&listJSON, "json", false, "print as JSON")
+
+	var all bool
+	rmCmd := &cobra.Command{
+		Use:     "rm <id> | --all",
+		Aliases: []string{"delete"},
+		Short:   "Sign a browser out, or all of them",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if all {
+				return cobra.NoArgs(cmd, args)
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			path := "/v1/sessions"
+			if !all {
+				path = v1Path("sessions", args[0])
+			}
+			var res struct{ Ended int }
+			if err := v1Do(ctx, sess, http.MethodDelete, path, nil, &res); err != nil {
+				return err
+			}
+			fmt.Printf("Signed out %d browser(s).\n", res.Ended)
+			return nil
+		}),
+	}
+	rmCmd.Flags().BoolVar(&all, "all", false, "sign every browser out")
+
+	sessionCmd.AddCommand(lsCmd, rmCmd)
+	return sessionCmd
 }
 
 // A nil list shows as all; "none" for an empty one.
@@ -210,7 +278,11 @@ func webCommand() *cobra.Command {
 			if listen != "" {
 				fmt.Printf("  URL: http://%s/#/login?code=%s\n", listen, res.Code)
 			}
-			if res.TailnetURL != "" {
+			switch {
+			case res.TailnetURL == "":
+			case res.Tailscale:
+				fmt.Printf("  Tailnet URL: %s\n", res.TailnetURL)
+			default:
 				fmt.Printf("  Tailnet URL: %s#/login?code=%s\n", res.TailnetURL, res.Code)
 			}
 			if listen != "" && res.PreviewListen != "" {

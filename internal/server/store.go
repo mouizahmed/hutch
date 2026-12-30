@@ -272,7 +272,10 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	created     TIMESTAMP NOT NULL,
 	expires     TIMESTAMP,
 	last_used   TIMESTAMP,
-	session     INTEGER NOT NULL DEFAULT 0
+	session     INTEGER NOT NULL DEFAULT 0, -- 1 is a browser signed in to the console
+	parent      TEXT NOT NULL DEFAULT '', -- the key a session was signed in with
+	browser     TEXT NOT NULL DEFAULT '', -- a session's User-Agent
+	address     TEXT NOT NULL DEFAULT ''
 );
 -- Webhook endpoints (webhooks.go): the secret sealed with the store's key,
 -- and the last delivery attempt.

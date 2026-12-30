@@ -928,6 +928,38 @@ Also: `ls`, `list`.
 
 Manage the HTTP API and scoped bearer tokens.
 
+### hutch api session
+
+List and sign out the browsers signed in to the console.
+
+### hutch api session ls
+
+List signed-in browsers.
+
+```text
+hutch api session ls [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch api session rm
+
+Sign a browser out, or all of them.
+
+```text
+hutch api session rm <id> | --all [flags]
+```
+
+Also: `delete`.
+
+| Flag | |
+| --- | --- |
+| `--all` | sign every browser out |
+
 ### hutch api status
 
 Show whether the HTTP API is active and its listen address.
