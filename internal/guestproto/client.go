@@ -185,7 +185,7 @@ func exchange(ctx context.Context, conn net.Conn, req Request, handle func(Respo
 	}
 	for {
 		var resp Response
-		if err := wire.Read(conn, &resp); err != nil {
+		if err := ReadReply(conn, &resp); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -227,6 +227,7 @@ func (c *Client) Status(ctx context.Context, p StatusParams) (Status, error) {
 	err := c.call(ctx, req, func(r Response) (bool, error) {
 		if r.Status != nil {
 			st = *r.Status
+			st.clean()
 		}
 		return true, nil
 	})
@@ -238,6 +239,7 @@ func (c *Client) Thread(ctx context.Context, op ThreadOp) (*ThreadStatus, error)
 	err := c.call(ctx, Request{Type: TypeThread, Thread: &op}, func(r Response) (bool, error) {
 		if r.Thread != nil {
 			cp := *r.Thread
+			cp.clean()
 			ts = &cp
 		}
 		return true, nil
@@ -272,7 +274,7 @@ func (c *Client) DialPort(ctx context.Context, port int) (net.Conn, error) {
 		return nil, c.why(err)
 	}
 	var r Response
-	if err := wire.Read(conn, &r); err != nil {
+	if err := ReadReply(conn, &r); err != nil {
 		stop()
 		conn.Close()
 		if ctx.Err() != nil {

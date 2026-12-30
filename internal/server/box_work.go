@@ -103,7 +103,7 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 		// What was left behind, among whatever else Git said.
 		for line := range strings.Lines(msg) {
 			if strings.HasPrefix(line, "warning: ") {
-				fmt.Fprintln(warnings, strings.TrimSpace(line))
+				fmt.Fprintln(warnings, rpc.Printable(strings.TrimSpace(line)))
 			}
 		}
 		_, err = work.Seek(0, io.SeekStart)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -291,7 +292,8 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		// Their paths are the box's; on Windows they stay there.
 		agentNames = nil
 	}
-	sessions, err := boxSessions(ctx, sess, id, set, agentNames, out)
+	from := cmp.Or(b.Path, "/workspace")
+	sessions, err := boxSessions(ctx, sess, id, set, agentNames, from, out)
 	if err != nil {
 		return res, err
 	}
@@ -307,10 +309,6 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		res.Asleep = true
 	}
 
-	from := b.Path
-	if from == "" {
-		from = "/workspace"
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return res, err
@@ -331,6 +329,9 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 				continue
 			}
 			sid, dir, body, err := agents.OpenCodeImport(f.data, from, repo.Root, openCodeHere)
+			if err == nil && (!openCodeID.MatchString(sid) || filepath.Clean(dir) != dir || dir != repo.Root && !strings.HasPrefix(dir, repo.Root+"/")) {
+				err = errors.New("it names a session or directory outside this checkout")
+			}
 			if err == nil {
 				_, err = agents.RunOpenCode(home, bytes.NewReader(body), "import", sid, dir)
 			}
@@ -354,6 +355,7 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	}
 
 	subject, _ := git(repo.Root, "log", "-1", "--format=%h %s")
+	subject = rpc.Printable(subject)
 	fmt.Fprintf(out, "\n✓ %s at %s\n  in %s\n%s\n", branch, subject, repo.Root, asleep)
 	for _, name := range agentNames {
 		argv, err := set.PickArgv(name, "ask")
@@ -474,7 +476,7 @@ func boxDir(root, dir string) string {
 }
 
 // Everything under each agent's sessions directory is copied, since a box works on one checkout.
-func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agents.Set, names []string, warn io.Writer) ([]sessionFile, error) {
+func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agents.Set, names []string, from string, warn io.Writer) ([]sessionFile, error) {
 	var out []sessionFile
 	for _, name := range names {
 		a := set[name]
@@ -511,7 +513,11 @@ func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agent
 			if err != nil {
 				return nil, err
 			}
-			if h.Typeflag != tar.TypeReg || strings.Contains(h.Name, "..") {
+			if h.Typeflag != tar.TypeReg {
+				continue
+			}
+			if !a.FromBox(h.Name, from) {
+				fmt.Fprintf(warn, "warning: left %q in %s: it isn't a session of this checkout\n", h.Name, box)
 				continue
 			}
 			data, err := io.ReadAll(tr)
@@ -527,6 +533,11 @@ func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agent
 	}
 	return out, nil
 }
+
+var (
+	objectName = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	openCodeID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
+)
 
 // The one commit Hutch makes itself, as WIP.
 func commitBox(ctx context.Context, sess *yamux.Session, box string) (branch, head string, wip bool, err error) {
@@ -551,6 +562,10 @@ echo "$branch $(git rev-parse HEAD) $wip"`
 	}
 	f := strings.Fields(out.String())
 	if len(f) != 3 {
+		return "", "", false, fmt.Errorf("%s: unexpected answer %q", box, out.String())
+	}
+	// Both go into git commands here.
+	if name, err := git(".", "check-ref-format", "--branch", f[0]); err != nil || strings.TrimSpace(name) != f[0] || !objectName.MatchString(f[1]) {
 		return "", "", false, fmt.Errorf("%s: unexpected answer %q", box, out.String())
 	}
 	return f[0], f[1], f[2] == "yes", nil

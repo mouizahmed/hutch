@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -16,7 +18,33 @@ const commandUnreachable = 5 * time.Minute
 // Every command the lead runs goes through here.
 func (s *Server) exec(ctx context.Context, w *workerConn, p api.ExecParams, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	e := guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env, Timeout: p.Timeout}
-	return guestproto.RunCommand(ctx, s.commandConn(w, p.ID), e, stdin, stdout, stderr)
+	return guestproto.RunCommand(ctx, s.commandConn(w, p.ID), e, stdin, held(stdout), held(stderr))
+}
+
+// heldOutputBytes is how much of a command's output hutchd keeps in memory: root
+// in a box decides how much every command there writes.
+const heldOutputBytes = 64 << 20
+
+type heldWriter struct {
+	w io.Writer
+	n int
+}
+
+// held bounds w when it keeps in memory what is written to it.
+func held(w io.Writer) io.Writer {
+	switch w.(type) {
+	case *bytes.Buffer, *strings.Builder:
+		return &heldWriter{w: w}
+	}
+	return w
+}
+
+func (h *heldWriter) Write(p []byte) (int, error) {
+	if len(p) > heldOutputBytes-h.n {
+		return 0, rpc.Errorf(rpc.Invalid, "the command wrote more than %d MiB: write it to a file in the box instead", heldOutputBytes>>20)
+	}
+	h.n += len(p)
+	return h.w.Write(p)
 }
 
 // It waits while the box is asleep, without waking it.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -132,6 +133,34 @@ func codexMeta(path string) (id, cwd string, subagent bool) {
 		return
 	}
 	return e.Payload.ID, e.Payload.Cwd, e.Payload.Parent != ""
+}
+
+// FromBox reports whether rel, under home, is a session file of the adapter that
+// a box whose checkout is at dir may put on this computer. The box names the
+// file, so nothing else may be written.
+func (a *Adapter) FromBox(rel, dir string) bool {
+	rest, ok := strings.CutPrefix(rel, a.SessionsRoot()+"/")
+	if !ok || path.Clean(rel) != rel {
+		return false
+	}
+	var key func(string) string
+	switch a.Transcript {
+	case "claude":
+		key = claudeKey
+	case "pi":
+		key = piKey
+	default:
+		return strings.HasSuffix(rel, ".jsonl")
+	}
+	project, _, ok := strings.Cut(rest, "/")
+	for _, d := range []string{dir, "/workspace"} {
+		k := key(d)
+		// Under a subdirectory's key, only transcripts.
+		if ok && (project == k || strings.HasPrefix(project, strings.TrimSuffix(k, "--")+"-") && strings.HasSuffix(rel, ".jsonl")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Relocate rewrites a session file that ran in from for use in to: its path under
