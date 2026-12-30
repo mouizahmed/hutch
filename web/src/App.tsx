@@ -34,6 +34,7 @@ import {
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
+import { AccessPage } from "./components/AccessPage";
 import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, boxesToCome, describeEvent, withWarnings } from "./lib/fleet";
 import { withheldSummary } from "./lib/configEffective";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
@@ -66,7 +67,6 @@ import { SaveSnapshotModal, SnapshotsPage, useSnapshots } from "./components/Sna
 import { OperationLogDrawer, type ActiveOperation } from "./components/OperationLog";
 import {
   AgentsPage,
-  APIKeysPage,
   ConfigPage,
   EventsPage,
   WebhooksPage,
@@ -208,6 +208,7 @@ export function App() {
   const optimisticShell = shellHint !== null;
   const [tokenInput, setTokenInput] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
+  const [signedOutNotice, setSignedOutNotice] = useState("");
 
   const [route, setRoute] = useState<Route>(() => currentLocation().route);
   const [version, setVersion] = useState("");
@@ -705,7 +706,7 @@ export function App() {
           b: { page: "boxes" },
           m: { page: "machines" },
           p: { page: "environments" },
-          k: { page: "keys" },
+          k: { page: "access" },
           a: { page: "agents" },
           l: { page: "user-layer" },
           e: { page: "events" },
@@ -754,6 +755,7 @@ export function App() {
       const s = await api.loginWithToken(tokenInput.trim());
       setShellHint(writeShellHint(s));
       setSession(s);
+      setSignedOutNotice("");
       setTokenInput("");
     } catch (err) {
       setAuthError(errText(err, "Sign-in failed"));
@@ -797,14 +799,20 @@ export function App() {
       await api.logout();
     } catch {
     }
+    await recheckSignIn();
+  };
+
+  // Whether this browser is still signed in, after a sign-out that may have been its own.
+  const recheckSignIn = async () => {
     // On the tailnet with api.tailscale_allow, Tailscale still signs this browser in.
     const after = await api.getSession().catch(() => null);
     if (after?.authenticated) {
       setShellHint(writeShellHint(after));
       setSession(after);
-      return;
+      return true;
     }
     showSignIn();
+    return false;
   };
 
   const handleWake = async (box: Box) => {
@@ -902,6 +910,7 @@ export function App() {
           <p className="mb-4 text-ui-body text-ink-2">
             Run <code className="font-mono text-ink">hutch web</code> for a one-time login link, or paste an API key below to start an HttpOnly browser session.
           </p>
+          {signedOutNotice && <p className="mb-4 text-ui-meta text-ink">{signedOutNotice}</p>}
           {authError && (
             <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
               {authError}
@@ -977,10 +986,10 @@ export function App() {
           right={snapshots[0].data?.length ? String(snapshots[0].data.length) : undefined}
         />
         <NavItem
-          active={route.page === "keys"}
-          onClick={() => navigate({ page: "keys" })}
+          active={route.page === "access"}
+          onClick={() => navigate({ page: "access" })}
           icon={<KeyRound className="h-6 w-6" />}
-          label="API Keys & MCP"
+          label="Access"
         />
         <NavItem
           active={route.page === "agents" || route.page === "user-layer"}
@@ -1312,12 +1321,18 @@ export function App() {
             />
           )}
 
-          {route.page === "keys" && (
-            <APIKeysPage
-              key={keyRefreshSeq}
-              currentTokenId={session?.token?.id}
+          {route.page === "access" && (
+            <AccessPage
+              keysSeq={keyRefreshSeq}
               onCreateKey={() => {
                 setOverlay({ kind: "createKey" });
+              }}
+              onSignedOut={async (notice) => {
+                if (await recheckSignIn()) {
+                  if (notice) notify(notice, 15_000);
+                } else {
+                  setSignedOutNotice(notice);
+                }
               }}
               onNotify={notify}
             />

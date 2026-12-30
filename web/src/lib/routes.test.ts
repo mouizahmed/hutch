@@ -17,7 +17,7 @@ test("every route round-trips through its path", () => {
     { page: "environment", id: "env_1" },
     { page: "environment", id: "env_1", tab: "setup" },
     { page: "snapshots" },
-    { page: "keys" },
+    { page: "access" },
     { page: "agents" },
     { page: "user-layer" },
     { page: "mcp-callback" },

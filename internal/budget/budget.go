@@ -12,7 +12,7 @@ var budgets = map[string]int{
 	"hutchd_bytes":        43_300_000,
 	"hutch_bytes":         13_000_000,
 	"hutch_guest_bytes":   8_010_000,
-	"console_bytes":       1_729_000,
+	"console_bytes":       1_735_000,
 
 	// What the lead's database costs, on the server tests' fake machine.
 	"create_commits": 26, "create_db_bytes": 216_500, "create_syncs": 6,

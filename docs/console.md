@@ -11,9 +11,9 @@ The web console is Hutch's interactive view: every environment, box, and termina
 hutch web
 ```
 
-This prints a one-time sign-in link that expires in two minutes. When the machine is reached over SSH and the console listens only on its loopback, it also prints the `ssh -N -L …` command that forwards the console's port, and its preview port, to your computer. Open the link after the tunnel is up. Signing in sets a browser session; running `hutch web` again gives a new link.
+This prints a one-time sign-in link that expires in two minutes. When the machine is reached over SSH and the console listens only on its loopback, it also prints the `ssh -N -L …` command that forwards the console's port, and its preview port, to your computer. Open the link after the tunnel is up. Signing in sets a browser session that lasts 12 hours, listed on the [Access](#access) page; running `hutch web` again gives a new link. Signing in again in the same browser replaces its session.
 
-If the lead is on your tailnet (`hutch machine tailnet up`, or the Tailscale panel on the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
+If the lead is on your tailnet (`hutch machine tailnet up`, or the Tailscale panel on the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. With [Tailscale sign-in](#sign-in-with-tailscale) on, that link has no sign-in code, and a code opened from a listed device is used up without making a session. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
 
 ## Sign in with Tailscale
 
@@ -26,7 +26,7 @@ hutch config set --machine api.tailscale_allow you@example.com,tag:ops
 This covers requests that reach the lead over the tailnet, by either of two routes: through its own node (`hutch machine tailnet up`), or through `api.listen` from a Tailscale address when the lead runs `tailscaled`. For each one, `hutchd` asks Tailscale who is calling (`WhoIs`) and checks the answer against the list:
 
 - **Allowed, with no token.** The caller is the operator, with full admin access. The console shows *Signed in via Tailscale* and the login, or the device's name and tags, where Sign out would be. There is nothing to sign out of: access lasts while the device is in the list.
-- **Allowed, with a token.** The token keeps its own scopes and environment. A narrow token is not widened because it came from an allowed device. A console session cookie works as before.
+- **Allowed, with a token.** The token keeps its own scopes and environment. A narrow token is not widened because it came from an allowed device. A console session cookie works as before. So does pasting a narrow API key: that browser gets a session with the key's limits.
 - **Not in the list.** Refused (`tailscale_forbidden`), even with a valid admin token or session. This covers the console page too.
 - **Tailscale can't say.** If `WhoIs` fails, for example because `tailscaled` isn't running, the request is refused (`tailscale_unverified`). It doesn't fall back to token checks.
 
@@ -59,11 +59,20 @@ Install the console as an app, then turn notifications on from it:
 - **Android.** Open the HTTPS console in Chrome, then use **Install app** or **Add to Home screen** in the menu. Push also works in the browser tab without installing.
 - **Desktop browsers.** Nothing to install.
 
-Then open **Config**. Under **Notifications**, tap **Notify this device** and allow notifications. **Send test** (or `hutch notify test`) runs `notify.command` if it's set, pushes a test notification to every device, and reports how many pushes the push services accepted.
+Then open **Access**. Under **Notifications**, tap **Notify this device** and allow notifications. **Send test** (or `hutch notify test`) runs `notify.command` if it's set, pushes a test notification to every device, and reports how many pushes the push services accepted.
 
 The list under Notifications shows every subscribed device, with its push service and its last delivery. **Stop notifying this device**, or **Remove** next to any device, unsubscribes it. A device whose subscription has expired is dropped when its push service says so (404 or 410), for example after the app is deleted or the site's data is cleared. The API is `GET /v1/push`, `POST /v1/push/devices` and `DELETE /v1/push/devices/{id}`, all admin only.
 
 A push carries the box name, the terminal number and its title, encrypted for the device. It goes through the device's push service: Apple's, Google's or Mozilla's.
+
+## Access
+
+The Access page shows everything that can get into the machine.
+
+- **Signed-in browsers:** each browser signed in by a `hutch web` link or a pasted API key, with its address (the Tailscale device name where there is one), when it signed in, was last used and ends. **Sign out** ends one session and what it has open; **Sign out all** ends every one, yours too. A session from a pasted key has only that key's access, and ends when the key is revoked or expires. Signing out doesn't stop [notifications](#notifications-on-your-phone): remove those devices under Notifications. The API is `GET /v1/sessions`, `DELETE /v1/sessions` and `DELETE /v1/sessions/{id}`, and `hutch api session ls|rm`.
+- **API keys:** create and revoke them (one with the `logins` scope can be limited to some credential profiles), and copy an MCP client config.
+- **Other ways in:** the logins and tags in `api.tailscale_allow`, which stay signed in until removed there or in Tailscale. Anyone with SSH access to the machine also has full control through the `hutch` CLI and `hutch mcp`, and is removed on the server. Hutch doesn't record which computer the CLI runs on.
+- **Notifications:** **Send test** and the devices that get pushes.
 
 ## Boxes
 
@@ -106,6 +115,6 @@ Use `hutch env rename <environment> --name <name> --slug <slug>` to change an en
 
 - **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), the lead's Tailscale node, and the backup bucket with its clean-up. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
 - **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, or star it as the default. The Providers section holds that profile's sign-ins, API keys and custom providers. Agent cards set its default agent and each agent's default provider, model and reasoning effort. Then come your GitHub accounts, which no profile holds: sign in to another, star the main one, and open one to set the name and email of its commits. The **Config** tab is a read-only inspector for the synced user layer pushed by `hutch user sync` (agent config files, MCP servers, fallback Git identity, and `user-setup.sh`). The new-box and new-environment forms pick a profile. See [credential profiles](agents.md#credential-profiles) and [GitHub accounts](agents.md#github-accounts).
-- **Config, API Keys & MCP, Events, and Webhooks:** effective settings by layer (filterable by environment and machine) with fleet, user, and per-machine TOML editors, API tokens (one with the `logins` scope can be limited to some credential profiles) and an MCP client config to copy, the machine's event log, and the endpoints hutchd posts box events to.
+- **Config, Events, and Webhooks:** effective settings by layer (filterable by environment and machine) with fleet, user, and per-machine TOML editors, the machine's event log, and the endpoints hutchd posts box events to.
 
 Forwarding a box's port to your own computer's loopback is a CLI command: `hutch forward`.

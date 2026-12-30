@@ -1104,6 +1104,16 @@ interface PushInfo {
   devices: PushDevice[];
 }
 
+export interface BrowserSession {
+  id: string;
+  user_agent: string;
+  address: string;
+  created: string;
+  last_used?: string;
+  expires: string;
+  current?: boolean;
+}
+
 /** Who Tailscale says is calling, when api.tailscale_allow checked it. */
 export interface TailscaleIdentity {
   /** Empty for a tagged node, which belongs to no user. */
@@ -1981,6 +1991,13 @@ class HutchAPI {
     return this.request<BucketInfo>("/v1/bucket");
   }
 
+  listSessions() {
+    return this.request<BrowserSession[]>("/v1/sessions");
+  }
+  /** Signs one browser out, or with no id every one. */
+  endSessions(id?: string) {
+    return this.request<{ ended: number }>(`/v1/sessions${id ? `/${encodeURIComponent(id)}` : ""}`, { method: "DELETE" });
+  }
   listTokens(box?: string) {
     const qs = box ? `?box=${encodeURIComponent(box)}` : "";
     return this.request<APIToken[]>(`/v1/tokens${qs}`);
