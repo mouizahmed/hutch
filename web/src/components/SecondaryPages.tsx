@@ -777,10 +777,10 @@ export function MachinesPage({
             setUpgradeOpen(false);
             onUpgrade(upgradeVersion.trim() || undefined);
           }}
-          className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-[2px] bg-surface p-4"
+          className="mb-5 flex flex-wrap items-end justify-between gap-2 rounded-[2px] bg-surface p-4"
         >
           <div className="min-w-[240px] flex-1">
-            <label htmlFor="upgrade-version" className="block text-ui-meta font-medium text-ink-2">
+            <label htmlFor="upgrade-version" className="ui-label">
               Target release version
             </label>
             <input
@@ -789,7 +789,7 @@ export function MachinesPage({
               value={upgradeVersion}
               onChange={(e) => setUpgradeVersion(e.target.value)}
               placeholder={lead?.version || "v0.3.0"}
-              className="ui-input mt-1.5 w-full"
+              className="ui-input w-full"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -814,7 +814,7 @@ export function MachinesPage({
         <details className="group mb-4 text-ui-body">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Check a custom box size</summary>
           <form
-            className="mt-2 flex flex-wrap items-end gap-2.5"
+            className="mt-2 flex flex-wrap items-end gap-2"
             onSubmit={(ev) => {
               ev.preventDefault();
               const form = new FormData(ev.currentTarget);
@@ -822,11 +822,11 @@ export function MachinesPage({
             }}
             onReset={() => setCustomSize(undefined)}
           >
-            <label className="grid gap-1 text-ink-2">
+            <label className="grid gap-1.5 text-ui-meta font-medium text-ink-2">
               vCPUs
               <input name="cpu" type="number" min="1" max="64" required className="ui-field w-24 border border-line-2 bg-bg px-2 text-ink" />
             </label>
-            <label className="grid gap-1 text-ink-2">
+            <label className="grid gap-1.5 text-ui-meta font-medium text-ink-2">
               Memory (MiB)
               <input name="memory" type="number" min="1" max="524288" required className="ui-field w-32 border border-line-2 bg-bg px-2 text-ink" />
             </label>
@@ -1635,35 +1635,7 @@ function BoxIdentityPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-2">
-        <div className="space-y-3">
-          <div className="text-ui-meta font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
-          {identity ? (
-            <>
-              <div className="rounded-[2px] bg-surface-2 px-3 py-2 text-ui-meta">
-                <span className="text-ink-3">Issuer: </span>
-                <code className="break-all font-mono text-ink">{identity.issuer}</code>
-              </div>
-              <pre className="max-h-56 overflow-auto rounded-[2px] bg-surface-2 p-3 font-mono text-ui-meta leading-relaxed text-ink-2">
-                {identityJSON}
-              </pre>
-            </>
-          ) : loading ? (
-            <>
-              <div className="flex h-[36px] items-center rounded-[2px] bg-surface-2 px-3">
-                <SkeletonLine width="65%" className="h-[11px]" />
-              </div>
-              <div className="h-44 rounded-[2px] bg-surface-2 p-3">
-                <SkeletonText lines={6} className="font-mono" />
-              </div>
-            </>
-          ) : (
-            <div className="rounded-[2px] bg-surface-2 px-4 py-6 text-center text-ui-body text-ink-3">
-              Box identity keys unavailable.
-            </div>
-          )}
-        </div>
-
+      <div className="space-y-6 p-5">
         <div className="space-y-3">
           <div className="text-ui-meta font-medium text-ink-3">
             Identity hosts (<code>keys.identity_hosts</code>)
@@ -1715,6 +1687,26 @@ function BoxIdentityPanel({
               ))
             )}
           </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="text-ui-meta font-medium text-ink-3">Issuer</div>
+          {identity ? (
+            <>
+              <code className="block rounded-[2px] bg-surface-2 px-3 py-2 font-mono text-ui-meta break-all text-ink">{identity.issuer}</code>
+              <details className="group text-ui-body">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2">
+                  <ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />
+                  Public keys (JWKS)
+                </summary>
+                <pre className="mt-2 overflow-auto rounded-[2px] bg-surface-2 p-3 font-mono text-ui-meta leading-relaxed text-ink-2">{identityJSON}</pre>
+              </details>
+            </>
+          ) : loading ? (
+            <SkeletonText lines={1} label="Loading the issuer" className="rounded-[2px] bg-surface-2 px-3 py-2" />
+          ) : (
+            <p className="text-ui-body text-ink-3">Box identity keys unavailable.</p>
+          )}
         </div>
       </div>
     </div>
@@ -1799,6 +1791,7 @@ export function EventsPage({
 
 type ConfigTarget =
   | { kind: "effective" }
+  | { kind: "identity" }
   | { kind: "machine" }
   | { kind: "user" }
   | { kind: "on"; machine: string };
@@ -1836,7 +1829,9 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [effectiveLayer, setEffectiveLayer] = useState<EffectiveLayerFilter>("all");
   const [explainSeq, setExplainSeq] = useState(0);
 
-  const readDoc = (c: Configs, t: Exclude<ConfigTarget, { kind: "effective" }>) => {
+  // The file being edited; the other tabs have none.
+  const doc = target.kind === "effective" || target.kind === "identity" ? null : target;
+  const readDoc = (c: Configs, t: NonNullable<typeof doc>) => {
     if (t.kind === "user") return c.user;
     if (t.kind === "on") return c.on?.[t.machine];
     return c.machine;
@@ -1855,8 +1850,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setIdentity(idInfo);
       setWorkers(workerList);
       setEnvironments(environmentList);
-      if (target.kind !== "effective") {
-        setDraft(readDoc(data, target)?.content ?? "");
+      if (doc) {
+        setDraft(readDoc(data, doc)?.content ?? "");
       }
       setDirty(false);
       setValErrors([]);
@@ -1884,7 +1879,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     setError(null);
     setValErrors([]);
     setValOk(false);
-    if (next.kind === "effective") {
+    if (next.kind === "effective" || next.kind === "identity") {
       setDirty(false);
       return;
     }
@@ -1907,10 +1902,10 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   const handleValidate = async () => {
-    if (target.kind === "effective") return;
+    if (!doc) return;
     setError(null);
-    const name = target.kind === "user" ? "user" : "machine";
-    const on = target.kind === "on" ? target.machine : undefined;
+    const name = doc.kind === "user" ? "user" : "machine";
+    const on = doc.kind === "on" ? doc.machine : undefined;
     try {
       const res = await api.validateConfig(name, draft, on);
       setValOk(res.ok);
@@ -1921,18 +1916,18 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   const handleSave = async () => {
-    if (target.kind === "effective") return;
+    if (!doc) return;
     setSaving(true);
     setError(null);
-    const name = target.kind === "user" ? "user" : "machine";
-    const on = target.kind === "on" ? target.machine : undefined;
-    const baseVersion = configs ? readDoc(configs, target)?.version ?? 0 : 0;
+    const name = doc.kind === "user" ? "user" : "machine";
+    const on = doc.kind === "on" ? doc.machine : undefined;
+    const baseVersion = configs ? readDoc(configs, doc)?.version ?? 0 : 0;
     try {
       const updated = await api.putConfig(name, draft, baseVersion, on);
       setConfigs((prev) => {
         if (!prev) return prev;
-        if (target.kind === "user") return { ...prev, user: updated };
-        if (target.kind === "on") return { ...prev, on: { ...(prev.on ?? {}), [target.machine]: updated } };
+        if (doc.kind === "user") return { ...prev, user: updated };
+        if (doc.kind === "on") return { ...prev, on: { ...(prev.on ?? {}), [doc.machine]: updated } };
         return { ...prev, machine: updated };
       });
       setDirty(false);
@@ -1960,7 +1955,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <div>
           <h1 className="text-ui-title font-medium tracking-[-0.01em]">Config</h1>
         </div>
-        {target.kind !== "effective" && (
+        {doc && (
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -2054,6 +2049,17 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </Popover>
           </MenuTrigger>
         )}
+        <button
+          type="button"
+          onClick={() => switchTarget({ kind: "identity" })}
+          className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body lg:ml-auto ${
+            target.kind === "identity"
+              ? "border-accent-line bg-accent-bg text-ink"
+              : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+          }`}
+        >
+          Box identity
+        </button>
       </div>
 
       {shownError && (
@@ -2062,10 +2068,21 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </div>
       )}
 
-      {target.kind === "effective" ? (
+      {target.kind === "identity" ? (
+        <BoxIdentityPanel
+          identity={identity}
+          initialUserConfig={configs?.user ?? null}
+          loading={loading}
+          onUserConfigUpdated={(updated) => {
+            setConfigs((prev) => (prev ? { ...prev, user: updated } : prev));
+            setExplainSeq((n) => n + 1);
+          }}
+          onNotify={onNotify}
+        />
+      ) : target.kind === "effective" ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-end gap-3 rounded-[2px] bg-surface p-4">
-            <label className="grid min-w-[200px] flex-1 gap-1 text-ui-meta text-ink-2">
+          <div className="flex flex-wrap items-end gap-2 rounded-[2px] bg-surface p-4">
+            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[200px] flex-1 gap-1.5 text-ui-meta font-medium text-ink-2">
               Environment
               <PixelSelect
                 ariaLabel="Filter by environment"
@@ -2074,7 +2091,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 options={[{ value: "", label: "All (no environment)" }, ...environments.map((p) => ({ value: p.id, label: p.slug }))]}
               />
             </label>
-            <label className="grid min-w-[180px] flex-1 gap-1 text-ui-meta text-ink-2">
+            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[180px] flex-1 gap-1.5 text-ui-meta font-medium text-ink-2">
               Machine
               <PixelSelect
                 ariaLabel="Filter by machine"
@@ -2083,7 +2100,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 options={[{ value: "", label: "Fleet default (no override)" }, ...allMachines.map((m) => ({ value: m, label: m }))]}
               />
             </label>
-            <label className="grid min-w-[150px] gap-1 text-ui-meta text-ink-2">
+            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[150px] gap-1.5 text-ui-meta font-medium text-ink-2">
               Layer
               <PixelSelect<EffectiveLayerFilter>
                 ariaLabel="Filter by layer"
@@ -2100,7 +2117,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 ]}
               />
             </label>
-            <label className="grid min-w-[200px] flex-1 gap-1 text-ui-meta text-ink-2">
+            <label className="grid grid-cols-[minmax(0,1fr)] min-w-[200px] flex-1 gap-1.5 text-ui-meta font-medium text-ink-2">
               Search
               <input
                 aria-label="Filter settings"
@@ -2230,20 +2247,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </div>
         </>
       )}
-
-      <div className="mt-6">
-        <BoxIdentityPanel
-          identity={identity}
-          initialUserConfig={configs?.user ?? null}
-          loading={loading}
-          onUserConfigUpdated={(updated) => {
-            setConfigs((prev) => (prev ? { ...prev, user: updated } : prev));
-            if (target.kind === "user" && !dirty) setDraft(updated.content);
-            setExplainSeq((n) => n + 1);
-          }}
-          onNotify={onNotify}
-        />
-      </div>
     </div>
   );
 }

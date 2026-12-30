@@ -1043,7 +1043,7 @@ function NameDialog({
             setBusy(false);
           }
         })()}
-        className="space-y-3"
+        className="ui-form"
       >
         {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
         <input

@@ -132,10 +132,10 @@ export function SaveSnapshotModal({ box, onClose, onSaved }: { box: Box; onClose
   if (hidden) return null;
   return (
     <ModalFrame title={`Save snapshot of ${box.id}`} footerHint="POST /v1/snapshots" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="ui-form">
         {error && <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
         <label className="block">
-          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Snapshot name</span>
+          <span className="ui-label">Snapshot name</span>
           <input type="text" required autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="before-upgrade" className="ui-input w-full" />
         </label>
         <p className="text-ui-meta text-ink-3">

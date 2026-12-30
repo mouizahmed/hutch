@@ -134,7 +134,7 @@ function UseTemplateVersionModal({
 
   return (
     <ModalFrame title={`Use template v${template.version}?`} onClose={() => !submitting && onClose()}>
-      <form className="space-y-4 text-ui-body text-ink-2" onSubmit={(event) => void submit(event)}>
+      <form className="ui-form text-ui-body text-ink-2" onSubmit={(event) => void submit(event)}>
         <p>New boxes start from it until the next publish. Boxes that exist don't change.</p>
         {recipeDiffers &&
           (template.recipe_revision ? (

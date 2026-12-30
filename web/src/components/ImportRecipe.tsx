@@ -61,7 +61,7 @@ export function ImportRecipeModal({
           e.preventDefault();
           if (from) onImport(from, picked);
         }}
-        className="space-y-3"
+        className="ui-form"
       >
         {!fromBox && (
           <>

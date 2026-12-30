@@ -506,10 +506,10 @@ export function EnvironmentDetailPage({
             </div>
           </div>
           {/* Always there, so the lists are loaded by the time they're shown. */}
-          <div className={from === "refs" ? "grid gap-3 pr-2.5 sm:grid-cols-2 lg:grid-cols-3" : "hidden"}>
+          <div className={from === "refs" ? "grid gap-2 pr-2.5 sm:grid-cols-2 lg:grid-cols-3" : "hidden"}>
             {repos.map((r) => (
               <div key={r.path} className="min-w-0">
-                <div className="mb-1 truncate font-mono text-ui-meta text-ink-3">{shortRepo(r.repo)}</div>
+                <div className="mb-1.5 truncate font-mono text-ui-meta text-ink-2">{shortRepo(r.repo)}</div>
                 <RefPicker
                   ariaLabel={`Ref of ${shortRepo(r.repo)}`}
                   repo={r.repo}
@@ -634,7 +634,7 @@ function DoctorModal({ onClose, onRun }: { onClose: () => void; onRun: (twice: b
           e.preventDefault();
           onRun(twice);
         }}
-        className="space-y-4"
+        className="ui-form"
       >
         <p className="text-ui-body text-ink-2">
           Builds the recipe from scratch in a temporary box, runs its verify.sh and checks its MCP servers. Your template isn&apos;t touched. It takes as long as a

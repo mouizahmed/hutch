@@ -272,7 +272,7 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
           </button>
           <button type="button" disabled={agent.default} aria-label={agent.default ? "Default agent" : "Make default agent"} onClick={() => void onSetDefaultAgent(agent.name)} className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors ${agent.default ? "cursor-default text-accent" : "hover:border-line-2 hover:bg-bg hover:text-ink"}`}>{agent.default ? <StarFilled className="h-6 w-6 text-accent" /> : <Star className="h-6 w-6" />}</button>
         </div>
-        {open && <div className="grid gap-3 border-t border-line px-5 pt-3 pb-3 sm:grid-cols-2"><label className="text-ui-meta text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={providerValue} onChange={v => {
+        {open && <div className="grid gap-2 border-t border-line px-5 pt-3 pb-3 sm:grid-cols-2"><label><span className="ui-label">Default provider</span><PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={providerValue} onChange={v => {
           if (v) {
             const [provider = "", credential] = v.split(":");
             setPendingProvider(p => ({ ...p, [agent.name]: v }));
@@ -280,13 +280,13 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
               setPendingProvider(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
           }
         }} options={[...(providerValue ? [] : [{value: "", label: "Agent default", disabled: true}]), ...options.filter(o => !o.disabled || o.value === providerValue)]} /></label>
-        <div className="text-ui-meta text-ink-3">Default model<ModelPicker key={`${selectedProvider} ${agent.default_model}`} ariaLabel={`Default model for ${agent.name}`} from={{ agents, providers, models: modelLists }} agent={agent.name} provider="" placeholder="Agent default"
+        <div><span className="ui-label">Default model</span><ModelPicker key={`${selectedProvider} ${agent.default_model}`} ariaLabel={`Default model for ${agent.name}`} from={{ agents, providers, models: modelLists }} agent={agent.name} provider="" placeholder="Agent default"
           value={pendingModel[agent.name] ?? (agent.default_model || "")} onChange={v => setPendingModel(p => ({ ...p, [agent.name]: v }))} onCommit={v => {
             const settle = () => setPendingModel(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name)));
             if (v === (agent.default_model || "")) return settle();
             void onSetDefaultModel(agent.name, v).finally(settle);
           }} /></div>
-        {efforts.length > 0 && <div className="text-ui-meta text-ink-3">Default reasoning effort<EffortSelect ariaLabel={`Default reasoning effort for ${agent.name}`} levels={efforts} value={agent.default_effort ?? ""} unset="Agent default" onChange={v => void onSetDefaultEffort(agent.name, v)} /></div>}</div>}
+        {efforts.length > 0 && <div><span className="ui-label">Default reasoning effort</span><EffortSelect ariaLabel={`Default reasoning effort for ${agent.name}`} levels={efforts} value={agent.default_effort ?? ""} unset="Agent default" onChange={v => void onSetDefaultEffort(agent.name, v)} /></div>}</div>}
       </div>;
     })}</div></section>
   </div>;

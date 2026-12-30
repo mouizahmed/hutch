@@ -18,7 +18,7 @@ const STATE_LABEL: Record<TailnetStatus["state"], string> = {
 
 const button =
   "inline-flex ui-button-secondary items-center gap-1.5 px-3.5 disabled:opacity-45";
-const input = "ui-input mt-1.5 w-full";
+const input = "ui-input w-full";
 
 /**
  * The lead's own Tailscale node, on the Machines page (admin only): join by
@@ -237,7 +237,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
 
         {st && !on && (
           <form
-            className="space-y-3 px-5 py-4"
+            className="ui-form px-5 py-4"
             onSubmit={(e) => {
               e.preventDefault();
               void connect();
@@ -256,7 +256,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
             </fieldset>
             {mode === "key" && (
               <div className="max-w-[480px]">
-                <label htmlFor="tailnet-auth-key" className="block text-ui-meta font-medium text-ink-2">
+                <label htmlFor="tailnet-auth-key" className="ui-label">
                   Auth key (stored sealed, never shown again)
                 </label>
                 <input
@@ -272,7 +272,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
             )}
             <details className="group max-w-[480px] text-ui-body">
               <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Headscale</summary>
-              <label htmlFor="tailnet-control-url" className="mt-2 block text-ui-meta font-medium text-ink-2">
+              <label htmlFor="tailnet-control-url" className="ui-label mt-2">
                 Control URL (empty for Tailscale)
               </label>
               <input

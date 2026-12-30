@@ -30,7 +30,7 @@ interface Row {
   path: string | null;
 }
 
-const fieldLabel = "mb-1 block text-ui-meta text-ink-3";
+const fieldLabel = "ui-label";
 
 export function AddEnvironmentModal({
   environments,
@@ -110,7 +110,7 @@ export function AddEnvironmentModal({
 
   return (
     <ModalFrame title="Add environment" onClose={() => !busy && onClose()}>
-      <div className="space-y-2">
+      <div className="ui-form">
         <div className="grid grid-cols-2 divide-x divide-line overflow-hidden rounded-[2px] border border-line-2 bg-bg">
           {[true, false].map((on) => (
             <button

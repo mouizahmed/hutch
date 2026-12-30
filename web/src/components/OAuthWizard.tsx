@@ -15,7 +15,7 @@ import {
 import { Spinner } from "./Loading";
 
 const field = "ui-input w-full";
-const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
+const label = "ui-label";
 const secondaryBtn =
   "inline-flex ui-button-secondary items-center justify-center gap-1.5 px-4";
 const primaryBtn =
@@ -165,7 +165,7 @@ export function OAuthLoginModal({
         footerHint="hutch auth login"
         onClose={onClose}
       >
-        <div className="space-y-4">
+        <div className="ui-form">
           <p className="text-ui-body text-ink-2">
             Open the page below, sign in, and enter this code. hutchd waits for
             the approval and seals the login; this dialog closes by itself.
@@ -243,7 +243,7 @@ export function OAuthLoginModal({
         footerHint="hutch auth login"
         onClose={onClose}
       >
-        <form onSubmit={(e) => void finish(e)} className="space-y-4" autoComplete="off">
+        <form onSubmit={(e) => void finish(e)} className="ui-form" autoComplete="off">
           <p className="text-ui-body text-ink-2">
             Sign in on the provider's page, then paste the code it shows you
             here. If it sends you to an address that doesn't load instead, paste
@@ -309,7 +309,7 @@ export function OAuthLoginModal({
       footerHint={`hutch login ${adapter}`}
       onClose={onClose}
     >
-      <div className="space-y-4">
+      <div className="ui-form">
         {error ? <>{errorBox}<button type="button" onClick={() => void begin()} disabled={busy} className={primaryBtn}>Try again</button></> :
           <div className="flex items-center gap-2 text-ui-body text-ink-2">Starting the login <Spinner className="text-ok-dot" /></div>}
       </div>

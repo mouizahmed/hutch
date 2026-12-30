@@ -12,7 +12,7 @@ import { useBackground } from "../lib/dialogs";
 import { LineSpinner, SkeletonText } from "./Loading";
 
 const inputCls = "ui-input w-full";
-const labelCls = "mb-1.5 block text-ui-meta font-medium text-ink-2";
+const labelCls = "ui-label";
 const primaryBtn =
   "ui-button-primary px-4 disabled:opacity-45";
 const secondaryBtn =
@@ -76,9 +76,9 @@ export function ResizeModal({
 
   return (
     <ModalFrame title={`Resize ${box.id}`} footerHint="POST /v1/boxes/{id}/resize" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="ui-form">
         <ErrorNote msg={error} />
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-2">
           <div>
             <label className={labelCls}>vCPUs</label>
             <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} className={inputCls} />
@@ -105,7 +105,7 @@ export function ResizeModal({
             : "The box stays asleep and wakes with the new size."}{" "}
           Disks only grow.
         </p>
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className={secondaryBtn}>
             Cancel
           </button>
@@ -141,7 +141,7 @@ export function MoveModal({
           onSubmit(to ? { to } : {});
           onClose();
         }}
-        className="space-y-4"
+        className="ui-form"
       >
         <div className="text-ui-body text-ink-2">
           Now on <span className="font-mono text-ink">{box.machine || box.worker || "this machine"}</span>.
@@ -173,7 +173,7 @@ export function MoveModal({
             There is no other machine. Add one under Machines first.
           </div>
         )}
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className={secondaryBtn}>
             Cancel
           </button>
@@ -270,7 +270,7 @@ export function OpenPRModal({
   if (hidden) return null;
   return (
     <ModalFrame title={`Open pull request from ${box.id}`} footerHint="POST /v1/boxes/{id}/pr · gh pr create" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="ui-form">
         <ErrorNote msg={error} />
         <WakeNote box={box} />
         {(dirty > 0 || onDefault || git?.detached) && (
@@ -297,7 +297,7 @@ export function OpenPRModal({
           Pushes <span className="font-mono text-ink">{git?.branch || (!repoPath && box.branch) || "the box's branch"}</span> (never forced) and runs{" "}
           <span className="font-mono">gh pr create</span> in the box.
         </div>
-        <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+        <div className="grid grid-cols-[1fr_auto] items-end gap-2">
           <div>
             <label className={labelCls}>Base branch</label>
             <input
@@ -335,7 +335,7 @@ export function OpenPRModal({
               setBody(e.target.value);
             }}
             placeholder="Markdown"
-            className="ui-textarea w-full resize-y"
+            className="ui-textarea block w-full resize-y"
           />
           {commits && (
             <div className="mt-1 text-ui-meta text-ink-3">
@@ -345,7 +345,7 @@ export function OpenPRModal({
             </div>
           )}
         </div>
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className={secondaryBtn}>
             Cancel
           </button>
@@ -583,7 +583,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
         <ErrorNote msg={error} />
         <div ref={endRef} />
       </div>
-      <form onSubmit={(e) => void run(e)} className="space-y-2 border-t border-line p-3.5">
+      <form onSubmit={(e) => void run(e)} className="ui-form border-t border-line p-3.5">
         {box.state !== "running" && <WakeNote box={box} />}
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -618,7 +618,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="ui-textarea w-full"
+          className="ui-textarea block w-full"
         />
         <div className="flex gap-2">
           <input

@@ -321,12 +321,12 @@ export function CreateBoxModal({
   };
 
   const field = "ui-input w-full";
-  const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
+  const label = "ui-label";
 
   if (hidden) return null;
   return (
     <ModalFrame title="New box" onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-1.5">
+      <form onSubmit={handleSubmit} className="ui-form">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
@@ -383,7 +383,7 @@ export function CreateBoxModal({
             </div>
 
             {sourceType === "environment" && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className={label}>Environment</label>
                   <PixelSelect
@@ -415,7 +415,7 @@ export function CreateBoxModal({
             )}
             {sourceType === "live" && (
               <div>
-                <div className={liveWorktrees.length > 0 ? "grid grid-cols-2 gap-3" : ""}>
+                <div className={liveWorktrees.length > 0 ? "grid grid-cols-2 gap-2" : ""}>
                   <div>
                     <label className={label}>Running environment box</label>
                     <PixelSelect
@@ -458,7 +458,7 @@ export function CreateBoxModal({
               </div>
             )}
             {sourceType === "image" && (
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className={label}>Image</label>
                   <input type="text" value={image} onChange={(e) => setImage(e.target.value)} className={field} />
@@ -487,7 +487,7 @@ export function CreateBoxModal({
             </div>
             {agentsLoading && (
               <div role="status" aria-label="Loading agents" className="space-y-2">
-                <div className="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)] gap-3">
+                <div className="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)] gap-2">
                   {["Agent", "Provider", "Model"].map((name) => (
                     <div key={name}>
                       <span className={label}>{name}</span>
@@ -500,7 +500,7 @@ export function CreateBoxModal({
             )}
             {start === "agent" && (
               <div className="space-y-2">
-                <div className={`grid gap-3 ${efforts.length ? "grid-cols-2" : "grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)]"}`}>
+                <div className={`grid gap-2 ${efforts.length ? "grid-cols-2" : "grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)]"}`}>
                   <div>
                     <label className={label}>Agent</label>
                     <PixelSelect
@@ -558,7 +558,7 @@ export function CreateBoxModal({
 
             <Sections>
               <Section id="name" title={[placed && workers.length > 1 ? "Name, lifetime and machine" : "Name and lifetime", count > 1 && `${count} boxes`, name.trim(), ttl.trim() && `removed after ${ttl.trim()}`, worker && `on ${worker}`].filter(Boolean).join(" · ")}>
-                <div className={`grid ${placed && workers.length > 1 ? "grid-cols-2 gap-2 sm:grid-cols-[3.5rem_repeat(3,minmax(0,1fr))]" : "grid-cols-[1fr_2fr_2fr] gap-3"}`}>
+                <div className={`grid ${placed && workers.length > 1 ? "grid-cols-2 gap-2 sm:grid-cols-[3.5rem_repeat(3,minmax(0,1fr))]" : "grid-cols-[1fr_2fr_2fr] gap-2"}`}>
                   <label>
                     <span className={label}>Count</span>
                     <input type="number" min={1} max={20} value={countRaw} onChange={(e) => setCount(e.target.value)} placeholder="1" className={field} />
@@ -733,14 +733,14 @@ export function RunOnceModal({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalFrame title="Run once" footerHint="POST /v1/run" dismissable={false} onClose={onClose}>
-      <form onSubmit={(e) => void submit(e)} className="space-y-3">
+      <form onSubmit={(e) => void submit(e)} className="ui-form">
         <p className="text-ui-meta text-ink-3">Runs a command in a new box. The box is deleted when the command ends, or when you close this.</p>
         <label className="block">
-          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Command</span>
+          <span className="ui-label">Command</span>
           <input type="text" autoFocus value={command} onChange={(e) => setCommand(e.target.value)} placeholder="uname -a" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="ui-input w-full" />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Image</span>
+          <span className="ui-label">Image</span>
           <input type="text" value={image} onChange={(e) => setImage(e.target.value)} className="ui-input w-full" />
         </label>
         {error && <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
@@ -754,7 +754,7 @@ export function RunOnceModal({ onClose }: { onClose: () => void }) {
             {!!result.warnings?.length && <p className="text-ui-meta text-warn">{result.warnings.join("; ")}</p>}
           </div>
         )}
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             {result ? "Close" : "Cancel"}
           </button>
@@ -779,7 +779,7 @@ function ForkProfileField({ value, onChange, source }: { value: string; onChange
   if (profiles.length <= 1) return null;
   return (
     <div>
-      <div className="mb-1.5 text-ui-meta font-medium text-ink-2">Credential profile</div>
+      <div className="ui-label">Credential profile</div>
       <PixelSelect
         ariaLabel="Credential profile"
         value={value}
@@ -835,16 +835,16 @@ export function ForkModal({
       footerHint={`POST /v1/boxes/${box.id}/fork`}
       onClose={onClose}
     >
-      <form onSubmit={handleFork} className="space-y-4">
+      <form onSubmit={handleFork} className="ui-form">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">New box name</label>
+            <label className="ui-label">New box name</label>
             <input
               type="text"
               value={name}
@@ -855,7 +855,7 @@ export function ForkModal({
           </div>
           {box.environment && (
             <div>
-              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Branch</label>
+              <label className="ui-label">Branch</label>
               <input
                 type="text"
                 value={branch}
@@ -867,9 +867,9 @@ export function ForkModal({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">vCPUs</label>
+            <label className="ui-label">vCPUs</label>
             <input
               type="number"
               min={1}
@@ -881,7 +881,7 @@ export function ForkModal({
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">RAM (MiB)</label>
+            <label className="ui-label">RAM (MiB)</label>
             <input
               type="number"
               min={512}
@@ -901,7 +901,7 @@ export function ForkModal({
         />
 
         <label className="block">
-          <span className="mb-1.5 block text-ui-meta font-medium text-ink-2">Remove after</span>
+          <span className="ui-label">Remove after</span>
           <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className="ui-input w-full" />
         </label>
 
@@ -910,7 +910,7 @@ export function ForkModal({
           {box.environment && " The fork is backed up on its own and opens PRs against the same base."}
         </p>
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
@@ -969,7 +969,7 @@ export function DeleteModal({
   if (hidden) return null;
   return (
     <ModalFrame title={`Delete ${name} permanently`} footerHint={`DELETE ${path}`} onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="ui-form">
         {preview.status === "loading" && <SkeletonText lines={2} label="Checking what will be deleted" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3.5" />}
         {preview.status === "error" && <p role="alert" className="text-ui-meta text-err">{preview.error}</p>}
         {plan && (
@@ -987,7 +987,7 @@ export function DeleteModal({
 
         {!plan?.blocked && (
           <label className="block">
-            <span className="mb-1.5 block text-ui-meta text-ink-2">
+            <span className="ui-label">
               {refused ? "Type again to confirm the loss of work: " : "Type to confirm: "}
               <span className="font-mono text-ink">{name}</span>
             </span>
@@ -995,7 +995,7 @@ export function DeleteModal({
           </label>
         )}
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             {plan?.blocked ? "Close" : "Cancel"}
           </button>
@@ -1101,7 +1101,7 @@ export function CreateKeyModal({
       onClose={onClose}
     >
       {minted ? (
-        <div className="space-y-4">
+        <div className="ui-form">
           <div className="rounded-[2px] bg-bg p-3.5 text-ui-meta text-ink-2">
             Key <span className="font-medium text-ink">{minted.token.name}</span> created. Copy this secret now — hutchd stores only its SHA-256 hash.
           </div>
@@ -1127,7 +1127,7 @@ export function CreateKeyModal({
           </div>
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="ui-form">
           {error && (
             <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
               {error}
@@ -1135,7 +1135,7 @@ export function CreateKeyModal({
           )}
 
           <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Name</label>
+            <label className="ui-label">Name</label>
             <input
               type="text"
               required
@@ -1148,7 +1148,7 @@ export function CreateKeyModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Scopes</label>
+            <label className="ui-label">Scopes</label>
             <div className="flex flex-wrap gap-1.5">
               {SCOPES.map((s) => {
                 const disabled = Boolean(lockedBox && s === "admin");
@@ -1159,7 +1159,7 @@ export function CreateKeyModal({
 
           {grantsLogins && allProfiles.length > 0 && (
             <div>
-              <div className="mb-1.5 text-ui-meta font-medium text-ink-2">Credential profiles its boxes may use</div>
+              <div className="ui-label">Credential profiles its boxes may use</div>
               <div className="flex flex-wrap gap-1.5">
                 <KeyChip label="all" on={profiles.length === 0} onClick={() => setProfiles([])} />
                 {allProfiles.map(({ name: p }) => (
@@ -1174,9 +1174,9 @@ export function CreateKeyModal({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Boxes</label>
+              <label className="ui-label">Boxes</label>
               <input
                 type="text"
                 disabled={Boolean(lockedBox)}
@@ -1187,7 +1187,7 @@ export function CreateKeyModal({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">TTL (optional)</label>
+              <label className="ui-label">TTL (optional)</label>
               <input
                 type="text"
                 value={ttl}
@@ -1198,7 +1198,7 @@ export function CreateKeyModal({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -1269,7 +1269,7 @@ export function AddMachineModal({
       onClose={onClose}
     >
       {result ? (
-        <div className="space-y-4">
+        <div className="ui-form">
           {connectedWorker ? (
             <div className="flex items-center gap-2 rounded-[2px] bg-bg px-3.5 py-2.5 text-ui-body text-ok">
               <Check className="h-5 w-5" />
@@ -1333,7 +1333,7 @@ export function AddMachineModal({
           </div>
         </div>
       ) : (
-        <form onSubmit={(e) => void handleMint(e)} className="space-y-4">
+        <form onSubmit={(e) => void handleMint(e)} className="ui-form">
           <p className="text-ui-meta text-ink-2">
             Mint a one-time 15-minute enrollment token so another Linux host can join this fleet as a worker. Multi-machine fleets require an S3/R2 bucket (<span className="font-mono text-ink">hutch machine bucket</span>).
           </p>
@@ -1345,7 +1345,7 @@ export function AddMachineModal({
           )}
 
           <div>
-            <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Machine name</label>
+            <label className="ui-label">Machine name</label>
             <input
               type="text"
               required
@@ -1357,9 +1357,9 @@ export function AddMachineModal({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">SSH host (optional)</label>
+              <label className="ui-label">SSH host (optional)</label>
               <input
                 type="text"
                 value={sshHost}
@@ -1369,7 +1369,7 @@ export function AddMachineModal({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Lead address (optional)</label>
+              <label className="ui-label">Lead address (optional)</label>
               <input
                 type="text"
                 value={leadAddr}
@@ -1380,7 +1380,7 @@ export function AddMachineModal({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
