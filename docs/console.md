@@ -137,7 +137,7 @@ The Config page has three tabs.
 - A changed setting says where it's set. **Reset** removes it there.
 - A setting only an environment's `hutch.toml` can hold, or that the chosen environment's already sets, links to that environment.
 - Some apply only after hutchd restarts, and say so.
-- Changing `api.listen` or `api.tailscale_allow` asks first, since it can cut off the page.
+- Changing `api.listen`, `api.hosts`, `api.tailscale_allow` or `api.web` asks first, since it can cut off the page.
 
 **Edit as TOML** edits the machine config, your config and each machine's own, comments and all. **Box identity** lists the hosts that get a signed [box identity](security.md#box-identity).
 

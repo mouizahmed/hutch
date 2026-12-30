@@ -10,7 +10,7 @@ import { PixelSelect } from "./PixelSelect";
 import { SettingRow, SettingRowsSkeleton, SkeletonCard } from "./Sections";
 
 /** A wrong value in these can cut off the page that changes it. */
-const CUTS_OFF = ["api.listen", "api.tailscale_allow"];
+const CUTS_OFF = ["api.listen", "api.hosts", "api.tailscale_allow", "api.web"];
 
 function Toggle({ label, on, disabled, onChange, children }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void; children?: string }) {
   return (
