@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -29,7 +30,8 @@ func previewCommand() *cobra.Command {
 				return fmt.Errorf("invalid port %q: want 1-65535", args[1])
 			}
 			var preview struct {
-				URL string `json:"url"`
+				URL  string `json:"url"`
+				Note string `json:"note,omitempty"`
 			}
 			path := fmt.Sprintf("/v1/boxes/%s/ports/%d/link", url.PathEscape(args[0]), port)
 			if err := v1Do(ctx, sess, http.MethodGet, path, nil, &preview); err != nil {
@@ -42,19 +44,19 @@ func previewCommand() *cobra.Command {
 			if !link.IsAbs() {
 				return errors.New("preview needs the preview listener: enable api.listen or set api.preview_listen on the machine")
 			}
-			host := link.Hostname()
-			if ip := net.ParseIP(host); ip.IsUnspecified() {
-				host = "127.0.0.1"
-				if ip.To4() == nil {
-					host = "::1"
-				}
-				link.Host = net.JoinHostPort(host, link.Port())
+			if preview.Note != "" {
+				fmt.Fprintln(os.Stderr, preview.Note)
 			}
-			if target := machineTarget(); target != "" && (host == "localhost" || net.ParseIP(host).IsLoopback()) {
+			host := link.Hostname()
+			loopback := host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback()
+			if target := machineTarget(); target != "" && loopback {
+				// The other machine needn't resolve <box>.localhost.
+				if strings.HasSuffix(host, ".localhost") {
+					host = "localhost"
+				}
 				forward := fmt.Sprintf("%s:%s", link.Port(), net.JoinHostPort(host, link.Port()))
 				fmt.Fprintf(os.Stderr, "SSH tunnel: ssh -N -L %s %s\n", shellQuote(forward), shellQuote(target))
 			}
-			preview.URL = link.String()
 			if asJSON {
 				return printJSON(preview)
 			}

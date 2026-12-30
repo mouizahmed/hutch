@@ -11,7 +11,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,29 +31,13 @@ const (
 	// replace a Secure cookie, so signing in on the tailnet node's HTTP port
 	// would fail after signing in on its HTTPS one.
 	secureSessionCookieName = "__Host-hutch_session"
-	previewCookieName       = "hutch_preview"
 	sessionTokenTTL         = 12 * time.Hour
 	webCodeTTL              = 2 * time.Minute
-	previewCodeTTL          = 2 * time.Minute
-	previewGrantTTL         = 12 * time.Hour
 )
 
 type webCodeEntry struct {
 	expires time.Time
 }
-
-type previewCodeEntry struct {
-	box     string
-	port    int
-	expires time.Time
-}
-
-type previewGrant struct {
-	expires time.Time
-	ports   map[string]bool
-}
-
-func previewKey(box string, port any) string { return fmt.Sprintf("%s/%v", box, port) }
 
 func isCookieAuth(r *http.Request) bool {
 	if bearerSecret(r) != "" {
@@ -419,6 +402,10 @@ func (s *Server) listenPreview(ctx context.Context, addr string) error {
 	s.previewListen = actual
 	s.mu.Unlock()
 	log.Printf("box preview proxy listening on %s (isolated origin)", actual)
+	s.tailnetMu.Lock()
+	node := s.tailnetNode
+	s.tailnetMu.Unlock()
+	s.restoreBoxPorts(node)
 
 	srv := &http.Server{
 		Handler:           s.PreviewHandler(),
@@ -434,166 +421,6 @@ func (s *Server) listenPreview(ctx context.Context, addr string) error {
 		return fmt.Errorf("preview proxy serve: %w", err)
 	}
 	return nil
-}
-
-// With a preview listener it is on that separate origin, with a one-time code; otherwise a path here.
-type previewLinkHTTPResponse struct {
-	URL            string `json:"url"`
-	PreviewOrigin  string `json:"preview_origin,omitempty"`
-	SeparateOrigin bool   `json:"separate_origin"`
-}
-
-func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	id := r.PathValue("id")
-	portStr := r.PathValue("port")
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid port")
-		return
-	}
-	if _, err := s.store.box(id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	_, _, inbound := s.store.boxNetwork(id)
-	if inbound == api.InboundLocked {
-		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
-		return
-	}
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	previewListen := s.resolvePreviewListen()
-	origin := requestOrigin(r)
-	if _, cli := r.Context().Value(cliCaller{}).(*api.APIToken); cli {
-		if p := s.tailnetPreviewPort(); previewListen == "" && p != "" {
-			if st, err := s.tailnetStatusNow(r.Context()); err == nil && st.URL != "" {
-				if u, err := url.Parse(st.URL); err == nil {
-					previewListen = net.JoinHostPort(u.Hostname(), p)
-				}
-			}
-		}
-	} else if p := s.tailnetPreviewPort(); previewListen == "" && p != "" && viaTailnet(r) {
-		previewListen = net.JoinHostPort("", p)
-	}
-	if previewListen == "" {
-		writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: fmt.Sprintf("/v1/boxes/%s/ports/%d/", url.PathEscape(id), port)})
-		return
-	}
-	code := "pv_" + randomHex(16)
-	now := time.Now().UTC()
-	s.mu.Lock()
-	if s.previewCodes == nil {
-		s.previewCodes = map[string]previewCodeEntry{}
-	}
-	for k, v := range s.previewCodes {
-		if now.After(v.expires) {
-			delete(s.previewCodes, k)
-		}
-	}
-	s.previewCodes[code] = previewCodeEntry{box: id, port: port, expires: now.Add(previewCodeTTL)}
-	s.mu.Unlock()
-
-	previewOrigin := origin(previewListen)
-	nextPath := fmt.Sprintf("/%s/%d/", url.PathEscape(id), port)
-	link := fmt.Sprintf("%s/_hutch_preview?code=%s&next=%s", previewOrigin, url.QueryEscape(code), url.QueryEscape(nextPath))
-	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: link, PreviewOrigin: previewOrigin, SeparateOrigin: true})
-}
-
-// On a dedicated listener (`api.preview_listen`), so previewed web apps can never access the console's
-// `hutch_session` cookie or call `/v1/*` APIs.
-func (s *Server) PreviewHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /_hutch_preview", s.httpPreviewExchange)
-	mux.HandleFunc("GET /_hutch_share", s.httpShareExchange)
-	mux.HandleFunc("/{id}/{port}", s.httpIsolatedPreviewPort)
-	mux.HandleFunc("/{id}/{port}/{rest...}", s.httpIsolatedPreviewPort)
-	return s.hostCheck(mux)
-}
-
-func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {
-	code := strings.TrimSpace(r.URL.Query().Get("code"))
-	nextPath := strings.TrimSpace(r.URL.Query().Get("next"))
-	if !strings.HasPrefix(nextPath, "/") || strings.HasPrefix(nextPath, "//") {
-		nextPath = "/"
-	}
-	now := time.Now().UTC()
-	s.mu.Lock()
-	entry, ok := s.previewCodes[code]
-	if ok {
-		delete(s.previewCodes, code)
-	}
-	var grantID string
-	if ok && !now.After(entry.expires) {
-		if s.previewGrants == nil {
-			s.previewGrants = map[string]previewGrant{}
-		}
-		for k, g := range s.previewGrants {
-			if now.After(g.expires) {
-				delete(s.previewGrants, k)
-			}
-		}
-		// Add to this browser's grant, so previews it has open keep working.
-		var g previewGrant
-		if c, err := r.Cookie(previewCookieName); err == nil {
-			var had bool
-			if g, had = s.previewGrants[c.Value]; had && !now.After(g.expires) {
-				grantID = c.Value
-			}
-		}
-		if grantID == "" {
-			grantID = "pg_" + randomHex(16)
-			g = previewGrant{ports: map[string]bool{}}
-		}
-		g.expires = now.Add(previewGrantTTL)
-		g.ports[previewKey(entry.box, entry.port)] = true
-		s.previewGrants[grantID] = g
-	}
-	s.mu.Unlock()
-	if grantID == "" {
-		http.Error(w, "preview link is invalid or expired; open it again from the Hutch Console", http.StatusUnauthorized)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     previewCookieName,
-		Value:    grantID,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
-		MaxAge:   int(previewGrantTTL.Seconds()),
-	})
-	http.Redirect(w, r, nextPath, http.StatusFound)
-}
-
-func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request) {
-	shared, hadShare := s.shareGranted(r)
-	if shared {
-		s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, true)
-		return
-	}
-	c, err := r.Cookie(previewCookieName)
-	if err != nil || strings.TrimSpace(c.Value) == "" {
-		if hadShare {
-			shareRefused(w, http.StatusUnauthorized, "this share link was revoked or has expired; ask for a new one")
-			return
-		}
-		http.Error(w, "unauthorized preview session; open preview from Hutch Console", http.StatusUnauthorized)
-		return
-	}
-	now := time.Now().UTC()
-	s.mu.Lock()
-	g, ok := s.previewGrants[strings.TrimSpace(c.Value)]
-	s.mu.Unlock()
-	if !ok || now.After(g.expires) {
-		http.Error(w, "preview session expired; open preview again from Hutch Console", http.StatusUnauthorized)
-		return
-	}
-	if !g.ports[previewKey(r.PathValue("id"), r.PathValue("port"))] {
-		http.Error(w, "no preview link for this port; open it from Hutch Console", http.StatusForbidden)
-		return
-	}
-	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, false)
 }
 
 func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

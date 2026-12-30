@@ -20,6 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
+	"github.com/mouizahmed/hutch/internal/ws"
 )
 
 // shareEnv is a lead with two boxes in two environments, their ports served by one
@@ -39,6 +40,20 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 	guestApp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" {
 			t.Errorf("a shared request leaked its cookies to the box: %q", r.Header.Get("Cookie"))
+		}
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			c, err := ws.Upgrade(w, r)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				op, data, err := c.ReadMessage()
+				if err != nil {
+					return
+				}
+				_ = c.WriteFrame(op, append([]byte("echo:"), data...))
+			}
 		}
 		http.SetCookie(w, &http.Cookie{Name: shareCookieName, Value: "evil", Path: "/"})
 		_, _ = io.WriteString(w, "served "+r.Header.Get("X-Forwarded-Prefix")+" "+r.URL.Path)
@@ -194,7 +209,7 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 	}
 	u, _ := url.Parse(e.preview.URL)
 	for _, c := range b.Jar.Cookies(&url.URL{Scheme: "http", Host: u.Host, Path: "/box-a/3000/"}) {
-		if c.Name == shareCookieName && c.Value == "evil" {
+		if strings.HasPrefix(c.Name, shareCookieName) && c.Value == "evil" {
 			t.Fatal("the box set the share cookie")
 		}
 	}
@@ -208,7 +223,7 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 	// take no share cookie as a session, even sent there by hand.
 	grant := ""
 	for _, c := range b.Jar.Cookies(&url.URL{Scheme: "http", Host: u.Host, Path: "/box-a/3000/"}) {
-		if c.Name == shareCookieName {
+		if c.Name == shareCookieName+"_box-a_3000" {
 			grant = c.Value
 		}
 	}
@@ -217,7 +232,7 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 	}
 	for _, p := range []string{"/v1/boxes", "/v1/boxes/box-a", "/v1/boxes/box-a/ports/3000/", "/v1/session"} {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.api.URL+p, nil)
-		req.AddCookie(&http.Cookie{Name: shareCookieName, Value: grant})
+		req.AddCookie(&http.Cookie{Name: shareCookieName + "_box-a_3000", Value: grant})
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: grant})
 		req.Header.Set(scriptHeader, "1")
 		resp, err := http.DefaultClient.Do(req)
@@ -241,7 +256,7 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 		t.Errorf("made-up key = %d, want 401", status)
 	}
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.preview.URL+"/box-b/3000/", nil)
-	req.AddCookie(&http.Cookie{Name: shareCookieName, Value: grant})
+	req.AddCookie(&http.Cookie{Name: shareCookieName + "_box-a_3000", Value: grant})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

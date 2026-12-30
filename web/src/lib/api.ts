@@ -1638,7 +1638,7 @@ class HutchAPI {
     );
   }
   portPreviewLink(id: string, port: number) {
-    return this.request<{ url: string; preview_origin?: string; separate_origin: boolean }>(
+    return this.request<{ url: string; preview_origin?: string; separate_origin: boolean; note?: string }>(
       `/v1/boxes/${encodeURIComponent(id)}/ports/${port}/link`,
     );
   }

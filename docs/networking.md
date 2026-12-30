@@ -21,6 +21,17 @@ The Listening ports card on a box's page in the web console lists what the box l
 
 Run `hutch preview <box> 3000` for a one-time link for your own browser. Open it within two minutes. If the preview listener is on the remote machine's loopback, run the SSH tunnel printed by the command before opening the link.
 
+### Preview addresses
+
+Each box's previews have an address of their own, so a page from one box can't read another's, and previews of several boxes can be open side by side. All of a box's ports share its address, at `/<box>/<port>/`.
+
+- **Through an SSH tunnel**, or on the lead itself (`localhost` or a loopback address), the address is `http://<box>.localhost:<preview port>`, on the preview listener (`api.preview_listen`), so there is one port to forward.
+- **By a name or another address**, each box has a port of its own from `api.preview_ports` (`7500-7599` by default), on the preview listener's host and on the lead's [tailnet node](#reach-the-lead-over-your-tailnet). A firewall or reverse proxy has to let that range through as well as the preview listener. A proxy that ends TLS has to pass `Host` on and send `X-Forwarded-Proto: https`.
+
+A box keeps its port across a `hutchd` restart and a lead handover, so open tabs and bookmarks last, until the box is removed. If its port can't be listened on any more, the next preview link moves the box to another and says so, and `hutch doctor` reports it. With no port free in the range, making a link fails.
+
+Opening a link gives that browser a grant to that box port, for 12 hours. It ends sooner, closing what it holds open, when the box is removed, its inbound is locked, or the sign-in that made the link ends: the token or console session is revoked or expires, or `api.tailscale_allow` stops letting the caller in. A link made by the CLI stands by itself. Previews and shared links refuse requests whose `Origin` is another page's, and don't run service workers.
+
 ### Sleeping boxes
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.
@@ -44,10 +55,11 @@ The link is on the preview listener (`api.preview_listen`, by default the port a
 
 How a share is kept safe:
 
-- **One box port, nothing else.** Opening the link gives that browser a grant: an `HttpOnly` cookie scoped to `/<box>/<port>` on the preview listener. It opens that port and no other, on no other box. The preview listener serves no `/v1` and no console, and neither accepts the grant or the link's key as a session or token.
+- **One box port, nothing else.** Opening the link gives that browser a grant: an `HttpOnly` cookie for that box port. It opens that port and no other, on no other box. The preview listener serves no `/v1` and no console, and neither accepts the grant or the link's key as a session or token.
 - **Secrets are shown once and kept hashed.** The link's key is returned only when the share is created. The lead's database keeps a SHA-256 hash of it, and of each grant, never the secrets themselves.
-- **Revoking is immediate.** `hutch share rm`, or the link expiring, refuses the link and every grant it made, on the next request. Removing the box removes its shares.
+- **Revoking is immediate.** `hutch share rm`, or the link expiring, refuses the link and every grant it made, and closes the WebSockets they hold open. Removing the box removes its shares.
 - **Shares survive restarts.** They're in the lead's database, so they last through a `hutchd` restart and a lead handover.
+- **One box at a time in a browser.** All share links are on one origin, so opening a link to another box ends that browser's access to the earlier one. Close the earlier box's tabs first: a tab left open is on the same origin as the new box and could read it. Use a private window or another browser profile to keep two boxes' shares open apart.
 - **Locked boxes can't be shared.** While a box's inbound is `locked`, a share can't be made, and existing links and grants are refused until it's set back to `proxy`.
 - **The box can't reach the visitor's cookies.** The preview listener sends the box no cookies and drops any cookie the box tries to set.
 - **Bounded.** A share lasts at most 30 days, and one link keeps at most its newest 100 browser grants.
@@ -68,8 +80,8 @@ hutch web                                  # a sign-in link, including one on th
 
 The Machines page of the console does the same for admins: connect by approval link or auth key, see the state and the URL to open on a phone, and disconnect.
 
-- **Name.** The node joins as `hutch-<machine>`. The console is at `http://hutch-<machine>.<tailnet>.ts.net:7420/` (the port of `api.listen`, 7420 when it isn't set). Previews are on the next port, as on `api.listen`. The node's MagicDNS name and short name pass the host check without adding them to `api.hosts`.
-- **HTTPS.** If your tailnet has MagicDNS and HTTPS certificates on (Tailscale admin console, DNS page), the node also serves the console and `/v1` at `https://hutch-<machine>.<tailnet>.ts.net/`, on port 443, with a certificate the tailnet issues. `hutch machine tailnet`, `hutch web` and the Tailscale panel then show that URL. Phones need it to install the console and get [push notifications](console.md#notifications-on-your-phone). The HTTP port keeps working, and previews stay on their HTTP port. Without certificates, as on most Headscale servers, the node serves HTTP only, and starts HTTPS within a minute of them being turned on. The certificate's name is published in the public Certificate Transparency logs.
+- **Name.** The node joins as `hutch-<machine>`. The console is at `http://hutch-<machine>.<tailnet>.ts.net:7420/` (the port of `api.listen`, 7420 when it isn't set). Previews are on the next port, as on `api.listen`, and on each box's own port (see [Preview addresses](#preview-addresses)). The node's MagicDNS name and short name pass the host check without adding them to `api.hosts`.
+- **HTTPS.** If your tailnet has MagicDNS and HTTPS certificates on (Tailscale admin console, DNS page), the node also serves the console and `/v1` at `https://hutch-<machine>.<tailnet>.ts.net/`, on port 443, with a certificate the tailnet issues. `hutch machine tailnet`, `hutch web` and the Tailscale panel then show that URL. Phones need it to install the console and get [push notifications](console.md#notifications-on-your-phone). The HTTP port keeps working. Preview ports answer HTTP and HTTPS alike, so a console opened over HTTPS gets HTTPS previews. Without certificates, as on most Headscale servers, the node serves HTTP only, and starts HTTPS within a minute of them being turned on. The certificate's name is published in the public Certificate Transparency logs.
 - **Still signed in.** Reaching the node doesn't sign you in. The console needs a `hutch web` code or a token, and the Origin and CSRF checks for cookie requests stay on. Your tailnet's ACLs decide which devices reach the node at all. To have Tailscale sign you in, and refuse everyone else on the tailnet even with a token, list your login or tags in `api.tailscale_allow`: see [Sign in with Tailscale](console.md#sign-in-with-tailscale).
 - **Secrets.** The auth key and the node's own keys are kept sealed in the lead's database. No API, CLI or log prints them. `hutchd` sends no logs to Tailscale.
 - **Handover.** The node's state moves with the database in `hutch machine lead` (and `--from-backup`), so the new lead comes up as the same node under the same name and address.

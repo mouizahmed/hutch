@@ -385,6 +385,8 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 			resp.Header.Del("Set-Cookie")
 			if consoleOrigin {
 				resp.Header.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads")
+			} else if resp.Header.Get("Cross-Origin-Resource-Policy") == "" {
+				resp.Header.Set("Cross-Origin-Resource-Policy", "same-origin")
 			}
 			return nil
 		},
@@ -406,29 +408,31 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 // ownOrigin is for what a browser signs in by itself, the session cookie and
 // Tailscale identity: whether r is from this origin's own pages or no browser.
 func ownOrigin(r *http.Request) bool {
-	scheme := "http"
-	if secureRequest(r) {
-		scheme = "https"
-	}
-	same := func(raw string) bool {
-		u, err := url.Parse(raw)
-		return err == nil && u.Scheme == scheme && strings.EqualFold(u.Host, r.Host)
-	}
 	// "none" is a typed address or a bookmark.
 	site := r.Header.Get("Sec-Fetch-Site")
 	if site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
-		return same(origin)
+		return sameOrigin(r, origin)
 	}
 	// Over plain http a browser marks another site's GET, or a sandboxed box
 	// page's, with at most its Referer. GET /mcp does nothing.
-	if site != "" || scheme == "https" || (r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+	if site != "" || secureRequest(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead) ||
 		r.Header.Get(scriptHeader) != "" || r.URL.Path == "/mcp" {
 		return true
 	}
-	return same(r.Header.Get("Referer"))
+	return sameOrigin(r, r.Header.Get("Referer"))
+}
+
+// sameOrigin is whether raw is a URL of the origin r was sent to.
+func sameOrigin(r *http.Request, raw string) bool {
+	scheme := "http"
+	if secureRequest(r) {
+		scheme = "https"
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == scheme && strings.EqualFold(u.Host, r.Host)
 }
 
 func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
