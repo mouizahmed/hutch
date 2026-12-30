@@ -12,8 +12,7 @@ const (
 	keptConsoleBytes = 1 << 20
 )
 
-// TrimConsole cuts the console log of box id down once it is too long. What runs
-// the box appends to the file, so it goes on writing after what is kept.
+// The console is written with O_APPEND, so it goes on after what is kept.
 func (w *Worker) TrimConsole(id string) error {
 	f, err := os.OpenFile(w.ConsolePath(id), os.O_RDWR|os.O_APPEND, 0)
 	if errors.Is(err, os.ErrNotExist) {

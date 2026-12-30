@@ -12,7 +12,6 @@ func TestAConsoleLogIsKeptShort(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(w.ConsolePath("b")), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// As the VM or sandbox holds it.
 	console, err := os.OpenFile(w.ConsolePath("b"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		t.Fatal(err)

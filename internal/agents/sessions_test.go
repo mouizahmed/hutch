@@ -54,7 +54,6 @@ func TestSessionHandoff(t *testing.T) {
 	}
 }
 
-// A box names the files its sessions come back as, on your computer.
 func TestABoxWritesOnlySessionsOfItsCheckout(t *testing.T) {
 	set := Builtin()
 	for rel, want := range map[string]bool{

@@ -12,7 +12,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// hostileGuest answers each connection with answer, after the request.
 func hostileGuest(t *testing.T, answer func(conn net.Conn)) *Client {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -57,8 +56,7 @@ func TestStatusFromAGuestIsBounded(t *testing.T) {
 	if th.Title != "a[2Jbcd" || strings.ContainsAny(got.Git.Branch, "\x1b\a\n") {
 		t.Fatalf("control characters were kept: %q", th.Title)
 	}
-	// The machine sends all of its boxes' threads in one report: one time that
-	// can't be encoded would stop it for every box.
+	// One time that can't be encoded stops the machine's whole report.
 	for _, sec := range []int64{th.Created, th.LastOutput, th.BellAt} {
 		if _, err := json.Marshal(time.Unix(sec, 0)); err != nil {
 			t.Fatal(err)

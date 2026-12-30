@@ -26,7 +26,6 @@ func openLimited(t *testing.T) (addr string) {
 	return addr
 }
 
-// ask sends a CONNECT the box's policy refuses, with pad bytes of header.
 func ask(c net.Conn, pad int) (int, error) {
 	c.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.WriteString(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nX-A: "+strings.Repeat("a", pad)+"\r\n\r\n"); err != nil {
@@ -52,7 +51,6 @@ func TestABoxHoldsOnlySoMuchOfItsProxy(t *testing.T) {
 	if code, err := ask(dial(), maxHeaderBytes+8<<10); err != nil || code != http.StatusRequestHeaderFieldsTooLarge {
 		t.Fatalf("a long header: %d %v", code, err)
 	}
-	// The server takes a moment to close what it refused.
 	time.Sleep(time.Second)
 	var held []net.Conn
 	for range maxBoxConns {

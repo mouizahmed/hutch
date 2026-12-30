@@ -21,8 +21,6 @@ func (s *Server) exec(ctx context.Context, w *workerConn, p api.ExecParams, stdi
 	return guestproto.RunCommand(ctx, s.commandConn(w, p.ID), e, stdin, held(stdout), held(stderr))
 }
 
-// heldOutputBytes is how much of a command's output hutchd keeps in memory: root
-// in a box decides how much every command there writes.
 const heldOutputBytes = 64 << 20
 
 type heldWriter struct {
@@ -30,7 +28,7 @@ type heldWriter struct {
 	n, limit int
 }
 
-// held bounds w when it keeps in memory what is written to it.
+// Root in a box decides how much a command writes: bound what is kept in memory.
 func held(w io.Writer) io.Writer {
 	switch w.(type) {
 	case *bytes.Buffer, *strings.Builder:

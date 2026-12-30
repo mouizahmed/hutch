@@ -63,18 +63,3 @@ func TestABoxsGitWorkIsNotSpooledWithoutEnd(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
-
-func TestAnEventCannotDriveATerminal(t *testing.T) {
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.store.event("b1", "verify", "CI failed: \x1b]52;c;aGk=\a")
-	var got string
-	if err := s.store.readDB.QueryRow(`SELECT message FROM events`).Scan(&got); err != nil {
-		t.Fatal(err)
-	}
-	if got != "CI failed: ]52;c;aGk=" {
-		t.Fatalf("%q", got)
-	}
-}

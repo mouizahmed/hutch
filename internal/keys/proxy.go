@@ -299,15 +299,13 @@ func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) err
 	return nil
 }
 
-// Each connection a box holds to its proxy, and each header on it, costs the
-// machine memory: a box gets so many and no more.
+// Each costs the machine memory.
 const (
 	maxBoxConns    = 512
 	maxHeaderBytes = 64 << 10
 )
 
-// count closes a box's connections past its share. A hijacked one is counted
-// until its handler, which carries it, returns.
+// A hijacked connection is counted until its handler returns.
 func (h *boxHandler) count(c net.Conn, state http.ConnState) {
 	switch state {
 	case http.StateNew:

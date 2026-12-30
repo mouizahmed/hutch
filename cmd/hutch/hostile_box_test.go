@@ -17,7 +17,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// boxSaying is a machine whose box answers every command with stdout.
 func boxSaying(t *testing.T, stdout []byte) *yamux.Session {
 	a, b := net.Pipe()
 	cfg := yamux.DefaultConfig()

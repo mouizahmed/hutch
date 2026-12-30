@@ -135,9 +135,7 @@ func codexMeta(path string) (id, cwd string, subagent bool) {
 	return e.Payload.ID, e.Payload.Cwd, e.Payload.Parent != ""
 }
 
-// FromBox reports whether rel, under home, is a session file of the adapter that
-// a box whose checkout is at dir may put on this computer. The box names the
-// file, so nothing else may be written.
+// FromBox limits what a box, which names the files, may write under home.
 func (a *Adapter) FromBox(rel, dir string) bool {
 	rest, ok := strings.CutPrefix(rel, a.SessionsRoot()+"/")
 	if !ok || path.Clean(rel) != rel {

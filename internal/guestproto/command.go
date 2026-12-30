@@ -306,7 +306,6 @@ func (s *hostStdin) send(offset int64, write func(Input) error) (stop func()) {
 	go func() {
 		for {
 			s.mu.Lock()
-			// The guest says how much the command took: never before what is kept.
 			for !stopped && !s.closed && !s.eof && max(offset, s.base) >= s.base+s.size {
 				s.cond.Wait()
 			}

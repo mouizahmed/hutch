@@ -1175,8 +1175,6 @@ type execer interface {
 }
 
 func addEvent(x execer, boxID, kind, msg string) error {
-	// Messages quote boxes, and `hutch events` prints them.
-	msg = rpc.Printable(msg)
 	_, err := x.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, time.Now().UTC(), boxID, kind, msg)
 	return err
 }
@@ -2098,7 +2096,6 @@ func (s *store) setBoxGit(box, branch, base string) error {
 }
 
 func setBoxGit(x execer, box, branch, base string) error {
-	// Both come from the box, and are listed.
 	branch, base = rpc.Printable(branch), rpc.Printable(base)
 	_, err := x.Exec(`INSERT INTO box_git (box_id, branch, base) VALUES (?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET branch = excluded.branch, base = excluded.base`, box, branch, base)

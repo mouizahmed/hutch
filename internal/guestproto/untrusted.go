@@ -21,7 +21,6 @@ const (
 	maxUnix = 253402214400
 )
 
-// ReadReply reads one answer of a box's guest.
 func ReadReply(r io.Reader, resp *Response) error { return wire.ReadJSONMax(r, resp, maxReplyJSON) }
 
 func clean(s string, limit int) string {
