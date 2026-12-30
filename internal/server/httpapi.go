@@ -213,7 +213,24 @@ func (s *Server) HTTPHandler() http.Handler {
 	top := http.NewServeMux()
 	top.Handle("/", s.handoverGate(mux))
 	top.HandleFunc("POST /v1/workers/{id}/lead", s.withMachineAuth("admin", s.httpWorkerLead))
-	return s.hostCheck(s.tailscaleGate(top))
+	gated := s.hostCheck(s.tailscaleGate(top))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			for h, v := range apiHeaders {
+				w.Header().Set(h, v)
+			}
+		}
+		gated.ServeHTTP(w, r)
+	})
+}
+
+// Another site's page can't add it: hutchd allows no CORS preflight.
+const scriptHeader = "X-Hutch-Request"
+
+var apiHeaders = map[string]string{
+	"Cross-Origin-Resource-Policy": "same-origin",
+	"X-Content-Type-Options":       "nosniff",
+	"Content-Security-Policy":      "frame-ancestors 'none'",
 }
 
 // hostCheck refuses a request whose Host header doesn't name this machine: an
@@ -373,11 +390,9 @@ func bearerSecret(r *http.Request) string {
 	return strings.TrimSpace(h[7:])
 }
 
-// requireAuth is the request's token: a bearer token, the console's session
-// cookie (same-origin only for writes), or, with query, ?token= for browser
-// WebSockets and previews, which can't set headers. A caller api.tailscale_allow
-// let in with none of those (or a stale cookie) is the operator, from this
-// origin only. It answers the request itself and returns nil when there's none.
+// requireAuth is the request's token. A caller api.tailscale_allow let in with
+// none, or a stale cookie, is the operator. It answers the request itself and
+// returns nil when it's refused.
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool) *api.APIToken {
 	if tok, ok := r.Context().Value(cliCaller{}).(*api.APIToken); ok {
 		return tok
@@ -388,8 +403,8 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return nil
 	}
-	if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOriginAllowed(r) {
-		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin cookie request rejected")
+	if (fromCookie || secret == "") && !ownOrigin(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "refused as a request from another website. A script with no token reading over plain http must send the header "+scriptHeader+": 1")
 		return nil
 	}
 	if secret != "" {
@@ -402,16 +417,11 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 			return nil
 		}
 	}
-	// Nothing but the network says who this is, and a browser on the tailnet
-	// would say it for any site's request too.
-	if !sameSiteBrowserRequest(r) {
-		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-site request signed in by Tailscale identity rejected")
-		return nil
-	}
 	return ts.token()
 }
 
-// requestSecret is the token r brings, and whether it came as the cookie.
+// requestSecret is the token r brings, and whether it came as the cookie. query
+// allows ?token=, for browser WebSockets and previews, which can't set headers.
 func requestSecret(r *http.Request, query bool) (secret string, fromCookie bool) {
 	secret = bearerSecret(r)
 	if c, err := sessionCookie(r); secret == "" && err == nil {
@@ -503,6 +513,8 @@ type healthHTTPResponse struct {
 }
 
 func (s *Server) httpHealth(w http.ResponseWriter, _ *http.Request) {
+	// The console asks the next lead, another origin, whether it's up yet.
+	w.Header().Del("Cross-Origin-Resource-Policy")
 	listen, _ := s.httpAPIStatus()
 	writeJSON(w, http.StatusOK, healthHTTPResponse{Status: "ok", Version: version.String(), APIListen: listen})
 }

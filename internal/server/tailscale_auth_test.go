@@ -100,6 +100,7 @@ func TestTailscaleIdentityAuth(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(q.method, "http://"+host+q.path, strings.NewReader(q.body))
 		r.RemoteAddr = q.from
+		r.Header.Set(scriptHeader, "1")
 		if q.viaNode {
 			r = r.WithContext(context.WithValue(r.Context(), viaTailnetKey{}, true))
 		}
@@ -226,6 +227,7 @@ func TestTailscaleOwnMachine(t *testing.T) {
 			r := httptest.NewRequest("GET", "http://100.64.0.1:7420"+path, nil)
 			r.RemoteAddr = from + ":40000"
 			r = r.WithContext(context.WithValue(r.Context(), viaTailnetKey{}, viaNode))
+			r.Header.Set(scriptHeader, "1")
 			if token != "" {
 				r.Header.Set("Authorization", "Bearer "+token)
 			}

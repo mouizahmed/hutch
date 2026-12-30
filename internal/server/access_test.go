@@ -289,7 +289,7 @@ func TestSigningOutEndsTheSessionsOpenRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cookie := http.Header{"Cookie": {sessionCookieName + "=" + session.Secret}}
+	cookie := http.Header{"Cookie": {sessionCookieName + "=" + session.Secret}, scriptHeader: {"1"}}
 	victim := rig.open(t, "victim", cookie)
 	stillWorks := rig.bystander(t)
 
@@ -362,7 +362,7 @@ func (rig *tailnetRig) failWhoIs(t *testing.T, err error) {
 
 func TestLeavingTheTailscaleAllowlistEndsOpenRequests(t *testing.T) {
 	rig := newTailnetRig(t, time.Hour, time.Hour)
-	signedIn := rig.open(t, "identity", http.Header{"X-Test-Tailnet": {"1"}})
+	signedIn := rig.open(t, "identity", http.Header{"X-Test-Tailnet": {"1"}, scriptHeader: {"1"}})
 	withToken := bearerHeader(newToken(t, rig.s, api.TokenCreateParams{Name: "alices", Scopes: []string{"admin"}}))
 	withToken.Set("X-Test-Tailnet", "1")
 	bringing := rig.open(t, "token", withToken)
@@ -391,7 +391,7 @@ func TestAllowlistChangedDuringSignIn(t *testing.T) {
 		})
 		return tsPeer("laptop", "alice@example.com"), nil
 	}
-	eventsEnd(t, rig.accessRig, http.Header{"X-Test-Tailnet": {"1"}})
+	eventsEnd(t, rig.accessRig, http.Header{"X-Test-Tailnet": {"1"}, scriptHeader: {"1"}})
 }
 
 // eventsEnd asks for the event stream, which must be refused or end, and says
@@ -436,7 +436,7 @@ func TestRevokeRacingSignInLeavesNothingOpen(t *testing.T) {
 }
 
 func TestAccessCheckFailures(t *testing.T) {
-	signIn := http.Header{"X-Test-Tailnet": {"1"}}
+	signIn := http.Header{"X-Test-Tailnet": {"1"}, scriptHeader: {"1"}}
 	t.Run("a passing one cuts nothing", func(t *testing.T) {
 		rig := newTailnetRig(t, 10*time.Millisecond, time.Hour)
 		o := rig.open(t, "alice", signIn)

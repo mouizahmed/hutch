@@ -32,7 +32,15 @@ This covers requests that reach the lead over the tailnet, by either of two rout
 
 A login entry matches a device signed in as that user, ignoring case. A `tag:` entry matches a tagged device. A tagged device never matches a login entry, so a server tagged `tag:ci` can't pass as you.
 
-A browser on your tailnet carries your Tailscale identity on requests that any web page makes, not just the console's. So a request signed in by Tailscale alone has to come from the console's own origin. It's refused (`origin_forbidden`) when its `Origin` is another site, or when the browser marks it cross-site or same-site (`Sec-Fetch-Site`). This includes reads and terminal WebSockets. Scripts and MCP clients send no `Origin`, so they work with no token from an allowed device.
+A browser adds your sign-in, your Tailscale identity or the console's session cookie, to requests that any web page makes, a box's previewed app included. So a request signed in by either has to come from the console's own origin: the same scheme, host and port. This covers reads, terminal WebSockets and forwarded ports, and anything else is refused (`origin_forbidden`). Behind a reverse proxy that ends TLS, the proxy has to send `X-Forwarded-Proto: https`.
+
+A script or MCP client with no token works from an allowed device. Over HTTPS it needs nothing more. Over plain HTTP, a `GET` looks the same as one another website made your browser send, so send the header `X-Hutch-Request: 1` with it:
+
+```sh
+curl -H "X-Hutch-Request: 1" http://homelab:7420/v1/boxes
+```
+
+`POST`, `PATCH`, `PUT` and `DELETE` need no header, so MCP clients are unaffected. A request with a bearer token or `?token=` isn't held to any of this.
 
 Requests over loopback, such as an SSH tunnel, from the lead's own machine, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't apply to them. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
 
