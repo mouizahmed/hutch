@@ -1812,7 +1812,6 @@ export function ConfigPage({
   const [valOk, setValOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const doc = target;
   const readDoc = (c: Configs, t: ConfigTarget) => {
     if (t.kind === "user") return c.user;
     if (t.kind === "on") return c.on?.[t.machine];
@@ -1832,7 +1831,7 @@ export function ConfigPage({
       setIdentity(idInfo);
       setWorkers(workerList);
       setEnvironments(environmentList);
-      setDraft(readDoc(data, doc)?.content ?? "");
+      setDraft(readDoc(data, target)?.content ?? "");
       setDirty(false);
       setValErrors([]);
       setValOk(false);
@@ -1871,8 +1870,8 @@ export function ConfigPage({
 
   const handleValidate = async () => {
     setError(null);
-    const name = doc.kind === "user" ? "user" : "machine";
-    const on = doc.kind === "on" ? doc.machine : undefined;
+    const name = target.kind === "user" ? "user" : "machine";
+    const on = target.kind === "on" ? target.machine : undefined;
     try {
       const res = await api.validateConfig(name, draft, on);
       setValOk(res.ok);
@@ -1885,12 +1884,12 @@ export function ConfigPage({
   const handleSave = async () => {
     setSaving(true);
     setError(null);
-    const name = doc.kind === "user" ? "user" : "machine";
-    const on = doc.kind === "on" ? doc.machine : undefined;
-    const baseVersion = configs ? readDoc(configs, doc)?.version ?? 0 : 0;
+    const name = target.kind === "user" ? "user" : "machine";
+    const on = target.kind === "on" ? target.machine : undefined;
+    const baseVersion = configs ? readDoc(configs, target)?.version ?? 0 : 0;
     try {
       const updated = await api.putConfig(name, draft, baseVersion, on);
-      keepDoc(doc, updated);
+      keepDoc(target, updated);
       setDirty(false);
       setValOk(true);
       setValErrors([]);
