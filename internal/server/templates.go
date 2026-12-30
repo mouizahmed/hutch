@@ -232,7 +232,7 @@ func bounded(ctx context.Context, limit time.Duration, stdout, stderr io.Writer,
 			return w.Write(b)
 		})
 	}
-	err := do(ctx, heard(stdout), heard(stderr))
+	err := do(ctx, heard(held(stdout)), heard(held(stderr)))
 	if err != nil && errors.Is(context.Cause(ctx), stalled) {
 		return stalled
 	}
@@ -550,7 +550,7 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 		return nil
 	}
 	step(stdout, "clone %s", url)
-	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", url, dir}}, stdout, io.MultiWriter(stderr, &msg)); err != nil {
+	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", url, dir}}, stdout, io.MultiWriter(stderr, held(&msg))); err != nil {
 		if _, ok := githubRepo(r.Repo); ok {
 			// The account may have changed since the build began.
 			if acct, _, aerr := s.boxGitHub(id); aerr == nil && acct != nil {

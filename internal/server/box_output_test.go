@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -60,6 +61,35 @@ func TestABoxsGitWorkIsNotSpooledWithoutEnd(t *testing.T) {
 		os.Remove(work.Name())
 	}
 	if err == nil || !strings.Contains(err.Error(), "more than 1 MiB") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAnInstallsOutputIsNotAllHeld(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true}, rpc.Mux{
+		api.BoxExec: func(_ context.Context, _ json.RawMessage, out *rpc.Out) (any, error) {
+			chunk := make([]byte, 1<<20)
+			for range heldOutputBytes>>20 + 8 {
+				if err := out.Stdout(chunk); err != nil {
+					return nil, err
+				}
+			}
+			return rpc.ExitCode(0), nil
+		},
+	}, nil)
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.awake(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.installAll(t.Context(), w, "b1", []*agents.Adapter{{Name: "a", Install: "yes"}}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "more than 64 MiB") {
 		t.Fatalf("err = %v", err)
 	}
 }

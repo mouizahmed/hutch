@@ -137,7 +137,7 @@ func codexMeta(path string) (id, cwd string, subagent bool) {
 
 // FromBox limits what a box, which names the files, may write under home.
 func (a *Adapter) FromBox(rel, dir string) bool {
-	rest, ok := strings.CutPrefix(rel, a.SessionsRoot()+"/")
+	rest, ok := strings.CutPrefix(rel, filepath.ToSlash(a.SessionsRoot())+"/")
 	if !ok || path.Clean(rel) != rel {
 		return false
 	}

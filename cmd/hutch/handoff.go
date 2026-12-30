@@ -540,7 +540,8 @@ var (
 )
 
 func openCodeHereOnly(id, dir, root string) bool {
-	return openCodeID.MatchString(id) && filepath.Clean(dir) == dir && (dir == root || strings.HasPrefix(dir, root+"/"))
+	rel, err := filepath.Rel(root, dir)
+	return err == nil && filepath.IsLocal(rel) && openCodeID.MatchString(id)
 }
 
 // The one commit Hutch makes itself, as WIP.

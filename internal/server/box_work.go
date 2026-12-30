@@ -89,7 +89,7 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	var stderr bytes.Buffer
 	p := api.ExecParams{ID: source.ID, Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit, worktree}}
 	var code int
-	err = bounded(ctx, stepStall, &heldWriter{w: work, limit: maxBoxWork}, held(&stderr), func(ctx context.Context, stdout, stderr io.Writer) (err error) {
+	err = bounded(ctx, stepStall, &heldWriter{w: work, limit: maxBoxWork}, &stderr, func(ctx context.Context, stdout, stderr io.Writer) (err error) {
 		code, err = s.exec(ctx, w, p, nil, stdout, stderr)
 		return err
 	})
