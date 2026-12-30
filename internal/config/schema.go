@@ -56,7 +56,12 @@ type Key struct {
 	Request bool
 	Doc     string
 	Check   func(v any) error
+	// Internal is a tunable the console folds away.
+	Internal bool
+	// Restart: hutchd reads it as it starts, or as a link comes up, not on a change.
+	Restart bool
 
+	section       int
 	segs          []string
 	defaultParsed any
 }
@@ -131,7 +136,7 @@ var Keys = []*Key{
 		Doc: "with overcommit: past this share of the machine's memory, it takes no new boxes, reclaims guest memory, sleeps idle boxes, then moves working ones"},
 	{Path: "machine.memory_critical", Kind: Percent, Default: "90%", Min: "60%", Max: "98%", Layers: machine,
 		Doc: "with overcommit: past this, with nowhere to move, the least recently active working box sleeps and you're notified"},
-	{Path: "machine.pressure_stall", Kind: Duration, Default: "50ms", Min: "10ms", Max: "1s", Layers: machine,
+	{Path: "machine.pressure_stall", Kind: Duration, Default: "50ms", Min: "10ms", Max: "1s", Internal: true, Layers: machine,
 		Doc: "with overcommit: when tasks on the machine stall on memory this long within a second, it handles pressure at once instead of at the next check"},
 	{Path: "machine.peak_window", Kind: Duration, Default: "1h", Min: "5m", Max: "7d", Layers: machine,
 		Doc: "with overcommit: a box counts at its highest measured memory use over this window"},
@@ -153,11 +158,11 @@ var Keys = []*Key{
 		Doc: "Docker Hub mirror hosts tried before Docker Hub; empty uses Docker Hub directly"},
 	{Path: "machine.address", Kind: String, Layers: machine,
 		Doc: "the address other machines dial when this machine leads (default: the SSH host the CLI reaches it by)"},
-	{Path: "machine.link_port", Kind: Int, Default: int64(7443), Min: "1", Max: "65535", Layers: machine,
+	{Path: "machine.link_port", Kind: Int, Default: int64(7443), Min: "1", Max: "65535", Restart: true, Layers: machine,
 		Doc: "the worker link's port on the lead; open only once a second machine is added"},
-	{Path: "api.listen", Kind: String, Layers: machine,
+	{Path: "api.listen", Kind: String, Restart: true, Layers: machine,
 		Doc: "HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API); an address one machine has goes in its own config (--on)"},
-	{Path: "api.preview_listen", Kind: String, Layers: machine,
+	{Path: "api.preview_listen", Kind: String, Restart: true, Layers: machine,
 		Doc: "listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen"},
 	{Path: "api.preview_ports", Kind: String, Default: "7500-7599", Layers: machine, Check: checkPortRange,
 		Doc: "ports boxes' previews take, one each, unless reached on a loopback address: open them in a firewall or proxy along with the preview listener"},
@@ -167,51 +172,51 @@ var Keys = []*Key{
 		Doc: "Tailscale logins (you@example.com) and tags (tag:ops) let in over the tailnet: an allowed caller opens the console with no sign-in, anyone else is refused even with a token; empty: off, tokens and sessions only"},
 	{Path: "api.web", Kind: Bool, Default: true, Layers: machine,
 		Doc: "serve the embedded Hutch Web Console on api.listen"},
-	{Path: "machines.heartbeat", Kind: Duration, Default: "10s", Min: "1s", Max: "5m", Layers: machine,
+	{Path: "machines.heartbeat", Kind: Duration, Default: "10s", Min: "1s", Max: "5m", Internal: true, Restart: true, Layers: machine,
 		Doc: "keepalive on each worker link"},
-	{Path: "machines.unreachable_after", Kind: Duration, Default: "30s", Min: "5s", Max: "1h", Layers: machine,
+	{Path: "machines.unreachable_after", Kind: Duration, Default: "30s", Min: "5s", Max: "1h", Internal: true, Restart: true, Layers: machine,
 		Doc: "a silent worker gets no new boxes or wakes after this"},
-	{Path: "machines.reconnect_max", Kind: Duration, Default: "30s", Min: "1s", Max: "1h", Layers: machine,
+	{Path: "machines.reconnect_max", Kind: Duration, Default: "30s", Min: "1s", Max: "1h", Internal: true, Layers: machine,
 		Doc: "longest wait between a worker's reconnect attempts"},
 	{Path: "machines.lost_notify_after", Kind: Duration, Default: "5m", Min: "10s", Max: "7d", Layers: machine,
 		Doc: "you're notified, with hutch machine rm --lost, when a worker stays unreachable this long; its boxes are never restored elsewhere without that"},
 	{Path: "machines.handover_timeout", Kind: Duration, Default: "1m", Min: "5s", Max: "1h", Layers: machine,
 		Doc: "how long a planned handover (hutch machine lead) waits for changes under way before it's called off"},
-	{Path: "machines.lead_check", Kind: Duration, Default: "30s", Min: "5s", Max: "1h", Layers: machine,
+	{Path: "machines.lead_check", Kind: Duration, Default: "30s", Min: "5s", Max: "1h", Internal: true, Layers: machine,
 		Doc: "how often the lead, and a worker without one, read the lead record in the bucket"},
 	{Path: "machines.enroll_ttl", Kind: Duration, Default: "15m", Min: "1m", Max: "24h", Layers: machine,
 		Doc: "how long a hutch machine add token stays valid"},
-	{Path: "idle.check_interval", Kind: Duration, Default: "15s", Min: "1s", Max: "5m", Layers: machine,
+	{Path: "idle.check_interval", Kind: Duration, Default: "15s", Min: "1s", Max: "5m", Internal: true, Layers: machine,
 		Doc: "how often the machine checks boxes for activity"},
-	{Path: "threads.check_interval", Kind: Duration, Default: "1s", Min: "250ms", Max: "1m", Layers: machine,
+	{Path: "threads.check_interval", Kind: Duration, Default: "1s", Min: "250ms", Max: "1m", Internal: true, Layers: machine,
 		Doc: "how often the machine reads awake boxes' thread states, between fuller checks"},
-	{Path: "ports.wake_wait", Kind: Duration, Default: "30s", Min: "1s", Max: "10m", Layers: machine,
+	{Path: "ports.wake_wait", Kind: Duration, Default: "30s", Min: "1s", Max: "10m", Internal: true, Layers: machine,
 		Doc: "how long a connection to a sleeping box's port waits for it to wake"},
-	{Path: "ports.parked_max", Kind: Int, Default: int64(100), Min: "1", Max: "100000", Layers: machine,
+	{Path: "ports.parked_max", Kind: Int, Default: int64(100), Min: "1", Max: "100000", Internal: true, Layers: machine,
 		Doc: "connections waiting for boxes to wake, at most, on a machine"},
-	{Path: "doctor.cleanup_timeout", Kind: Duration, Default: "1m", Min: "5s", Max: "1h", Layers: machine,
+	{Path: "doctor.cleanup_timeout", Kind: Duration, Default: "1m", Min: "5s", Max: "1h", Internal: true, Layers: machine,
 		Doc: "how long doctor --template may take to remove each of its test boxes"},
-	{Path: "doctor.fingerprint_timeout", Kind: Duration, Default: "5m", Min: "10s", Max: "1h", Layers: machine,
+	{Path: "doctor.fingerprint_timeout", Kind: Duration, Default: "5m", Min: "10s", Max: "1h", Internal: true, Layers: machine,
 		Doc: "how long doctor --template may take to fingerprint a test build"},
-	{Path: "doctor.mcp_timeout", Kind: Duration, Default: "5m", Min: "10s", Max: "1h", Layers: machine,
+	{Path: "doctor.mcp_timeout", Kind: Duration, Default: "5m", Min: "10s", Max: "1h", Internal: true, Layers: machine,
 		Doc: "how long doctor --template may take to check every MCP server"},
 	{Path: "mcp.start_timeout", Kind: Duration, Default: "1m", Min: "1s", Max: "30m", Layers: machineUser,
 		Doc: "how long one MCP server may take to start and answer doctor's check (npx downloads count)"},
-	{Path: "keys.refresh_timeout", Kind: Duration, Default: "1m", Min: "5s", Max: "10m", Layers: machine,
+	{Path: "keys.refresh_timeout", Kind: Duration, Default: "1m", Min: "5s", Max: "10m", Internal: true, Layers: machine,
 		Doc: "how long a login refresh upstream, and storing its result, may take; it carries on when the box stops waiting"},
-	{Path: "keys.placeholders_kept", Kind: Int, Default: int64(20), Min: "1", Max: "1000", Layers: machine,
+	{Path: "keys.placeholders_kept", Kind: Int, Default: int64(20), Min: "1", Max: "1000", Internal: true, Layers: machine,
 		Doc: "a refreshed JWT's newest placeholders that stay valid; older ones go, as boxes are written the newest when they wake"},
-	{Path: "keys.refresh_reuse", Kind: Duration, Default: "1m", Min: "0s", Max: "1h", Layers: machine,
+	{Path: "keys.refresh_reuse", Kind: Duration, Default: "1m", Min: "0s", Max: "1h", Internal: true, Layers: machine,
 		Doc: "a box's login refresh this soon after another box's is answered with that one, not refreshed again"},
-	{Path: "keys.identity_renew", Kind: Duration, Default: "1m", Min: "0s", Max: "4m", Layers: machine,
+	{Path: "keys.identity_renew", Kind: Duration, Default: "1m", Min: "0s", Max: "4m", Internal: true, Layers: machine,
 		Doc: "a box's identity token from the lead is renewed this long before it expires (it lasts five minutes)"},
 	{Path: "keys.identity_hosts", Kind: List, Layers: user,
 		Doc: "exact HTTPS hosts that receive X-Hutch-Identity, a signed five-minute JWT naming the calling box and environment"},
-	{Path: "threads.echo_window", Kind: Duration, Default: "1s", Min: "0s", Max: "1m", Layers: machine,
+	{Path: "threads.echo_window", Kind: Duration, Default: "1s", Min: "0s", Max: "1m", Internal: true, Layers: machine,
 		Doc: "output this soon after you type in a thread is your typing echoed, not the thread working"},
-	{Path: "threads.working_window", Kind: Duration, Default: "5s", Min: "1s", Max: "10m", Layers: machine,
+	{Path: "threads.working_window", Kind: Duration, Default: "5s", Min: "1s", Max: "10m", Internal: true, Layers: machine,
 		Doc: "a thread with output this recent counts as working"},
-	{Path: "threads.redraw_window", Kind: Duration, Default: "2s", Min: "0s", Max: "1m", Layers: machine,
+	{Path: "threads.redraw_window", Kind: Duration, Default: "2s", Min: "0s", Max: "1m", Internal: true, Layers: machine,
 		Doc: "output this soon after a terminal attaches to a box is its apps redrawing, not work"},
 
 	{Path: "checkpoint.first_after", Kind: Duration, Default: "2m", Min: "30s", Max: "24h", Layers: machine,
@@ -249,8 +254,47 @@ var Keys = []*Key{
 	{Path: "notify.command", Kind: String, Layers: user,
 		Doc: "command the machine runs on events, with HUTCH_EVENT, HUTCH_BOX, HUTCH_TITLE, HUTCH_MESSAGE set"},
 
-	{Path: "gc.grace", Kind: Duration, Default: "24h", Min: "1h", Max: "30d", Layers: machine,
+	{Path: "gc.grace", Kind: Duration, Default: "24h", Min: "1h", Max: "30d", Internal: true, Layers: machine,
 		Doc: "chunks younger than this are never deleted, so a sweep can't race an upload"},
+}
+
+// Sections group the settings, in the order the reference and the console list
+// them. A setting is in the one with its longest matching prefix.
+var Sections = []struct {
+	Title, Intro string // Intro is the reference's, in Markdown
+	prefixes     []string
+}{
+	{"Boxes", "Each box's size, and when it sleeps. The server applies these however a box is made; a copy keeps its source's size and idle settings (see [where settings apply](../configuration.md#where-they-apply)).", []string{"default_agent", "agents", "models", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
+	{"Access", "What boxes may use. An environment can only request these: see [grants](../configuration.md#grants).", []string{"autonomy", "credentials", "network", "mcp_hosts", "mcp_headers", "keys"}},
+	{"Verification", "What happens when an agent finishes a turn: the recipe's `verify.sh`, then the checks of its branch's pull request.", []string{"verify"}},
+	{"Scheduled tasks", "Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#scheduled-tasks).", []string{"schedules"}},
+	{"Templates", "", []string{"template", "image", "retention.template_versions"}},
+	{"The machine", "Memory, disk, and placement on each machine.", []string{"machine", "placement"}},
+	{"HTTP API", "Control plane HTTP/JSON API and MCP server.", []string{"api"}},
+	{"Several machines", "", []string{"machines"}},
+	{"Backups", "", []string{"checkpoint", "archive_after", "backup", "retention", "gc"}},
+	{"Activity and ports", "How Hutch tells a working box or terminal from an idle one, and waits for wakes.", []string{"threads", "ports"}},
+	{"Doctor and MCP checks", "", []string{"doctor", "mcp"}},
+	{"Notifications", "", []string{"notify"}},
+	{"Grants", "Written by Hutch when you grant an environment more than your own settings; see [grants](../configuration.md#grants).", []string{"grants"}},
+}
+
+// Section is the index in Sections of the one k is in.
+func (k *Key) Section() int { return k.section }
+
+func sectionOf(path string) int {
+	best, bestLen := -1, 0
+	for i, s := range Sections {
+		for _, p := range s.prefixes {
+			if (path == p || strings.HasPrefix(path, p+".")) && len(p) > bestLen {
+				best, bestLen = i, len(p)
+			}
+		}
+	}
+	if best < 0 {
+		panic("config: no section for " + path)
+	}
+	return best
 }
 
 var (
@@ -276,6 +320,7 @@ func init() {
 			k.defaultParsed = v
 		}
 		k.segs = strings.Split(k.Path, ".")
+		k.section = sectionOf(k.Path)
 		if slices.Contains(k.segs, "*") {
 			wildcardKeys = append(wildcardKeys, k)
 		} else {
@@ -393,14 +438,16 @@ func validTag(s string) bool {
 // returns its parsed form; fromString turns a command-line value into the raw
 // form a TOML file would hold.
 type kind struct {
+	name       string
 	parse      func(k *Key, raw any) (any, error)
 	fromString func(s string) (any, error)
 }
 
 // kinds drives every Kind; a Kind missing here panics on first use.
 var kinds = [...]kind{
-	String: {parse: parseString, fromString: rawString},
+	String: {name: "string", parse: parseString, fromString: rawString},
 	Bool: {
+		name: "bool",
 		parse: func(_ *Key, raw any) (any, error) {
 			if b, ok := raw.(bool); ok {
 				return b, nil
@@ -410,6 +457,7 @@ var kinds = [...]kind{
 		fromString: func(s string) (any, error) { return strconv.ParseBool(s) },
 	},
 	Int: {
+		name: "int",
 		parse: func(_ *Key, raw any) (any, error) {
 			if n, ok := raw.(int64); ok {
 				return n, nil
@@ -418,10 +466,11 @@ var kinds = [...]kind{
 		},
 		fromString: func(s string) (any, error) { return strconv.ParseInt(s, 10, 64) },
 	},
-	Duration: {parse: stringThen(func(s string) (any, error) { return ParseDuration(s) }), fromString: rawString},
-	Size:     {parse: stringThen(func(s string) (any, error) { return ParseSize(s) }), fromString: rawString},
-	Percent:  {parse: stringThen(func(s string) (any, error) { return parsePercent(s) }), fromString: rawString},
+	Duration: {name: "duration", parse: stringThen(func(s string) (any, error) { return ParseDuration(s) }), fromString: rawString},
+	Size:     {name: "size", parse: stringThen(func(s string) (any, error) { return ParseSize(s) }), fromString: rawString},
+	Percent:  {name: "percent", parse: stringThen(func(s string) (any, error) { return parsePercent(s) }), fromString: rawString},
 	Enum: {
+		name: "enum",
 		parse: func(k *Key, raw any) (any, error) {
 			s, err := parseString(k, raw)
 			if err != nil {
@@ -435,6 +484,7 @@ var kinds = [...]kind{
 		fromString: rawString,
 	},
 	List: {
+		name: "list",
 		parse: func(_ *Key, raw any) (any, error) {
 			items, ok := raw.([]any)
 			if !ok {
@@ -469,13 +519,14 @@ var kinds = [...]kind{
 		},
 	},
 	// Cron is kept as written, once it parses.
-	Cron: {parse: stringThen(func(s string) (any, error) {
+	Cron: {name: "cron", parse: stringThen(func(s string) (any, error) {
 		if _, err := cron.Parse(s); err != nil {
 			return nil, err
 		}
 		return s, nil
 	}), fromString: rawString},
 	Float: {
+		name: "float",
 		parse: func(_ *Key, raw any) (any, error) {
 			switch n := raw.(type) {
 			case float64:
@@ -545,6 +596,9 @@ func cmp[T int64 | time.Duration | float64](a, b T) int {
 	}
 	return 0
 }
+
+// TypeName is k's Kind as the API names it.
+func (k *Key) TypeName() string { return kinds[k.Kind].name }
 
 // FromString turns a command-line value into the raw form a TOML file would hold.
 // Lists are comma-separated, or written as TOML arrays.

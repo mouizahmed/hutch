@@ -138,7 +138,11 @@ func Set(text []byte, path []string, raw any) ([]byte, error) {
 		if slices.Equal(l.key, path) {
 			rel := FormatPath(l.key[len(l.table):])
 			indent := l.text[:len(l.text)-len(strings.TrimLeft(l.text, " \t"))]
-			lines[i] = line{text: indent + rel + " = " + literal(raw), table: l.table, key: l.key}
+			next := indent + rel + " = " + literal(raw)
+			if _, comment := splitComment(l.text[keyEnd(l.text)+1:]); comment != "" && !strings.Contains(l.text, "\n") {
+				next += "   " + comment
+			}
+			lines[i] = line{text: next, table: l.table, key: l.key}
 			return check(join(lines))
 		}
 		if hasPrefix(path, l.key) {

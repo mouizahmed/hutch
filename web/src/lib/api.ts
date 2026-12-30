@@ -796,6 +796,23 @@ export interface ConfigSetting {
   layer: string;
   source?: string;
   withheld?: unknown;
+  /** Set by config explain. */
+  schema?: ConfigKey;
+}
+
+/** What the schema says of a setting. */
+export interface ConfigKey {
+  doc: string;
+  type: "string" | "bool" | "int" | "float" | "enum" | "list" | "duration" | "size" | "percent" | "cron";
+  enum?: string[];
+  min?: string;
+  max?: string;
+  default?: unknown;
+  layers: string[];
+  section: string;
+  per_machine?: boolean;
+  internal?: boolean;
+  restart?: boolean;
 }
 
 export interface ConfigExplainResult {
@@ -1860,15 +1877,10 @@ class HutchAPI {
       { method: "POST", body: JSON.stringify({ name, content, on }) },
     );
   }
-  setUserConfig(key: string, value: string) {
-    return this.request<ConfigDoc>(`/v1/config/user/${encodeURIComponent(key)}`, {
-      method: "PUT",
-      body: JSON.stringify({ value }),
-    });
-  }
-  /** Removes one key from your config, so the layers below it apply. */
-  unsetUserConfig(key: string) {
-    return this.request<ConfigDoc>(`/v1/config/user/${encodeURIComponent(key)}`, { method: "DELETE" });
+  /** Sets one key of your config or the machine's (on: one machine's own); null removes it. */
+  changeConfig(layer: "user" | "machine", key: string, value: string | null, on?: string) {
+    const url = `/v1/config/${layer}/${encodeURIComponent(key)}${on ? `?on=${encodeURIComponent(on)}` : ""}`;
+    return this.request<ConfigDoc>(url, value === null ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify({ value }) });
   }
   putConfig(name: string, content: string, baseVersion: number, on?: string) {
     return this.request<ConfigDoc>("/v1/config", {

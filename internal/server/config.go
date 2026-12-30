@@ -99,11 +99,10 @@ func (s *Server) configPut(ctx context.Context, p api.ConfigPutParams) (doc api.
 	return doc, conflict, nil
 }
 
-// configSetUser sets one key of your config (the user layer hutchd keeps), or
-// with value nil removes it, as hutch config set and unset do. The console sets
-// each agent's default model and the default agent with it. A change made
-// meanwhile is read again and the edit reapplied, so it never overwrites one.
-func (s *Server) configSetUser(ctx context.Context, key string, value *string) (api.ConfigDoc, error) {
+// configSet sets one key of the "user" or "machine" config (on: one machine's
+// own), or with value nil removes it, as hutch config set and unset do. A change
+// made meanwhile is read again and the edit reapplied, so it never overwrites one.
+func (s *Server) configSet(ctx context.Context, name, on, key string, value *string) (api.ConfigDoc, error) {
 	path, err := config.SplitPath(key)
 	if err != nil {
 		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%w", err)
@@ -112,8 +111,19 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 	if k == nil {
 		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "unknown key %s", key)
 	}
-	if !slices.Contains(k.Layers, config.User) {
-		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s isn't set in your config", key)
+	if !slices.Contains(k.Layers, configLayers[name]) {
+		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s isn't set in the %s config", key, name)
+	}
+	stored := name
+	if on != "" {
+		if name != "machine" || !config.PerMachine(k.Path) {
+			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s is the same on every machine", key)
+		}
+		w, err := s.machineNamed(on)
+		if err != nil {
+			return api.ConfigDoc{}, rpc.Errorf(rpc.NotFound, "%w", err)
+		}
+		stored = machineDoc(w.ID)
 	}
 	var raw any
 	if value != nil {
@@ -125,7 +135,7 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 		}
 	}
 	for range 3 {
-		doc, err := s.store.config("user")
+		doc, err := s.store.config(stored)
 		if err != nil {
 			return api.ConfigDoc{}, err
 		}
@@ -141,7 +151,7 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 		if err != nil {
 			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s: %w", key, err)
 		}
-		put, conflict, err := s.configPut(ctx, api.ConfigPutParams{Name: "user", BaseVersion: doc.Version, Content: string(text)})
+		put, conflict, err := s.configPut(ctx, api.ConfigPutParams{Name: name, On: on, BaseVersion: doc.Version, Content: string(text)})
 		if err != nil {
 			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%w", err)
 		}
@@ -149,7 +159,7 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 			return put, nil
 		}
 	}
-	return api.ConfigDoc{}, errors.New("your config kept changing; try again")
+	return api.ConfigDoc{}, errors.New("the config kept changing; try again")
 }
 
 // Same resolution and output shape as `hutch config explain --json`.

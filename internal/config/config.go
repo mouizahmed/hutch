@@ -331,6 +331,26 @@ func (c *Config) All() []Setting {
 	return out
 }
 
+// Explained is All with the settings that have no value too, section by
+// section. machine is left out: each computer keeps its own.
+func (c *Config) Explained() []Setting {
+	var out []Setting
+	for i := range Sections {
+		for _, k := range Keys {
+			if k.section != i {
+				continue
+			}
+			for _, name := range c.names(k) {
+				s, _ := c.Get(name)
+				if s.Raw != nil || !strings.Contains(k.Path, "*") && k.Path != "machine" {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (c *Config) must(path string) any {
 	s, err := c.Get(path)
 	if err != nil {

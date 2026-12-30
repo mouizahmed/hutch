@@ -1379,7 +1379,12 @@ export function App() {
             />
           )}
 
-          {route.page === "config" && <ConfigPage onNotify={notify} />}
+          {route.page === "config" && (
+            <ConfigPage
+              onNotify={notify}
+              onOpenEnvironment={(id) => navigate(id ? { page: "environment", id, tab: "setup" } : { page: "environments" })}
+            />
+          )}
         </main>
       </div>
 
