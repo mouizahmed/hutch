@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -409,6 +410,9 @@ type store struct {
 	// configGen counts writes to the config documents, so parsed settings are
 	// read again only after one.
 	configGen atomic.Int64
+	// access is what accessWatch hands out.
+	accessMu sync.Mutex
+	access   chan struct{}
 	// eventInserts counts inserts into events to trigger periodic pruning.
 	eventInserts atomic.Int64
 	// heartbeats counts the rows changed only to say a machine was seen.
@@ -1241,6 +1245,7 @@ func (s *store) putConfig(name string, base int64, content string) (api.ConfigDo
 		return cur, true, nil
 	}
 	s.configGen.Add(1)
+	s.accessChanged()
 	s.changed()
 	return next, false, nil
 }

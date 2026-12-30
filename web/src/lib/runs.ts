@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errText, type HeadlessEvent, type Run } from "./api";
+import { api, APIError, errText, type HeadlessEvent, type Run } from "./api";
 import { conversations } from "./run";
 
 // The conversation last open in each box, so the panel comes back to it.
@@ -87,8 +87,13 @@ export function useRuns(box: string, onEnded: () => void) {
             onEnded();
             return;
           }
-        } catch {
-          // The connection went: the run goes on, so ask again.
+        } catch (e) {
+          // A refusal won't change by asking again. Anything else: the
+          // connection went and the run goes on.
+          if (e instanceof APIError && [401, 403, 404].includes(e.status)) {
+            if (!left()) setError(errText(e));
+            return;
+          }
         }
         await new Promise((ok) => setTimeout(ok, 1500));
       }

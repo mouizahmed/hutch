@@ -88,6 +88,8 @@ func (s *Server) configPut(ctx context.Context, p api.ConfigPutParams) (doc api.
 		return doc, false, err
 	}
 	if !conflict {
+		// A caller this very write locks out is canceled; the pushes go on.
+		ctx = context.WithoutCancel(ctx)
 		s.syncLinkAddress()
 		for _, w := range s.connectedWorkers() {
 			s.sendWorkerSettings(ctx, w)

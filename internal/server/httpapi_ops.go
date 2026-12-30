@@ -317,7 +317,7 @@ func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	if err := wsc.WriteText(readyMsg); err != nil {
 		return
 	}
-	bridgeTerminalWS(wsc, wc, rows, cols)
+	bridgeTerminalWS(r.Context(), wsc, wc, rows, cols)
 }
 
 type createThreadOpts struct {

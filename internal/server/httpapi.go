@@ -382,13 +382,7 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 	if tok, ok := r.Context().Value(cliCaller{}).(*api.APIToken); ok {
 		return tok
 	}
-	secret, fromCookie := bearerSecret(r), false
-	if c, err := sessionCookie(r); secret == "" && err == nil {
-		secret, fromCookie = strings.TrimSpace(c.Value), true
-	}
-	if secret == "" && query {
-		secret, fromCookie = strings.TrimSpace(r.URL.Query().Get("token")), false
-	}
+	secret, fromCookie := requestSecret(r, query)
 	ts := tailscaleCaller(r)
 	if secret == "" && ts == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
@@ -417,6 +411,18 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 	return ts.token()
 }
 
+// requestSecret is the token r brings, and whether it came as the cookie.
+func requestSecret(r *http.Request, query bool) (secret string, fromCookie bool) {
+	secret = bearerSecret(r)
+	if c, err := sessionCookie(r); secret == "" && err == nil {
+		secret, fromCookie = strings.TrimSpace(c.Value), true
+	}
+	if secret == "" && query {
+		secret, fromCookie = strings.TrimSpace(r.URL.Query().Get("token")), false
+	}
+	return secret, fromCookie
+}
+
 type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)
 
 // auth wraps fn with requireAuth and a scope check; with box, the token must
@@ -424,10 +430,11 @@ type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToke
 // environment-scoped). A snapshot is no {id}, but to copy it.
 func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := s.requireAuth(w, r, query)
+		tok, r, done := s.signIn(w, r, query)
 		if tok == nil {
 			return
 		}
+		defer done()
 		if scope != "" && !tok.HasScope(scope) {
 			writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
@@ -1734,10 +1741,11 @@ func (s *Server) httpDeleteToken(w http.ResponseWriter, r *http.Request, _ *api.
 }
 
 func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
-	tok := s.requireAuth(w, r, false)
+	tok, r, done := s.signIn(w, r, false)
 	if tok == nil {
 		return
 	}
+	defer done()
 	backend := &tokenMCPBackend{s: s, tok: tok}
 	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r.WithContext(limitLogins(r.Context(), tok)))
 }

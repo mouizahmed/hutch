@@ -296,6 +296,7 @@ func (s *store) deleteAPIToken(id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return rpc.Errorf(rpc.NotFound, "no token %q", id)
 	}
+	s.accessChanged()
 	return nil
 }
 

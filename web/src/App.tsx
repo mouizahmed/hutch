@@ -30,6 +30,7 @@ import {
   type Thread,
   type Worker,
   errText,
+  onAccessDoubt,
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
@@ -759,6 +760,38 @@ export function App() {
     }
   };
 
+  const showSignIn = useCallback(() => {
+    setShellHint(writeShellHint(null));
+    setSession(null);
+    setBoxes([]);
+    setWorkers([]);
+    setFleetLoaded(false);
+  }, []);
+
+  // One question at a time, however many connections went at once.
+  const askingSession = useRef<Promise<void> | null>(null);
+  useEffect(
+    () =>
+      onAccessDoubt(() => {
+        askingSession.current ??= api
+          .getSession()
+          .then(
+            (s) => {
+              setShellHint(writeShellHint(s));
+              setSession(s);
+            },
+            (e: unknown) => {
+              // Anything but a refusal says nothing: hutchd may be restarting.
+              if (e instanceof APIError && (e.status === 401 || e.status === 403)) showSignIn();
+            },
+          )
+          .finally(() => {
+            askingSession.current = null;
+          });
+      }),
+    [showSignIn],
+  );
+
   const handleSignOut = async () => {
     try {
       await api.logout();
@@ -771,11 +804,7 @@ export function App() {
       setSession(after);
       return;
     }
-    setShellHint(writeShellHint(null));
-    setSession(null);
-    setBoxes([]);
-    setWorkers([]);
-    setFleetLoaded(false);
+    showSignIn();
   };
 
   const handleWake = async (box: Box) => {
