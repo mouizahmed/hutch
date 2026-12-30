@@ -15,6 +15,21 @@ This prints a one-time sign-in link that expires in two minutes. When the machin
 
 If the lead is on your tailnet (`hutch machine tailnet up`, or the Tailscale panel on the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. With [Tailscale sign-in](#sign-in-with-tailscale) on, that link has no sign-in code, and a code opened from a listed device is used up without making a session. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
 
+## Sign in with a link or a key
+
+A browser that Tailscale doesn't sign in needs a `hutch web` link or an API key. Either starts a session, listed under **Signed-in browsers** on the [Access](#access) page.
+
+- **A link.** Run `hutch web` and open the link it prints. The session has full admin access.
+- **A key.** Open the console's address with no link, paste an [API key](api-and-mcp.md) and choose **Sign in**. The session has only that key's access, and ends when the key is revoked or expires.
+
+If `api.listen` is a Tailscale address and your computer isn't on that tailnet, or you want a session where Tailscale would sign you in, go through an SSH tunnel. `hutch web` prints no tunnel command for such an address, so open one yourself:
+
+```sh
+ssh -N -L 7420:<api.listen address>:7420 <machine>
+```
+
+It prints nothing while it's open; leave it running. For a link, run `hutch web` in another terminal and change the address in the link to `localhost`, as in `http://localhost:7420/#/login?code=…`. Opened unchanged from a device in `api.tailscale_allow`, the link is used up without making a session. For a key, open `http://localhost:7420`.
+
 ## Sign in with Tailscale
 
 On a tailnet, Tailscale already knows who is calling. List the Tailscale logins and tags allowed to run this machine, and the console opens for them with no `hutch web` link or API key:
@@ -57,7 +72,7 @@ Install the console as an app, then turn notifications on from it:
 
 - **iPhone and iPad** (iOS 16.4 or later). Open the HTTPS console in Safari, tap Share, then **Add to Home Screen**. Open Hutch from the Home Screen and sign in. iOS gives push only to the Home Screen app. The app keeps its own sign-in, separate from Safari's, and a `hutch web` link opens in Safari, not in the app. So sign the app in by pasting an API key (`hutch api token create`), or list your Tailscale login in `api.tailscale_allow` ([Sign in with Tailscale](#sign-in-with-tailscale)).
 - **Android.** Open the HTTPS console in Chrome, then use **Install app** or **Add to Home screen** in the menu. Push also works in the browser tab without installing.
-- **Desktop browsers.** Nothing to install.
+- **Desktop browsers.** Nothing to install. Brave has push off: turn on **Use Google services for push messaging** in `brave://settings/privacy`, then restart it.
 
 Then open **Access**. Under **Notifications**, tap **Notify this device** and allow notifications. **Send test** (or `hutch notify test`) runs `notify.command` if it's set, pushes a test notification to every device, and reports how many pushes the push services accepted.
 
@@ -67,11 +82,11 @@ A push carries the box name, the terminal number and its title, encrypted for th
 
 ## Access
 
-The Access page shows everything that can get into the machine.
+The Access page shows who can reach Hutch over the network. On the machine itself, over SSH too, root and members of the `hutch` group have full control through the `hutch` CLI and `hutch mcp`. They aren't listed here: remove them on the server.
 
+- **Tailscale:** the logins and tags in `api.tailscale_allow`, which stay signed in until removed there or in Tailscale; the one that signed this browser in is marked. Not shown when the list is empty.
 - **Signed-in browsers:** each browser signed in by a `hutch web` link or a pasted API key, with its address (the Tailscale device name where there is one), when it signed in, was last used and ends. **Sign out** ends one session and what it has open; **Sign out all** ends every one, yours too. A session from a pasted key has only that key's access, and ends when the key is revoked or expires. Signing out doesn't stop [notifications](#notifications-on-your-phone): remove those devices under Notifications. The API is `GET /v1/sessions`, `DELETE /v1/sessions` and `DELETE /v1/sessions/{id}`, and `hutch api session ls|rm`.
 - **API keys:** create and revoke them (one with the `logins` scope can be limited to some credential profiles), and copy an MCP client config.
-- **Other ways in:** the logins and tags in `api.tailscale_allow`, which stay signed in until removed there or in Tailscale. Anyone with SSH access to the machine also has full control through the `hutch` CLI and `hutch mcp`, and is removed on the server. Hutch doesn't record which computer the CLI runs on.
 - **Notifications:** **Send test** and the devices that get pushes.
 
 ## Boxes
