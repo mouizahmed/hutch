@@ -270,7 +270,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
       )}
 
       {pasteStart && (
-        <form onSubmit={(e) => void completePaste(e)} className="space-y-2 rounded-[2px] bg-surface px-5 py-3">
+        <form onSubmit={(e) => void completePaste(e)} className="ui-form rounded-[2px] bg-surface px-5 py-3">
           <div className="text-ui-meta text-ink-2">
             <span className="font-mono text-ink">{pasteStart.name}</span> only accepts a redirect to this computer. Open sign-in and approve. The browser then shows a connection error; paste its address here:
           </div>
@@ -316,13 +316,13 @@ export function MCPServersCards({ profile }: { profile: string }) {
           footerHint={`hutch mcp add ${editing?.name ?? "<name>"} ${transport === "stdio" ? "--command <command>" : "--url <url>"} --profile ${profile}`}
           onClose={() => setAdding(false)}
         >
-          <form onSubmit={(e) => void saveServer(e)} className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-ui-meta text-ink-2">
-              <span>Name</span>
+          <form onSubmit={(e) => void saveServer(e)} className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="ui-label">Name</span>
               <input required disabled={!!editing} value={name} onChange={(e) => setName(e.target.value)} placeholder="linear" className={`${inputCls} disabled:opacity-60`} />
             </label>
-            <label className="space-y-1 text-ui-meta text-ink-2">
-              <span>Transport</span>
+            <label className="block">
+              <span className="ui-label">Transport</span>
               <PixelSelect
                 ariaLabel="Transport"
                 value={transport}
@@ -336,26 +336,26 @@ export function MCPServersCards({ profile }: { profile: string }) {
             </label>
             {transport === "stdio" ? (
               <>
-                <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Command</span>
+                <label className="block">
+                  <span className="ui-label">Command</span>
                   <input required value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" className={inputCls} />
                 </label>
-                <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Args</span>
+                <label className="block">
+                  <span className="ui-label">Args</span>
                   <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="-y @modelcontextprotocol/server-filesystem /tmp" className={inputCls} />
                 </label>
               </>
             ) : (
-              <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
-                <span>URL</span>
+              <label className="block sm:col-span-2">
+                <span className="ui-label">URL</span>
                 <input required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" className={inputCls} />
                 {editing?.sign_in && url.trim() !== editing.url && (
-                  <span className="block text-ink-3">A new URL needs signing in again after you save.</span>
+                  <span className="mt-1.5 block text-ui-meta text-ink-3">A new URL needs signing in again after you save.</span>
                 )}
               </label>
             )}
-            <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
-              <span>Environment</span>
+            <label className="block sm:col-span-2">
+              <span className="ui-label">Environment</span>
               <PixelSelect
                 ariaLabel="Environment"
                 value={environment}
@@ -363,8 +363,8 @@ export function MCPServersCards({ profile }: { profile: string }) {
                 options={[{ value: "", label: "All environments" }, ...environments.map((p) => ({ value: p.id, label: p.slug }))]}
               />
             </label>
-            <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
-              <span>
+            <label className="block sm:col-span-2">
+              <span className="ui-label">
                 {transport === "stdio" ? "Env vars (KEY=VALUE per line)" : "Headers (leave blank for OAuth)"}
                 {editing && " · a blank value keeps the saved one"}
               </span>
@@ -373,39 +373,39 @@ export function MCPServersCards({ profile }: { profile: string }) {
                 value={secretsText}
                 onChange={(e) => setSecretsText(e.target.value)}
                 placeholder={transport === "stdio" ? "API_KEY=..." : "Authorization=Bearer ..."}
-                className="ui-textarea w-full"
+                className="ui-textarea block w-full"
               />
             </label>
             {transport === "stdio" && (
               <>
-                <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Key hosts (optional, comma-separated)</span>
+                <label className="block">
+                  <span className="ui-label">Key hosts (optional, comma-separated)</span>
                   <input value={keyHostsText} onChange={(e) => setKeyHostsText(e.target.value)} placeholder="api.search.brave.com" className={inputCls} />
                 </label>
-                <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Key header (optional, comma-separated)</span>
+                <label className="block">
+                  <span className="ui-label">Key header (optional, comma-separated)</span>
                   <input value={keyHeadersText} onChange={(e) => setKeyHeadersText(e.target.value)} placeholder="X-Subscription-Token" className={inputCls} />
                 </label>
               </>
             )}
             {transport !== "stdio" && !editing && (
               <>
-                <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Client ID (optional)</span>
+                <label className="block">
+                  <span className="ui-label">Client ID (optional)</span>
                   <input value={clientID} onChange={(e) => setClientID(e.target.value)} placeholder="pre-registered, signs in by paste-back" className={inputCls} />
                 </label>
-                <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Client secret (optional)</span>
+                <label className="block">
+                  <span className="ui-label">Client secret (optional)</span>
                   <input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="optional secret" className={inputCls} />
                 </label>
               </>
             )}
-            <div className="flex items-center gap-2 pt-2 sm:col-span-2">
-              <button type="submit" disabled={busy === "save"} className="ui-button-primary px-4 disabled:opacity-60">
-                Save server
-              </button>
+            <div className="flex justify-end gap-2 sm:col-span-2">
               <button type="button" onClick={() => setAdding(false)} className="ui-button-secondary px-4">
                 Cancel
+              </button>
+              <button type="submit" disabled={busy === "save"} className="ui-button-primary px-4 disabled:opacity-60">
+                Save server
               </button>
             </div>
           </form>

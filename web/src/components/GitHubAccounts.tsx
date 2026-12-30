@@ -172,14 +172,14 @@ function AccountRow({
       </div>
       {error && <div className="px-5 pb-2 text-ui-meta text-err">{error}</div>}
       {open && (
-        <form onSubmit={save} className="space-y-3 border-t border-line px-5 pt-3 pb-3" autoComplete="off">
+        <form onSubmit={save} className="ui-form border-t border-line px-5 pt-3 pb-3" autoComplete="off">
           <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-            <label className="block space-y-1 text-ui-meta text-ink-3">
-              <span>Commit name</span>
+            <label className="block">
+              <span className="ui-label">Commit name</span>
               <input value={name} onChange={(e) => setName(e.target.value)} className={field} spellCheck={false} />
             </label>
-            <label className="block space-y-1 text-ui-meta text-ink-3">
-              <span>Commit email</span>
+            <label className="block">
+              <span className="ui-label">Commit email</span>
               <input
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

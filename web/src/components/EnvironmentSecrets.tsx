@@ -125,14 +125,14 @@ function AddSecretModal({
 
   return (
     <ModalFrame title="Add secret file" onClose={onClose}>
-      <form onSubmit={(e) => void save(e)} className="space-y-3">
+      <form onSubmit={(e) => void save(e)} className="ui-form">
         <div className="grid grid-cols-[1fr_auto] gap-2">
           <label className="block">
-            <span className="mb-1 block text-ui-meta text-ink-3">Path in /workspace</span>
+            <span className="ui-label">Path in /workspace</span>
             <input type="text" value={path} onChange={(e) => setPath(e.target.value)} className="ui-input w-full" />
           </label>
           <label className="block">
-            <span className="mb-1 block text-ui-meta text-ink-3">Mode</span>
+            <span className="ui-label">Mode</span>
             <input type="text" value={mode} onChange={(e) => setMode(e.target.value)} className="ui-input w-24" />
           </label>
         </div>

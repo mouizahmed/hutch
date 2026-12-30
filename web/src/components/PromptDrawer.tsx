@@ -165,9 +165,9 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
       </div>
       )}
 
-      <div className="shrink-0 space-y-3 border-t border-line bg-surface p-3">
+      <div className="ui-form shrink-0 border-t border-line bg-surface p-3">
         {optionsOpen && (
-          <div id="prompt-options" className="grid grid-cols-2 gap-3">
+          <div id="prompt-options" className="grid grid-cols-2 gap-2">
             <Field label="Provider">
               <ProviderSelect
                 from={offers}
@@ -304,7 +304,7 @@ function History({ conversations, open, onOpen }: { conversations: Run[][]; open
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <div className="mb-1 text-ui-meta text-ink-3">{label}</div>
+      <div className="ui-label">{label}</div>
       {children}
     </div>
   );

@@ -7,7 +7,7 @@ import { LineSpinner } from "./Loading";
 import { PixelCheck as Check, PixelClose as Close, PixelPlus as Plus } from "./PixelIcons";
 
 const field = "ui-input w-full";
-const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
+const label = "ui-label";
 
 /**
  * Adds a custom provider with its key, in a credential profile, on hutchd.
@@ -66,7 +66,7 @@ export function SealAuthModal({
       }
       onClose={onClose}
     >
-      <form onSubmit={(e) => void submit(e)} className="space-y-4" autoComplete="off">
+      <form onSubmit={(e) => void submit(e)} className="ui-form" autoComplete="off">
         <p className="text-ui-body text-ink-2">
           {isHTTP
             ? "A non-LLM HTTPS API such as Stripe or Resend. Boxes granted this profile get a placeholder env var and <NAME>_BASE_URL; the proxy swaps the real key in only for the base URL's host."
@@ -85,7 +85,7 @@ export function SealAuthModal({
             autoFocus
           />
         </div>
-        <div className={isHTTP ? "" : "grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]"}>
+        <div className={isHTTP ? "" : "grid gap-2 sm:grid-cols-[160px_minmax(0,1fr)]"}>
           {!isHTTP && (
             <div>
               <label className={label}>Protocol</label>
@@ -114,7 +114,7 @@ export function SealAuthModal({
             />
           </div>
         </div>
-        <div className={isHTTP ? "grid gap-4 sm:grid-cols-2" : ""}>
+        <div className={isHTTP ? "grid gap-2 sm:grid-cols-2" : ""}>
           <div>
             <label className={label} htmlFor="auth-header">
               {isHTTP ? "Auth header (optional)" : "Extra auth header (optional)"}

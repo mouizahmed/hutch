@@ -78,7 +78,7 @@ export function DeleteManyModal({ targets, one, many, onClose, onDone }: { targe
   return (
     <ModalFrame title={`Delete ${count(asked.length, one, many)} permanently`} onClose={onClose}>
       <form
-        className="space-y-4"
+        className="ui-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (!confirmed) return;
@@ -116,13 +116,13 @@ export function DeleteManyModal({ targets, one, many, onClose, onDone }: { targe
         )}
         {going.length > 0 && (
           <label className="block">
-            <span className="mb-1.5 block text-ui-meta text-ink-2">
+            <span className="ui-label">
               Type to confirm: <span className="font-mono text-ink">{what}</span>
             </span>
             <input type="text" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={what} className="ui-input w-full" />
           </label>
         )}
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             Cancel
           </button>

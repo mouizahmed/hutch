@@ -122,7 +122,7 @@ function AddRepoModal({
 
   return (
     <ModalFrame title="Add repository" onClose={onClose}>
-      <form onSubmit={(e) => void submit(e)} className="space-y-3">
+      <form onSubmit={(e) => void submit(e)} className="ui-form">
         <RepoInput
           label="Repository"
           github={github}
@@ -135,11 +135,11 @@ function AddRepoModal({
           }}
         />
         <label className="block">
-          <span className="mb-1 block text-ui-meta text-ink-3">Folder</span>
+          <span className="ui-label">Folder</span>
           <FolderInput value={mount} onChange={setPath} />
         </label>
         <div>
-          <span className="mb-1 block text-ui-meta text-ink-3">Branch</span>
+          <span className="ui-label">Branch</span>
           <RefPicker key={id} ariaLabel="Branch" repo={id} account={environment.github} value={ref} onChange={setRef} />
         </div>
         {(problem || error) && <p role="alert" className="text-ui-meta text-err">{problem || error}</p>}
@@ -190,13 +190,13 @@ function EditRepoModal({
 
   return (
     <ModalFrame title={shortRepo(repo.repo)} onClose={onClose}>
-      <form onSubmit={(e) => void submit(e)} className="space-y-3">
+      <form onSubmit={(e) => void submit(e)} className="ui-form">
         <label className="block">
-          <span className="mb-1 block text-ui-meta text-ink-3">Folder</span>
+          <span className="ui-label">Folder</span>
           <FolderInput value={path} onChange={setPath} />
         </label>
         <div>
-          <span className="mb-1 block text-ui-meta text-ink-3">Branch</span>
+          <span className="ui-label">Branch</span>
           <RefPicker ariaLabel="Branch" repo={repo.repo} account={environment.github} value={ref} onChange={setRef} />
         </div>
         {(problem || error) && <p role="alert" className="text-ui-meta text-err">{problem || error}</p>}
