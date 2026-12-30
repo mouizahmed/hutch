@@ -88,6 +88,16 @@ function sameKey(a: ArrayBuffer | null, b: Uint8Array): boolean {
   return x.every((v, i) => v === b[i]);
 }
 
+/** Why the browser wouldn't subscribe. An AbortError is its own push service failing: Brave has it off until it's allowed. */
+export function subscribeProblem(err: unknown, brave: boolean): unknown {
+  if (!(err instanceof Error) || err.name !== "AbortError") return err;
+  return new Error(
+    brave
+      ? 'Brave has push messages off. Turn on "Use Google services for push messaging" in brave://settings/privacy, restart Brave, then try again.'
+      : "This browser couldn't reach its push service. Some Chromium builds, VPNs and firewalls block it; try again, or use another browser.",
+  );
+}
+
 /**
  * Asks for permission and subscribes this browser with the machine's VAPID
  * key. Call it straight from a tap: Safari asks only then.
@@ -110,7 +120,11 @@ export async function subscribeDevice(publicKey: string): Promise<{ endpoint: st
     await sub.unsubscribe();
     sub = null;
   }
-  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  try {
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  } catch (err) {
+    throw subscribeProblem(err, "brave" in navigator);
+  }
   const json = sub.toJSON();
   const p256dh = json.keys?.["p256dh"];
   const auth = json.keys?.["auth"];

@@ -83,15 +83,11 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
   };
 
   return (
-    <div className="mt-4 border-t border-line pt-4">
+    <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-ui-section font-medium">Push to your devices</h3>
-          <p className="mt-0.5 text-ui-body text-ink-2">
-            When an agent wants you or finishes, every device here gets a notification, even with the console closed.
-            Tapping it opens the box.
-          </p>
-        </div>
+        <p className="min-w-0 text-ui-body text-ink-2">
+          Get told when an agent wants you or finishes, even with the console closed.
+        </p>
         {support === "ok" &&
           (subscribedHere && thisId ? (
             <button type="button" disabled={busy} onClick={() => void remove(thisId)} className={button}>

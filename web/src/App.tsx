@@ -1324,6 +1324,7 @@ export function App() {
           {route.page === "access" && (
             <AccessPage
               keysSeq={keyRefreshSeq}
+              tailscale={session?.auth_method === "tailscale" ? session.tailscale : undefined}
               onCreateKey={() => {
                 setOverlay({ kind: "createKey" });
               }}

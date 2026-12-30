@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { b64urlToBytes, deviceName, isIOS, pushDeviceId, pushSupport, type PushEnv } from "./push.ts";
+import { b64urlToBytes, deviceName, isIOS, pushDeviceId, pushSupport, subscribeProblem, type PushEnv } from "./push.ts";
 
 const ok: PushEnv = { secure: true, serviceWorker: true, pushManager: true, ios: false, standalone: false };
 
@@ -29,6 +29,14 @@ test("devices are named from the user agent", () => {
   assert.equal(isIOS(ipad, 5), true);
   assert.equal(isIOS(ipad, 0), false);
   assert.equal(isIOS(pixel, 5), false);
+});
+
+test("a push service that fails says what to do, in Brave which setting", () => {
+  const abort = new DOMException("Registration failed - push service error", "AbortError");
+  assert.match(String(subscribeProblem(abort, true)), /brave:\/\/settings\/privacy/);
+  assert.match(String(subscribeProblem(abort, false)), /couldn't reach its push service/);
+  const other = new Error("no");
+  assert.equal(subscribeProblem(other, true), other);
 });
 
 test("the VAPID key decodes from base64url, with or without padding", () => {

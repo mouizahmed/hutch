@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Cell } from "react-aria-components";
-import { api, errText, type APIToken, type BrowserSession, type NotifyTestResult } from "../lib/api";
-import { stillNotified, tailscaleAllowed } from "../lib/access";
+import { api, errText, type APIToken, type BrowserSession, type NotifyTestResult, type TailscaleIdentity } from "../lib/api";
+import { letsIn, stillNotified, tailscaleAllowed } from "../lib/access";
 import { copyText } from "../lib/clipboard";
 import { useLoad } from "../lib/hooks";
 import { deviceName } from "../lib/push";
@@ -9,11 +9,12 @@ import { DataRow, DataTable } from "./DataTable";
 import { PixelCopy as Copy, PixelPlus as Plus } from "./PixelIcons";
 import { PushDevices } from "./PushDevices";
 
-/** Everything that can get into the machine, and the devices it notifies. */
+/** Who can get in over the network, and the devices it notifies. */
 export function AccessPage({
   onCreateKey,
   onSignedOut,
   keysSeq,
+  tailscale,
   onNotify,
 }: {
   onCreateKey: () => void;
@@ -21,14 +22,16 @@ export function AccessPage({
   onSignedOut: (notice: string) => Promise<void>;
   /** Changes when a key was made. */
   keysSeq: number;
+  /** Who Tailscale signed this browser in as; undefined when a session did. */
+  tailscale: TailscaleIdentity | undefined;
   onNotify: (msg: string) => void;
 }) {
   return (
     <div className="w-full space-y-8">
       <h1 className="text-ui-title font-medium tracking-[-0.01em]">Access</h1>
+      <TailscaleLogins tailscale={tailscale} />
       <Sessions onSignedOut={onSignedOut} onNotify={onNotify} />
       <APIKeys key={keysSeq} onCreateKey={onCreateKey} onNotify={onNotify} />
-      <OtherWaysIn />
       <Notifications onNotify={onNotify} />
     </div>
   );
@@ -36,11 +39,20 @@ export function AccessPage({
 
 const rowButton = "ui-button border border-line-2 bg-bg px-4 whitespace-nowrap text-err data-hovered:border-err-line data-hovered:bg-err-bg";
 
+// A phone has room for a row's name and its button; the rest goes under the name.
+const wide = "max-md:hidden";
+
 function at(iso: string | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "never";
 }
 
-function Sessions({ onSignedOut, onNotify }: { onSignedOut: (notice: string) => Promise<void>; onNotify: (msg: string) => void }) {
+function Sessions({
+  onSignedOut,
+  onNotify,
+}: {
+  onSignedOut: (notice: string) => Promise<void>;
+  onNotify: (msg: string) => void;
+}) {
   const [load, reload] = useLoad(() => api.listSessions(), [], "Failed to load signed-in browsers");
   const sessions = load.data ?? [];
 
@@ -57,8 +69,6 @@ function Sessions({ onSignedOut, onNotify }: { onSignedOut: (notice: string) => 
     }
   };
 
-  // A phone has room for the browser and its button; the rest goes under the name.
-  const wide = "max-md:hidden";
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -80,7 +90,7 @@ function Sessions({ onSignedOut, onNotify }: { onSignedOut: (notice: string) => 
           { header: "Actions", srOnly: true, right: true },
         ]}
         loading={load.status === "loading" && sessions.length === 0}
-        empty={sessions.length === 0 ? (load.status === "error" ? load.error : "No browser is signed in with a link or a key.") : null}
+        empty={sessions.length === 0 ? (load.status === "error" ? load.error : "No link or key sign-ins.") : null}
       >
         {sessions.map((s: BrowserSession) => (
           <DataRow key={s.id}>
@@ -114,7 +124,6 @@ function Sessions({ onSignedOut, onNotify }: { onSignedOut: (notice: string) => 
 function APIKeys({ onCreateKey, onNotify }: { onCreateKey: () => void; onNotify: (msg: string) => void }) {
   const [load, reload] = useLoad(() => api.listTokens(), [], "Failed to load API keys");
   const tokens = load.data ?? [];
-  const loading = load.status === "loading";
 
   const handleRevoke = async (tok: APIToken) => {
     try {
@@ -140,11 +149,77 @@ function APIKeys({ onCreateKey, onNotify }: { onCreateKey: () => void; onNotify:
         </button>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-surface px-5 py-2">
+      <DataTable
+        label="API keys"
+        columns={[
+          { header: "Name" },
+          { header: "Scopes", className: wide },
+          { header: "Boxes", className: wide },
+          { header: "Profiles", className: wide },
+          { header: "Last used", className: wide },
+          { header: "Expires", className: wide },
+          { header: "Actions", srOnly: true, right: true },
+        ]}
+        loading={load.status === "loading" && tokens.length === 0}
+        empty={tokens.length === 0 ? (load.status === "error" ? load.error : "No API keys.") : null}
+      >
+        {tokens.map((tok) => {
+          const boxes = tok.boxes?.join(", ") || "all";
+          const profiles = tok.profiles ? tok.profiles.join(", ") || "none" : "all";
+          const expires = tok.expires ? new Date(tok.expires).toLocaleDateString() : "never";
+          return (
+            <DataRow key={tok.id}>
+              <Cell>
+                <div className="font-mono text-ui-body font-medium break-words text-ink">{tok.name}</div>
+                <div className="font-mono text-ui-caption text-ink-3">
+                  {tok.id} · created {new Date(tok.created).toLocaleDateString()}
+                </div>
+                <div className="font-mono text-ui-caption break-words text-ink-3 md:hidden">
+                  {[
+                    `scopes ${tok.scopes.join(", ")}`,
+                    `boxes ${boxes}`,
+                    `profiles ${profiles}`,
+                    `last used ${at(tok.last_used)}`,
+                    `expires ${expires}`,
+                  ].map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
+                </div>
+              </Cell>
+              <Cell className={wide}>
+                <div className="flex flex-wrap gap-1">
+                  {tok.scopes.map((sc) => (
+                    <span
+                      key={sc}
+                      className="rounded-[2px] border border-line-2 bg-bg px-1.5 py-0.5 font-mono text-ui-caption text-ink-2"
+                    >
+                      {sc}
+                    </span>
+                  ))}
+                </div>
+              </Cell>
+              <Cell className={`font-mono text-ui-meta text-ink-2 ${wide}`}>{boxes}</Cell>
+              <Cell className={`font-mono text-ui-meta text-ink-2 ${wide}`}>{profiles}</Cell>
+              <Cell className={`text-ui-meta text-ink-2 ${wide}`}>{at(tok.last_used)}</Cell>
+              <Cell className={`text-ui-meta text-ink-2 ${wide}`}>{expires}</Cell>
+              <Cell className="text-right">
+                <button
+                  type="button"
+                  onClick={() => void handleRevoke(tok)}
+                  className="ui-button border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg"
+                >
+                  Revoke
+                </button>
+              </Cell>
+            </DataRow>
+          );
+        })}
+      </DataTable>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-surface p-4">
         <div>
           <h3 className="text-ui-section font-medium">MCP client</h3>
           <p className="mt-1 text-ui-meta text-ink-2">
-            Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
+            Needs an API key in <code>HUTCH_API_TOKEN</code>.
           </p>
         </div>
         <button
@@ -157,92 +232,26 @@ function APIKeys({ onCreateKey, onNotify }: { onCreateKey: () => void; onNotify:
           Copy MCP config
         </button>
       </div>
-
-      <DataTable
-        label="API keys"
-        columns={[
-          { header: "Name" },
-          { header: "Scopes" },
-          { header: "Boxes" },
-          { header: "Profiles" },
-          { header: "Last used" },
-          { header: "Expires" },
-          { header: "", right: true },
-        ]}
-        loading={tokens.length === 0 && loading}
-        empty={tokens.length === 0 ? (load.status === "error" ? load.error : "No API keys created yet.") : null}
-      >
-        {tokens.map((tok) => (
-          <DataRow key={tok.id}>
-            <Cell>
-              <div className="font-mono text-ui-body font-medium text-ink">{tok.name}</div>
-              <div className="font-mono text-ui-caption text-ink-3">
-                {tok.id} · created {new Date(tok.created).toLocaleDateString()}
-              </div>
-            </Cell>
-            <Cell>
-              <div className="flex flex-wrap gap-1">
-                {tok.scopes.map((sc) => (
-                  <span
-                    key={sc}
-                    className="rounded-[2px] border border-line-2 bg-bg px-1.5 py-0.5 font-mono text-ui-caption text-ink-2"
-                  >
-                    {sc}
-                  </span>
-                ))}
-              </div>
-            </Cell>
-            <Cell className="font-mono text-ui-meta text-ink-2">
-              {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
-            </Cell>
-            <Cell className="font-mono text-ui-meta text-ink-2">
-              {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
-            </Cell>
-            <Cell className="text-ui-meta text-ink-2">
-              {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
-            </Cell>
-            <Cell className="text-ui-meta text-ink-2">
-              {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
-            </Cell>
-            <Cell className="text-right">
-              <button
-                type="button"
-                onClick={() => void handleRevoke(tok)}
-                className="ui-button border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg"
-              >
-                Revoke
-              </button>
-            </Cell>
-          </DataRow>
-        ))}
-      </DataTable>
-      <p className="mt-3 font-mono text-ui-meta text-ink-3">
-        Scopes: boxes:read · boxes:write · exec · run · events · logins · admin (admin implies all).
-      </p>
     </section>
   );
 }
 
-function OtherWaysIn() {
+function TailscaleLogins({ tailscale }: { tailscale: TailscaleIdentity | undefined }) {
   const [load] = useLoad(() => api.explainConfig(), [], "Failed to read api.tailscale_allow");
-  const allowed = load.data && tailscaleAllowed(load.data.settings);
+  const allowed = load.data ? tailscaleAllowed(load.data.settings) : [];
+  if (load.status !== "error" && allowed.length === 0) return null;
   return (
-    <section className="rounded-[2px] bg-surface p-4 text-ui-body text-ink-2">
-      <h2 className="text-ui-section font-medium text-ink">Other ways in</h2>
-      <p className="mt-2">
-        Tailscale:{" "}
-        <span className="font-mono break-all text-ink">
-          {load.status === "error" ? load.error : allowed ? allowed.join(", ") || "none" : "..."}
-        </span>
-      </p>
-      <p className="mt-0.5 text-ui-meta">
-        The logins and tags in <code className="font-mono">api.tailscale_allow</code> stay signed in. Remove them there or
-        in Tailscale.
-      </p>
-      <p className="mt-3">
-        Anyone with SSH access to the machine has full control through the <code className="font-mono text-ink">hutch</code>{" "}
-        CLI and <code className="font-mono text-ink">hutch mcp</code>. Remove them on the server.
-      </p>
+    <section>
+      <h2 className="mb-3 text-ui-section font-medium">Tailscale</h2>
+      <div className="space-y-1 rounded-[2px] bg-surface p-4 text-ui-body break-words text-ink" title="api.tailscale_allow">
+        {load.status === "error" && load.error}
+        {allowed.map((entry) => (
+          <div key={entry}>
+            {entry}
+            {letsIn(entry, tailscale) && <span className="ml-2 text-ui-meta text-ink-3">(this browser)</span>}
+          </div>
+        ))}
+      </div>
     </section>
   );
 }
@@ -270,15 +279,9 @@ function Notifications({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   return (
-    <section className="rounded-[2px] bg-surface p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-ui-section font-medium">Notifications</h2>
-          <p className="mt-0.5 text-ui-body text-ink-2">
-            Send a test event through <code className="font-mono text-ink">notify.command</code> from{" "}
-            <code className="font-mono text-ink">user.toml</code>, when it&apos;s set, and to every device below.
-          </p>
-        </div>
+    <section>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-ui-section font-medium">Notifications</h2>
         <button
           type="button"
           disabled={testingNotify}
@@ -288,53 +291,54 @@ function Notifications({ onNotify }: { onNotify: (msg: string) => void }) {
           {testingNotify ? "Sending..." : "Send test"}
         </button>
       </div>
+      <div className="rounded-[2px] bg-surface p-4">
+        <PushDevices onNotify={onNotify} refresh={pushRefresh} />
 
-      {notifyError && (
-        <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
-          {notifyError}
-        </div>
-      )}
-
-      {notifyResult && (
-        <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-ui-meta">
-          {notifyResult.command ? (
-            <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
-              notify.command exit status: {notifyResult.exit_code}
-              {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
-            </div>
-          ) : (
-            <div className="text-ink-3">notify.command isn&apos;t set.</div>
-          )}
-          <div className={(notifyResult.push.errors?.length ?? 0) > 0 ? "text-err" : "text-ink"}>
-            {notifyResult.push.devices > 0
-              ? `Web Push: sent to ${notifyResult.push.sent} of ${notifyResult.push.devices} device(s)` +
-                (notifyResult.push.dropped > 0 ? `, dropped ${notifyResult.push.dropped} expired` : "")
-              : "Web Push: no device is subscribed."}
-            {notifyResult.push.errors?.map((e) => (
-              <div key={e} className="break-words">
-                {e}
-              </div>
-            ))}
+        {notifyError && (
+          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
+            {notifyError}
           </div>
-          {notifyResult.stdout && (
-            <div>
-              <div className="text-ink-3">stdout</div>
-              <pre className="mt-0.5 whitespace-pre-wrap break-words text-ink">{notifyResult.stdout}</pre>
-            </div>
-          )}
-          {notifyResult.stderr && (
-            <div>
-              <div className="text-ink-3">stderr</div>
-              <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
-            </div>
-          )}
-          {notifyResult.command && !notifyResult.stdout && !notifyResult.stderr && (
-            <div className="text-ink-3">(no output)</div>
-          )}
-        </div>
-      )}
+        )}
 
-      <PushDevices onNotify={onNotify} refresh={pushRefresh} />
+        {notifyResult && (
+          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-ui-meta">
+            {notifyResult.command ? (
+              <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
+                notify.command exit status: {notifyResult.exit_code}
+                {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
+              </div>
+            ) : (
+              <div className="text-ink-3">notify.command isn&apos;t set.</div>
+            )}
+            <div className={(notifyResult.push.errors?.length ?? 0) > 0 ? "text-err" : "text-ink"}>
+              {notifyResult.push.devices > 0
+                ? `Web Push: sent to ${notifyResult.push.sent} of ${notifyResult.push.devices} device(s)` +
+                  (notifyResult.push.dropped > 0 ? `, dropped ${notifyResult.push.dropped} expired` : "")
+                : "Web Push: no device is subscribed."}
+              {notifyResult.push.errors?.map((e) => (
+                <div key={e} className="break-words">
+                  {e}
+                </div>
+              ))}
+            </div>
+            {notifyResult.stdout && (
+              <div>
+                <div className="text-ink-3">stdout</div>
+                <pre className="mt-0.5 whitespace-pre-wrap break-words text-ink">{notifyResult.stdout}</pre>
+              </div>
+            )}
+            {notifyResult.stderr && (
+              <div>
+                <div className="text-ink-3">stderr</div>
+                <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
+              </div>
+            )}
+            {notifyResult.command && !notifyResult.stdout && !notifyResult.stderr && (
+              <div className="text-ink-3">(no output)</div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
