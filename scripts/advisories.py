@@ -16,6 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Behind the newest release. Firecracker patches each minor release for 6 months.
 MAX_DAYS = 180
 MAX_KERNEL_RELEASES = 8  # behind the newest of its long-term line, about two months
+MAX_CHROME_MAJORS = 1  # behind stable, which gets one about every four weeks
 
 INSTALL = "cmd/hutch/install.go"
 TOOLS = "internal/agents/tools.sh"
@@ -121,7 +122,7 @@ def chrome():
     version = pin(TOOLS, r"chrome-for-testing-public/([\d.]+)/")
     stable = fetch("https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json")
     stable = stable["channels"]["Stable"]["version"]
-    if numbers(stable)[0] > numbers(version)[0]:
+    if numbers(stable)[0] - numbers(version)[0] > MAX_CHROME_MAJORS:
         yield f"Stable is {stable}"
 
 
