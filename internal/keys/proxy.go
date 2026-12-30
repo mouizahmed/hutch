@@ -438,7 +438,9 @@ func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	in := buffered(conn, buf)
 	if up != nil {
-		tunnel(in, up)
+		if err := tunnel(in, up, h.egress.tunnelName(host, port, h.allow)); err != nil {
+			log.Printf("keys proxy: %s: cut the tunnel to %s: %v", h.box, r.Host, err)
+		}
 		return
 	}
 	h.p.intercept(in, h.box, host, r.Host, h.allow)
@@ -454,16 +456,35 @@ func buffered(conn net.Conn, buf *bufio.ReadWriter) net.Conn {
 	return &prefixConn{Conn: conn, r: io.MultiReader(bytes.NewReader(bytes.Clone(b)), conn)}
 }
 
-func tunnel(conn, up net.Conn) {
+// tunnel copies both ways. With a name, nothing of conn's reaches up unless
+// namedFor passes it, and its error is returned.
+func tunnel(conn, up net.Conn, name string) error {
 	defer conn.Close()
 	defer up.Close()
+	refused := make(chan error, 1)
 	go func() {
-		io.Copy(up, conn)
+		var from io.Reader = conn
+		if name != "" {
+			var err error
+			if from, err = namedFor(conn, name); err != nil {
+				refused <- err
+				conn.Close()
+				up.Close()
+				return
+			}
+		}
+		io.Copy(up, from)
 		if c, ok := up.(interface{ CloseWrite() error }); ok {
 			c.CloseWrite()
 		}
 	}()
 	io.Copy(conn, up)
+	select {
+	case err := <-refused:
+		return err
+	default:
+		return nil
+	}
 }
 
 func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []string) {
