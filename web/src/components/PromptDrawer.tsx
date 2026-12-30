@@ -6,7 +6,7 @@ import { EffortSelect, ModelPicker, ProviderSelect } from "./ModelFields";
 import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
 import { SidePanel } from "./SidePanel";
-import { Spinner } from "./Loading";
+import { SkeletonText, Spinner } from "./Loading";
 import { ago } from "../lib/ago";
 import { conversationSteps, type RunStep } from "../lib/run";
 import { useRuns } from "../lib/runs";
@@ -152,6 +152,9 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         {steps.map((step, i) => (
           <Step key={i} step={step} />
         ))}
+        {!error && !starting && (!loaded || conversation.some((r) => r.state !== "running" && !events[r.id])) && (
+          <SkeletonText lines={4} label="Loading the conversation" className="py-1" />
+        )}
         {(running || starting) && (
           <div role="status" className="flex items-center gap-2 text-ui-meta text-ink-3">
             <Spinner className="text-accent" />

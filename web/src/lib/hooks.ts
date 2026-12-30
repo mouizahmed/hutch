@@ -34,9 +34,9 @@ export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallba
   return [load, reload];
 }
 
-/** useProfiles is the credential profiles, or none while loading or when the caller can't list them. */
-export function useProfiles(refreshSeq?: number): CredentialProfile[] {
-  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+/** useProfiles is the credential profiles: null while loading, none when the caller can't list them. */
+export function useProfiles(refreshSeq?: number): CredentialProfile[] | null {
+  const [profiles, setProfiles] = useState<CredentialProfile[] | null>(null);
   useEffect(() => {
     let live = true;
     api.listProfiles().then(
@@ -87,9 +87,10 @@ export function useProfileModels(profile?: string): ProfileModels {
 }
 
 /** useProfileAgents is the agents signed in to in a credential profile (the
- * default one when unset), its default agent first: what a box in it can start. */
-export function useProfileAgents(profile?: string): string[] {
-  const [state, setState] = useState<{ profile: string; agents: string[] }>({ profile: "", agents: [] });
+ * default one when unset), its default agent first: what a box in it can start.
+ * null while loading. */
+export function useProfileAgents(profile?: string): string[] | null {
+  const [state, setState] = useState<{ profile: string; agents: string[] } | null>(null);
   const key = profile ?? "";
   useEffect(() => {
     let live = true;
@@ -108,7 +109,7 @@ export function useProfileAgents(profile?: string): string[] {
     };
   }, [key]);
   // Never another profile's while this one's load.
-  return state.profile === key ? state.agents : [];
+  return state?.profile === key ? state.agents : null;
 }
 
 /** useAction runs an action that can fail: busy while it runs, and its error

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, ComboBox, ListBox, ListBoxItem, Popover } from "react-aria-components";
 import { agentModels, agentProviders, defaultProvider, type ProfileModels } from "../lib/models";
 import { ComboInput } from "./ComboInput";
+import { SkeletonText } from "./Loading";
 import { PixelCheck as Check, PixelChevronDown as ChevronDown } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 
@@ -102,7 +103,7 @@ export function ModelPicker({
           renderEmptyState={() => (
             <div className="px-3 py-2 text-ui-meta text-ink-2">
               {!from.models ? (
-                "Loading models…"
+                <SkeletonText lines={4} label="Loading models" className="py-1" />
               ) : q ? (
                 <>
                   Use <span className="font-mono break-all text-ink">{shown.trim()}</span>

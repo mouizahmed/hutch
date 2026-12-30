@@ -29,9 +29,9 @@ import { ActionItem, ActionMenu } from "./Menus";
 import { NetworkCard } from "./NetworkCard";
 import { PageTabs, TabSection } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
-import { FoldingCard, SettingRow } from "./Sections";
+import { FoldingCard, SettingRow, SettingRowsSkeleton, SkeletonCard } from "./Sections";
 import { PortShareForm, ShareList } from "./PortShares";
-import { LineSpinner, Spinner } from "./Loading";
+import { LineSpinner, SkeletonField, SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
 import { useEnvironments } from "../lib/environmentNames";
 import { olderConfig } from "../lib/environments";
 
@@ -95,21 +95,22 @@ export function BoxDetailPage({
 }: BoxDetailPageProps) {
   const environment = useEnvironments().get(box.environment ?? "");
   // What its credential profile is signed in to.
-  const availableAgents = useProfileAgents(box.profile);
+  const availableAgents = useProfileAgents(box.profile) ?? [];
   const [agentNames, setAgentNames] = useState<Record<string, string>>({});
   useEffect(() => {
     let live = true;
     api.listAgents(box.profile).then(list => { if (live) setAgentNames(Object.fromEntries(list.map(a => [a.name, a.display_name || a.name]))); }).catch(() => {});
     return () => { live = false; };
   }, [box.profile]);
-  const profiles = useProfiles();
+  const profiles = useProfiles() ?? [];
   // The threads whose agents hold the login of the profile the box left.
   const [toRestart, setToRestart] = useState<Thread[]>([]);
-  const [ports, setPorts] = useState<BoxPort[]>([]);
-  const [boxKeys, setBoxKeys] = useState<APIToken[]>([]);
+  // null while they load, as the keys and the console output are.
+  const [ports, setPorts] = useState<BoxPort[] | null>(null);
+  const [boxKeys, setBoxKeys] = useState<APIToken[] | null>(null);
   const [shares, setShares] = useState<PortShare[]>([]);
   const [sharing, setSharing] = useState<number | null>(null);
-  const [cachedConsole, setCachedConsole] = useState("");
+  const [cachedConsole, setCachedConsole] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const isRunning = box.state === "running";
   // What the server refuses while the box is created: everything but delete
@@ -138,7 +139,7 @@ export function BoxDetailPage({
       api.listTokens(box.id).catch(() => []),
       api.listShares(box.id).catch(() => []),
     ]);
-    if (stRes) setPorts(stRes.ports ?? []);
+    setPorts((now) => (stRes ? (stRes.ports ?? []) : (now ?? [])));
     setBoxKeys(keysRes);
     setShares(sharesRes);
     if (!isRunning) {
@@ -187,7 +188,7 @@ export function BoxDetailPage({
   const handleRevokeKey = async (tok: APIToken) => {
     try {
       await api.deleteToken(tok.id);
-      setBoxKeys((prev) => prev.filter((k) => k.id !== tok.id));
+      setBoxKeys((prev) => prev && prev.filter((k) => k.id !== tok.id));
       onNotify(`Revoked key ${tok.name}`);
     } catch (err) {
       onNotify(errText(err, "Failed to revoke key"));
@@ -491,7 +492,9 @@ export function BoxDetailPage({
               <h2 className="text-ui-section font-medium text-ink">Listening ports</h2>
             </div>
             <div className="divide-y-2 divide-bg">
-              {ports.length === 0 ? (
+              {isRunning && !ports ? (
+                <SkeletonText lines={1} label="Loading ports" className="px-5 py-4" />
+              ) : !ports?.length ? (
                 <div className="px-5 py-4 text-ui-body text-ink-3">
                   {isRunning ? "Nothing is listening." : "Wake the box to see its ports."}
                 </div>
@@ -540,7 +543,7 @@ export function BoxDetailPage({
               onRevoked={(id) => setShares((prev) => prev.filter((sh) => sh.id !== id))}
               onNotify={onNotify}
             />
-            {ports.length > 0 && (box.inbound === "locked" || !previewListen) && (
+            {!!ports?.length && (box.inbound === "locked" || !previewListen) && (
               <div className="border-t-2 border-bg px-5 py-2.5 text-ui-meta text-ink-3">
                 {box.inbound === "locked"
                   ? "Previews and share links are off while inbound is locked, in the Network tab."
@@ -551,7 +554,11 @@ export function BoxDetailPage({
 
           {!isRunning && !creating && (
             <FoldingCard id="last-console" title="Last console output">
-              <pre className="max-h-60 overflow-auto p-5 font-mono text-ui-meta leading-5 text-ink-2">{cachedConsole || "None was kept."}</pre>
+              {cachedConsole === null ? (
+                <SkeletonText lines={4} className="p-5" />
+              ) : (
+                <pre className="max-h-60 overflow-auto p-5 font-mono text-ui-meta leading-5 text-ink-2">{cachedConsole || "None was kept."}</pre>
+              )}
             </FoldingCard>
           )}
         </TabSection>
@@ -598,7 +605,9 @@ export function BoxDetailPage({
               </ActionButton>
             </div>
             <div className="divide-y-2 divide-bg">
-              {boxKeys.length === 0 ? (
+              {!boxKeys ? (
+                <SkeletonText lines={1} label="Loading API keys" className="px-5 py-5" />
+              ) : boxKeys.length === 0 ? (
                 <div className="px-5 py-5 text-ui-body text-ink-3">
                   No keys scoped exclusively to <span className="font-mono">{box.id}</span>.
                 </div>
@@ -643,6 +652,49 @@ export function BoxDetailPage({
           </FoldingCard>
         </TabSection>
       </PageTabs>
+    </div>
+  );
+}
+
+/** The box's page until its box is here. */
+export function BoxSkeleton({ id, tab, onTab, onBack }: { id: string; tab: string | undefined; onTab: (tab: string) => void; onBack: () => void }) {
+  const active = TABS.find(([t]) => t === tab)?.[0] ?? "overview";
+  return (
+    <div role="status" aria-label="Loading box" className="w-full space-y-6">
+      <div>
+        <button type="button" onClick={onBack} className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink">
+          <ArrowLeft className="h-4 w-4" />
+          Boxes
+        </button>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="font-mono text-ui-title leading-none font-medium tracking-[-0.01em] break-all text-ink">{id}</h1>
+          <SkeletonField width="110px" />
+        </div>
+      </div>
+      <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
+        <div className="space-y-2.5 px-5 py-4">
+          <SkeletonLine width="88px" className="h-[14px]" />
+          <SkeletonLine width="180px" className="opacity-60" />
+        </div>
+        <div className="flex h-17 items-center px-5">
+          <SkeletonLine width="220px" className="opacity-60" />
+        </div>
+      </div>
+      <PageTabs label="Box sections" tabs={TABS} active={active} onChange={onTab} />
+      {active === "overview" ? (
+        <>
+          <SkeletonCard title="Threads">
+            <SkeletonList rows={2} rowClassName="flex min-h-15 flex-col justify-center px-5" />
+          </SkeletonCard>
+          <SkeletonCard title="Listening ports">
+            <SkeletonText lines={1} className="px-5 py-4" />
+          </SkeletonCard>
+        </>
+      ) : (
+        <SkeletonCard title={active === "network" ? "Network" : "Settings"}>
+          <SettingRowsSkeleton rows={2} />
+        </SkeletonCard>
+      )}
     </div>
   );
 }

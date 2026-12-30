@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, APIError, errText } from "../lib/api";
 import { assemble, parseConflicts, resolved, type Choice, type ConflictBlock } from "../lib/conflicts";
+import { SkeletonText } from "./Loading";
 import { PixelChevronRight as ChevronRight } from "./PixelIcons";
 
 const OPTIONS: Array<{ take: Exclude<Choice["take"], "edit">; label: (o: string, t: string) => string }> = [
@@ -82,7 +83,12 @@ export function MergeEditor({
 
   const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] bg-surface lg:max-h-none lg:min-h-0";
   if (error && !file) return <div className={`${frame} p-3 text-ui-body text-err`}>{error}</div>;
-  if (!file) return <div className={`${frame} p-3 text-ui-body text-ink-3`}>Reading {path}...</div>;
+  if (!file)
+    return (
+      <div className={`${frame} p-3`}>
+        <SkeletonText lines={8} label={`Loading ${path}`} />
+      </div>
+    );
   if (blocks.length === 0) {
     return (
       <div className={`${frame} p-3 text-ui-body text-ink-2`}>

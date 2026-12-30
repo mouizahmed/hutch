@@ -66,7 +66,7 @@ export function BoxesPage({
   const [environment, environmentSelect] = useFilter("All environments", [
     ...[...new Set([...[...environments.values()].map((e) => e.slug), ...boxes.map(slug).filter(Boolean)])].sort((a, b) => a.localeCompare(b)).map((e) => ({ value: e, label: e })),
     ...(boxes.some((b) => !b.environment) ? [{ value: NONE, label: "No environment" }] : []),
-  ]);
+  ], !loaded);
   const [group, groupSelect] = useFilter("Any state", GROUPS);
   const profiles = new Set(boxes.map((b) => b.profile)).size > 1;
   const machines = boxes.some((b) => b.machine);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText, rootRepo, type Environment, type RecipeImport, type RecipeImportSource } from "../lib/api";
 import { isGitHubRepo, remoteRepo } from "../lib/environments";
+import { SkeletonText } from "./Loading";
 import { ModalFrame } from "./Modals";
 import { RefPicker } from "./RefPicker";
 import { RepoInput, useGitHubRepos } from "./RepoPicker";
@@ -80,9 +81,7 @@ export function ImportRecipeModal({
           </>
         )}
         {from && !shown && (
-          <p role="status" className="text-ui-body text-ink-3">
-            Looking for recipe files...
-          </p>
+          <SkeletonText lines={3} label="Looking for recipe files" className="-mx-5 border-y-2 border-bg px-5 py-3" />
         )}
         {shown?.error && (
           <p role="alert" className="text-ui-body text-err">

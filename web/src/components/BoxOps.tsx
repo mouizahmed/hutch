@@ -9,7 +9,7 @@ import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { api, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Worker, errText } from "../lib/api";
 import { useBackground } from "../lib/dialogs";
-import { LineSpinner } from "./Loading";
+import { LineSpinner, SkeletonText } from "./Loading";
 
 const inputCls = "ui-input w-full";
 const labelCls = "mb-1.5 block text-ui-meta font-medium text-ink-2";
@@ -427,6 +427,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runs, setRuns] = useState<ExecRun[]>([]);
+  const [reading, setReading] = useState(() => loadSaved(box.id).length > 0);
   const [histIdx, setHistIdx] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -451,6 +452,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
       ),
     ).then((found) => {
       if (!live) return;
+      setReading(false);
       const kept = found.filter((r): r is ExecRun => r !== null);
       saveRuns(box.id, kept.map((r) => ({ id: r.id ?? "", command: r.command, dir: r.dir })));
       setRuns((prev) => [...kept, ...prev]);
@@ -551,7 +553,8 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
         </button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-5">
-        {runs.length === 0 && !error && (
+        {reading && <SkeletonText lines={3} label="Loading earlier runs" className="rounded-[2px] bg-surface p-3.5" />}
+        {runs.length === 0 && !error && !reading && (
           <div className="text-ui-body text-ink-3">
             Runs with <span className="font-mono">sh -lc</span>; stdout, stderr and the exit code come back when it
             finishes. A command is killed after its timeout (default 300 s, at most 3600). A detached run returns at

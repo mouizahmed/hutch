@@ -4,7 +4,7 @@ import { api, APIError, errText, type Environment, type EnvironmentRecipeFile, t
 import { RECIPE_FILES } from "../lib/environments";
 import { IconButton, RemoveButton } from "./Buttons";
 import { ImportRecipeModal } from "./ImportRecipe";
-import { SkeletonLine } from "./Loading";
+import { SkeletonField, SkeletonText } from "./Loading";
 import { PixelChevronDown as ChevronDown, PixelPencil as Pencil, PixelPlus as Plus } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 
@@ -183,6 +183,7 @@ export function RecipeCard({
               </Popover>
             </MenuTrigger>
           )}
+          {!revisions && !error && <SkeletonField width="220px" />}
           {newest && (
             <PixelSelect
               ariaLabel="Revision"
@@ -293,13 +294,7 @@ export function RecipeCard({
             ) : current?.binary ? (
               `${tab} isn't text.`
             ) : (
-              !loaded &&
-              !error && (
-                <div role="status" aria-label="Loading recipe file" className="space-y-2.5">
-                  <SkeletonLine width="45%" className="h-[11px]" />
-                  <SkeletonLine width="60%" className="h-[11px]" />
-                </div>
-              )
+              !loaded && !error && <SkeletonText lines={8} label="Loading recipe file" className="py-1" />
             )}
           </div>
         )}

@@ -42,7 +42,7 @@ export function AddEnvironmentModal({
   onStartCreate: (req: NewEnvironment) => Promise<void>;
 }) {
   const github = useGitHubRepos();
-  const profiles = useProfiles();
+  const profiles = useProfiles() ?? [];
   const [withRepos, setWithRepos] = useState(true);
   const [rows, setRows] = useState<Row[]>([{ key: 0, repo: "", path: null }]);
   // Until one is chosen, the main account, as hutchd takes.

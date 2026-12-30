@@ -16,7 +16,7 @@ import {
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile, errText } from "../lib/api";
-import { Loading } from "./Loading";
+import { SkeletonField, SkeletonLine, SkeletonText } from "./Loading";
 import { ActionItem, ActionMenu } from "./Menus";
 import { OpenTab, OpenTabs } from "./OpenTabs";
 import { WakeGate } from "./WakeGate";
@@ -462,7 +462,7 @@ export function FileBrowser({
   if (!isRunning) {
     return (
       <div className="w-full">
-        <Header box={box} onBack={onBack} />
+        <Header id={box.id} onBack={onBack} />
         <WakeGate box={box} action="Wake and open files" onWake={onWake}>
           Files are read from the running box.
           {files.length > 0 && ` ${files.length} open file${files.length === 1 ? " is" : "s are"} kept here until you come back.`}
@@ -473,7 +473,7 @@ export function FileBrowser({
 
   return (
     <div className="flex h-[calc(100dvh-6rem)] min-h-[420px] w-full flex-col lg:h-[calc(100dvh-4rem)]">
-      <Header box={box} onBack={onBack}>
+      <Header id={box.id} onBack={onBack}>
         {files.length > 0 && (
           <button type="button" onClick={() => setTreeOpen((v) => !v)} className="inline-flex ui-button-secondary items-center gap-2 px-4 md:hidden">
             <ListIcon className="h-5 w-5" />
@@ -616,18 +616,51 @@ export function FileBrowser({
   );
 }
 
-function Header({ box, onBack, children }: { box: Box; onBack: () => void; children?: React.ReactNode | undefined }) {
+function Header({ id, onBack, children }: { id: string; onBack: () => void; children?: React.ReactNode | undefined }) {
   return (
     <>
       <button type="button" onClick={onBack} className="mb-3 inline-flex shrink-0 items-center gap-1.5 self-start text-ui-body text-ink-2 hover:text-ink">
         <ArrowLeft className="h-4 w-4" />
-        {box.id}
+        {id}
       </button>
       <div className="mb-6 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-4">
         <h1 className="font-mono text-ui-title leading-none font-medium tracking-[-0.01em] text-ink">Files</h1>
         <div className="flex items-center gap-2">{children}</div>
       </div>
     </>
+  );
+}
+
+function TreeSkeleton({ rows, depth }: { rows: number; depth: number }) {
+  return (
+    <div role="status" aria-label="Loading files" style={{ paddingLeft: `${8 + depth * 14}px` }}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex h-8 items-center gap-1.5 pr-3 pl-6.5">
+          <SkeletonLine width="16px" className="h-4 shrink-0" />
+          <SkeletonLine width={["42%", "58%", "34%", "50%"][i % 4]} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The page until its box is here. */
+export function FilesSkeleton({ id, onBack }: { id: string; onBack: () => void }) {
+  return (
+    <div role="status" aria-label="Loading files" className="flex h-[calc(100dvh-6rem)] min-h-[420px] w-full flex-col lg:h-[calc(100dvh-4rem)]">
+      <Header id={id} onBack={onBack}>
+        <SkeletonField width="100px" />
+      </Header>
+      <div className="flex min-h-0 flex-1 gap-[2px]">
+        <div className="w-full rounded-[2px] bg-surface md:w-[320px] md:shrink-0">
+          <div className="flex h-10 items-center border-b-2 border-bg pl-3 font-mono text-ui-meta text-ink-2">/workspace</div>
+          <div className="py-1">
+            <TreeSkeleton rows={10} depth={0} />
+          </div>
+        </div>
+        <div className="hidden min-w-0 flex-1 rounded-[2px] bg-surface md:block" />
+      </div>
+    </div>
   );
 }
 
@@ -676,9 +709,7 @@ function TreeLevel({
   const pad = { paddingLeft: `${8 + depth * 14}px` };
   if (!d || (d.loading && d.entries.length === 0)) {
     return (
-      <div style={pad} className="py-1">
-        <Loading inline />
-      </div>
+      <TreeSkeleton rows={depth ? 3 : 10} depth={depth} />
     );
   }
   if (d.error) {
@@ -835,7 +866,7 @@ function EditorPane({
   };
 
   if (file.loading) {
-    return <div className="flex-1 p-3 text-ui-body text-ink-3">Reading {file.path}...</div>;
+    return <SkeletonText lines={12} label={`Loading ${file.path}`} className="flex-1 p-3" />;
   }
   if (file.error) {
     return (

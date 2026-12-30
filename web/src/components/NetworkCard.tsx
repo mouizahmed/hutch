@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { PixelClose as X } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { SettingRow } from "./Sections";
+import { SettingRow, SettingRowsSkeleton } from "./Sections";
 import { api, errText, type Box, type EgressMode, type InboundMode } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { normalizeDomain } from "../lib/domain";
@@ -121,9 +121,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           </button>
         </div>
       ) : !form ? (
-        <div role="status" className="p-5 text-ui-meta text-ink-3">
-          Loading...
-        </div>
+        <SettingRowsSkeleton rows={2} />
       ) : (
       <div className="divide-y-2 divide-bg">
         {form.changedElsewhere && (

@@ -83,7 +83,7 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
   }, [repo, path]);
 
   if (error) return <div className="p-3 text-ui-body text-err">{error}</div>;
-  if (!blame) return <div className="p-3 text-ui-body text-ink-3">Reading blame...</div>;
+  if (!blame) return <SkeletonText lines={12} label="Loading blame" className="p-3" />;
   if (blame.lines.length === 0) return <div className="p-3 text-ui-body text-ink-3">Empty file.</div>;
 
   // Runs of consecutive lines from the same commit share one label and a band.

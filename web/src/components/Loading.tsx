@@ -106,15 +106,39 @@ export function SkeletonLine({ width = "100%", className = "" }: { width?: strin
   return <span aria-hidden className={`skeleton skeleton-line block rounded-[2px] ${className}`} style={{ width }} />;
 }
 
+/** SkeletonField is a select, an input or a button on its way, with the frame the real one has. */
+export function SkeletonField({ width, className = "" }: { width?: string | undefined; className?: string | undefined }) {
+  return (
+    <span aria-hidden className={`ui-field flex shrink-0 items-center border border-line-2 bg-bg px-3.5 ${className}`} style={{ width }}>
+      <SkeletonLine width="70%" />
+    </span>
+  );
+}
+
+/** SkeletonIcon is an icon button on its way. */
+export function SkeletonIcon() {
+  return (
+    <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center">
+      <SkeletonLine width="20px" className="h-5" />
+    </span>
+  );
+}
+
 /** Widths that look like real text when lines are stacked. */
 const WIDTHS = ["72%", "48%", "86%", "60%", "38%", "78%", "54%", "66%"];
 
 /** SkeletonText is a few lines of prose or code. */
-export function SkeletonText({ lines = 3, className = "" }: { lines?: number | undefined; className?: string | undefined }) {
+export function SkeletonText({ lines = 3, label = "Loading", className = "" }: { lines?: number | undefined; label?: string | undefined; className?: string | undefined }) {
   return (
-    <div role="status" aria-label="Loading" className={`space-y-2.5 ${className}`}>
+    <div role="status" aria-label={label} className={`space-y-2.5 ${className}`}>
       {Array.from({ length: lines }, (_, i) => (
-        <SkeletonLine key={i} width={WIDTHS[i % WIDTHS.length]} />
+        lines === 1 ? (
+          <div key={i} className="flex h-[1.5em] items-center text-ui-body">
+            <SkeletonLine width="min(240px, 72%)" />
+          </div>
+        ) : (
+          <SkeletonLine key={i} width={WIDTHS[i % WIDTHS.length]} />
+        )
       ))}
     </div>
   );
@@ -126,8 +150,8 @@ export function SkeletonList({ rows = 3, className = "", rowClassName = "px-4 py
     <div role="status" aria-label="Loading" className={`divide-y-2 divide-bg ${className}`}>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className={`space-y-2 ${rowClassName}`}>
-          <SkeletonLine width={WIDTHS[(i * 3) % WIDTHS.length]} />
-          <SkeletonLine width={WIDTHS[(i * 3 + 4) % WIDTHS.length]} className="opacity-60" />
+          <SkeletonLine width={WIDTHS[(i * 3) % WIDTHS.length]} className="max-w-[320px]" />
+          <SkeletonLine width={WIDTHS[(i * 3 + 4) % WIDTHS.length]} className="max-w-[240px] opacity-60" />
         </div>
       ))}
     </div>

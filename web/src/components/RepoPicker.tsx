@@ -3,6 +3,7 @@ import { Button, ComboBox, ListBox, ListBoxItem, Popover } from "react-aria-comp
 import { api, errText, type EnvironmentRepo, type GitHubRepo } from "../lib/api";
 import { normalizeRepo, remoteRepo } from "../lib/environments";
 import { ComboInput } from "./ComboInput";
+import { SkeletonText } from "./Loading";
 import {
   PixelCheck as Check,
   PixelChevronDown as ChevronDown,
@@ -166,6 +167,8 @@ function RepoSearch({
                 <>
                   Use <span className="font-mono break-all text-ink">{url}</span>
                 </>
+              ) : github.loading && !github.repos.length ? (
+                <SkeletonText lines={4} label="Loading repositories" className="py-1" />
               ) : (
                 "No matching repositories. Paste a Git URL to use another one."
               )}

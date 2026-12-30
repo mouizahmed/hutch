@@ -39,7 +39,7 @@ import { useAction, useLoad, useOpenModal, useProfileAgents, useProfileModels } 
 import { withheldSummary } from "../lib/configEffective";
 import { askedLogins, offeredLogins, ownLogins } from "../lib/logins";
 import { consoleAfterHandover } from "../lib/fleet";
-import { Spinner } from "./Loading";
+import { SkeletonField, SkeletonText, Spinner } from "./Loading";
 import { useEnvironmentName } from "../lib/environmentNames";
 
 export function ModalFrame({
@@ -193,9 +193,11 @@ export function CreateBoxModal({
   const sourceBox = sourceType === "box" ? copyOf : sourceType === "live" ? liveBox : "";
   const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
   const listProfile = profile || sourceProfile || environmentProfile || "";
-  const agents = useProfileAgents(listProfile);
+  const agentList = useProfileAgents(listProfile);
+  const agents = agentList ?? [];
   const chosenAgent = agents.includes(agentChoice) ? agentChoice : "";
   const start = startChoice === "agent" && agents.length === 0 ? "none" : startChoice;
+  const agentsLoading = startChoice === "agent" && !agentList;
   const offers = useProfileModels(listProfile);
   // A copy is made where its source is, with its source's logins. A template's
   // disk may hold logins, so only a box of an image can be granted fewer.
@@ -473,16 +475,29 @@ export function CreateBoxModal({
             )}
 
             <div role="group" aria-label="Start in it" className="grid grid-cols-3 gap-2">
-              <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
+              <button type="button" onClick={() => setStart("agent")} disabled={agentList?.length === 0} className={seg(start === "agent" || agentsLoading)}>
                 Agent
               </button>
               <button type="button" onClick={() => setStart("cmd")} className={seg(start === "cmd")}>
                 Command
               </button>
-              <button type="button" onClick={() => setStart("none")} className={seg(start === "none")}>
+              <button type="button" onClick={() => setStart("none")} className={seg(start === "none" && !agentsLoading)}>
                 Nothing
               </button>
             </div>
+            {agentsLoading && (
+              <div role="status" aria-label="Loading agents" className="space-y-2">
+                <div className="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)] gap-3">
+                  {["Agent", "Provider", "Model"].map((name) => (
+                    <div key={name}>
+                      <span className={label}>{name}</span>
+                      <SkeletonField />
+                    </div>
+                  ))}
+                </div>
+                <SkeletonField />
+              </div>
+            )}
             {start === "agent" && (
               <div className="space-y-2">
                 <div className={`grid gap-3 ${efforts.length ? "grid-cols-2" : "grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,6fr)]"}`}>
@@ -662,7 +677,7 @@ export function CreateBoxModal({
             </button>
             <button
               type="submit"
-              disabled={(sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable) || (sourceType === "snapshot" && !snapshot)}
+              disabled={agentsLoading || (sourceType === "box" && !copyOf) || (sourceType === "live" && !liveBoxAvailable) || (sourceType === "snapshot" && !snapshot)}
               className="ui-button-primary px-4 disabled:opacity-45"
             >
               {count > 1 ? `Create ${count} boxes` : "Create box"}
@@ -955,7 +970,7 @@ export function DeleteModal({
   return (
     <ModalFrame title={`Delete ${name} permanently`} footerHint={`DELETE ${path}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
-        {preview.status === "loading" && <p role="status" className="text-ui-meta">Checking what will be deleted…</p>}
+        {preview.status === "loading" && <SkeletonText lines={2} label="Checking what will be deleted" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3.5" />}
         {preview.status === "error" && <p role="alert" className="text-ui-meta text-err">{preview.error}</p>}
         {plan && (
           <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-ui-meta text-err">

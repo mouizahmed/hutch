@@ -14,7 +14,7 @@ import { HistoryCard } from "./EnvironmentHistory";
 import { ReposCard } from "./EnvironmentRepos";
 import { SecretsCard } from "./EnvironmentSecrets";
 import { SettingsCard } from "./EnvironmentSettings";
-import { SkeletonLine, Spinner } from "./Loading";
+import { SkeletonField, SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
 import { useDialog } from "../lib/dialogs";
 import { DeleteBoxModal, DeleteModal, ModalFrame } from "./Modals";
 import { PageTabs, TabSection } from "./PageTabs";
@@ -32,7 +32,7 @@ import {
 import { PixelSelect } from "./PixelSelect";
 import { RecipeCard } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
-import { FoldingCard } from "./Sections";
+import { FoldingCard, SettingRowsSkeleton, SkeletonCard } from "./Sections";
 import { DeleteManyModal, SelectionBar, type Target, useSelection } from "./Selection";
 import { type Snapshots, SnapshotTable } from "./Snapshots";
 import { TemplateVersions } from "./TemplateVersions";
@@ -44,7 +44,7 @@ function IsolatedTag() {
 const sorted = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b));
 
 export function EnvironmentsPage({
-  loaded,
+  loaded: fleetLoaded,
   environments,
   operations,
   onAddEnvironment,
@@ -65,21 +65,24 @@ export function EnvironmentsPage({
   /** Several environments were deleted. */
   onChanged: () => void;
 }) {
-  const profiles = useProfiles();
+  const profileList = useProfiles();
+  const loaded = fleetLoaded && !!profileList;
+  const profiles = profileList ?? [];
   const logins = useGitHubLogins();
   const showProfiles = profiles.length > 1;
   const accounts = sorted([...logins, ...environments.flatMap((e) => (e.github ? [e.github] : []))]);
   const [repo, repoSelect] = useFilter("All repositories", [
     ...sorted(environments.flatMap((e) => e.repos.map((r) => r.repo))).map((r) => ({ value: r, label: shortRepo(r) })),
     ...(environments.some((e) => e.repos.length === 0) ? [{ value: NONE, label: "No repository" }] : []),
-  ]);
+  ], !loaded);
   const [github, githubSelect] = useFilter("All accounts", [
     ...accounts.map((a) => ({ value: a, label: a })),
     ...(environments.some((e) => !e.github) ? [{ value: NONE, label: "No account" }] : []),
-  ]);
+  ], !loaded);
   const [profile, profileSelect] = useFilter(
     "All profiles",
     profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+    !loaded,
   );
   const shown = environments.filter(
     (e) =>
@@ -292,6 +295,7 @@ export function EnvironmentDetailPage({
       Environments
     </button>
   );
+  const active = TABS.find(([id]) => id === tab)?.[0] ?? firstTab;
   if (error) {
     return (
       <div className="w-full">
@@ -305,14 +309,45 @@ export function EnvironmentDetailPage({
       <div role="status" aria-label="Loading environment" className="w-full space-y-6">
         <div>
           {back}
-          <SkeletonLine width="260px" className="h-[18px]" />
-        </div>
-        {["70%", "62%", "48%"].map((width) => (
-          <div key={width} className="space-y-3 rounded-[2px] bg-surface p-5">
-            <SkeletonLine width="140px" className="h-[13px]" />
-            <SkeletonLine width={width} className="h-[11px] opacity-70" />
+          <div className="flex items-center justify-between gap-4">
+            <SkeletonLine width="160px" className="h-[18px]" />
+            <SkeletonField width="104px" />
           </div>
-        ))}
+        </div>
+        <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
+          <div className="px-5 py-3">
+            <h2 className="text-ui-section font-medium text-ink">Template box</h2>
+            <SkeletonLine width="55%" className="mt-2 mb-1 opacity-60" />
+          </div>
+          <div className="flex items-center gap-3 px-5 py-3">
+            <span className="text-ui-meta whitespace-nowrap text-ink-3">Build from</span>
+            <SkeletonField width="180px" />
+          </div>
+        </div>
+        <PageTabs label="Environment sections" tabs={TABS} active={active} onChange={onTab} />
+        {active === "overview" ? (
+          <>
+            <SkeletonCard title="Boxes">
+              <SkeletonText lines={1} className="px-5 py-4" />
+            </SkeletonCard>
+            <SkeletonCard title="Template versions">
+              <SkeletonList rows={2} rowClassName="px-5 py-3.5" />
+            </SkeletonCard>
+          </>
+        ) : active === "setup" ? (
+          <>
+            <SkeletonCard title="Repositories">
+              <SkeletonList rows={1} rowClassName="px-5 py-3.5" />
+            </SkeletonCard>
+            <SkeletonCard title="Recipe">
+              <SkeletonText lines={8} className="p-5" />
+            </SkeletonCard>
+          </>
+        ) : (
+          <SkeletonCard title="Settings">
+            <SettingRowsSkeleton rows={4} />
+          </SkeletonCard>
+        )}
       </div>
     );
   }
@@ -488,7 +523,7 @@ export function EnvironmentDetailPage({
         </div>
       </div>
 
-      <PageTabs label="Environment sections" tabs={TABS} active={TABS.find(([id]) => id === tab)?.[0] ?? firstTab} onChange={onTab}>
+      <PageTabs label="Environment sections" tabs={TABS} active={active} onChange={onTab}>
         <TabSection id="overview">
           <div className="rounded-[2px] bg-surface">
             <div className="ui-card-header">

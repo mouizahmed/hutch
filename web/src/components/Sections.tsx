@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Button, Disclosure, DisclosureGroup, DisclosurePanel, Heading, type DisclosureGroupProps } from "react-aria-components";
+import { SkeletonField, SkeletonLine } from "./Loading";
 import { PixelChevronRight as ChevronRight } from "./PixelIcons";
 
 /** A dialog's optional parts, edge to edge. One is open at a time, so the dialog stays short. */
@@ -61,6 +62,36 @@ export function FoldingCard({ id, title, startOpen = false, children }: { id: st
       </Heading>
       <DisclosurePanel>{children}</DisclosurePanel>
     </Disclosure>
+  );
+}
+
+/** A card while its rows load: its title is known already. */
+export function SkeletonCard({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="rounded-[2px] bg-surface">
+      <div className="ui-card-header">
+        <h2 className="text-ui-section font-medium text-ink">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** SettingRows on their way. */
+export function SettingRowsSkeleton({ rows }: { rows: number }) {
+  return (
+    <div role="status" aria-label="Loading settings" className="divide-y-2 divide-bg">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5">
+          <div className="min-w-0 flex-1 basis-60 space-y-2">
+            <SkeletonLine width={i % 2 ? "72px" : "96px"} />
+            <SkeletonLine width={i % 2 ? "62%" : "48%"} className="opacity-60" />
+          </div>
+          <SkeletonField className="w-full max-w-[280px]" />
+        </div>
+      ))}
+    </div>
   );
 }
 
