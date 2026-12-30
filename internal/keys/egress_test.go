@@ -1,6 +1,9 @@
 package keys
 
 import (
+	"crypto/tls"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,5 +120,59 @@ func TestProxyAllowlistBlocksDisallowedConnect(t *testing.T) {
 	h.ServeHTTP(recIP, reqIP)
 	if recIP.Code != http.StatusForbidden {
 		t.Fatalf("raw IP CONNECT status = %d, want 403", recIP.Code)
+	}
+}
+
+// A tunnel let through by a domain name carries TLS for that name, or SSH.
+func TestTunnelIsForItsName(t *testing.T) {
+	hello := func(name string) func(net.Conn) {
+		return func(c net.Conn) { tls.Client(c, &tls.Config{ServerName: name, InsecureSkipVerify: true}).Handshake() }
+	}
+	send := func(s string) func(net.Conn) {
+		return func(c net.Conn) { io.WriteString(c, s) }
+	}
+	for _, tc := range []struct {
+		name   string
+		client func(net.Conn)
+		passes bool
+	}{
+		{"its name", hello("Allowed.example"), true},
+		{"another name", hello("other.example"), false},
+		{"no name", hello(""), false},
+		{"plain HTTP", send("GET / HTTP/1.1\r\nHost: other.example\r\n\r\n"), false},
+		{"SSH", send("SSH-2.0-test\r\n"), true},
+	} {
+		box, conn := net.Pipe()
+		up, server := net.Pipe()
+		got := make(chan int, 1)
+		go func() {
+			n, _ := server.Read(make([]byte, 1<<14))
+			got <- n
+			server.Close()
+		}()
+		go tc.client(box)
+		err := tunnel(conn, up, "allowed.example")
+		if n := <-got; (n > 0) != tc.passes || (err == nil) != tc.passes {
+			t.Errorf("%s: the server got %d bytes, err %v", tc.name, n, err)
+		}
+		box.Close()
+	}
+}
+
+func TestEgressPolicyTunnelName(t *testing.T) {
+	allow := []string{"db.example:5432"}
+	for _, tc := range []struct {
+		mode             EgressMode
+		host, port, want string
+	}{
+		{EgressAllowlist, "allowed.example.", "443", "allowed.example"},
+		{EgressAllowlist, "allowed.example", "80", "allowed.example"},
+		{EgressAllowlist, "db.example", "5432", ""},
+		{EgressOpen, "allowed.example", "443", ""},
+		{EgressDeny, "db.example", "5432", ""},
+	} {
+		if got := (EgressPolicy{Mode: tc.mode}).tunnelName(tc.host, tc.port, allow); got != tc.want {
+			t.Errorf("%s %s:%s: %q, want %q", tc.mode, tc.host, tc.port, got, tc.want)
+		}
 	}
 }
