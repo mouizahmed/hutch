@@ -532,56 +532,44 @@ func TestPreviewHTTPAndTLSOnOnePort(t *testing.T) {
 	}
 }
 
-// Shares have one origin, so a browser holds one box's at a time; revoking a
-// share or locking inbound ends what it holds open.
-func TestSharesOfOneBoxAtATime(t *testing.T) {
+// Shares have one origin, so nothing but the path keeps one box's page from
+// another's; revoking a share or locking inbound ends what it holds open.
+func TestSharesOfTwoBoxesInOneBrowser(t *testing.T) {
 	lo, hi := freePorts(t, 1)
 	r := newPreviewRig(t, t.TempDir(), lo, hi)
 	origin := r.preview.URL
 	b := browser(t)
-	connect := func(box string, port int) stream {
+	connect := func(path string) stream {
 		t.Helper()
-		name := fmt.Sprintf("%s_%s_%d", shareCookieName, box, port)
-		path := fmt.Sprintf("/%s/%d/ws", box, port)
-		in, err := socket(t, origin, path, name+"="+cookieValue(t, b, origin, path, name))
+		in, err := socket(t, origin, path+"ws", shareCookieName+"="+cookieValue(t, b, origin, path, shareCookieName))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return in
 	}
-	opened := func(box string, port int) api.ShareCreateResult {
-		t.Helper()
-		res := r.share(t, box, port, "")
-		if code, body := get(t, b, res.URL); code != http.StatusOK {
-			t.Fatalf("open share = %d %s", code, body)
-		}
-		return res
-	}
-	opened("box-a", 3000)
-	first := connect("box-a", 3000)
-	second := opened("box-a", 4000)
-	expectStatus(t, b, origin+"/box-a/3000/", http.StatusOK)
-	expectStatus(t, b, origin+"/box-a/4000/", http.StatusOK)
+	sa, sb := r.share(t, "box-a", 3000, ""), r.share(t, "box-b", 3000, "")
+	a, bb := openShare(t, b, sa.URL), openShare(t, b, sb.URL)
+	expectStatus(t, b, origin+a, http.StatusOK)
+	expectStatus(t, b, origin+bb, http.StatusOK)
 
-	other := opened("box-b", 3000)
-	first.ended(t, "box-a's WebSocket, after opening box-b's share")
-	expectStatus(t, b, origin+"/box-a/3000/", http.StatusUnauthorized)
-	expectStatus(t, b, origin+"/box-a/4000/", http.StatusUnauthorized)
-	expectStatus(t, b, origin+"/box-b/3000/", http.StatusOK)
+	// What box-a's page can ask for, knowing its own path and box-b's name.
+	key := strings.TrimSuffix(a, "/box-a/3000/")
+	for _, p := range []string{key + "/box-b/3000/", "/_s/" + strings.Repeat("0", 32) + "/box-b/3000/", "/box-b/3000/"} {
+		expectStatus(t, b, origin+p, http.StatusUnauthorized)
+	}
+	expectStatus(t, tabs(t), origin+bb, http.StatusUnauthorized)
 	// A box's .localhost name serves no other box's share.
 	_, port, _ := net.SplitHostPort(r.s.previewListen)
-	expectStatus(t, tabs(t), strings.Replace(second.URL, origin, "http://box-b.localhost:"+port, 1), http.StatusForbidden)
+	expectStatus(t, tabs(t), strings.Replace(sa.URL, origin, "http://box-b.localhost:"+port, 1), http.StatusForbidden)
 
-	open := connect("box-b", 3000)
-	if code, body := r.call(t, r.admin, http.MethodDelete, "/v1/boxes/box-b/shares/"+other.Share.ID, ""); code != http.StatusOK {
+	openA, openB := connect(a), connect(bb)
+	if code, body := r.call(t, r.admin, http.MethodDelete, "/v1/boxes/box-b/shares/"+sb.Share.ID, ""); code != http.StatusOK {
 		t.Fatalf("revoke = %d %s", code, body)
 	}
-	open.ended(t, "a revoked share's WebSocket")
-
-	opened("box-a", 3000)
-	open = connect("box-a", 3000)
+	openB.ended(t, "a revoked share's WebSocket")
+	expectStatus(t, b, origin+a, http.StatusOK)
 	if err := r.s.store.setBoxNetwork("box-a", keys.EgressOpen, nil, api.InboundLocked); err != nil {
 		t.Fatal(err)
 	}
-	open.ended(t, "a locked box's shared WebSocket")
+	openA.ended(t, "a locked box's shared WebSocket")
 }

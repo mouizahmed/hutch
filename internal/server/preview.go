@@ -348,6 +348,8 @@ func (s *Server) closeGoneBoxPorts(ctx context.Context) {
 func (s *Server) PreviewHandler() http.Handler {
 	mux := s.previewMux(0)
 	mux.HandleFunc("GET /_hutch_share", s.httpShareExchange)
+	mux.HandleFunc("/_s/{key}/{id}/{port}", s.httpSharedPort)
+	mux.HandleFunc("/_s/{key}/{id}/{port}/{rest...}", s.httpSharedPort)
 	return s.previewGuard(mux)
 }
 
@@ -459,11 +461,11 @@ func (s *Server) previewGrantLive(hash, box, port string) (final bool, err error
 	return true, gone
 }
 
-func (s *Server) proxyWhile(w http.ResponseWriter, r *http.Request, wake bool, changed <-chan struct{}, check func() (bool, error)) {
+func (s *Server) proxyWhile(w http.ResponseWriter, r *http.Request, prefix string, wake bool, changed <-chan struct{}, check func() (bool, error)) {
 	ctx, end := context.WithCancel(r.Context())
 	defer end()
 	go s.watchAccess(ctx, end, changed, check)
-	s.proxyBoxPortRequest(w, r.WithContext(ctx), fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, wake)
+	s.proxyBoxPortRequest(w, r.WithContext(ctx), prefix, false, wake)
 }
 
 func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request, port int) {
@@ -475,15 +477,6 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "this address is another box's preview", http.StatusForbidden)
 		return
 	}
-	var hadShare bool
-	if port == 0 {
-		check, had := s.shareGranted(r)
-		if check != nil {
-			s.proxyWhile(w, r, true, changed, check)
-			return
-		}
-		hadShare = had
-	}
 	var refused error
 	if own {
 		port := r.PathValue("port")
@@ -494,19 +487,15 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request,
 			}
 			hash := hashSecret(c.Value)
 			if _, refused = s.previewGrantLive(hash, box, port); refused == nil {
-				s.proxyWhile(w, r, false, changed, func() (bool, error) { return s.previewGrantLive(hash, box, port) })
+				s.proxyWhile(w, r, fmt.Sprintf("/%s/%s", box, port), false, changed, func() (bool, error) { return s.previewGrantLive(hash, box, port) })
 				return
 			}
 		}
 	}
-	switch {
-	case hadShare:
-		shareRefused(w, http.StatusUnauthorized, "this share link was revoked or has expired; ask for a new one")
-	case refused != nil:
-		http.Error(w, refused.Error(), http.StatusUnauthorized)
-	default:
-		http.Error(w, "unauthorized preview session; open preview from Hutch Console", http.StatusUnauthorized)
+	if refused == nil {
+		refused = errors.New("unauthorized preview session; open preview from Hutch Console")
 	}
+	http.Error(w, refused.Error(), http.StatusUnauthorized)
 }
 
 func (s *store) previewPorts() (ports map[string]int, last int, err error) {

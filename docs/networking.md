@@ -55,11 +55,11 @@ The link is on the preview listener (`api.preview_listen`, by default the port a
 
 How a share is kept safe:
 
-- **One box port, nothing else.** Opening the link gives that browser a grant: an `HttpOnly` cookie for that box port. It opens that port and no other, on no other box. The preview listener serves no `/v1` and no console, and neither accepts the grant or the link's key as a session or token.
+- **One box port, nothing else.** Opening the link gives that browser a grant: an `HttpOnly` cookie for that box port, at a path of its own. It opens that port and no other, on no other box. The preview listener serves no `/v1` and no console, and neither accepts the grant or the link's key as a session or token.
 - **Secrets are shown once and kept hashed.** The link's key is returned only when the share is created. The lead's database keeps a SHA-256 hash of it, and of each grant, never the secrets themselves.
 - **Revoking is immediate.** `hutch share rm`, or the link expiring, refuses the link and every grant it made, and closes the WebSockets they hold open. Removing the box removes its shares.
 - **Shares survive restarts.** They're in the lead's database, so they last through a `hutchd` restart and a lead handover.
-- **One box at a time in a browser.** All share links are on one origin, so opening a link to another box ends that browser's access to the earlier one. Close the earlier box's tabs first: a tab left open is on the same origin as the new box and could read it. Use a private window or another browser profile to keep two boxes' shares open apart.
+- **Boxes shared to one browser stay apart.** All share links are on one origin, so each opened link has a path of its own that another box's page can't guess, and can't read. What the apps store in the browser, such as `localStorage`, is still shared between them: use a private window to keep that apart.
 - **Locked boxes can't be shared.** While a box's inbound is `locked`, a share can't be made, and existing links and grants are refused until it's set back to `proxy`.
 - **The box can't reach the visitor's cookies.** The preview listener sends the box no cookies and drops any cookie the box tries to set.
 - **Bounded.** A share lasts at most 30 days, and one link keeps at most its newest 100 browser grants.
