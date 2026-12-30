@@ -74,3 +74,22 @@ func TestBringBackRefusesABranchOrCommitThatIsNotOne(t *testing.T) {
 		t.Fatal(branch, err)
 	}
 }
+
+func TestBringBackImportsOpenCodeSessionsOfTheCheckoutOnly(t *testing.T) {
+	for _, c := range []struct {
+		id, dir string
+		want    bool
+	}{
+		{"ses_1a-b", "/home/me/app", true},
+		{"ses_1", "/home/me/app/web", true},
+		{"ses_1", "/home/me", false},
+		{"ses_1", "/home/me/app-other", false},
+		{"ses_1", "/home/me/app/../other", false},
+		{"--help", "/home/me/app", false},
+		{"ses/../x", "/home/me/app", false},
+	} {
+		if got := openCodeHereOnly(c.id, c.dir, "/home/me/app"); got != c.want {
+			t.Errorf("%q in %q = %v", c.id, c.dir, got)
+		}
+	}
+}

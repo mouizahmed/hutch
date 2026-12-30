@@ -73,6 +73,9 @@ fi
 tar -cf - -C "$d" branch commit bundle staged unstaged files
 `
 
+// maxBoxWork bounds that spool, which may be in the machine's memory.
+var maxBoxWork = 1 << 30
+
 // captureBoxWork spools the stream before scheduling the destination, so a
 // failed capture leaves no new box and a queued create holds no source open.
 func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, templateCommit string, warnings io.Writer) (*os.File, error) {
@@ -87,7 +90,7 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	var stderr bytes.Buffer
 	p := api.ExecParams{ID: source.ID, Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit, worktree}}
 	var code int
-	err = bounded(ctx, stepStall, work, &stderr, func(ctx context.Context, stdout, stderr io.Writer) (err error) {
+	err = bounded(ctx, stepStall, &heldWriter{w: work, limit: maxBoxWork}, held(&stderr), func(ctx context.Context, stdout, stderr io.Writer) (err error) {
 		code, err = s.exec(ctx, w, p, nil, stdout, stderr)
 		return err
 	})

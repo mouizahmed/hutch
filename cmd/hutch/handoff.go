@@ -329,7 +329,7 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 				continue
 			}
 			sid, dir, body, err := agents.OpenCodeImport(f.data, from, repo.Root, openCodeHere)
-			if err == nil && (!openCodeID.MatchString(sid) || filepath.Clean(dir) != dir || dir != repo.Root && !strings.HasPrefix(dir, repo.Root+"/")) {
+			if err == nil && !openCodeHereOnly(sid, dir, repo.Root) {
 				err = errors.New("it names a session or directory outside this checkout")
 			}
 			if err == nil {
@@ -538,6 +538,12 @@ var (
 	objectName = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	openCodeID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 )
+
+// openCodeHereOnly reports whether a box's session is one to import for the
+// checkout at root: its id and directory go to OpenCode on this computer.
+func openCodeHereOnly(id, dir, root string) bool {
+	return openCodeID.MatchString(id) && filepath.Clean(dir) == dir && (dir == root || strings.HasPrefix(dir, root+"/"))
+}
 
 // The one commit Hutch makes itself, as WIP.
 func commitBox(ctx context.Context, sess *yamux.Session, box string) (branch, head string, wip bool, err error) {

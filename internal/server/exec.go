@@ -26,22 +26,22 @@ func (s *Server) exec(ctx context.Context, w *workerConn, p api.ExecParams, stdi
 const heldOutputBytes = 64 << 20
 
 type heldWriter struct {
-	w io.Writer
-	n int
+	w        io.Writer
+	n, limit int
 }
 
 // held bounds w when it keeps in memory what is written to it.
 func held(w io.Writer) io.Writer {
 	switch w.(type) {
 	case *bytes.Buffer, *strings.Builder:
-		return &heldWriter{w: w}
+		return &heldWriter{w: w, limit: heldOutputBytes}
 	}
 	return w
 }
 
 func (h *heldWriter) Write(p []byte) (int, error) {
-	if len(p) > heldOutputBytes-h.n {
-		return 0, rpc.Errorf(rpc.Invalid, "the command wrote more than %d MiB: write it to a file in the box instead", heldOutputBytes>>20)
+	if len(p) > h.limit-h.n {
+		return 0, rpc.Errorf(rpc.Invalid, "the command wrote more than %d MiB: write it to a file in the box instead", h.limit>>20)
 	}
 	h.n += len(p)
 	return h.w.Write(p)

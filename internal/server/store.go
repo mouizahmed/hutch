@@ -1175,6 +1175,8 @@ type execer interface {
 }
 
 func addEvent(x execer, boxID, kind, msg string) error {
+	// Messages quote boxes, and `hutch events` prints them.
+	msg = rpc.Printable(msg)
 	_, err := x.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, time.Now().UTC(), boxID, kind, msg)
 	return err
 }
