@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -256,6 +256,26 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	expect(do(http.MethodGet, tsHost, "/", nil), http.StatusOK, "console by MagicDNS name")
 	// Previews have their own origin on the node too.
 	expect(do(http.MethodGet, net.JoinHostPort(st.DNSName, "7421"), "/_hutch_preview?code=pv_bad", nil), http.StatusUnauthorized, "preview exchange by MagicDNS name")
+	// And a box's preview has a port of its own there.
+	if err := s.store.ensureWorker("w1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "box-a", Worker: "w1", State: api.BoxRunning, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	linked := do(http.MethodGet, tsHost, "/v1/boxes/box-a/ports/3000/link", map[string]string{"Authorization": "Bearer " + admin.Secret})
+	var link previewLinkHTTPResponse
+	if err := json.NewDecoder(linked.Body).Decode(&link); err != nil || linked.StatusCode != http.StatusOK {
+		t.Fatalf("preview link over the tailnet = %d %v", linked.StatusCode, err)
+	}
+	linked.Body.Close()
+	boxURL, err := url.Parse(link.URL)
+	if err != nil || boxURL.Hostname() != st.DNSName || boxURL.Port() == "7421" {
+		t.Fatalf("preview link = %q", link.URL)
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	expect(do(http.MethodGet, boxURL.Host, boxURL.RequestURI(), nil), http.StatusFound, "a box's preview port on the node")
+
 	short, _, _ := strings.Cut(st.DNSName, ".")
 	expect(do(http.MethodGet, net.JoinHostPort(short, "7420"), "/v1/health", nil), http.StatusOK, "health by short name")
 	expect(do(http.MethodGet, "rebound.example.com:7420", "/v1/health", nil), http.StatusForbidden, "health by another name")
@@ -330,6 +350,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 		t.Fatalf("after handover %+v, want %s at %s", st2, st.DNSName, st.IPs[0])
 	}
 	expect(do(http.MethodGet, tsHost, "/v1/health", nil), http.StatusOK, "health after handover")
+	expect(do(http.MethodGet, boxURL.Host, "/_hutch_preview?code=pv_bad", nil), http.StatusUnauthorized, "a box's port after handover")
 
 	// Leaving removes the node, its listener and its state.
 	if err := s2.tailnetDown(); err != nil {
@@ -350,32 +371,6 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	}
 	if s2.isTailnetHost(st.DNSName) {
 		t.Fatal("the host check still takes the tailnet name after leaving")
-	}
-}
-
-// A console the node serves over HTTPS links previews on the node's preview
-// port over HTTP, which is all that port serves; HTTPS elsewhere stays HTTPS.
-func TestPreviewOriginSchemeOverTailnetHTTPS(t *testing.T) {
-	for _, tc := range []struct {
-		tls, tailnet bool
-		want         string
-	}{
-		{false, false, "http://host.example:7421"},
-		{true, false, "https://host.example:7421"},
-		{false, true, "http://host.example:7421"},
-		{true, true, "http://host.example:7421"},
-	} {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Host = "host.example"
-		if tc.tls {
-			r.TLS = &tls.ConnectionState{}
-		}
-		if tc.tailnet {
-			r = r.WithContext(context.WithValue(r.Context(), viaTailnetKey{}, true))
-		}
-		if got := requestOrigin(r)(":7421"); got != tc.want {
-			t.Errorf("tls=%v tailnet=%v: origin %s, want %s", tc.tls, tc.tailnet, got, tc.want)
-		}
 	}
 }
 

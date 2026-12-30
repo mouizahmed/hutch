@@ -343,6 +343,12 @@ func (s *store) deleteAPIToken(id string) error {
 	return nil
 }
 
+func (s *store) tokenLive(id string, now time.Time) (bool, error) {
+	var n int
+	err := s.readDB.QueryRow(`SELECT count(*) FROM api_tokens WHERE id = ? AND (expires IS NULL OR expires > ?)`, id, now).Scan(&n)
+	return n > 0, err
+}
+
 func (s *store) deleteExpiredTokens(now time.Time) error {
 	_, err := s.exec(`DELETE FROM api_tokens WHERE expires < ?`, now.UTC())
 	return err

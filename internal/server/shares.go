@@ -106,10 +106,8 @@ func requestOrigin(r *http.Request) func(listen string) string {
 		if h, _, err := net.SplitHostPort(r.Host); err == nil {
 			host = h
 		}
-		// The tailnet node serves previews over HTTP only, also to a console
-		// it serves over HTTPS.
 		scheme := "http"
-		if (r.TLS != nil && !viaTailnet(r)) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		if secureRequest(r) {
 			scheme = "https"
 		}
 		return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, port))
@@ -200,39 +198,59 @@ func (s *Server) httpShareExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.store.touchShare(sh, now)
-	base := fmt.Sprintf("/%s/%d", url.PathEscape(sh.Box), sh.Port)
+	path := fmt.Sprintf("/_s/%s/%s/%d/", sharePathKey(grant), url.PathEscape(sh.Box), sh.Port)
 	http.SetCookie(w, &http.Cookie{
-		Name:     shareCookieName,
+		Name:     shareCookie(r),
 		Value:    grant,
-		Path:     base,
+		Path:     path,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   secureRequest(r),
 		Expires:  sh.Expires,
 	})
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, base+"/", http.StatusFound)
+	http.Redirect(w, r, path, http.StatusFound)
 }
 
-// shareGranted reports whether r carries a live share grant for the box port
-// in its path, and whether it carries one at all.
-func (s *Server) shareGranted(r *http.Request) (ok, had bool) {
-	now := time.Now().UTC()
-	for _, c := range r.Cookies() {
-		if c.Name != shareCookieName || c.Value == "" {
-			continue
-		}
-		had = true
-		sh, err := s.store.shareByGrant(hashSecret(c.Value), now)
-		if err != nil {
-			continue
-		}
-		if sh.Box == r.PathValue("id") && strconv.Itoa(sh.Port) == r.PathValue("port") {
-			s.store.touchShare(sh, now)
-			return true, true
-		}
+func shareCookie(r *http.Request) string {
+	if secureRequest(r) {
+		return "__Secure-" + shareCookieName
 	}
-	return false, had
+	return shareCookieName
+}
+
+// sharePathKey is in the path a grant opens. Shares have one origin, so another
+// box's page could use the grant if it could guess the path.
+func sharePathKey(grant string) string { return hashSecret("path " + grant)[:32] }
+
+func (s *Server) httpSharedPort(w http.ResponseWriter, r *http.Request) {
+	box, port, key := r.PathValue("id"), r.PathValue("port"), r.PathValue("key")
+	// Watched from before the check, so a change during it is seen.
+	changed := s.store.accessWatch()
+	if own, one := s.addressOf(r, 0, box); one && !own {
+		http.Error(w, "this address is another box's preview", http.StatusForbidden)
+		return
+	}
+	for _, c := range r.Cookies() {
+		if c.Name != shareCookie(r) || sharePathKey(c.Value) != key {
+			continue
+		}
+		hash, now := hashSecret(c.Value), time.Now().UTC()
+		sh, err := s.store.shareByGrant(hash, now)
+		if err != nil || sh.Box != box || strconv.Itoa(sh.Port) != port {
+			break
+		}
+		s.store.touchShare(sh, now)
+		s.proxyWhile(w, r, fmt.Sprintf("/_s/%s/%s/%s", key, box, port), true, changed, func() (bool, error) {
+			if _, _, inbound := s.store.boxNetwork(box); inbound == api.InboundLocked {
+				return true, errInboundLocked(box)
+			}
+			_, err := s.store.shareByGrant(hash, time.Now().UTC())
+			return errors.Is(err, errNoShare), err
+		})
+		return
+	}
+	shareRefused(w, http.StatusUnauthorized, "this share link was revoked or has expired; ask for a new one")
 }
 
 func (s *store) createShare(sh api.PortShare, hash string) error {
@@ -274,6 +292,7 @@ func (s *store) deleteShare(box, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return rpc.Errorf(rpc.NotFound, "no share %q on box %q", id, box)
 	}
+	s.accessChanged()
 	return nil
 }
 

@@ -42,7 +42,7 @@ curl -H "X-Hutch-Request: 1" http://homelab:7420/v1/boxes
 
 `POST`, `PATCH`, `PUT` and `DELETE` need no header, so MCP clients are unaffected. A request with a bearer token or `?token=` isn't held to any of this.
 
-Requests over loopback, such as an SSH tunnel, from the lead's own machine, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't apply to them. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
+Requests over loopback, such as an SSH tunnel, from the lead's own machine, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't gate them; a preview link made while signed in by Tailscale does end when the list stops letting you in. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
 
 ## Notifications on your phone
 
@@ -86,7 +86,7 @@ A box's page has its state and work at the top, then three tabs: **Overview** (i
 - **Prompt.** Gives an agent a task and shows each step: what it says, the commands it runs with their output, and the tokens used. It goes on when you close the panel or the page: open the panel again to see it. **History** has the box's earlier conversations, however they were started; open one to read it or reply. **Stop** ends the agent and the commands it was running. **Options** has the provider, model, reasoning effort, autonomy and folder.
 - **Git.** The box's checkout: staged, unstaged, untracked, and conflicted files, the commits not yet pushed, each file's diff, and the task diff against the base. You can stage, unstage, or discard a whole file or one hunk, commit, fetch, pull, and push. See [review and deliver work](git.md).
 - **Files.** The box's files, to read and edit. **New** → **Upload files**, or dropping files on the list, puts files from your computer into the selected folder, up to 32 MiB each; one that already exists is replaced only after you confirm. For larger files, use `hutch cp`.
-- **Ports.** What the box listens on, with a preview link for each.
+- **Ports.** What the box listens on, with a preview link for each, on [the box's own address](networking.md#preview-addresses).
 - **Network.** The box's egress policy and inbound mode. Edits you haven't applied stay when the box changes, and the card says so if its network was changed somewhere else. In the CLI, use `hutch network <box>` to manage policy and `hutch preview <box> <port>` to get a link. See [ports, SSH, and editors](networking.md).
 - **Save snapshot.** Keeps the box as it is under a name, to [start other boxes from](boxes.md#snapshots). A sleeping box stays asleep, and a running one runs on.
 - **Profile.** The [credential profile](agents.md#credential-profiles) its logins come from. With more than one profile you can [move the box to another](agents.md#move-a-box-to-another-profile); the page then names the terminals whose agents need a restart, with a button for each.

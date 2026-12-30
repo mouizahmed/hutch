@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -56,6 +57,8 @@ type tailnetNode struct {
 	err   string
 	// https is set while the node serves the API on port 443 too.
 	https bool
+	// boxPorts is guarded by Server.previewMu.
+	boxPorts map[int]*http.Server
 }
 
 func (n *tailnetNode) setErr(err error) {
@@ -228,7 +231,7 @@ func (s *Server) newTailnetNode(ctx context.Context, c *tailnetConfig) (*tailnet
 	}
 	apiPort, previewPort := s.tailnetPorts()
 	nctx, cancel := context.WithCancel(ctx)
-	n := &tailnetNode{srv: srv, hostname: c.hostname, apiPort: apiPort, previewPort: previewPort, cancel: cancel, done: make(chan struct{})}
+	n := &tailnetNode{srv: srv, hostname: c.hostname, apiPort: apiPort, previewPort: previewPort, cancel: cancel, done: make(chan struct{}), boxPorts: map[int]*http.Server{}}
 	type served struct {
 		port string
 		h    http.Handler
@@ -240,7 +243,11 @@ func (s *Server) newTailnetNode(ctx context.Context, c *tailnetConfig) (*tailnet
 	}
 	var wg sync.WaitGroup
 	for _, sv := range serve {
-		ln, err := srv.Listen("tcp", ":"+sv.port)
+		listen := func(port string) (net.Listener, error) { return srv.Listen("tcp", ":"+port) }
+		if sv.port != apiPort {
+			listen = n.listen
+		}
+		ln, err := listen(sv.port)
 		if err != nil {
 			cancel()
 			srv.Close()
@@ -255,8 +262,22 @@ func (s *Server) newTailnetNode(ctx context.Context, c *tailnetConfig) (*tailnet
 	wg.Go(func() { s.serveTailnetHTTPS(nctx, n) })
 	go func() { wg.Wait(); close(n.done) }()
 	go s.watchTailnet(nctx, n)
+	s.restoreBoxPorts(n)
 	log.Printf("tailnet: node %s started; serving the API on port %s", c.hostname, apiPort)
 	return n, nil
+}
+
+// listen is a preview port: the node's certificate is good on any port.
+func (n *tailnetNode) listen(port string) (net.Listener, error) {
+	lc, err := n.srv.LocalClient()
+	if err != nil {
+		return nil, err
+	}
+	ln, err := n.srv.Listen("tcp", ":"+port)
+	if err != nil {
+		return nil, err
+	}
+	return serveTLSToo(ln, &tls.Config{GetCertificate: lc.GetCertificate}), nil
 }
 
 func serveTailnet(ctx context.Context, ln net.Listener, h http.Handler) error {
@@ -501,16 +522,6 @@ func (s *Server) tailnetStatusNow(ctx context.Context) (api.TailnetStatus, error
 		}
 	}
 	return st, nil
-}
-
-// tailnetPreviewPort is the node's preview port, when it runs.
-func (s *Server) tailnetPreviewPort() string {
-	s.tailnetMu.Lock()
-	defer s.tailnetMu.Unlock()
-	if s.tailnetNode == nil {
-		return ""
-	}
-	return s.tailnetNode.previewPort
 }
 
 func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams) (api.TailnetStatus, error) {

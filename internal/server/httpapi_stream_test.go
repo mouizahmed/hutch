@@ -642,12 +642,16 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 		SeparateOrigin bool   `json:"separate_origin"`
 	}
 	_ = json.Unmarshal([]byte(linkBody), &linkRes)
-	if !linkRes.SeparateOrigin || !strings.Contains(linkRes.URL, previewServer.Listener.Addr().String()) {
+	_, previewPort, _ := net.SplitHostPort(previewServer.Listener.Addr().String())
+	previewHost := "fox-1.localhost:" + previewPort
+	if !linkRes.SeparateOrigin || !strings.HasPrefix(linkRes.URL, "http://"+previewHost+"/_hutch_preview?code=pv_") {
 		t.Fatalf("expected separate preview origin URL, got %+v", linkRes)
 	}
 
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	rExch, err := noRedirect.Get(linkRes.URL)
+	exchReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, strings.Replace(linkRes.URL, previewHost, previewServer.Listener.Addr().String(), 1), nil)
+	exchReq.Host = previewHost
+	rExch, err := noRedirect.Do(exchReq)
 	if err != nil {
 		t.Fatalf("preview exchange: %v", err)
 	}
@@ -657,16 +661,17 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	}
 	var pvCookie *http.Cookie
 	for _, c := range rExch.Cookies() {
-		if c.Name == previewCookieName {
+		if c.Name == previewCookiePrefix+"fox-1_5173" {
 			pvCookie = c
 		}
 	}
 	if pvCookie == nil {
-		t.Fatalf("expected %s cookie from preview exchange", previewCookieName)
+		t.Fatalf("no preview cookie from the exchange: %v", rExch.Cookies())
 	}
 
 	// Preview cookie works on preview origin...
 	pvReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+"/fox-1/5173/", nil)
+	pvReq.Host = previewHost
 	pvReq.AddCookie(pvCookie)
 	rPv, err := http.DefaultClient.Do(pvReq)
 	if err != nil {
@@ -682,15 +687,16 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	}
 	// The grant opens only the port it was issued for: not another port, not
 	// another box (audit 2026-12-09 S2).
-	for _, path := range []string{"/fox-1/8080/", "/other-box/5173/"} {
+	for path, want := range map[string]int{"/fox-1/8080/": http.StatusUnauthorized, "/other-box/5173/": http.StatusForbidden} {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+path, nil)
+		req.Host = previewHost
 		req.AddCookie(pvCookie)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
+		if resp.StatusCode != want {
 			t.Fatalf("preview grant for fox-1/5173 opened %s: %d", path, resp.StatusCode)
 		}
 	}

@@ -159,6 +159,8 @@ var Keys = []*Key{
 		Doc: "HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API); an address one machine has goes in its own config (--on)"},
 	{Path: "api.preview_listen", Kind: String, Layers: machine,
 		Doc: "listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen"},
+	{Path: "api.preview_ports", Kind: String, Default: "7500-7599", Layers: machine, Check: checkPortRange,
+		Doc: "ports boxes' previews take, one each, unless reached on a loopback address: open them in a firewall or proxy along with the preview listener"},
 	{Path: "api.hosts", Kind: List, Layers: machine,
 		Doc: "names the HTTP API, console and previews answer to, like homelab.tailnet.ts.net; IP addresses and localhost always work, and other names are refused so a DNS-rebinding page can't reach them"},
 	{Path: "api.tailscale_allow", Kind: List, Layers: machine, Check: checkTailscaleAllow,
@@ -317,7 +319,7 @@ func (k *Key) allowed(l Layer) bool { return slices.Contains(k.Layers, l) }
 // names, which are one machine's and move with the lead otherwise.
 func PerMachine(path string) bool {
 	switch path {
-	case "api.listen", "api.preview_listen", "api.hosts":
+	case "api.listen", "api.preview_listen", "api.preview_ports", "api.hosts":
 		return true
 	}
 	return strings.HasPrefix(path, "machine.")
@@ -340,6 +342,22 @@ func (k *Key) Parse(raw any) (any, error) {
 		}
 	}
 	return v, nil
+}
+
+// PortRange reads a range of ports like 7500-7599.
+func PortRange(s string) (lo, hi int, err error) {
+	a, b, _ := strings.Cut(s, "-")
+	lo, aerr := strconv.Atoi(a)
+	hi, berr := strconv.Atoi(b)
+	if aerr != nil || berr != nil || lo < 1 || hi > 65535 || lo > hi {
+		return 0, 0, fmt.Errorf("%q isn't a range of ports, like 7500-7599", s)
+	}
+	return lo, hi, nil
+}
+
+func checkPortRange(v any) error {
+	_, _, err := PortRange(v.(string))
+	return err
 }
 
 // checkTailscaleAllow vets api.tailscale_allow: each entry is a login, with no

@@ -305,6 +305,23 @@ CREATE TABLE IF NOT EXISTS share_grants (
 	share_id TEXT NOT NULL REFERENCES port_shares(id) ON DELETE CASCADE,
 	created  TIMESTAMP NOT NULL
 );
+CREATE TABLE IF NOT EXISTS preview_ports (
+	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+	port   INTEGER NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS preview_turn (
+	id   INTEGER PRIMARY KEY CHECK (id = 1),
+	port INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS preview_grants (
+	hash    TEXT PRIMARY KEY,
+	box_id  TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+	port    INTEGER NOT NULL,
+	token   TEXT NOT NULL,
+	login   TEXT NOT NULL,
+	tags    TEXT NOT NULL,
+	expires TIMESTAMP NOT NULL
+);
 -- A create or fork's idempotency key, per token and operation: the request's
 -- fingerprint and the result to return to a repeat of it.
 CREATE TABLE IF NOT EXISTS idempotency_keys (
@@ -989,6 +1006,7 @@ func (s *store) statesSince() (map[string]time.Time, error) {
 // bucket have of it stays.
 func (s *store) deleteBox(id, why string) error {
 	_, err := s.decide(func(tx *sql.Tx) ([]intent, error) { return nil, deleteBoxIn(tx, id, why) })
+	s.accessChanged()
 	return err
 }
 
@@ -2272,6 +2290,17 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 		ON CONFLICT(box_id) DO UPDATE SET egress = excluded.egress, domains = excluded.domains, inbound = excluded.inbound`,
 		id, egress, string(domRaw), inbound,
 	)
+	return errors.Join(err, s.endIfLocked(id, inbound))
+}
+
+// endIfLocked ends box's preview grants when its inbound is locked, so that
+// unlocking it doesn't bring them back.
+func (s *store) endIfLocked(id string, inbound api.InboundMode) error {
+	if inbound != api.InboundLocked {
+		return nil
+	}
+	_, err := s.execOnDisk(`DELETE FROM preview_grants WHERE box_id = ?`, id)
+	s.accessChanged()
 	return err
 }
 
@@ -2290,7 +2319,7 @@ func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, all
 	if err == nil {
 		s.changed()
 	}
-	return err
+	return errors.Join(err, s.endIfLocked(id, inbound))
 }
 
 // adoptBoxNetwork records the policy a worker reports for a box the lead didn't

@@ -20,6 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
+	"github.com/mouizahmed/hutch/internal/ws"
 )
 
 // shareEnv is a lead with two boxes in two environments, their ports served by one
@@ -39,6 +40,20 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 	guestApp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" {
 			t.Errorf("a shared request leaked its cookies to the box: %q", r.Header.Get("Cookie"))
+		}
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			c, err := ws.Upgrade(w, r)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				op, data, err := c.ReadMessage()
+				if err != nil {
+					return
+				}
+				_ = c.WriteFrame(op, append([]byte("echo:"), data...))
+			}
 		}
 		http.SetCookie(w, &http.Cookie{Name: shareCookieName, Value: "evil", Path: "/"})
 		_, _ = io.WriteString(w, "served "+r.Header.Get("X-Forwarded-Prefix")+" "+r.URL.Path)
@@ -161,6 +176,20 @@ func browser(t *testing.T) *http.Client {
 	return &http.Client{Jar: jar}
 }
 
+// openShare opens a share link and returns the path it led to.
+func openShare(t *testing.T, c *http.Client, link string) string {
+	t.Helper()
+	resp, err := c.Get(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("open %s = %d", link, resp.StatusCode)
+	}
+	return resp.Request.URL.Path
+}
+
 func get(t *testing.T, c *http.Client, u string) (int, string) {
 	t.Helper()
 	resp, err := c.Get(u)
@@ -185,21 +214,22 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 	}
 
 	b := browser(t)
-	status, body := get(t, b, res.URL)
-	if status != http.StatusOK || body != "served /box-a/3000 /" {
-		t.Fatalf("open share = %d %q", status, body)
+	path := openShare(t, b, res.URL)
+	if !strings.HasSuffix(path, "/box-a/3000/") {
+		t.Fatalf("the share led to %s", path)
 	}
-	if status, body := get(t, b, e.preview.URL+"/box-a/3000/app.js"); status != http.StatusOK || body != "served /box-a/3000 /app.js" {
+	if status, body := get(t, b, e.preview.URL+path+"app.js"); status != http.StatusOK || body != "served "+strings.TrimSuffix(path, "/")+" /app.js" {
 		t.Fatalf("a page under the shared port = %d %q", status, body)
 	}
 	u, _ := url.Parse(e.preview.URL)
-	for _, c := range b.Jar.Cookies(&url.URL{Scheme: "http", Host: u.Host, Path: "/box-a/3000/"}) {
+	for _, c := range b.Jar.Cookies(&url.URL{Scheme: "http", Host: u.Host, Path: path}) {
 		if c.Name == shareCookieName && c.Value == "evil" {
 			t.Fatal("the box set the share cookie")
 		}
 	}
 
-	for _, p := range []string{"/box-a/3001/", "/box-b/3000/", "/box-a/30000/", "/v1/boxes", "/v1/boxes/box-a", "/_hutch_preview"} {
+	base := strings.TrimSuffix(path, "/box-a/3000/")
+	for _, p := range []string{"/box-a/3000/", base + "/box-a/3001/", base + "/box-b/3000/", "/box-a/3001/", "/box-b/3000/", "/box-a/30000/", "/v1/boxes", "/v1/boxes/box-a", "/_hutch_preview"} {
 		if status, body := get(t, b, e.preview.URL+p); status == http.StatusOK || strings.HasPrefix(body, "served") {
 			t.Errorf("shared browser GET preview %s = %d %q, want refused", p, status, body)
 		}
@@ -207,8 +237,8 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 	// The cookie is only for the preview listener's path; /v1 and the console
 	// take no share cookie as a session, even sent there by hand.
 	grant := ""
-	for _, c := range b.Jar.Cookies(&url.URL{Scheme: "http", Host: u.Host, Path: "/box-a/3000/"}) {
-		if c.Name == shareCookieName {
+	for _, c := range b.Jar.Cookies(&url.URL{Scheme: "http", Host: u.Host, Path: path}) {
+		if c.Name == shareCookieName && c.Value != "evil" {
 			grant = c.Value
 		}
 	}
@@ -240,7 +270,7 @@ func TestShareLinkOpensOnlyItsBoxPort(t *testing.T) {
 	if status, _ := get(t, browser(t), e.preview.URL+"/_hutch_share?key=hs_00000000000000000000000000000000"); status != http.StatusUnauthorized {
 		t.Errorf("made-up key = %d, want 401", status)
 	}
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.preview.URL+"/box-b/3000/", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.preview.URL+base+"/box-b/3000/", nil)
 	req.AddCookie(&http.Cookie{Name: shareCookieName, Value: grant})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -269,12 +299,7 @@ func TestShareRevokeEndsLinkAndGrants(t *testing.T) {
 	res := e.share(t, "box-a", 3000, `{"expires_in":"1h"}`)
 	other := e.share(t, "box-a", 4000, "")
 	b := browser(t)
-	if status, _ := get(t, b, res.URL); status != http.StatusOK {
-		t.Fatalf("open = %d", status)
-	}
-	if status, _ := get(t, b, other.URL); status != http.StatusOK {
-		t.Fatalf("open other = %d", status)
-	}
+	path, otherPath := openShare(t, b, res.URL), openShare(t, b, other.URL)
 
 	// Another box's path can't revoke it.
 	if status, _ := e.call(t, e.admin, http.MethodDelete, "/v1/boxes/box-b/shares/"+res.Share.ID, ""); status != http.StatusNotFound {
@@ -283,13 +308,13 @@ func TestShareRevokeEndsLinkAndGrants(t *testing.T) {
 	if status, body := e.call(t, e.admin, http.MethodDelete, "/v1/boxes/box-a/shares/"+res.Share.ID, ""); status != http.StatusOK {
 		t.Fatalf("revoke = %d %s", status, body)
 	}
-	if status, body := get(t, b, e.preview.URL+"/box-a/3000/"); status != http.StatusUnauthorized || strings.HasPrefix(body, "served") {
+	if status, body := get(t, b, e.preview.URL+path); status != http.StatusUnauthorized || strings.HasPrefix(body, "served") {
 		t.Fatalf("grant after revoke = %d %q, want 401", status, body)
 	}
 	if status, _ := get(t, browser(t), res.URL); status != http.StatusUnauthorized {
 		t.Fatalf("link after revoke = %d, want 401", status)
 	}
-	if status, _ := get(t, b, e.preview.URL+"/box-a/4000/"); status != http.StatusOK {
+	if status, _ := get(t, b, e.preview.URL+otherPath); status != http.StatusOK {
 		t.Fatalf("the other share stopped working = %d", status)
 	}
 	if status, _ := e.call(t, e.admin, http.MethodDelete, "/v1/boxes/box-a/shares/"+res.Share.ID, ""); status != http.StatusNotFound {
@@ -316,14 +341,12 @@ func TestShareExpiry(t *testing.T) {
 
 	res := e.share(t, "box-a", 3000, `{"expires_in":"1h"}`)
 	b := browser(t)
-	if status, _ := get(t, b, res.URL); status != http.StatusOK {
-		t.Fatalf("open = %d", status)
-	}
+	path := openShare(t, b, res.URL)
 	// Move its expiry into the past, as the clock passing it would.
 	if _, err := e.s.store.writeDB.Exec(`UPDATE port_shares SET expires = ? WHERE id = ?`, time.Now().UTC().Add(-time.Second), res.Share.ID); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := get(t, b, e.preview.URL+"/box-a/3000/"); status != http.StatusUnauthorized {
+	if status, _ := get(t, b, e.preview.URL+path); status != http.StatusUnauthorized {
 		t.Fatalf("grant after expiry = %d, want 401", status)
 	}
 	if status, _ := get(t, browser(t), res.URL); status != http.StatusUnauthorized {
@@ -341,9 +364,7 @@ func TestShareRefusedWhileInboundLocked(t *testing.T) {
 	e := newShareEnv(t, t.TempDir())
 	res := e.share(t, "box-a", 3000, "")
 	b := browser(t)
-	if status, _ := get(t, b, res.URL); status != http.StatusOK {
-		t.Fatalf("open = %d", status)
-	}
+	path := openShare(t, b, res.URL)
 	if err := e.s.store.setBoxNetwork("box-a", keys.EgressOpen, nil, api.InboundLocked); err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +374,7 @@ func TestShareRefusedWhileInboundLocked(t *testing.T) {
 	if _, err := e.s.createShare(api.ShareCreateParams{Box: "box-a", Port: 3000}, nil); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatalf("share.create while locked: %v", err)
 	}
-	if status, body := get(t, b, e.preview.URL+"/box-a/3000/"); status != http.StatusForbidden || strings.HasPrefix(body, "served") {
+	if status, body := get(t, b, e.preview.URL+path); status != http.StatusForbidden || strings.HasPrefix(body, "served") {
 		t.Fatalf("grant while locked = %d %q, want 403", status, body)
 	}
 	if status, _ := get(t, browser(t), res.URL); status != http.StatusForbidden {
@@ -368,9 +389,7 @@ func TestShareSurvivesRestartAndWakesBox(t *testing.T) {
 	e := newShareEnv(t, dir)
 	res := e.share(t, "box-a", 3000, "")
 	b := browser(t)
-	if status, _ := get(t, b, res.URL); status != http.StatusOK {
-		t.Fatalf("open = %d", status)
-	}
+	path := openShare(t, b, res.URL)
 	e.api.Close()
 	e.preview.Close()
 	e.s.store.close()
@@ -383,11 +402,11 @@ func TestShareSurvivesRestartAndWakesBox(t *testing.T) {
 	}
 	// The browser's cookie was set for the old listener's host and port; carry it over.
 	old, _ := url.Parse(e.preview.URL)
-	cookies := b.Jar.Cookies(&url.URL{Scheme: "http", Host: old.Host, Path: "/box-a/3000/"})
+	cookies := b.Jar.Cookies(&url.URL{Scheme: "http", Host: old.Host, Path: path})
 	nu, _ := url.Parse(e2.preview.URL)
-	b.Jar.SetCookies(&url.URL{Scheme: "http", Host: nu.Host, Path: "/box-a/3000/"}, cookies)
+	b.Jar.SetCookies(&url.URL{Scheme: "http", Host: nu.Host, Path: path}, cookies)
 
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e2.preview.URL+"/box-a/3000/", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e2.preview.URL+path, nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "a-console-session"})
 	resp, err := b.Do(req)
 	if err != nil {
@@ -395,7 +414,7 @@ func TestShareSurvivesRestartAndWakesBox(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || string(body) != "served /box-a/3000 /" {
+	if resp.StatusCode != http.StatusOK || string(body) != "served "+strings.TrimSuffix(path, "/")+" /" {
 		t.Fatalf("grant after restart = %d %q", resp.StatusCode, body)
 	}
 	if e2.wakes.Load() != 1 {

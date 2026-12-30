@@ -182,11 +182,14 @@ type Server struct {
 	httpActive    bool
 	previewListen string
 	// listenNotes say why the HTTP API or previews aren't where config asks.
-	listenNotes   []listenNote
-	webCodes      map[string]webCodeEntry
-	previewCodes  map[string]previewCodeEntry
-	previewGrants map[string]previewGrant
-	events        *hub
+	listenNotes  []listenNote
+	webCodes     map[string]webCodeEntry
+	previewCodes map[string]previewCodeEntry
+	// previewMu guards boxPorts and the tailnet node's.
+	previewMu    sync.Mutex
+	boxPorts     map[int]*http.Server
+	previewWatch sync.Once
+	events       *hub
 	// ops is the long operations (ops.go), which run on hutchd's own lifetime.
 	ops *opRegistry
 	// webhooksChanged tells webhookLoop to read the endpoints again;
@@ -263,7 +266,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, live: underWay{work: map[string]*work{}, deleting: map[string]bool{}}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
-		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute, waits: defaultWaits}
+		finishes: finishes, boxPorts: map[int]*http.Server{}, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute, waits: defaultWaits}
 	s.whoIsFn, s.ownAddrsFn = s.lookupWhoIs, s.ownAddrs
 	s.accessEvery, s.accessGrace = accessEvery, accessGrace
 	s.keyProxy = keys.NewProxy()

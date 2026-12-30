@@ -64,6 +64,12 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 	for _, n := range notes {
 		warn("machine", "http api", n.detail, fmt.Sprintf("hutch config set --on %s %s <an address it has>, then restart hutchd", name, n.key))
 	}
+	s.tailnetMu.Lock()
+	node := s.tailnetNode
+	s.tailnetMu.Unlock()
+	for box, err := range s.restoreBoxPorts(node) {
+		warn("machine", "preview ports", fmt.Sprintf("%s's preview %v", box, err), "free the port; or preview "+box+" again, which moves it to another")
+	}
 	r.Checks = append(r.Checks, s.doctorTailnet(ctx))
 	// The last build of each machine's, for a day after it ended.
 	if ops, err := s.store.ops(true, ""); err == nil {

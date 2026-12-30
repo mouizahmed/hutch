@@ -174,16 +174,16 @@ func matchTailscale(allow []string, who *apitype.WhoIsResponse) (tailscaleIdenti
 	} else {
 		id.Login = who.UserProfile.LoginName
 	}
-	for _, a := range allow {
+	return id, tailscaleAllowed(allow, id.Login, id.Tags)
+}
+
+func tailscaleAllowed(allow []string, login string, tags []string) bool {
+	return slices.ContainsFunc(allow, func(a string) bool {
 		if strings.HasPrefix(a, "tag:") {
-			if slices.Contains(id.Tags, a) {
-				return id, true
-			}
-		} else if id.Login != "" && strings.EqualFold(a, id.Login) {
-			return id, true
+			return slices.Contains(tags, a)
 		}
-	}
-	return id, false
+		return login != "" && strings.EqualFold(a, login)
+	})
 }
 
 // accessRefusal is why tailnetAccess kept a caller out. final is a definite

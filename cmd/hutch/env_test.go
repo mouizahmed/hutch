@@ -381,8 +381,8 @@ func TestNetworkAndPreviewCommands(t *testing.T) {
 			t.Fatal("preview did not return JSON")
 		}
 		link, err := url.Parse(res.URL)
-		if err != nil || link.Host != "127.0.0.1:18274" || link.Path != "/_hutch_preview" ||
-			link.Query().Get("next") != "/work/3000/" || !strings.HasPrefix(link.Query().Get("code"), "pv_") {
+		if err != nil || link.Host != "work.localhost:18274" || link.Path != "/_hutch_preview" ||
+			!strings.HasPrefix(link.Query().Get("code"), "pv_") {
 			t.Fatal("preview did not return a one-time link for work:3000")
 		}
 		if _, err := runHutch(t, "preview", "missing", "3000"); err == nil {
