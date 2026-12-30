@@ -309,8 +309,9 @@ type ServiceStatus struct {
 }
 
 func (r Response) Err() error {
+	msg := rpc.Printable(r.Error)
 	if r.Code != "" {
-		return rpc.Errorf(r.Code, "%s", r.Error)
+		return rpc.Errorf(r.Code, "%s", msg)
 	}
-	return errors.New(r.Error)
+	return errors.New(msg)
 }

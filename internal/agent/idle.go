@@ -379,6 +379,9 @@ func (m *monitor) checkThreads(ctx context.Context, server *atomic.Pointer[yamux
 	var g errgroup.Group
 	g.SetLimit(8)
 	for _, b := range boxes {
+		if err := m.w.TrimConsole(b.ID); err != nil {
+			log.Printf("%s: trim its console log: %v", b.ID, err)
+		}
 		if !m.w.Alive(b) || m.w.DiskPaused(b.ID) {
 			continue
 		}

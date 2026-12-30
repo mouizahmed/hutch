@@ -73,6 +73,8 @@ fi
 tar -cf - -C "$d" branch commit bundle staged unstaged files
 `
 
+var maxBoxWork = 1 << 30
+
 // captureBoxWork spools the stream before scheduling the destination, so a
 // failed capture leaves no new box and a queued create holds no source open.
 func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, templateCommit string, warnings io.Writer) (*os.File, error) {
@@ -87,7 +89,7 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 	var stderr bytes.Buffer
 	p := api.ExecParams{ID: source.ID, Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit, worktree}}
 	var code int
-	err = bounded(ctx, stepStall, work, &stderr, func(ctx context.Context, stdout, stderr io.Writer) (err error) {
+	err = bounded(ctx, stepStall, &heldWriter{w: work, limit: maxBoxWork}, &stderr, func(ctx context.Context, stdout, stderr io.Writer) (err error) {
 		code, err = s.exec(ctx, w, p, nil, stdout, stderr)
 		return err
 	})
@@ -103,7 +105,7 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, t
 		// What was left behind, among whatever else Git said.
 		for line := range strings.Lines(msg) {
 			if strings.HasPrefix(line, "warning: ") {
-				fmt.Fprintln(warnings, strings.TrimSpace(line))
+				fmt.Fprintln(warnings, rpc.Printable(strings.TrimSpace(line)))
 			}
 		}
 		_, err = work.Seek(0, io.SeekStart)

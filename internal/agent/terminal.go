@@ -56,7 +56,7 @@ func relayTerminal(ctx context.Context, conn net.Conn, dial func(context.Context
 	answered, reattached := false, false
 	for {
 		var r guestproto.Response
-		if err := wire.Read(g, &r); err != nil {
+		if err := guestproto.ReadReply(g, &r); err != nil {
 			if ctx.Err() != nil {
 				return nil // the caller hung up
 			}

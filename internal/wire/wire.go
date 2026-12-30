@@ -92,6 +92,12 @@ func WriteMax(w io.Writer, v any, maxFrame int) error {
 }
 
 func ReadMax(r io.Reader, v any, maxFrame int) error {
+	return read(r, v, maxFrame, maxFrame)
+}
+
+func ReadJSONMax(r io.Reader, v any, maxJSON int) error { return read(r, v, MaxFrame, maxJSON) }
+
+func read(r io.Reader, v any, maxFrame, maxJSON int) error {
 	if maxFrame <= 0 {
 		return fmt.Errorf("invalid maxFrame %d", maxFrame)
 	}
@@ -102,6 +108,9 @@ func ReadMax(r io.Reader, v any, maxFrame int) error {
 	n := binary.BigEndian.Uint32(hdr[:])
 	raw := n&rawFrame != 0
 	n &^= rawFrame
+	if !raw {
+		maxFrame = min(maxFrame, maxJSON)
+	}
 	if int64(n) > int64(maxFrame) {
 		return fmt.Errorf("frame of %d bytes exceeds %d", n, maxFrame)
 	}

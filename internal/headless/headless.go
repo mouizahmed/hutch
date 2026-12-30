@@ -66,7 +66,10 @@ func ParseLine(format string, line []byte) []Event {
 type LineScanner struct {
 	format string
 	buf    []byte
+	skip   bool
 }
+
+const maxLine = 16 << 20
 
 func NewLineScanner(format string) *LineScanner {
 	return &LineScanner{format: format}
@@ -75,6 +78,13 @@ func NewLineScanner(format string) *LineScanner {
 func (s *LineScanner) Write(chunk []byte) []Event {
 	if len(chunk) == 0 {
 		return nil
+	}
+	if s.skip {
+		i := bytes.IndexByte(chunk, '\n')
+		if i < 0 {
+			return nil
+		}
+		s.skip, chunk = false, chunk[i+1:]
 	}
 	s.buf = append(s.buf, chunk...)
 	var events []Event
@@ -86,6 +96,10 @@ func (s *LineScanner) Write(chunk []byte) []Event {
 		line := s.buf[:idx]
 		events = append(events, ParseLine(s.format, line)...)
 		s.buf = s.buf[idx+1:]
+	}
+	// A line without an end is dropped.
+	if len(s.buf) > maxLine {
+		s.buf, s.skip = nil, true
 	}
 	if len(s.buf) == 0 {
 		s.buf = s.buf[:0]

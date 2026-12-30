@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/hashicorp/yamux"
 
@@ -215,8 +216,17 @@ func Stream(ctx context.Context, sess *yamux.Session, method string, params any,
 }
 
 func Plain(err error) string {
-	return strings.ReplaceAll(err.Error(), context.DeadlineExceeded.Error(),
+	return strings.ReplaceAll(Printable(err.Error()), context.DeadlineExceeded.Error(),
 		"it took too long to answer: the machine may be busy or its disk slow; try again, or run hutch doctor")
+}
+
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func Call(ctx context.Context, sess *yamux.Session, method string, params, result any) error {

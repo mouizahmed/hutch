@@ -115,7 +115,7 @@ func (c *hostCommand) over(ctx context.Context, conn net.Conn) (code int, ok boo
 	if err := wire.Write(conn, Request{Type: TypeExec, Version: Version, Exec: &e}); err != nil {
 		return -1, false, errLost{err}
 	}
-	if err := wire.Read(conn, &r); err != nil {
+	if err := ReadReply(conn, &r); err != nil {
 		return -1, false, errLost{err}
 	}
 	if r.Type == RespError {
@@ -145,7 +145,7 @@ func (c *hostCommand) over(ctx context.Context, conn net.Conn) (code int, ok boo
 	}
 	for {
 		var r Response
-		if err := wire.Read(conn, &r); err != nil {
+		if err := ReadReply(conn, &r); err != nil {
 			return -1, true, errLost{err}
 		}
 		var w io.Writer
@@ -192,7 +192,7 @@ func (c *hostCommand) cancel(ctx context.Context) {
 	e.Cancel = true
 	if wire.Write(conn, Request{Type: TypeExec, Version: Version, Exec: &e}) == nil {
 		var r Response
-		wire.Read(conn, &r)
+		ReadReply(conn, &r)
 	}
 }
 
@@ -306,13 +306,14 @@ func (s *hostStdin) send(offset int64, write func(Input) error) (stop func()) {
 	go func() {
 		for {
 			s.mu.Lock()
-			for !stopped && !s.closed && !s.eof && offset >= s.base+s.size {
+			for !stopped && !s.closed && !s.eof && max(offset, s.base) >= s.base+s.size {
 				s.cond.Wait()
 			}
 			if stopped || s.closed {
 				s.mu.Unlock()
 				return
 			}
+			offset = max(offset, s.base)
 			chunk := s.at(offset) // never written again, so safe to send unlocked
 			eof := chunk == nil
 			s.mu.Unlock()

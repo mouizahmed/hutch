@@ -2096,6 +2096,7 @@ func (s *store) setBoxGit(box, branch, base string) error {
 }
 
 func setBoxGit(x execer, box, branch, base string) error {
+	branch, base = rpc.Printable(branch), rpc.Printable(base)
 	_, err := x.Exec(`INSERT INTO box_git (box_id, branch, base) VALUES (?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET branch = excluded.branch, base = excluded.base`, box, branch, base)
 	return err

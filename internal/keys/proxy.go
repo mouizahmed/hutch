@@ -291,11 +291,29 @@ func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) err
 		return fmt.Errorf("keys proxy for %s: %w", box, err)
 	}
 	closed, cancel := context.WithCancel(context.Background())
-	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow, egress: pol, closed: closed, cut: cancel}, ReadHeaderTimeout: time.Minute}
+	h := &boxHandler{p: p, box: box, allow: allow, egress: pol, closed: closed, cut: cancel}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Minute, MaxHeaderBytes: maxHeaderBytes, ConnState: h.count}
 	p.listeners[ns] = served{l, srv}
 	p.listenerBoxes[ns] = box
 	go srv.Serve(l)
 	return nil
+}
+
+const (
+	maxBoxConns    = 512
+	maxHeaderBytes = 64 << 10
+)
+
+func (h *boxHandler) count(c net.Conn, state http.ConnState) {
+	switch state {
+	case http.StateNew:
+		if h.conns.Add(1) > maxBoxConns {
+			c.Close()
+		}
+	case http.StateClosed:
+		h.conns.Add(-1)
+	case http.StateActive, http.StateIdle, http.StateHijacked:
+	}
 }
 
 type served struct {
@@ -385,6 +403,7 @@ type boxHandler struct {
 	egress EgressPolicy
 	closed context.Context // done when this policy's listener is closed
 	cut    context.CancelFunc
+	conns  atomic.Int32
 }
 
 func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -423,6 +442,7 @@ func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	defer h.conns.Add(-1)
 	defer context.AfterFunc(h.closed, func() {
 		conn.Close()
 		if up != nil {
@@ -598,7 +618,7 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		}
 		rp.ServeHTTP(w, r.WithContext(reqCtx))
 	})
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Minute}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Minute, MaxHeaderBytes: maxHeaderBytes}
 	srv.Serve(&oneListener{c: tc, done: make(chan struct{})})
 }
 

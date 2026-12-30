@@ -53,3 +53,40 @@ func TestSessionHandoff(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", out, want)
 	}
 }
+
+func TestABoxWritesOnlySessionsOfItsCheckout(t *testing.T) {
+	set := Builtin()
+	for rel, want := range map[string]bool{
+		".claude/projects/-workspace/a.jsonl":              true,
+		".claude/projects/-workspace/a/tool-results/b.txt": true,
+		".claude/projects/-home-me-app/memory/MEMORY.md":   true,
+		".claude/projects/-workspace-sub/a.jsonl":          true,
+		".claude/projects/-home-me-other/a.jsonl":          false,
+		".claude/projects/-workspace-sub/memory/MEMORY.md": false,
+		".claude/projects/-workspace":                      false,
+		".claude/projects/-workspace/../../settings.json":  false,
+		".claude/settings.json":                            false,
+		".ssh/authorized_keys":                             false,
+		".bashrc":                                          false,
+		"/.claude/projects/-workspace/a.jsonl":             false,
+	} {
+		if got := set["claude"].FromBox(rel, "/home/me/app"); got != want {
+			t.Errorf("claude %s = %v", rel, got)
+		}
+	}
+	for rel, want := range map[string]bool{".codex/sessions/2026/1/2/r.jsonl": true, ".codex/config.toml": false, ".codex/sessions/2026/x.sh": false} {
+		if got := set["codex"].FromBox(rel, "/workspace"); got != want {
+			t.Errorf("codex %s = %v", rel, got)
+		}
+	}
+	for rel, want := range map[string]bool{
+		".pi/agent/sessions/--workspace--/a.jsonl":     true,
+		".pi/agent/sessions/--workspace-sub--/a.jsonl": true,
+		".pi/agent/sessions/--home-x--/a.jsonl":        false,
+		".pi/agent/settings.json":                      false,
+	} {
+		if got := set["pi"].FromBox(rel, "/workspace"); got != want {
+			t.Errorf("pi %s = %v", rel, got)
+		}
+	}
+}

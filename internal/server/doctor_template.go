@@ -58,12 +58,12 @@ func changedFingerprints(first, next map[string]string) []string {
 	names := map[string]bool{}
 	for name, digest := range first {
 		if next[name] != digest {
-			names[name] = true
+			names[rpc.Printable(name)] = true
 		}
 	}
 	for name, digest := range next {
 		if first[name] != digest {
-			names[name] = true
+			names[rpc.Printable(name)] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(names))

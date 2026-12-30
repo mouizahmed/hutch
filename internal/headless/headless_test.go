@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 )
@@ -306,5 +307,19 @@ func TestParseAgyJSON(t *testing.T) {
 	}
 	if got := ParseLine("agy-json", []byte("plain text")); len(got) != 1 || got[0].Type != EventText {
 		t.Errorf("plain = %+v", got)
+	}
+}
+
+func TestALineWithoutAnEndIsNotAllHeld(t *testing.T) {
+	s := NewLineScanner("")
+	chunk := bytes.Repeat([]byte("a"), 1<<20)
+	for range 3 * maxLine >> 20 {
+		s.Write(chunk)
+	}
+	if len(s.buf) > maxLine {
+		t.Fatalf("%d bytes held", len(s.buf))
+	}
+	if ev := s.Write([]byte("tail\nnext\n")); len(ev) != 1 || ev[0].Text != "next" {
+		t.Fatalf("after the long line: %+v", ev)
 	}
 }

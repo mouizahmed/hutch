@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -132,6 +133,31 @@ func codexMeta(path string) (id, cwd string, subagent bool) {
 		return
 	}
 	return e.Payload.ID, e.Payload.Cwd, e.Payload.Parent != ""
+}
+
+// FromBox limits what a box, which names the files, may write under home.
+func (a *Adapter) FromBox(rel, dir string) bool {
+	rest, ok := strings.CutPrefix(rel, filepath.ToSlash(a.SessionsRoot())+"/")
+	if !ok || path.Clean(rel) != rel {
+		return false
+	}
+	var key func(string) string
+	switch a.Transcript {
+	case "claude":
+		key = claudeKey
+	case "pi":
+		key = piKey
+	default:
+		return strings.HasSuffix(rel, ".jsonl")
+	}
+	project, _, ok := strings.Cut(rest, "/")
+	for _, d := range []string{dir, "/workspace"} {
+		k := key(d)
+		if ok && (project == k || strings.HasPrefix(project, strings.TrimSuffix(k, "--")+"-") && strings.HasSuffix(rel, ".jsonl")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Relocate rewrites a session file that ran in from for use in to: its path under

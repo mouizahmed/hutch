@@ -1,0 +1,36 @@
+package worker
+
+import (
+	"errors"
+	"os"
+)
+
+// Root in a box fills the machine's disk through its console, unless trimmed.
+const (
+	maxConsoleBytes  = 32 << 20
+	keptConsoleBytes = 1 << 20
+)
+
+func (w *Worker) TrimConsole(id string) error {
+	f, err := os.OpenFile(w.ConsolePath(id), os.O_RDWR|os.O_APPEND, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.Size() <= maxConsoleBytes {
+		return err
+	}
+	tail := make([]byte, keptConsoleBytes)
+	if _, err := f.ReadAt(tail, fi.Size()-keptConsoleBytes); err != nil {
+		return err
+	}
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	_, err = f.Write(tail)
+	return err
+}
