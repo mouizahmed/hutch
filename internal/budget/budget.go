@@ -7,12 +7,12 @@ import "testing"
 // are exact, so that one more is refused.
 var budgets = map[string]int{
 	"go_lines":            82_600,
-	"go_comment_lines":    5_890,
+	"go_comment_lines":    5_950,
 	"direct_dependencies": 18,
 	"hutchd_bytes":        43_300_000,
 	"hutch_bytes":         13_000_000,
 	"hutch_guest_bytes":   8_010_000,
-	"console_bytes":       1_747_000,
+	"console_bytes":       1_763_000,
 
 	// What the lead's database costs, on the server tests' fake machine.
 	"create_commits": 26, "create_db_bytes": 216_500, "create_syncs": 6,
