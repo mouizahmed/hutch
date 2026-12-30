@@ -8,15 +8,15 @@ skills=/usr/local/share/hutch/skills
 if [ "$(id -u)" = 0 ]; then
 if ! command -v gh >/dev/null; then
   case "$(uname -m)" in
-    x86_64) arch=amd64 sum=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386 ;;
-    aarch64) arch=arm64 sum=7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484 ;;
+    x86_64) arch=amd64 sum=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e ;;
+    aarch64) arch=arm64 sum=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 ;;
   esac
   curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o /tmp/gh.tar.gz \
-    "https://github.com/cli/cli/releases/download/v2.102.0/gh_2.102.0_linux_$arch.tar.gz"
+    "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_$arch.tar.gz"
   echo "$sum  /tmp/gh.tar.gz" | sha256sum -c - >/dev/null
   tar -xzf /tmp/gh.tar.gz -C /tmp
-  install -m755 "/tmp/gh_2.102.0_linux_$arch/bin/gh" /usr/local/bin/gh
-  rm -rf /tmp/gh.tar.gz "/tmp/gh_2.102.0_linux_$arch"
+  install -m755 "/tmp/gh_2.108.0_linux_$arch/bin/gh" /usr/local/bin/gh
+  rm -rf /tmp/gh.tar.gz "/tmp/gh_2.108.0_linux_$arch"
 fi
 if command -v npm >/dev/null; then
   # Both tools' READMEs install with npm.
@@ -43,8 +43,8 @@ if [ "$(uname -m)" = x86_64 ] && ! command -v google-chrome >/dev/null && ! comm
     env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
     rm -rf /var/lib/apt/lists/*
     curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o /tmp/chrome.zip \
-      https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64/chrome-linux64.zip
-    echo "ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  /tmp/chrome.zip" | sha256sum -c --quiet
+      https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip
+    echo "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb  /tmp/chrome.zip" | sha256sum -c --quiet
     unzip -q /tmp/chrome.zip -d /opt
     rm /tmp/chrome.zip
     ln -sf /opt/chrome-linux64/chrome /usr/local/bin/google-chrome

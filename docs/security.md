@@ -79,4 +79,6 @@ Local disks, saved memory, and the trusted machine can contain source code and s
 
 The installer verifies the release's checksums over HTTPS; setup verifies the machine bundle against the SHA-256 built into the CLI. Release workflows generate signed build attestations, which can be verified separately; the shell installer does not perform Sigstore verification. See [release preparation](releases.md).
 
-CI runs Go vulnerability checks and reviews changed dependencies. These do not establish isolation correctness, replace runtime testing, or amount to a complete security audit. Current release gates include both backends, credential boundaries, recovery, and prolonged idle notification checks.
+Keep the machine's Linux kernel updated, and reboot into the update: gVisor runs on that kernel and Firecracker on its KVM, so every box depends on it. Hutch doesn't update it for you.
+
+CI runs Go vulnerability checks and reviews changed dependencies. Each week it also checks the versions of Firecracker, gVisor, BuildKit, the guest kernel and the default image's main tools against published advisories and newer releases. These do not establish isolation correctness, replace runtime testing, or amount to a complete security audit. Current release gates include both backends, credential boundaries, recovery, and prolonged idle notification checks.
