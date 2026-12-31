@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -772,7 +773,7 @@ func offerBucket(cmd *cobra.Command, sess *yamux.Session) error {
 	if err != nil || !add {
 		return err
 	}
-	cfg, pass, err := bucketForm(true)
+	cfg, pass, err := bucketForm(bucket.Config{}, true)
 	if err != nil {
 		return err
 	}
@@ -1025,7 +1026,7 @@ first time you use them. Then the new machine is your machine.`,
 			if p.get("state") == "yes" {
 				return fmt.Errorf("%s already has Hutch state in /var/lib/hutch/state; restore onto a fresh machine", host)
 			}
-			cfg, pass, err := recoverBucket()
+			cfg, pass, err := recoverBucket(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -1070,46 +1071,77 @@ func saveRecovery(cfg bucket.Config, pass string) error {
 	return writeFileAtomic(recoveryPath(), durable.WrapBytes(recoveryAAD, plain, pass).Marshal())
 }
 
-func recoverBucket() (bucket.Config, string, error) {
+// The terminal forms of a restore, which tests answer.
+var (
+	askPassphrase = passphraseForm
+	askBucket     = bucketForm
+)
+
+func passphraseForm(desc string) (pass string, err error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", errors.New("this needs a terminal: the recovery passphrase is typed, never passed as an argument")
+	}
+	err = huh.NewForm(huh.NewGroup(huh.NewInput().Title("Recovery passphrase").Description(desc).
+		EchoMode(huh.EchoModePassword).Value(&pass))).Run()
+	return pass, err
+}
+
+// recoverBucket returns the bucket's details and passphrase only once they have
+// opened the bucket, so nothing is installed or fenced before that.
+func recoverBucket(ctx context.Context) (bucket.Config, string, error) {
+	var cfg bucket.Config
 	data, err := os.ReadFile(recoveryPath())
-	if errors.Is(err, os.ErrNotExist) {
-		cfg, pass, err := bucketForm(false)
-		if err == nil {
-			err = saveRecovery(cfg, pass)
+	switch {
+	case err == nil:
+		pass, err := askPassphrase("Unlocks your bucket details saved on this computer, then the bucket.")
+		if err != nil {
+			return cfg, "", err
 		}
-		return cfg, pass, err
+		if cfg, err = openRecovery(data, pass); err != nil {
+			fmt.Printf("  ! %s, saved on this computer, doesn't open: %v.\n    If you mistyped the passphrase, press Ctrl+C and run this again.\n", recoveryPath(), err)
+		} else if err = checkPassphrase(ctx, cfg, pass); err != nil {
+			fmt.Printf("  ! The details saved on this computer don't work: %v.\n", err)
+		} else {
+			fmt.Printf("  ✓ bucket %s, from %s\n", cfg.Name, recoveryPath())
+			return cfg, pass, nil
+		}
+		fmt.Println("    Type the bucket's current details, or press Ctrl+C to stop.")
+	case !errors.Is(err, os.ErrNotExist):
+		return cfg, "", err
 	}
-	if err != nil {
-		return bucket.Config{}, "", err
+	for {
+		typed, pass, err := askBucket(cfg, false)
+		if err != nil {
+			return cfg, "", err
+		}
+		cfg = typed
+		if err := checkPassphrase(ctx, cfg, pass); err != nil {
+			fmt.Printf("  ! %v.\n    Check the details and try again, or press Ctrl+C to stop.\n", err)
+			continue
+		}
+		if err := saveRecovery(cfg, pass); err != nil {
+			return cfg, "", err
+		}
+		fmt.Printf("  ✓ bucket %s; its details are in %s\n", cfg.Name, recoveryPath())
+		return cfg, pass, nil
 	}
+}
+
+func openRecovery(data []byte, pass string) (cfg bucket.Config, err error) {
 	var r durable.Recovery
 	if err := json.Unmarshal(data, &r); err != nil {
-		return bucket.Config{}, "", fmt.Errorf("%s: %w", recoveryPath(), err)
-	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return bucket.Config{}, "", errors.New("this needs a terminal: the recovery passphrase is typed, never passed as an argument")
-	}
-	var pass string
-	err = huh.NewForm(huh.NewGroup(huh.NewInput().Title("Recovery passphrase").
-		Description("Unlocks your bucket details saved on this computer, then the bucket.").
-		EchoMode(huh.EchoModePassword).Value(&pass))).Run()
-	if err != nil {
-		return bucket.Config{}, "", err
+		return cfg, err
 	}
 	plain, err := r.UnwrapBytes(recoveryAAD, pass)
 	if err != nil {
-		return bucket.Config{}, "", err
+		return cfg, err
 	}
-	var cfg bucket.Config
-	if err := json.Unmarshal(plain, &cfg); err != nil {
-		return bucket.Config{}, "", err
-	}
-	fmt.Printf("  ✓ bucket %s, from %s\n", cfg.Name, recoveryPath())
-	return cfg, pass, nil
+	err = json.Unmarshal(plain, &cfg)
+	return cfg, err
 }
 
 func saveExistingBucket(cmd *cobra.Command, name string) error {
-	cfg, pass, err := bucketForm(false)
+	cfg, pass, err := bucketForm(bucket.Config{}, false)
 	if err != nil {
 		return err
 	}
@@ -1281,21 +1313,34 @@ func saveBucketFrom(cmd *cobra.Command, r remote, name string) error {
 	return nil
 }
 
+// How long a bucket has to answer before it counts as unreachable.
+var bucketWait = 30 * time.Second
+
 func checkPassphrase(ctx context.Context, cfg bucket.Config, pass string) error {
 	b, err := bucket.New(cfg)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, bucketWait)
+	defer cancel()
 	data, err := b.Get(ctx, "server/master")
-	if err != nil {
+	var unreached *url.Error
+	switch {
+	case errors.As(err, &unreached):
+		return fmt.Errorf("can't reach bucket %s: %w", cfg.Name, err)
+	case errors.Is(err, bucket.ErrNotFound):
+		return fmt.Errorf("there's no Hutch backup in bucket %s: check its name and endpoint", cfg.Name)
+	case err != nil:
 		return fmt.Errorf("read %s: %w", cfg.Name, err)
 	}
 	var r durable.Recovery
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	_, err = r.Unwrap(pass)
-	return err
+	if _, err := r.Unwrap(pass); err != nil {
+		return fmt.Errorf("bucket %s doesn't open: %w", cfg.Name, err)
+	}
+	return nil
 }
 
 func fileSHA256(path string) (string, error) {

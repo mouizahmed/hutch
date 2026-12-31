@@ -59,6 +59,13 @@ func TestParseRepo(t *testing.T) {
 // runHutch runs one command and returns what it printed.
 func runHutch(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	cmd := newRoot()
+	cmd.SetArgs(args)
+	return captureStdout(t, cmd.Execute)
+}
+
+func captureStdout(t *testing.T, run func() error) (string, error) {
+	t.Helper()
 	out, err := os.CreateTemp(t.TempDir(), "out")
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +74,7 @@ func runHutch(t *testing.T, args ...string) (string, error) {
 	old := os.Stdout
 	os.Stdout = out
 	defer func() { os.Stdout = old }()
-	cmd := newRoot()
-	cmd.SetArgs(args)
-	err = cmd.Execute()
+	err = run()
 	b, rerr := os.ReadFile(out.Name())
 	if rerr != nil {
 		t.Fatal(rerr)

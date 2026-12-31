@@ -39,6 +39,8 @@ Save it somewhere you can reach without the machine and without this computer, l
 
 Hutch also saves the bucket's details on this computer, sealed with the passphrase, in `~/.config/hutch/recovery.json`, so a restore asks only for the passphrase. On another computer, a restore asks for the bucket's details too. To save them on a computer that doesn't have them, run `hutch machine bucket` there.
 
+A restore tries the details on the bucket before it installs or changes anything. The saved copy can be old, for example after you replaced the access key from another computer. Then the restore says what failed: the saved file didn't open, the bucket refused the key, the passphrase didn't open the bucket, or the bucket couldn't be reached. It then asks for the bucket's current details, filled in with what it knows except the secrets, and saves what works.
+
 ## What's backed up, and when
 
 | What | When | Kept |

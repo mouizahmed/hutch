@@ -309,7 +309,7 @@ func handOver(cmd *cobra.Command, name string) (string, error) {
 
 // Promote only after the old lead is fenced.
 func promote(cmd *cobra.Command, host string, down bool) error {
-	cfg, pass, err := recoverBucket()
+	cfg, pass, err := recoverBucket(cmd.Context())
 	if err != nil {
 		return err
 	}
