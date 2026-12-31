@@ -229,7 +229,6 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	if err := st.Init(ctx); err != nil {
 		return err
 	}
-	// Recorded first, so the backup says which bucket it's in.
 	cfg := p.Bucket
 	cfg.ID = randomHex(8)
 	if err := s.store.setBucketID(cfg.ID); err != nil {
@@ -259,8 +258,6 @@ func (s *Server) bucketID() string {
 	return ""
 }
 
-// fromWorker is applied to every box a machine sends: what it uploaded to another
-// bucket isn't in this one.
 func (s *Server) fromWorker(b *api.Box) {
 	if b.Bucket != s.bucketID() {
 		b.Uploaded = 0
@@ -268,8 +265,6 @@ func (s *Server) fromWorker(b *api.Box) {
 	b.Bucket = ""
 }
 
-// forBucket makes db's records those of the bucket with this ID, "" for none. It
-// runs before anything reads them.
 func (s *Server) forBucket(db *store, id string) error {
 	if have, err := db.bucketID(); err != nil || have == id {
 		return err
@@ -582,7 +577,6 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 	}
 	err = restored(ctx, db, b, address)
 	if err == nil {
-		// The backup's own ID, so what it records of the bucket still holds.
 		cfg.ID, err = db.bucketID()
 	}
 	closeErr := db.close()

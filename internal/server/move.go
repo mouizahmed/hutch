@@ -208,7 +208,6 @@ func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, ge
 	}
 }
 
-// adoptVersions is store.adoptVersions, telling those machines.
 func (s *Server) adoptVersions(ctx context.Context) {
 	to, err := s.store.adoptVersions()
 	if err != nil {

@@ -53,8 +53,6 @@ type bucketNow struct {
 	copies []string
 }
 
-// SetBucket records the ID of the bucket in use, and the boxes here that are
-// copies of template versions.
 func (w *Worker) SetBucket(id string, copies []string) { w.bucket.Store(&bucketNow{id, copies}) }
 
 func (w *Worker) bucketNow() bucketNow {
@@ -64,7 +62,6 @@ func (w *Worker) bucketNow() bucketNow {
 	return bucketNow{}
 }
 
-// Pending reports whether this machine has yet to upload the box's latest generation.
 func (w *Worker) Pending(b *Box) bool {
 	now := w.bucketNow()
 	return b.pending(now.id) && !slices.Contains(now.copies, b.ID)

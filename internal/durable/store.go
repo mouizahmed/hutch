@@ -43,8 +43,7 @@ var (
 
 type Store struct {
 	Bucket bucket.Bucket
-	// ID is the bucket's (bucket.Config.ID), which a machine records with what it uploads.
-	ID string
+	ID     string
 	// Cache, when set, keeps downloaded chunks on local disk.
 	Cache *Cache
 	// Refresh: a chunk that already exists but is older than this is written again,

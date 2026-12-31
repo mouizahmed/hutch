@@ -41,8 +41,6 @@ const (
 	version    = "v1.17.0"
 )
 
-// s3 is a fake bucket that can hold every chunk write until it's let go, and
-// counts what boxes and templates write.
 type s3 struct {
 	*bucket.FakeS3
 	mu      sync.Mutex
@@ -118,8 +116,6 @@ func machine(t *testing.T) *worker.Worker {
 	return w
 }
 
-// proxy carries the linked machine's connections, so that stopping the lead can
-// cut them, as a process ending does.
 type proxy struct {
 	mu    sync.Mutex
 	conns []net.Conn
@@ -159,7 +155,6 @@ func (p *proxy) listen(t *testing.T, host, to string) string {
 	return ln.Addr().String()
 }
 
-// cluster is a lead with its own machine and a linked one, on real connections.
 type cluster struct {
 	t           *testing.T
 	dir, socket string
@@ -188,7 +183,6 @@ func (c *cluster) startLead() {
 	c.lead = s
 	c.stopLead = sync.OnceFunc(func() {
 		cancel()
-		// Or the linked machine reads the lead record, and dials past the proxy.
 		os.Remove(filepath.Join(string(c.farDir), "bucket-urls.json"))
 		c.link.cut()
 		a.Close()
@@ -215,7 +209,6 @@ func (c *cluster) call(method string, params, result any) {
 	must(c.t, rpc.Call(c.t.Context(), sess, method, params, result))
 }
 
-// console makes a signed-in request to the HTTP API.
 func (c *cluster) console() func(method, path string, body, out any) {
 	var cookie []*http.Cookie
 	do := func(method, path string, body, out any) {
@@ -248,7 +241,6 @@ func (c *cluster) console() func(method, path string, body, out any) {
 	return do
 }
 
-// box puts a sleeping box with a disk of its own on w.
 func (c *cluster) box(w *worker.Worker, id, namespace, place, shared string) {
 	c.t.Helper()
 	store := &worker.Store{Environment: namespace, Prefix: c.master.EnvironmentPrefix(namespace) + place, Shared: shared}
@@ -259,7 +251,6 @@ func (c *cluster) box(w *worker.Worker, id, namespace, place, shared string) {
 	c.stores[id] = store
 }
 
-// save makes data the box's disk, at the generation b says.
 func (c *cluster) save(w *worker.Worker, b *worker.Box, data []byte) {
 	c.t.Helper()
 	dir := filepath.Join(w.Root, "boxes", b.ID)
@@ -273,7 +264,6 @@ func (c *cluster) save(w *worker.Worker, b *worker.Box, data []byte) {
 	c.disks[b.ID] = data
 }
 
-// change writes a little to a box that is saved again.
 func (c *cluster) change(w *worker.Worker, id string) {
 	c.t.Helper()
 	b, err := w.Get(id)
@@ -298,7 +288,6 @@ func (c *cluster) record(id, workerID string, kind api.BoxKind, environment, uid
 	must(c.t, err)
 }
 
-// fork copies a box on the lead's machine, which is told the bucket in use.
 func (c *cluster) fork(src, id, shared, bucketID string) {
 	c.t.Helper()
 	c.near.SetBucket(bucketID, nil)
@@ -307,11 +296,10 @@ func (c *cluster) fork(src, id, shared, bucketID string) {
 	_, err := c.near.Fork(c.t.Context(), src, id, worker.Idle{}, nil, store, false, false)
 	must(c.t, err)
 	c.stores[id], c.disks[id] = store, c.disks[src]
-	c.change(c.near, id) // its first save
+	c.change(c.near, id)
 	c.record(id, "w-lead", api.BoxWork, "", "u-"+id, shared)
 }
 
-// backedUp waits until both machines have nothing left to upload to the bucket.
 func (c *cluster) backedUp(bucketID string) {
 	c.t.Helper()
 	eventually(c.t, "every box to be uploaded to "+bucketID, func() bool {
@@ -345,7 +333,6 @@ func (c *cluster) bucketID() string {
 	return cfg.ID
 }
 
-// wantRestorable restores every box from f alone and compares its disk.
 func (c *cluster) wantRestorable(f *s3, ids ...string) {
 	c.t.Helper()
 	client, err := bucket.New(f.Config)
@@ -401,10 +388,7 @@ func lanAddress(t *testing.T) string {
 	return ""
 }
 
-// Changing the bucket over a restart, as writing bucket.json and starting again
-// does: every backup in the new one can be restored.
 func TestBucketSwapOverRestart(t *testing.T) {
-	// A lead and the passphrase's key are heavy under -race.
 	defer debug.SetGCPercent(debug.SetGCPercent(10))
 	sock, err := os.MkdirTemp("", "h")
 	must(t, err)
@@ -419,7 +403,8 @@ func TestBucketSwapOverRestart(t *testing.T) {
 
 	a := newS3(t)
 	c.startLead()
-	c.call(api.ServerInit, api.ServerInitParams{Bucket: a.Config, Passphrase: passphrase}, nil)
+	api1 := c.console()
+	api1("PUT", "/v1/bucket", api.BucketSetParams{Bucket: a.Config, Passphrase: passphrase}, nil)
 	debug.FreeOSMemory() // the passphrase's key takes 256 MiB, many times that under -race
 	idA := c.bucketID()
 	key, err := os.ReadFile(filepath.Join(c.dir, "master.key"))
@@ -427,12 +412,10 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	c.master, err = durable.ParseKey(key)
 	must(t, err)
 
-	// The linked machine joins.
 	free, err := net.Listen("tcp", ":0")
 	must(t, err)
 	port := free.Addr().(*net.TCPAddr).Port
 	free.Close()
-	api1 := c.console()
 	for k, v := range map[string]string{"machine.link_port": strconv.Itoa(port), "machines.lead_check": "5s", "backup.interval": "10s", "machines.reconnect_max": "1s"} {
 		api1("PUT", "/v1/config/machine/"+k, map[string]string{"value": v}, nil)
 	}
@@ -449,8 +432,6 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	must(t, c.farDir.SetLead(c.link.listen(t, lanAddress(t), net.JoinHostPort("127.0.0.1", joined))))
 	c.stopLead()
 
-	// A default template, a box sharing its chunks, one nobody touches, and a
-	// template version, which the linked machine has a copy of.
 	tmpl := durable.SharedPrefix + "u-tmpl"
 	c.box(c.near, "tmpl", tmpl, "/boxes/u-tmpl", "")
 	c.record("tmpl", "w-lead", api.BoxDefault, "", "u-tmpl", "")
@@ -459,7 +440,6 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	c.box(c.near, "idle", "box:u-idle", "/boxes/u-idle", "")
 	c.record("idle", "w-lead", api.BoxWork, "", "u-idle", "")
 	c.box(c.near, "ver", "env_x", "/templates/u-ver", "")
-	// A version has its memory, which a copy must have to take its place.
 	must(t, os.WriteFile(filepath.Join(c.near.Root, "boxes", "ver", "snapshots", "1", "mem"), []byte("memory"), 0o600))
 	c.record("ver", "w-lead", api.BoxVersion, "env_x", "u-ver", "")
 	c.box(c.far, "far", "box:u-far", "/boxes/u-far", "")
@@ -480,7 +460,6 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	must(t, os.CopyFS(filepath.Join(c.far.Root, "boxes", "ver"), os.DirFS(filepath.Join(c.near.Root, "boxes", "ver"))))
 	c.backedUp(idA)
 
-	// Forks of the box, and uploads under way on both machines at the swap.
 	c.stopLead()
 	c.fork("a", "early", tmpl, idA)
 	c.change(c.near, "a")
@@ -496,7 +475,6 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	})
 	c.stopLead()
 
-	// The new bucket, prepared as a change of bucket will.
 	b := newS3(t)
 	client, err := bucket.New(b.Config)
 	must(t, err)
@@ -512,21 +490,18 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	close(release)
 	c.backedUp(cfg.ID)
 
-	// A fork of a box already uploaded to the new one shares what it has there.
 	c.stopLead()
 	c.fork("a", "late", tmpl, cfg.ID)
 	c.startLead()
 	c.backedUp(cfg.ID)
 	c.wantRestorable(b, "tmpl", "a", "early", "between", "late", "idle", "far", "ver")
 
-	// The linked machine holds a copy of the version, and leaves it to the lead.
 	copied, err := c.far.Get("ver")
 	must(t, err)
 	if c.far.Pending(copied) || copied.Bucket != idA {
 		t.Errorf("the copy of the version: pending %v, bucket %q", c.far.Pending(copied), copied.Bucket)
 	}
 
-	// A new machine restored from the new bucket leads the linked one.
 	before := time.Now()
 	eventually(t, "a state backup of all this", func() bool {
 		stored, err := b.List(t.Context(), "server/backups/")
@@ -536,7 +511,6 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	c.stopLead()
 	_, written := b.count()
 	c.dir, c.near, c.nearID = filepath.Join(t.TempDir(), "state"), machine(t), "w-new"
-	// What another computer saved says nothing of the ID.
 	_, err = server.Restore(t.Context(), c.dir, b.Config, passphrase, lanAddress(t))
 	must(t, err)
 	debug.FreeOSMemory()
@@ -544,7 +518,6 @@ func TestBucketSwapOverRestart(t *testing.T) {
 		t.Fatalf("the restored lead's bucket is %q, want %q", got, cfg.ID)
 	}
 	c.startLead()
-	// The version's machine is gone with the old lead: the copy takes its place.
 	eventually(t, "the linked machine to have the version", func() bool {
 		db, err := sql.Open("sqlite", "file:"+filepath.Join(c.dir, "hutch.db")+"?_pragma=busy_timeout(5000)")
 		must(t, err)

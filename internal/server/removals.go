@@ -297,7 +297,6 @@ func (s *Server) finishOne(ctx context.Context, in intent, conn *workerConn) err
 	return s.store.dropIntent(in.id)
 }
 
-// purgeLocal deletes what the machines keep of what a purge is of.
 func (s *Server) purgeLocal(in intent) error {
 	if in.Prefix == s.environmentPrefix(in.Environment) && userEnvironment(in.Environment) != "" {
 		if err := os.RemoveAll(s.mirrorDir(in.Environment)); err != nil {

@@ -14,8 +14,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/durable"
 )
 
-// What a machine says it uploaded counts only for the bucket in use: a report
-// or an answer that's late, or from before it heard of the change, says nothing.
 func TestUploadToAnotherBucketCountsForNothing(t *testing.T) {
 	l := newOrderLead(t)
 	l.s.vault.Store(&vault{bucket: bucket.NewMem(), cfg: bucket.Config{ID: "now"}})
@@ -34,7 +32,7 @@ func TestUploadToAnotherBucketCountsForNothing(t *testing.T) {
 		}
 		box.Rev++
 	}
-	time.Sleep(100 * time.Millisecond) // a report records backups in the background
+	time.Sleep(100 * time.Millisecond)
 	if _, gen, ok, _ := l.s.store.anchor(l.s.boxStore("p", "b-x", "").Prefix); ok {
 		t.Errorf("an upload to another bucket is remembered as backup %d", gen)
 	}
@@ -45,8 +43,6 @@ func TestUploadToAnotherBucketCountsForNothing(t *testing.T) {
 	}
 }
 
-// A lead restored from the bucket, or promoted (with an address), keeps its ID
-// and so what it remembers of it.
 func TestRestoreKeepsWhatItRemembersOfTheBucket(t *testing.T) {
 	for _, address := range []string{"", "10.0.0.2"} {
 		t.Run("address "+address, func(t *testing.T) {
@@ -70,7 +66,6 @@ func TestRestoreKeepsWhatItRemembersOfTheBucket(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := t.TempDir()
-			// A computer's saved details say nothing of the ID, or an old one.
 			cfg := fake.Config
 			cfg.ID = "stale"
 			if _, err := Restore(t.Context(), dir, cfg, setupPassphrase, address); err != nil {
@@ -83,7 +78,6 @@ func TestRestoreKeepsWhatItRemembersOfTheBucket(t *testing.T) {
 			if b, err := restored.store.box("x"); err != nil || b.Uploaded != 2 {
 				t.Fatalf("the restored lead has %d uploaded, %v", b.Uploaded, err)
 			}
-			// Someone with the bucket's key deletes the newest backup of it.
 			if err := fake.Delete(t.Context(), durable.ManifestName(store.Prefix, "", 2)); err != nil {
 				t.Fatal(err)
 			}
@@ -98,8 +92,6 @@ func TestRestoreKeepsWhatItRemembersOfTheBucket(t *testing.T) {
 	}
 }
 
-// A start whose database is about another bucket than bucket.json's, or about
-// one when there is none (a setup cut off), forgets what it remembered of it.
 func TestStartForgetsAnotherBucket(t *testing.T) {
 	for _, now := range []string{"other", ""} {
 		t.Run("to "+now, func(t *testing.T) {
@@ -126,8 +118,6 @@ func TestStartForgetsAnotherBucket(t *testing.T) {
 			if err := os.MkdirAll(mirror, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			// One purge with nothing left to do here, and one of a box this
-			// machine still has to remove, which it could upload first.
 			done := intent{id: "done", kind: intentPurge, target: "gone", intentData: intentData{Environment: "gone", Prefix: s.environmentPrefix("gone")}}
 			waiting := s.purgeOf("y", s.boxStore("p", "b-y", ""))
 			waiting.id = "waiting"
@@ -177,8 +167,6 @@ func TestStartForgetsAnotherBucket(t *testing.T) {
 	}
 }
 
-// A template version is uploaded by the machine recorded for it alone. Once
-// that one is gone, one with its disk and memory takes its place.
 func TestVersionCopies(t *testing.T) {
 	s := newTestServer(t)
 	for _, w := range []string{"had", "disk", "full"} {

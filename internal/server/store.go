@@ -645,8 +645,6 @@ func (s *store) setBucketID(id string) error {
 	return err
 }
 
-// resetForBucket forgets what was recorded of another bucket, with the purges
-// there is nothing left to do for.
 func (s *store) resetForBucket(id string, purges []string) error {
 	return s.onDisk(func(tx *sql.Tx) error {
 		for _, query := range []string{`DELETE FROM box_anchor`, `UPDATE boxes SET uploaded = 0`,
@@ -665,7 +663,6 @@ func (s *store) resetForBucket(id string, purges []string) error {
 	})
 }
 
-// diskOnlyCopies records which of a machine's version copies lack their memory.
 func (s *store) diskOnlyCopies(worker string, boxes []api.Box) error {
 	for _, b := range boxes {
 		if b.State != api.BoxAsleep {
@@ -687,9 +684,6 @@ func (s *store) copiesOn(worker string) ([]string, error) {
 		}, worker)
 }
 
-// adoptVersions gives each template version whose machine is gone to one with a
-// copy of its disk and memory, which uploads it from then on. It returns those
-// machines.
 func (s *store) adoptVersions() (to []string, err error) {
 	err = s.inTx(func(tx *sql.Tx) error {
 		left, err := queryAll(tx, `SELECT c.box_id, c.worker_id FROM version_copies c
