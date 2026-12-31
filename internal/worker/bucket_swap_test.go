@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -403,6 +404,8 @@ func lanAddress(t *testing.T) string {
 // Changing the bucket over a restart, as writing bucket.json and starting again
 // does: every backup in the new one can be restored.
 func TestBucketSwapOverRestart(t *testing.T) {
+	// A lead and the passphrase's key are heavy under -race.
+	defer debug.SetGCPercent(debug.SetGCPercent(10))
 	sock, err := os.MkdirTemp("", "h")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(sock) })
@@ -417,6 +420,7 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	a := newS3(t)
 	c.startLead()
 	c.call(api.ServerInit, api.ServerInitParams{Bucket: a.Config, Passphrase: passphrase}, nil)
+	debug.FreeOSMemory() // the passphrase's key takes 256 MiB, many times that under -race
 	idA := c.bucketID()
 	key, err := os.ReadFile(filepath.Join(c.dir, "master.key"))
 	must(t, err)
@@ -497,7 +501,9 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	client, err := bucket.New(b.Config)
 	must(t, err)
 	must(t, (&durable.Store{Bucket: client}).Init(t.Context()))
-	must(t, client.Put(t.Context(), "server/master", durable.Wrap(c.master, passphrase).Marshal(), true))
+	wrapped, err := a.Get(t.Context(), "server/master")
+	must(t, err)
+	must(t, client.Put(t.Context(), "server/master", wrapped, true))
 	cfg := b.Config
 	cfg.ID = "second-bucket"
 	c.writeBucket(cfg)
@@ -533,6 +539,7 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	// What another computer saved says nothing of the ID.
 	_, err = server.Restore(t.Context(), c.dir, b.Config, passphrase, lanAddress(t))
 	must(t, err)
+	debug.FreeOSMemory()
 	if got := c.bucketID(); got != cfg.ID {
 		t.Fatalf("the restored lead's bucket is %q, want %q", got, cfg.ID)
 	}

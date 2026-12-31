@@ -630,7 +630,6 @@ func (s *store) gcEnded(failed error) {
 	}
 }
 
-// bucketID is "" when the database is about no bucket.
 func (s *store) bucketID() (id string, err error) {
 	err = s.readDB.QueryRow(`SELECT uid FROM bucket`).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -678,7 +677,6 @@ func (s *store) diskOnlyCopies(worker string, boxes []api.Box) error {
 	return nil
 }
 
-// copiesOn is the template versions a machine has a copy of and others upload.
 func (s *store) copiesOn(worker string) ([]string, error) {
 	return queryAll(s.readDB, `SELECT box_id FROM version_copies WHERE worker_id = ?1
 		AND box_id NOT IN (SELECT id FROM boxes WHERE worker_id = ?1)`,

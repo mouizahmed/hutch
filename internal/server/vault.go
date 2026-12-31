@@ -252,7 +252,6 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	return nil
 }
 
-// bucketID is the ID of the bucket in use, "" without one.
 func (s *Server) bucketID() string {
 	if v := s.vault.Load(); v != nil {
 		return v.cfg.ID

@@ -70,7 +70,6 @@ func (w *Worker) Pending(b *Box) bool {
 	return b.pending(now.id) && !slices.Contains(now.copies, b.ID)
 }
 
-// pending reports whether the bucket with this ID lacks the box's latest generation.
 func (b *Box) pending(bucket string) bool {
 	return b.Store != nil && b.Generation > 0 && (b.Uploaded < b.Generation || b.Bucket != bucket)
 }
