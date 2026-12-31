@@ -250,7 +250,7 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 // missing permission or feature is named before anything depends on it.
 func checkBucket(ctx context.Context, b bucket.Bucket) error {
 	if _, err := b.List(ctx, "probe/"); err != nil {
-		return fmt.Errorf("listing the bucket failed (the key needs permission to list): %w", err)
+		return fmt.Errorf("listing the bucket failed (check the access key and secret key, and that the key has permission to list): %w", err)
 	}
 	probe := "probe/" + randomHex(8)
 	if err := b.Put(ctx, probe, []byte("probe"), true); err != nil {
@@ -596,6 +596,8 @@ func bucketProvider(endpoint string) string {
 	}
 }
 
+const cantSeeVersions = "This key can't see whether the bucket keeps old versions."
+
 func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 	v := s.vault.Load()
 	if v == nil {
@@ -684,6 +686,10 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 		if _, err := v.bucket.Head(probeCtx, "server/master"); err != nil && !errors.Is(err, bucket.ErrNotFound) {
 			info.Healthy = false
 			info.Warning = "Bucket unreachable: " + err.Error()
+		} else if bWarn != "" {
+			info.Warning = bWarn
+		} else if errors.Is(protErr, bucket.ErrRefused) {
+			info.Warning = cantSeeVersions + " Backups work."
 		} else {
 			info.Warning = "Cannot read bucket versioning or Object Lock status: " + protErr.Error()
 		}

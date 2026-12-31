@@ -421,7 +421,7 @@ func TestBucketChecks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checks := bucketChecks(t.Context(), &vault{bucket: b, cfg: fake.Config})
+		checks := bucketChecks(t.Context(), &vault{bucket: b, cfg: fake.Config}, true)
 		srv.Close()
 		if len(checks) != 2 || checks[0].Status != tc.protected || checks[1].Status != tc.creates {
 			t.Errorf("versioning %q, no creates %v: %+v", tc.versioning, tc.noCreates, checks)

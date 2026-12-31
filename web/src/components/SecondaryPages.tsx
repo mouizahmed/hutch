@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { BucketDialog, type BucketDialogName } from "./BucketDialogs";
 import { SealAuthModal } from "./AuthForms";
 import { GitHubAccounts, GitHubSkeleton } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
@@ -161,20 +162,21 @@ function BucketPanel({
   bucket,
   loading,
   error,
-  onNotify,
-  onCollected,
+  onChanged,
 }: {
   bucket: BucketInfo | null;
   loading: boolean;
   error: string | null;
-  onNotify: (msg: string) => void;
-  onCollected: () => void;
+  onChanged: () => void;
 }) {
-  const copySetup = () =>
-    void copyText("hutch machine bucket").then(
-      () => onNotify("Copied hutch machine bucket"),
-      (err: unknown) => onNotify(errText(err, "Failed to copy command")),
-    );
+  const [dialog, setDialog] = useState<BucketDialogName | null>(null);
+  // Outside the cards below: a dialog stays while they change under it.
+  const withDialog = (card: ReactNode) => (
+    <>
+      {card}
+      {dialog && bucket && <BucketDialog name={dialog} bucket={bucket} onChanged={onChanged} onClose={() => setDialog(null)} />}
+    </>
+  );
 
   if (loading && !bucket) {
     return (
@@ -212,34 +214,28 @@ function BucketPanel({
   if (!bucket) return null;
 
   if (!bucket.configured) {
-    return (
+    return withDialog(
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-warn bg-surface-2 px-5 py-4">
         <div className="flex items-start gap-3">
           <Warning className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
           <div>
             <div className="text-ui-body font-medium text-ink">No backup bucket configured</div>
             <p className="mt-1 text-ui-body text-ink-2">
-              Losing this machine loses its boxes and templates. Set up a bucket from the CLI:{" "}
-              <code className="font-mono text-ink">hutch machine bucket</code>
+              Losing this machine loses its boxes and templates.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={copySetup}
-          className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-4"
-        >
-          <Copy className="h-4 w-4" />
-          Copy command
+        <button type="button" onClick={() => setDialog("setup")} className="ui-button-primary px-4">
+          Set up backups
         </button>
-      </div>
+      </div>,
     );
   }
 
   const dotClass = !bucket.healthy ? "bg-err" : bucket.warning ? "bg-warn-dot" : "bg-ok-dot";
   const versioningLabel = bucket.versioning || "unknown";
 
-  return (
+  return withDialog(
     <div className="rounded-[2px] bg-surface">
       <div className="ui-card-header">
         <div className="flex items-center gap-2.5">
@@ -280,7 +276,7 @@ function BucketPanel({
           <div className="text-ui-meta text-ink-3">Object Lock</div>
           <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-ui-body text-ink">
             <span className={`h-1.5 w-1.5 rounded-full ${bucket.object_lock ? "bg-ok-dot" : "bg-ink-3"}`} />
-            {bucket.object_lock ? "enabled" : "off"}
+            {bucket.object_lock ? "enabled" : versioningLabel === "unknown" ? "unknown" : "off"}
           </div>
         </div>
         <div>
@@ -306,7 +302,23 @@ function BucketPanel({
           <p className="mt-1 text-ui-meta text-ink-3">A running box is backed up as of its last checkpoint.</p>
         </div>
       )}
-      <BucketGC onCollected={onCollected} />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-bg px-5 py-3">
+        <div className="text-ui-body font-medium text-ink">Access key and passphrase</div>
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["key", "Replace key"],
+              ["passphrase", "Change passphrase"],
+              ["check", "Check passphrase"],
+            ] as const
+          ).map(([name, label]) => (
+            <button key={name} type="button" onClick={() => setDialog(name)} className="ui-button-secondary px-4">
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <BucketGC onCollected={onChanged} />
       {bucket.warning && (
         <div
           className={`flex items-center gap-2 border-t-2 border-bg px-5 py-3 text-ui-body ${
@@ -317,7 +329,7 @@ function BucketPanel({
           <span>{bucket.warning}</span>
         </div>
       )}
-    </div>
+    </div>,
   );
 }
 
@@ -1091,8 +1103,7 @@ export function MachinesPage({
               bucket={bucket ?? null}
               loading={bucketLoad.status === "loading"}
               error={bucketLoad.status === "error" ? bucketLoad.error : null}
-              onNotify={onNotify}
-              onCollected={() => void reloadBucket()}
+              onChanged={() => void reloadBucket()}
             />
           </TabSection>
           <TabSection id="tailscale">
