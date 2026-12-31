@@ -30,6 +30,7 @@ var (
 	// ErrExists is returned by a conditional Put when the key is already there.
 	ErrExists  = errors.New("already exists")
 	ErrChanged = errors.New("object changed")
+	ErrRefused = errors.New("the bucket refused the access key")
 )
 
 type Object struct {
@@ -133,7 +134,11 @@ func send(client *http.Client, req *http.Request, key string) (*http.Response, e
 				return nil, fmt.Errorf("%s: %w", key, ErrChanged)
 			}
 		}
-		return nil, fmt.Errorf("bucket %s %s: %s: %s", req.Method, key, resp.Status, errorMessage(msg))
+		err := fmt.Errorf("bucket %s %s: %s: %s", req.Method, key, resp.Status, errorMessage(msg))
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			err = fmt.Errorf("%w (%w)", ErrRefused, err)
+		}
+		return nil, err
 	}
 	return resp, nil
 }

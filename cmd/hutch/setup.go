@@ -104,7 +104,7 @@ func setupCommands() []*cobra.Command {
 				fmt.Printf("\nThe machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
 				return saveExistingBucket(bucketCmd, info.Name)
 			}
-			cfg, pass, err := bucketForm(true)
+			cfg, pass, err := bucketForm(bucket.Config{}, true)
 			if err != nil {
 				return err
 			}
@@ -270,8 +270,11 @@ func replaceBucketKey(ctx context.Context, sess *yamux.Session, info api.BucketI
 }
 
 // At init the passphrase is new, so it is asked twice and its safekeeping confirmed.
-func bucketForm(init bool) (bucket.Config, string, error) {
-	cfg := bucket.Config{Region: "us-east-1"}
+func bucketForm(cfg bucket.Config, init bool) (bucket.Config, string, error) {
+	cfg.SecretKey = ""
+	if cfg.Region == "" {
+		cfg.Region = "us-east-1"
+	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return cfg, "", fmt.Errorf("this needs a terminal: the recovery passphrase is typed, never passed as an argument")
 	}
@@ -287,9 +290,13 @@ func bucketForm(init bool) (bucket.Config, string, error) {
 	if init {
 		passDesc = fmt.Sprintf("At least %d characters. Unlocks the bucket on a new machine if this one is lost. Hutch never stores it.", api.MinPassphrase)
 	}
+	nameDesc := "The bucket the machine backs up to."
+	if init {
+		nameDesc = "An S3-compatible bucket with conditional writes, empty at init."
+	}
 	groups := []*huh.Group{
 		huh.NewGroup(
-			huh.NewInput().Title("Bucket").Description("An S3-compatible bucket with conditional writes, empty at init.").Value(&cfg.Name).Validate(notEmpty),
+			huh.NewInput().Title("Bucket").Description(nameDesc).Value(&cfg.Name).Validate(notEmpty),
 			huh.NewInput().Title("Endpoint").Description("Blank for AWS S3; otherwise https://host[:port] (R2, MinIO, RustFS).").Value(&cfg.Endpoint),
 			huh.NewInput().Title("Region").Value(&cfg.Region).Validate(notEmpty),
 			huh.NewInput().Title("Access key").Value(&cfg.AccessKey).Validate(notEmpty),
