@@ -753,6 +753,16 @@ export interface BucketInfo {
   last_upload?: string;
   healthy: boolean;
   warning?: string;
+  backups?: {
+    boxes: BackupCount;
+    snapshots: BackupCount;
+    template_versions: BackupCount;
+  };
+}
+
+export interface BackupCount {
+  total: number;
+  backed_up: number;
 }
 
 export interface BoxPort {

@@ -329,6 +329,20 @@ type BucketInfo struct {
 	LastUpload *time.Time `json:"last_upload,omitempty" doc:"Time of the last successful backup upload"`
 	Healthy    bool       `json:"healthy" doc:"Whether the bucket is configured and reachable"`
 	Warning    string     `json:"warning,omitempty" doc:"Warning when unconfigured, unreachable, or protection is off"`
+	Backups    *Backups   `json:"backups,omitempty" doc:"How much of what the machine keeps is in the bucket, from its own records"`
+}
+
+// Backups counts what's kept in a bucket. A running box has newer work than its
+// last checkpoint, which these don't count.
+type Backups struct {
+	Boxes            BackupCount `json:"boxes" doc:"Boxes"`
+	Snapshots        BackupCount `json:"snapshots" doc:"Snapshots"`
+	TemplateVersions BackupCount `json:"template_versions" doc:"Template versions"`
+}
+
+type BackupCount struct {
+	Total    int `json:"total" doc:"How many there are"`
+	BackedUp int `json:"backed_up" doc:"How many have their newest saved state in the bucket"`
 }
 
 type BucketKeyParams struct {

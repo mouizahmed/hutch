@@ -61,7 +61,7 @@ Requests over loopback, such as an SSH tunnel, from the lead's own machine, and 
 
 ## Notifications on your phone
 
-The console can push a notification to your phone, or any browser, when an agent wants you (`bell`) or finishes (`exited`). This works with the console closed, and tapping the notification opens the box. It works whether or not `notify.command` is set. Each machine has its own VAPID key for signing pushes. The key is made on first use and kept sealed in the lead's database, so it moves with the lead.
+The console can push a notification to your phone, or any browser, when an agent wants you (`bell`) or finishes (`exited`), and when [backups stop or start working](backups.md#knowing-backups-work) (`backup-failing`, `backup-restored`). This works with the console closed, and tapping the notification opens the box. It works whether or not `notify.command` is set. Each machine has its own VAPID key for signing pushes. The key is made on first use and kept sealed in the lead's database, so it moves with the lead.
 
 Browsers allow push only on HTTPS pages, or on `localhost` (an SSH tunnel counts). A phone needs HTTPS, from either of:
 
@@ -78,7 +78,7 @@ Then open **Access**. Under **Notifications**, tap **Notify this device** and al
 
 The list under Notifications shows every subscribed device, with its push service and its last delivery. **Remove** next to a device unsubscribes it. A device whose subscription has expired is dropped when its push service says so (404 or 410), for example after the app is deleted or the site's data is cleared. The API is `GET /v1/push`, `POST /v1/push/devices` and `DELETE /v1/push/devices/{id}`, all admin only.
 
-A push carries the box name, the terminal number and its title, encrypted for the device. It goes through the device's push service: Apple's, Google's or Mozilla's.
+A push about an agent carries the box name, the terminal number and its title; one about backups names no box. Either way it's encrypted for the device. It goes through the device's push service: Apple's, Google's or Mozilla's.
 
 ## Access
 
@@ -145,7 +145,7 @@ The API is `GET /v1/config/explain`, and `PUT` and `DELETE` on `/v1/config/user/
 
 ## Everything else
 
-- **Machines:** each machine's role, state, and room, and how many more boxes of each size fit on it. A machine folds to its header; with more than three they start folded, and the browser remembers the ones you fold or open. Admins can also upgrade the machines, hand the lead to another one (**Make lead**), and open three more tabs: **Backups** has the backup bucket and its clean-up, **Tailscale** the lead's own node, and **Doctor** the checks, with the ones to act on first. A tab's name shows when its bucket or checks have a problem. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
+- **Machines:** each machine's role, state, and room, and how many more boxes of each size fit on it. A machine folds to its header; with more than three they start folded, and the browser remembers the ones you fold or open. Admins can also upgrade the machines, hand the lead to another one (**Make lead**), and open three more tabs: **Backups** has the backup bucket, how many boxes, snapshots and template versions are [backed up](backups.md#knowing-backups-work), and its clean-up, **Tailscale** the lead's own node, and **Doctor** the checks, with the ones to act on first. A tab's name shows when its bucket or checks have a problem. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
 - **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, or star it as the default. The Providers section holds that profile's sign-ins, API keys and custom providers. Agent cards set its default agent and each agent's default provider, model and reasoning effort. Then come your GitHub accounts, which no profile holds: sign in to another, star the main one, and open one to set the name and email of its commits. The **Config** tab is a read-only inspector for the synced user layer pushed by `hutch user sync` (agent config files, MCP servers, fallback Git identity, and `user-setup.sh`). The new-box and new-environment forms pick a profile. See [credential profiles](agents.md#credential-profiles) and [GitHub accounts](agents.md#github-accounts).
 - **Config, Events, and Webhooks:** every [setting](#config), the machine's event log, and the endpoints hutchd posts box events to.
 

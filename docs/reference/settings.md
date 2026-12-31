@@ -135,7 +135,7 @@ Control plane HTTP/JSON API and MCP server.
 | `archive_after` | `30d` | user | A box asleep this long drops its memory and keeps its disk; waking it is a cold boot. *duration, 1d to 3650d.* |
 | `retention.box_checkpoints` | `3` | machine | Backups kept in the bucket per box. *whole number, 1 to 100.* |
 | `backup.interval` | `1m` | machine | How often the machine backs up its database to the bucket, when it changed. *duration, 10s to 1h.* |
-| `backup.warn_after` | `5m` | machine | Hutch doctor warns when changes have waited this long for a backup. *duration, 1m to 24h.* |
+| `backup.warn_after` | `5m` | machine | You are notified when the bucket has taken no write for this long, and hutch doctor warns when changes have waited this long for a backup. *duration, 1m to 24h.* |
 | `retention.box_heads` | `30d` | machine | On a bucket with Object Lock, how long each box backup's head stays locked, so nobody can roll the box back by deleting its newest backups. *duration, 1d to 3650d.* |
 | `retention.backups` | `30d` | machine | Backups of the machine's database are kept this long: all from the last hour, then one per hour for a day, then one per day. *duration, 1d to 3650d.* |
 | `gc.interval` | `24h` | machine | How often the machine deletes bucket chunks nothing uses. *duration, 1h to 30d.* |
