@@ -110,6 +110,14 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **Doctor: workers' chunks go through this machine.** The bucket doesn't refuse a presigned upload that would replace an object, so other machines send their checkpoints' chunks through the lead, which checks them. It's as safe, but uses the lead's bandwidth.
 
+**Adding a bucket fails on a permission or feature.** Setup lists, writes, reads and deletes a test object, and needs the bucket to support `If-None-Match` on writes and `If-Match` on deletes. Give the key the permission the message names, or use a provider with the feature, like AWS S3, then run `hutch machine bucket` again.
+
+**Adding a bucket: `this bucket isn't empty`.** Use an empty bucket. Garbage collection would delete what's in this one.
+
+**Adding a bucket: it holds a Hutch machine's keys.** If setting up this machine was cut off, run `hutch machine bucket` again with the passphrase you typed then. For another machine's bucket, bring that machine back with `hutch machine restore <ssh-host>`, or use an empty bucket.
+
+**The bucket's key expired or was revoked.** Create a new one at your provider and run `hutch machine bucket --key`. The old key isn't needed.
+
 **`the bucket doesn't support conditional writes`.** Hutch needs `If-None-Match` on writes, so two machines can't overwrite each other's backups. Use a provider that supports it, like AWS S3.
 
 **`hutch machine gc`: the bucket must support conditional deletes.** Garbage collection deletes nothing until it does; backups and restores still work. Use a provider that supports `If-Match` on delete, like AWS S3.

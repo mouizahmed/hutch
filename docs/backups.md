@@ -19,7 +19,15 @@ Setup offers one; to add it later:
 hutch machine bucket
 ```
 
-You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or RustFS. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's backups, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 and RustFS support both; Garage (2.1) supports neither. Hutch checks before it relies on either.
+You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or RustFS. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's backups, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 and RustFS support both; Garage (2.1) supports neither.
+
+### What setup checks
+
+Before it saves anything, setup tries each thing Hutch does on a test object under `probe/`: list, write, a second write that must be refused, read, a delete with the wrong `If-Match` that must be refused, and a delete with the right one. If one fails, the message names the missing permission or feature.
+
+The bucket must be empty, apart from `probe/`, because garbage collection deletes what this machine doesn't use. On a bucket with Object Lock, deleted records of earlier backups under `heads/` count too.
+
+Setup then writes the machine's keys and a first backup of its state. Only after that does the machine start using the bucket. If setup stops before then, the machine has no bucket: run it again with the same passphrase, and it carries on.
 
 Several machines need a bucket: workers write their boxes' backups to it.
 
