@@ -27,8 +27,25 @@ export function Section({ id, title, children }: { id: string; title: string; ch
   );
 }
 
-/** A page's card that folds to its header. The browser remembers how it was left, by id. */
-export function FoldingCard({ id, title, startOpen = false, children }: { id: string; title: string; startOpen?: boolean; children: ReactNode }) {
+/** Rows of a divided card, folded under a line that names them. */
+export function FoldedRows({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Disclosure>
+      <Heading>
+        <Button slot="trigger" className="group inset-focus flex h-11 w-full cursor-pointer items-center gap-2 px-5 text-left text-ui-meta text-ink-2 outline-none hover:bg-surface-2 hover:text-ink">
+          <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-aria-expanded:rotate-90" />
+          {title}
+        </Button>
+      </Heading>
+      <DisclosurePanel>
+        <div className="divide-y-2 divide-bg border-t-2 border-bg">{children}</div>
+      </DisclosurePanel>
+    </Disclosure>
+  );
+}
+
+/** A page's card that folds to its header. The browser remembers how it was left, by id. Actions are buttons beside the title. */
+export function FoldingCard({ id, title, note, actions, startOpen = false, children }: { id: string; title: ReactNode; note?: ReactNode; actions?: ReactNode; startOpen?: boolean; children: ReactNode }) {
   const key = `hutch.card.${id}`;
   const [open, setOpen] = useState(() => {
     try {
@@ -51,15 +68,19 @@ export function FoldingCard({ id, title, startOpen = false, children }: { id: st
       }}
       className="rounded-[2px] bg-surface"
     >
-      <Heading level={2} className="text-ui-section font-medium text-ink">
-        <Button
-          slot="trigger"
-          className="group ui-card-header inset-focus w-full cursor-pointer justify-start! text-left outline-none hover:bg-surface-2 not-aria-expanded:border-b-0"
-        >
-          <ChevronRight className="h-6 w-6 shrink-0 text-ink-3 transition-transform group-aria-expanded:rotate-90" />
-          {title}
-        </Button>
-      </Heading>
+      <div className={`relative flex flex-wrap items-center hover:bg-surface-2 ${open ? "border-b-2 border-bg" : ""}`}>
+        <Heading level={2} className="min-w-0 flex-1 basis-60 text-ui-section font-medium text-ink">
+          <Button
+            slot="trigger"
+            className="group ui-card-header inset-focus w-full cursor-pointer justify-start! border-b-0! bg-transparent! text-left outline-none after:absolute after:inset-0"
+          >
+            <ChevronRight className="h-6 w-6 shrink-0 text-ink-3 transition-transform group-aria-expanded:rotate-90" />
+            {title}
+            {note && <span className="ml-auto text-ui-meta font-normal text-ink-2">{note}</span>}
+          </Button>
+        </Heading>
+        {actions && <div className="pointer-events-none relative flex flex-wrap items-center gap-2 px-5 py-2 *:pointer-events-auto max-sm:pt-0">{actions}</div>}
+      </div>
       <DisclosurePanel>{children}</DisclosurePanel>
     </Disclosure>
   );

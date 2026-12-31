@@ -16,8 +16,19 @@ export function Toasts() {
         return (
           <Toast
             toast={toast}
-            className="flex items-start gap-2 rounded-[2px] border border-accent-line bg-accent-bg py-1.5 pr-1.5 pl-3.5 text-ui-meta text-ink outline-none data-focus-visible:border-accent"
+            className={`flex gap-2 rounded-[2px] border border-accent-line bg-accent-bg py-1.5 pr-1.5 text-ui-meta text-ink outline-none data-focus-visible:border-accent ${action ? "items-center pl-1.5" : "items-start pl-3.5"}`}
           >
+            {action && (
+              <Button
+                onPress={() => {
+                  action.onPress();
+                  toasts.close(toast.key);
+                }}
+                className="ui-button-secondary shrink-0 cursor-pointer px-4 outline-none data-focus-visible:border-accent"
+              >
+                {action.label}
+              </Button>
+            )}
             {running && (
               <span className="py-1.5">
                 <LineSpinner />
@@ -26,17 +37,6 @@ export function Toasts() {
             <ToastContent className="max-h-40 min-w-0 flex-1 overflow-y-auto py-1.5 break-words">
               <Text slot="title">{text}</Text>
             </ToastContent>
-            {action && (
-              <Button
-                onPress={() => {
-                  action.onPress();
-                  toasts.close(toast.key);
-                }}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-[2px] border border-line-2 bg-bg px-3 font-medium text-ink outline-none hover:border-line-strong data-focus-visible:border-accent"
-              >
-                {action.label}
-              </Button>
-            )}
             <Button
               slot="close"
               aria-label="Dismiss"

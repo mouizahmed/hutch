@@ -13,6 +13,7 @@ test("every route round-trips through its path", () => {
     { page: "git", id: "dev-1", file: "src/app.ts" },
     { page: "files", id: "dev-1" },
     { page: "machines" },
+    { page: "machines", tab: "doctor" },
     { page: "environments" },
     { page: "environment", id: "env_1" },
     { page: "environment", id: "env_1", tab: "setup" },

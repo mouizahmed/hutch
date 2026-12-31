@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { Button, Disclosure, DisclosurePanel, Heading, SwitchButton, SwitchField } from "react-aria-components";
+import { Button, SwitchButton, SwitchField } from "react-aria-components";
 import { api, type ConfigDoc, type ConfigSetting, type Environment } from "../lib/api";
 import { groupSettings, resetTarget, saveTarget, settingText, type SettingTarget } from "../lib/configEffective";
 import { useAction, useLoad } from "../lib/hooks";
 import { SearchInput } from "./Filter";
 import { ModalFrame } from "./Modals";
-import { PixelChevronRight as ChevronRight } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { SettingRow, SettingRowsSkeleton, SkeletonCard } from "./Sections";
+import { SkeletonLine } from "./Loading";
+import { FoldedRows, FoldingCard, SettingRow } from "./Sections";
 
 /** A wrong value in these can cut off the page that changes it. */
 const CUTS_OFF = ["api.listen", "api.hosts", "api.tailscale_allow", "api.web"];
@@ -16,8 +16,8 @@ function Toggle({ label, on, disabled, onChange, children }: { label: string; on
   return (
     <SwitchField aria-label={label} isSelected={on} isDisabled={disabled ?? false} onChange={onChange}>
       <SwitchButton className="group flex h-11 cursor-pointer items-center gap-2.5 text-ui-meta text-ink-2 data-disabled:opacity-45">
-        <span className="flex h-6 w-10 shrink-0 items-center rounded-full border border-line-strong bg-bg px-0.5 group-data-focus-visible:outline-2 group-data-focus-visible:outline-accent group-data-selected:border-accent group-data-selected:bg-accent">
-          <span className="h-4.5 w-4.5 rounded-full bg-ink-3 transition-transform group-data-selected:translate-x-4 group-data-selected:bg-bg" />
+        <span className="flex h-[22px] w-[38px] shrink-0 items-center border border-line-strong bg-bg px-[2px] group-data-focus-visible:outline-2 group-data-focus-visible:outline-accent group-data-selected:border-accent">
+          <span className="h-[16px] w-[16px] bg-ink-3 transition-transform group-data-selected:translate-x-[16px] group-data-selected:bg-accent" />
         </span>
         {children}
       </SwitchButton>
@@ -250,37 +250,44 @@ export function SettingsTab({
         </p>
       )}
       {!data && explained.status !== "error" && (
-        <SkeletonCard title="Boxes">
-          <SettingRowsSkeleton rows={6} />
-        </SkeletonCard>
+        <div role="status" aria-label="Loading settings" className="space-y-1">
+          {Array.from({ length: 11 }, (_, i) => (
+            <div key={i} className="ui-card-header rounded-[2px]">
+              <SkeletonLine width={i % 2 ? "96px" : "128px"} />
+            </div>
+          ))}
+        </div>
       )}
       {data && sections.length === 0 && <p className="py-6 text-center text-ui-body text-ink-3">No settings match.</p>}
 
-      {sections.map((section) => (
-        <section key={section.title} aria-label={section.title} className="rounded-[2px] bg-surface">
-          <div className="ui-card-header">
-            <h2 className="text-ui-section font-medium text-ink">{section.title}</h2>
-          </div>
-          <div className="divide-y-2 divide-bg">
-            {section.rows.map(row)}
-            {filtering ? (
-              section.internal.map(row)
-            ) : section.internal.length > 0 ? (
-              <Disclosure>
-                <Heading>
-                  <Button slot="trigger" className="group inset-focus flex h-11 w-full cursor-pointer items-center gap-2 px-5 text-left text-ui-meta text-ink-2 outline-none hover:bg-surface-2 hover:text-ink">
-                    <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-aria-expanded:rotate-90" />
-                    Internal settings ({section.internal.length})
-                  </Button>
-                </Heading>
-                <DisclosurePanel>
-                  <div className="divide-y-2 divide-bg border-t-2 border-bg">{section.internal.map(row)}</div>
-                </DisclosurePanel>
-              </Disclosure>
-            ) : null}
-          </div>
-        </section>
-      ))}
+      <div className="space-y-1">
+        {sections.map((section) =>
+          filtering ? (
+            <section key={section.title} aria-label={section.title} className="rounded-[2px] bg-surface">
+              <div className="ui-card-header">
+                <h2 className="text-ui-section font-medium text-ink">{section.title}</h2>
+              </div>
+              <div className="divide-y-2 divide-bg">{[...section.rows, ...section.internal].map(row)}</div>
+            </section>
+          ) : (
+            <FoldingCard
+              key={section.title}
+              id={`settings.${section.title}`}
+              title={section.title}
+              note={section.changed > 0 && `${section.changed} changed`}
+            >
+              <div className="divide-y-2 divide-bg">
+                {section.rows.map(row)}
+                {section.rows.length === 0 ? (
+                  section.internal.map(row)
+                ) : section.internal.length > 0 ? (
+                  <FoldedRows title={`Internal settings (${section.internal.length})`}>{section.internal.map(row)}</FoldedRows>
+                ) : null}
+              </div>
+            </FoldingCard>
+          ),
+        )}
+      </div>
     </div>
   );
 }

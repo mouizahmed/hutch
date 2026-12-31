@@ -13,11 +13,12 @@ import {
   PixelChevronRight as ChevronRight,
   PixelCheck as Check,
   PixelCopy as Copy,
+  PixelMore as More,
   PixelPause as Pause,
   PixelPlay as Play,
   PixelPlus as Plus,
   PixelRefresh as RefreshCw,
-  PixelShield as ShieldCheck,
+  PixelServer as Server,
   PixelTrash as Trash2,
   PixelWarning as Warning,
 } from "./PixelIcons";
@@ -45,7 +46,9 @@ import { useLoad, type Load } from "../lib/hooks";
 import { modelEfforts, type ProfileModels } from "../lib/models";
 import { isBehindLead } from "../lib/fleet";
 import { partitionMachineOverrides } from "../lib/configEffective";
-import { PageTabs } from "./PageTabs";
+import { PageTabs, TabSection } from "./PageTabs";
+import { FoldedRows, FoldingCard } from "./Sections";
+import { ActionItem, ActionMenu } from "./Menus";
 import { SettingsTab } from "./SettingsTab";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
@@ -104,10 +107,9 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
   }
 
   const preview = report?.dryRun && report.result.pruned + report.result.deleted > 0;
-  const button = "inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-4 text-ui-body disabled:opacity-60";
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-bg px-5 py-3">
       <div>
         <div className="text-ui-body font-medium text-ink">Garbage collection</div>
         <div role="status" className="text-ui-body text-ink-2">
@@ -137,15 +139,15 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
       <div className="flex flex-wrap gap-2">
         {preview ? (
           <>
-            <button type="button" className={`${button} border-line-2 hover:bg-surface-2`} onClick={() => setReport(null)}>
+            <button type="button" className="ui-button-secondary px-4 disabled:opacity-60" onClick={() => setReport(null)}>
               Cancel
             </button>
-            <button type="button" className={`${button} border-err-line bg-err-bg text-err`} onClick={() => void collect(false)}>
+            <button type="button" className="ui-button border border-err-line bg-err-bg px-4 text-err" onClick={() => void collect(false)}>
               Confirm deletion
             </button>
           </>
         ) : (
-          <button type="button" className={`${button} border-line-2 hover:bg-surface-2`} disabled={busy !== null} onClick={() => void collect(true)}>
+          <button type="button" className="ui-button-secondary px-4 disabled:opacity-60" disabled={busy !== null} onClick={() => void collect(true)}>
             Preview cleanup
           </button>
         )}
@@ -154,6 +156,7 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
   );
 }
 
+/** BucketPanel shows where boxes are backed up, and collects what nothing uses. */
 function BucketPanel({
   bucket,
   loading,
@@ -175,7 +178,7 @@ function BucketPanel({
 
   if (loading && !bucket) {
     return (
-      <div role="status" aria-label="Loading backup bucket" className="mb-6 rounded-[2px] bg-surface">
+      <div role="status" aria-label="Loading backup bucket" className="rounded-[2px] bg-surface">
         <div className="ui-card-header">
           <div className="flex items-center gap-2.5">
             <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
@@ -192,7 +195,7 @@ function BucketPanel({
             </div>
           ))}
         </div>
-        <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
+        <div className="flex items-center justify-between gap-3 border-t-2 border-bg px-5 py-3">
           <div className="text-ui-body font-medium text-ink">Garbage collection</div>
           <SkeletonField width="148px" />
         </div>
@@ -201,7 +204,7 @@ function BucketPanel({
   }
   if (error) {
     return (
-      <div className="mb-6 rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-ui-body text-err">
+      <div className="rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-ui-body text-err">
         {error}
       </div>
     );
@@ -210,7 +213,7 @@ function BucketPanel({
 
   if (!bucket.configured) {
     return (
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-warn bg-surface-2 px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-warn bg-surface-2 px-5 py-4">
         <div className="flex items-start gap-3">
           <Warning className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
           <div>
@@ -237,7 +240,7 @@ function BucketPanel({
   const versioningLabel = bucket.versioning || "unknown";
 
   return (
-    <div className="mb-6 rounded-[2px] bg-surface">
+    <div className="rounded-[2px] bg-surface">
       <div className="ui-card-header">
         <div className="flex items-center gap-2.5">
           <span className={`h-2 w-2 rounded-full ${dotClass}`} />
@@ -288,7 +291,7 @@ function BucketPanel({
       <BucketGC onCollected={onCollected} />
       {bucket.warning && (
         <div
-          className={`flex items-center gap-2 border-t border-line px-5 py-3 text-ui-body ${
+          className={`flex items-center gap-2 border-t-2 border-bg px-5 py-3 text-ui-body ${
             bucket.healthy ? "bg-surface-2 text-warn" : "bg-err-bg text-err"
           }`}
         >
@@ -296,22 +299,6 @@ function BucketPanel({
           <span>{bucket.warning}</span>
         </div>
       )}
-    </div>
-  );
-}
-
-/** BackupBucket shows where boxes are backed up, and collects what nothing uses. */
-function BackupBucket({ onNotify }: { onNotify: (msg: string) => void }) {
-  const [load, reload] = useLoad(() => api.getBucket(), [], "Failed to load backup bucket");
-  return (
-    <div className="mt-6">
-      <BucketPanel
-        bucket={load.data ?? null}
-        loading={load.status === "loading"}
-        error={load.status === "error" ? load.error : null}
-        onNotify={onNotify}
-        onCollected={() => void reload()}
-      />
     </div>
   );
 }
@@ -353,7 +340,7 @@ function MachineLogs({ id }: { id: string }) {
   }, [lines]);
 
   return (
-    <div className="border-t border-line p-5">
+    <div className="border-t-2 border-bg p-5">
       {error && <div className="mb-2 text-ui-body text-err">{error}</div>}
       <pre
         ref={box}
@@ -372,22 +359,6 @@ function MachineLogs({ id }: { id: string }) {
   );
 }
 
-function groupChecksByArea(checks: DoctorCheck[]): Array<{ area: string; checks: DoctorCheck[] }> {
-  const groups: Array<{ area: string; checks: DoctorCheck[] }> = [];
-  const byArea = new Map<string, DoctorCheck[]>();
-  for (const c of checks) {
-    const area = c.area || "general";
-    let list = byArea.get(area);
-    if (!list) {
-      list = [];
-      byArea.set(area, list);
-      groups.push({ area, checks: list });
-    }
-    list.push(c);
-  }
-  return groups;
-}
-
 function DoctorStatusBadge({ status }: { status: DoctorCheck["status"] }) {
   const style =
     status === "ok"
@@ -402,115 +373,69 @@ function DoctorStatusBadge({ status }: { status: DoctorCheck["status"] }) {
   );
 }
 
-function MachineDoctorPanel({
-  load,
-  onRerun,
-  panelRef,
-}: {
-  load: Load<DoctorResult | null>;
-  onRerun: () => void;
-  panelRef: React.RefObject<HTMLElement | null>;
-}) {
+function DoctorRow({ check: c }: { check: DoctorCheck }) {
+  return (
+    <div className="px-5 py-3.5 text-ui-body">
+      <div className="flex flex-wrap items-center gap-2">
+        <DoctorStatusBadge status={c.status} />
+        <span className="font-mono font-medium text-ink">{c.name}</span>
+        {c.area && <span className="font-mono text-ui-meta text-ink-3">{c.area}</span>}
+      </div>
+      {c.detail && <div className="mt-1 break-words text-ink-2">{c.detail}</div>}
+      {c.fix && <div className="mt-1 break-words font-mono text-ui-meta text-ink-3">Fix: {c.fix}</div>}
+    </div>
+  );
+}
+
+/** MachineDoctorPanel lists the checks to act on, failures first; the ones that passed are folded. */
+function MachineDoctorPanel({ load, onRerun }: { load: Load<DoctorResult | null>; onRerun: () => void }) {
   const doctor = load.data ?? null;
   const loading = load.status === "loading";
   const checks = doctor?.checks ?? [];
-  const okCount = checks.filter((c) => c.status === "ok").length;
-  const warnCount = checks.filter((c) => c.status === "warn").length;
-  const failCount = checks.filter((c) => c.status === "fail").length;
-  const groups = groupChecksByArea(checks);
+  const passed = checks.filter((c) => c.status === "ok");
+  const warned = checks.filter((c) => c.status === "warn");
+  const failed = checks.filter((c) => c.status === "fail");
+  const row = (c: DoctorCheck, i: number) => <DoctorRow key={`${c.area}-${c.name}-${i}`} check={c} />;
 
   return (
-    <section ref={panelRef} id="machine-doctor" className="mt-10">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-ui-title font-medium tracking-[-0.01em]">Doctor</h2>
-          <p className="mt-1 text-ui-body text-ink-2">
-            Checks config, logins, bucket, machines, and box placement.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {doctor && (
-            <div className="flex flex-wrap items-center gap-2 font-mono text-ui-meta text-ink-3">
-              <span className="text-ok">{okCount} ok</span>
-              <span>·</span>
-              <span className={warnCount > 0 ? "text-warn" : ""}>{warnCount} warn</span>
-              <span>·</span>
-              <span className={failCount > 0 ? "text-err" : ""}>{failCount} fail</span>
-              {doctor.version && (
-                <>
-                  <span>·</span>
-                  <span>hutchd {doctor.version}</span>
-                </>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            disabled={loading}
-            onClick={onRerun}
-            className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-45"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            {loading ? "Running..." : "Re-run"}
-          </button>
-        </div>
-      </div>
-
-      {load.status === "error" && (
-        <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">
-          {load.error}
-        </div>
-      )}
-
-      {!doctor ? (
-        loading && (
-          <div role="status" aria-label="Running machine doctor" className="space-y-4">
-            <div className="rounded-[2px] bg-surface">
-              <div className="ui-card-header">
-                <SkeletonLine width="72px" className="h-[14px] opacity-70" />
-              </div>
-              <div className="divide-y-2 divide-bg">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="space-y-2 px-5 py-3.5">
-                    <div className="flex items-center gap-2">
-                      <SkeletonLine width="34px" className="h-[20px]" />
-                      <SkeletonLine width={i === 0 ? "140px" : i === 1 ? "180px" : "120px"} className="h-[13px]" />
-                    </div>
-                    <SkeletonLine width={i === 0 ? "62%" : "48%"} className="h-[11px] opacity-60" />
-                  </div>
-                ))}
-              </div>
-            </div>
+    <div className="rounded-[2px] bg-surface">
+      <div className="ui-card-header">
+        {doctor ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono text-ui-meta text-ink-3">
+            <span className={failed.length > 0 ? "text-err" : ""}>{failed.length} failed</span>
+            <span>·</span>
+            <span className={warned.length > 0 ? "text-warn" : ""}>{warned.length} to look at</span>
+            <span>·</span>
+            <span className="text-ok">{passed.length} passed</span>
+            {doctor.version && <span className="break-all max-md:hidden">· hutchd {doctor.version}</span>}
           </div>
-        )
-      ) : groups.length === 0 ? (
-        <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
-          No checks returned.
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {groups.map((g) => (
-            <div key={g.area} className="rounded-[2px] bg-surface">
-              <div className="ui-card-header text-ui-section font-medium">
-                {g.area}
-              </div>
-              <div className="divide-y-2 divide-bg">
-                {g.checks.map((c, idx) => (
-                  <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-ui-body">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <DoctorStatusBadge status={c.status} />
-                      <span className="font-mono font-medium text-ink">{c.name}</span>
-                    </div>
-                    {c.detail && <div className="mt-1 break-words text-ink-2">{c.detail}</div>}
-                    {c.fix && <div className="mt-1 break-words font-mono text-ui-meta text-ink-3">Fix: {c.fix}</div>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
+        ) : loading ? (
+          <SkeletonLine width="200px" />
+        ) : (
+          <span />
+        )}
+        <button
+          type="button"
+          disabled={loading}
+          onClick={onRerun}
+          className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-45"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          {loading ? "Running..." : "Re-run"}
+        </button>
+      </div>
+      <div className="divide-y-2 divide-bg">
+        {load.status === "error" && (
+          <div role="alert" className="px-5 py-3.5 text-ui-body text-err">
+            {load.error}
+          </div>
+        )}
+        {!doctor && loading && <SkeletonList rows={3} rowClassName="px-5 py-4" />}
+        {doctor && checks.length === 0 && <div className="p-8 text-center text-ui-body text-ink-3">No checks returned.</div>}
+        {[...failed, ...warned].map(row)}
+        {passed.length > 0 && <FoldedRows title={`Passed (${passed.length})`}>{passed.map(row)}</FoldedRows>}
+      </div>
+    </div>
   );
 }
 
@@ -553,7 +478,7 @@ function Sparkline({
 /** A machine's last hour on its way. */
 function SparklinesSkeleton() {
   return (
-    <div role="status" aria-label="Loading metrics" className="grid grid-cols-1 gap-4 border-t border-line px-5 py-3.5 sm:grid-cols-3">
+    <div role="status" aria-label="Loading metrics" className="grid grid-cols-1 gap-4 border-t-2 border-bg px-5 py-3.5 sm:grid-cols-3">
       {["Load 1m (1h)", "Memory PSI some10 (1h)", "Disk used % (1h)"].map((name) => (
         <div key={name}>
           <div className="font-mono text-ui-caption text-ink-3">{name}</div>
@@ -564,30 +489,14 @@ function SparklinesSkeleton() {
   );
 }
 
-function SizesSkeleton() {
-  return (
-    <div role="status" aria-label="Loading box sizes">
-      <p className="mt-1 text-ui-body text-ink-3">Estimated additional boxes at full memory use.</p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="rounded-[2px] border border-line p-2.5 text-ui-body">
-            <div className="flex h-[1.5em] items-center">
-              <SkeletonLine width="70%" />
-            </div>
-            <div className="flex h-[1.5em] items-center">
-              <SkeletonLine width="35%" className="opacity-60" />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function workerTelemetryKey(w: Worker): string {
   return JSON.stringify([w.online, w.used_mib ?? 0, w.load ?? null, w.mem_pressure ?? null, w.disk ?? null]);
 }
+const MACHINE_TABS = ["machines", "backups", "tailscale", "doctor"] as const;
+
 export function MachinesPage({
+  tab,
+  onTab,
   loaded = true,
   workers,
   boxes,
@@ -598,6 +507,8 @@ export function MachinesPage({
   onLeadMoved,
   onNotify,
 }: {
+  tab: string | undefined;
+  onTab: (tab: string) => void;
   loaded?: boolean | undefined;
   workers: Worker[];
   boxes: Box[];
@@ -627,11 +538,17 @@ export function MachinesPage({
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeVersion, setUpgradeVersion] = useState("");
   const [leadTarget, setLeadTarget] = useState<Worker | null>(null);
-  const doctorRef = useRef<HTMLElement | null>(null);
   const [doctorLoad, reloadDoctor] = useLoad(
     () => (canLogs ? api.doctor() : Promise.resolve<DoctorResult | null>(null)),
     [canLogs],
     "Failed to run machine doctor",
+    "doctor",
+  );
+  const [bucketLoad, reloadBucket] = useLoad(
+    () => (canLogs ? api.getBucket() : Promise.resolve<BucketInfo | null>(null)),
+    [canLogs],
+    "Failed to load backup bucket",
+    "bucket",
   );
 
   useEffect(() => {
@@ -713,56 +630,16 @@ export function MachinesPage({
     }
   };
 
-  return (
-    <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Machines</h1>
-        </div>
-        <div className="flex items-center gap-3">
-          {loaded ? (
-            <span className="font-mono text-ui-meta text-ink-3">{workers.length} total</span>
-          ) : (
-            <SkeletonLine width="48px" className="h-[11px]" />
-          )}
-          {canLogs && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  doctorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  void reloadDoctor();
-                }}
-                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Doctor
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!upgradeOpen && behindCount > 0 && lead?.version) {
-                    setUpgradeVersion(lead.version);
-                  }
-                  setUpgradeOpen((v) => !v);
-                }}
-                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
-              >
-                Upgrade
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={onAddMachine}
-            className="inline-flex ui-button-primary items-center gap-1.5 px-4"
-          >
-            <Plus className="h-4 w-4" />
-            Add machine
-          </button>
-        </div>
-      </div>
+  const active = canLogs ? (MACHINE_TABS.find((id) => id === tab) ?? "machines") : "machines";
+  const checks = doctorLoad.data?.checks ?? [];
+  const failed = checks.filter((c) => c.status === "fail").length;
+  const warned = checks.filter((c) => c.status === "warn").length;
+  const bucket = bucketLoad.data;
+  const bucketFailed = bucketLoad.status === "error" || (bucket?.configured && !bucket.healthy);
+  const bucketWarns = bucket && (!bucket.configured || bucket.warning);
 
+  const machines = (
+    <div>
       {canLogs && upgradeOpen && (
         <form
           onSubmit={(e) => {
@@ -803,40 +680,6 @@ export function MachinesPage({
         </form>
       )}
 
-      {(!loaded || workers.length > 0) && (
-        <details className="group mb-4 text-ui-body">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Check a custom box size</summary>
-          <form
-            className="mt-2 flex flex-wrap items-end gap-2"
-            onSubmit={(ev) => {
-              ev.preventDefault();
-              const form = new FormData(ev.currentTarget);
-              setCustomSize({ cpu: Number(form.get("cpu")), memMiB: Number(form.get("memory")) });
-            }}
-            onReset={() => setCustomSize(undefined)}
-          >
-            <label className="grid gap-1.5 text-ui-meta font-medium text-ink-2">
-              vCPUs
-              <input name="cpu" type="number" min="1" max="64" required className="ui-field w-24 border border-line-2 bg-bg px-2 text-ink" />
-            </label>
-            <label className="grid gap-1.5 text-ui-meta font-medium text-ink-2">
-              Memory (MiB)
-              <input name="memory" type="number" min="1" max="524288" required className="ui-field w-32 border border-line-2 bg-bg px-2 text-ink" />
-            </label>
-            <button type="submit" className="ui-button-secondary px-3.5">Check size</button>
-            {customSize && (
-              <button type="reset" className="ui-button-secondary px-3.5">Clear</button>
-            )}
-          </form>
-        </details>
-      )}
-
-      {capacity.status === "error" && (
-        <p role="alert" className="mb-4 text-ui-body text-err">
-          Box capacity unavailable. {capacity.error}
-        </p>
-      )}
-
       <div className="space-y-4">
         {!loaded ? (
           <div role="status" aria-label="Loading machines" className="rounded-[2px] bg-surface">
@@ -863,10 +706,6 @@ export function MachinesPage({
               ))}
             </div>
             <SparklinesSkeleton />
-            <div className="border-t border-line px-5 py-4">
-              <h2 className="text-ui-section font-medium text-ink">Box sizes</h2>
-              <SizesSkeleton />
-            </div>
           </div>
         ) : workers.length === 0 ? (
           <div className="rounded-[2px] bg-surface p-8 text-center text-ui-body text-ink-3">
@@ -896,91 +735,83 @@ export function MachinesPage({
 
             return (
               <div key={w.id} className="rounded-[2px] bg-surface">
-                <div className="ui-card-header">
-                  <div className="flex items-center gap-2.5">
-                    <span className={`h-2 w-2 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
-                    <span className="font-mono text-ui-body font-semibold text-ink">{w.name}</span>
-                    {w.lead && (
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
-                        lead
+                <FoldingCard
+                  id={`machine.${w.id}`}
+                  startOpen={workers.length <= 3}
+                  title={
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
+                      <span className="font-mono text-ui-body font-semibold text-ink">{w.name}</span>
+                      {w.lead && (
+                        <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
+                          lead
+                        </span>
+                      )}
+                      {w.draining && (
+                        <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption text-warn">
+                          draining
+                        </span>
+                      )}
+                      {isBehindLead(w, lead) && (
+                        <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption text-warn">
+                          behind lead
+                        </span>
+                      )}
+                      <span className="hidden font-mono text-ui-meta font-normal break-all text-ink-3 group-aria-expanded:inline">
+                        {w.class || w.arch || "linux"} · {w.version || "dev"}
                       </span>
-                    )}
-                    {w.draining && (
-                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption text-warn">
-                        draining
+                      <span className="font-mono text-ui-meta font-normal text-ink-2 group-aria-expanded:hidden">
+                        {running} running · {formatGiB(w.used_mib ?? 0)} / {formatGiB(w.mem_mib)}
+                        {diskTotal > 0 && ` · disk ${diskUsedPct.toFixed(0)}%`}
                       </span>
-                    )}
-                    {isBehindLead(w, lead) && (
-                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption text-warn">
-                        behind lead
-                      </span>
-                    )}
-                    <span className="font-mono text-ui-meta text-ink-3">
-                      {w.class || w.arch || "linux"} · {w.version || "dev"}
                     </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canLogs && isBehindLead(w, lead) && (
+                  }
+                  actions={
+                    <>
+                      {canLogs && isBehindLead(w, lead) && (
+                        <button
+                          type="button"
+                          onClick={() => onUpgrade(lead?.version)}
+                          className="ui-button-primary px-4"
+                        >
+                          Upgrade
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onUpgrade(lead?.version)}
-                        className="ui-button-primary px-4"
+                        aria-label={`Copy SSH for ${w.name}`}
+                        onClick={() => void copyText(sshCommand).then(() => onNotify(`Copied ${sshCommand}`),
+                          (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
+                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
                       >
-                        Upgrade
+                        <Copy className="h-4 w-4" />
+                        Copy SSH
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`Copy SSH for ${w.name}`}
-                      onClick={() => void copyText(sshCommand).then(() => onNotify(`Copied ${sshCommand}`),
-                        (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
-                      className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
-                    >
-                      <Copy className="h-4 w-4" />
-                      Copy SSH
-                    </button>
-                    {canLogs && w.online && (
-                      <button
-                        type="button"
-                        onClick={() => setLogsId(logsId === w.id ? null : w.id)}
-                        className="ui-button-secondary px-4"
-                      >
-                        {logsId === w.id ? "Hide logs" : "Logs"}
-                      </button>
-                    )}
-                    {canLogs && !w.lead && w.online && (
-                      <button
-                        type="button"
-                        disabled={!!lead && w.version !== lead.version}
-                        title={lead && w.version !== lead.version ? `Upgrade ${w.name} to ${lead.version ?? "the lead's version"} first` : undefined}
-                        onClick={() => setLeadTarget(w)}
-                        className="ui-button-secondary px-4 disabled:opacity-45"
-                      >
-                        Make lead
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busyId === w.id}
-                      onClick={() => void toggleDrain(w)}
-                      className="ui-button-secondary px-4 disabled:opacity-45"
-                    >
-                      {w.draining ? "Undrain" : "Drain"}
-                    </button>
-                    {!w.lead && (
-                      <button
-                        type="button"
-                        disabled={busyId === w.id}
-                        onClick={() => void handleRemove(w)}
-                        className="inline-flex ui-button items-center gap-1 border border-line-2 bg-bg px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-
+                      {canLogs && w.online && (
+                        <button
+                          type="button"
+                          onClick={() => setLogsId(logsId === w.id ? null : w.id)}
+                          className="ui-button-secondary px-4"
+                        >
+                          {logsId === w.id ? "Hide logs" : "Logs"}
+                        </button>
+                      )}
+                      <ActionMenu label={`More actions for ${w.name}`} disabled={busyId === w.id} trigger={<More className="h-5 w-5 text-ink-2" />}>
+                        {canLogs && !w.lead && w.online && (
+                          <ActionItem
+                            icon={<Server />}
+                            label="Make lead"
+                            disabled={!!lead && w.version !== lead.version}
+                            {...(lead && w.version !== lead.version ? { hint: `Upgrade it to ${lead.version ?? "the lead's version"} first` } : {})}
+                            onAction={() => setLeadTarget(w)}
+                          />
+                        )}
+                        <ActionItem icon={w.draining ? <Play /> : <Pause />} label={w.draining ? "Undrain" : "Drain"} onAction={() => void toggleDrain(w)} />
+                        {!w.lead && <ActionItem icon={<Trash2 />} label="Remove" danger onAction={() => void handleRemove(w)} />}
+                      </ActionMenu>
+                    </>
+                  }
+                >
                 <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-3">
                   <div>
                     <div className="text-ui-meta text-ink-3">CPU &amp; boxes</div>
@@ -1039,7 +870,7 @@ export function MachinesPage({
                 </div>
                 {!metricsByWorker[w.id] && w.online && <SparklinesSkeleton />}
                 {samples.length > 0 && (
-                  <div className="grid grid-cols-1 gap-4 border-t border-line px-5 py-3.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 border-t-2 border-bg px-5 py-3.5 sm:grid-cols-3">
                     <div>
                       <div className="flex items-center justify-between font-mono text-ui-caption text-ink-3">
                         <span>Load 1m (1h)</span>
@@ -1078,47 +909,184 @@ export function MachinesPage({
                     </div>
                   </div>
                 )}
-                <section aria-label={`Box capacity on ${w.name}`} className="border-t border-line px-5 py-4">
-                  <h2 className="text-ui-section font-medium text-ink">Box sizes</h2>
-                  {!w.online || !w.mem_mib ? (
-                    <p className="mt-2 text-ui-body text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
-                  ) : capacity.status !== "error" && !capacity.data ? (
-                    <SizesSkeleton />
-                  ) : capacity.status !== "error" && capacity.data && (
-                    <>
-                      <p className="mt-1 text-ui-body text-ink-3">
-                        Estimated additional boxes at full memory use.
-                        {capacity.data.some((size) => size.caps?.includes(w.name)) &&
-                          " gVisor may fit more when boxes use less than their caps."}
-                      </p>
-                      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                        {capacity.data.map((size) => {
-                          const count = size.fits[w.name];
-                          return (
-                            <li key={`${size.cpu}/${size.memory}`} className="rounded-[2px] border border-line p-2.5 text-ui-body">
-                              <div className="font-mono text-ink">{size.cpu} vCPU, {size.memory}</div>
-                              <div className={count ? "text-ink" : "text-ink-3"}>
-                                {typeof count === "number" ? `${count} fit` : "Unavailable"}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </>
-                  )}
-                </section>
+                </FoldingCard>
                 {logsId === w.id && <MachineLogs id={w.id} />}
               </div>
             );
           })
         )}
+        {(!loaded || workers.length > 0) && (
+          <FoldingCard id="box-sizes" title="Box sizes" startOpen>
+            <div className="divide-y-2 divide-bg">
+              <p className="px-5 py-3.5 text-ui-body text-ink-2">
+                How many more boxes fit on each machine, at full memory use.
+                {capacity.data?.some((size) => size.caps?.length) && " gVisor may fit more when boxes use less than their caps."}
+              </p>
+              {capacity.status === "error" ? (
+                <p role="alert" className="px-5 py-3.5 text-ui-body text-err">
+                  Box capacity unavailable. {capacity.error}
+                </p>
+              ) : (
+                <DataTable
+                  label="Box sizes"
+                  bordered={false}
+                  className="max-sm:[&_td]:px-2 max-sm:[&_th]:px-2 max-sm:[&_tr>*:first-child]:pl-5"
+                  columns={[
+                    { header: "Machine" },
+                    ...(capacity.data ?? []).map((size) => ({
+                      header: (
+                        <>
+                          <span className="whitespace-nowrap">{size.cpu} vCPU,</span> <span className="whitespace-nowrap">{size.memory}</span>
+                        </>
+                      ),
+                    })),
+                  ]}
+                  loading={!loaded || !capacity.data}
+                  skeletonRows={Math.max(1, workers.length)}
+                  skeletonRowHeightClass="h-[1.5em]"
+                >
+                  {workers.map((w) => (
+                    <DataRow key={w.id}>
+                      <Cell className="font-mono break-words text-ink">{w.name}</Cell>
+                      {(capacity.data ?? []).map((size) => {
+                        const count = w.online ? size.fits[w.name] : undefined;
+                        return (
+                          <Cell key={`${size.cpu}/${size.memory}`} className={`font-mono ${count ? "text-ink" : "text-ink-3"}`}>
+                            {count ?? (w.online ? "unknown" : "offline")}
+                          </Cell>
+                        );
+                      })}
+                    </DataRow>
+                  ))}
+                </DataTable>
+              )}
+              <details className="group px-5 py-3.5 text-ui-body">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-ink-2"><ChevronRight className="h-4 w-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />Check a custom box size</summary>
+                <form
+                  className="mt-2 flex flex-wrap items-end gap-2"
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    const form = new FormData(ev.currentTarget);
+                    setCustomSize({ cpu: Number(form.get("cpu")), memMiB: Number(form.get("memory")) });
+                  }}
+                  onReset={() => setCustomSize(undefined)}
+                >
+                  <label className="grid gap-1.5 text-ui-meta font-medium text-ink-2">
+                    vCPUs
+                    <input name="cpu" type="number" min="1" max="64" required className="ui-field w-24 border border-line-2 bg-bg px-2 text-ink" />
+                  </label>
+                  <label className="grid gap-1.5 text-ui-meta font-medium text-ink-2">
+                    Memory (MiB)
+                    <input name="memory" type="number" min="1" max="524288" required className="ui-field w-32 border border-line-2 bg-bg px-2 text-ink" />
+                  </label>
+                  <button type="submit" className="ui-button-secondary px-3.5">Check size</button>
+                  {customSize && (
+                    <button type="reset" className="ui-button-secondary px-3.5">Clear</button>
+                  )}
+                </form>
+              </details>
+            </div>
+          </FoldingCard>
+        )}
       </div>
       {leadTarget && (
         <MakeLeadModal target={leadTarget} lead={lead} onClose={() => setLeadTarget(null)} onLeadMoved={onLeadMoved} />
       )}
-      {canLogs && <BackupBucket onNotify={onNotify} />}
-      {canLogs && <TailnetPanel onNotify={onNotify} />}
-      {canLogs && <MachineDoctorPanel load={doctorLoad} onRerun={() => void reloadDoctor()} panelRef={doctorRef} />}
+    </div>
+  );
+
+  return (
+    <div className="w-full">
+      <div className="mb-6 flex min-h-11 flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Machines</h1>
+        </div>
+        {active === "machines" && (
+          <div className="flex items-center gap-3">
+            {loaded ? (
+              <span className="font-mono text-ui-meta text-ink-3">{workers.length} total</span>
+            ) : (
+              <SkeletonLine width="48px" className="h-[11px]" />
+            )}
+            {canLogs && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!upgradeOpen && behindCount > 0 && lead?.version) {
+                    setUpgradeVersion(lead.version);
+                  }
+                  setUpgradeOpen((v) => !v);
+                }}
+                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
+              >
+                Upgrade
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onAddMachine}
+              className="inline-flex ui-button-primary items-center gap-1.5 px-4"
+            >
+              <Plus className="h-4 w-4" />
+              Add machine
+            </button>
+          </div>
+        )}
+      </div>
+
+      {canLogs ? (
+        <PageTabs
+          label="Machine sections"
+          tabs={[
+            ["machines", "Machines"],
+            [
+              "backups",
+              <span key="backups" className="inline-flex items-center gap-1.5">
+                Backups
+                {(bucketFailed || bucketWarns) && (
+                  <span className={`h-2 w-2 rounded-full ${bucketFailed ? "bg-err" : "bg-warn-dot"}`}>
+                    <span className="sr-only">has a problem</span>
+                  </span>
+                )}
+              </span>,
+            ],
+            ["tailscale", "Tailscale"],
+            [
+              "doctor",
+              <span key="doctor">
+                Doctor
+                {failed + warned > 0 && (
+                  <span className={failed ? "text-err" : "text-warn"}>
+                    {" "}
+                    · {failed || warned} <span className="max-sm:sr-only">{failed ? "fail" : "warn"}</span>
+                  </span>
+                )}
+              </span>,
+            ],
+          ]}
+          active={active}
+          onChange={onTab}
+        >
+          <TabSection id="machines">{machines}</TabSection>
+          <TabSection id="backups">
+            <BucketPanel
+              bucket={bucket ?? null}
+              loading={bucketLoad.status === "loading"}
+              error={bucketLoad.status === "error" ? bucketLoad.error : null}
+              onNotify={onNotify}
+              onCollected={() => void reloadBucket()}
+            />
+          </TabSection>
+          <TabSection id="tailscale">
+            <TailnetPanel onNotify={onNotify} />
+          </TabSection>
+          <TabSection id="doctor">
+            <MachineDoctorPanel load={doctorLoad} onRerun={() => void reloadDoctor()} />
+          </TabSection>
+        </PageTabs>
+      ) : (
+        machines
+      )}
     </div>
   );
 }

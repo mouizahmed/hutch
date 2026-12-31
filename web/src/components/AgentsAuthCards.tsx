@@ -86,7 +86,7 @@ function AccountMenu({
         aria-expanded={open}
         aria-label={`${label} ${noun}`}
         onClick={() => { setOpen((v) => !v); setAdding(false); }}
-        className={`inline-flex ui-button items-center gap-1.5 whitespace-nowrap border bg-bg px-3.5 text-ink hover:border-line-strong hover:bg-surface-2 max-sm:w-full max-sm:justify-between ${
+        className={`group inline-flex ui-button items-center gap-1.5 whitespace-nowrap border bg-bg px-3.5 text-ink hover:border-line-strong hover:bg-surface-2 max-sm:w-full max-sm:justify-between ${
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
@@ -94,7 +94,7 @@ function AccountMenu({
           <span className="min-w-0 truncate sm:max-w-[240px]" title={accounts.find(a => a.active)?.account}>{trigger ?? (accounts.find(a => a.active)?.account || "Account")}</span>
           {accounts.length > 1 && <span className="shrink-0 text-ink-3">· {accounts.length}</span>}
         </span>
-        <ChevronDown className="h-4 w-4 text-ink-2" />
+        <ChevronDown className="h-4 w-4 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
       </button>
       {open && (
         <div className="absolute top-full right-0 z-30 mt-1 w-[340px] max-sm:inset-x-0 max-sm:w-auto rounded-[2px] border border-line-2 bg-bg shadow-lg">

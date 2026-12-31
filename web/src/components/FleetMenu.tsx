@@ -8,10 +8,11 @@ const itemClass =
   "flex w-full cursor-pointer items-center gap-2.5 px-4 text-left outline-none select-none transition-colors duration-100 data-focused:bg-surface-3 data-hovered:bg-surface-3";
 
 /**
- * FleetMenu is the sidebar's fleet chip: the lead machine and how many machines
- * there are. It opens a menu listing each machine's health, with the way to
- * the Machines page and to adding a machine. It is not a switcher: every page
- * already spans the whole fleet.
+ * FleetMenu is the sidebar's fleet chip: the lead machine, with the fleet's
+ * worst problem, or its size when there is more than one machine. It opens a
+ * menu listing each machine's health, with the way to the Machines page and to
+ * adding a machine. It is not a switcher: every page already spans the whole
+ * fleet.
  */
 export function FleetMenu({
   workers,
@@ -29,46 +30,47 @@ export function FleetMenu({
   const offline = workers.filter((w) => !w.online).length;
   const behind = workers.filter((w) => isBehindLead(w, lead)).length;
   const draining = workers.filter((w) => w.online && w.draining).length;
-  const count = `${workers.length} ${workers.length === 1 ? "machine" : "machines"}`;
-  const attention = [offline > 0 && `${offline} offline`, behind > 0 && `${behind} behind`].filter(Boolean).join(" · ");
+  const problem =
+    offline > 0 ? { count: offline, label: "offline" }
+    : behind > 0 ? { count: behind, label: "behind" }
+    : draining > 0 ? { count: draining, label: "draining" }
+    : undefined;
+  const several = workers.length > 1;
+  const detail = !lead
+    ? "add a machine"
+    : problem
+      ? several ? `${problem.count} ${problem.label}` : problem.label
+      : several ? `${workers.length} machines` : undefined;
 
   const summary = (
     <>
-      <span className="flex w-6 shrink-0 justify-center">
+      <span className="flex w-4 shrink-0 justify-center">
         <span
           className={`h-2 w-2 rounded-full ${
-            !lead ? "bg-ink-3" : offline > 0 ? "bg-err" : attention || draining > 0 ? "bg-warn-dot" : "bg-ok-dot"
+            !lead ? "bg-ink-3" : offline > 0 ? "bg-err" : problem ? "bg-warn-dot" : "bg-ok-dot"
           }`}
         />
       </span>
       {!lead && !loaded ? (
         <span className="min-w-0 flex-1">
-          <span className="flex h-[1.45em] items-center text-ui-body">
-            <SkeletonLine width="55%" />
-          </span>
-          <span className="flex h-[1.45em] items-center text-ui-meta">
-            <SkeletonLine width="80%" className="opacity-60" />
-          </span>
+          <SkeletonLine width="55%" />
         </span>
       ) : (
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-ui-body font-medium text-ink">{lead ? lead.name : "No machines"}</span>
-          <span className="block truncate text-ui-meta text-ink-3">
-            {lead ? `lead · ${count}` : "add one to run boxes"}
-            {attention && <span className="text-warn"> · {attention}</span>}
+          <span title={lead?.name} className="block truncate text-ui-body font-medium text-ink">
+            {lead ? lead.name : "No machines"}
           </span>
+          {detail && <span className={`block truncate text-ui-meta ${problem ? "text-warn" : "text-ink-3"}`}>{detail}</span>}
         </span>
       )}
-      <ChevronDown className="h-5 w-5 shrink-0 text-ink-2 transition-transform duration-200 ease-out group-aria-expanded:rotate-180" />
+      <ChevronDown className="h-5 w-5 shrink-0 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
     </>
   );
   return (
     <MenuTrigger>
-      <div className="mx-2 pt-1">
-        <Button className="group inset-focus flex w-full cursor-pointer items-center gap-3 rounded-[2px] border border-line-2 bg-bg px-[7px] py-1.5 text-left transition-colors duration-100 data-hovered:border-line-strong data-hovered:bg-surface-2 aria-expanded:border-line-strong">
-          {summary}
-        </Button>
-      </div>
+      <Button className="group inset-focus flex min-h-12.5 w-full cursor-pointer items-center gap-2 rounded-[2px] px-2 py-1.5 text-left transition data-hovered:bg-surface-3 aria-expanded:bg-surface-3">
+        {summary}
+      </Button>
       <Popover
         placement="bottom"
         offset={4}

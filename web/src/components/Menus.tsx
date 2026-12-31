@@ -21,7 +21,7 @@ export function ActionMenu({
       <Button
         {...(label ? { "aria-label": label } : {})}
         isDisabled={disabled}
-        className={`inline-flex h-11 cursor-pointer items-center gap-2.5 rounded-[2px] border px-3 text-ui-body text-ink outline-none hover:border-line-2 hover:bg-surface-2 data-disabled:opacity-40 data-focus-visible:border-accent-line aria-expanded:border-line-2 aria-expanded:bg-surface-2 ${bordered ? "border-line-2" : "border-transparent"}`}
+        className={`group inline-flex h-11 cursor-pointer items-center gap-2.5 rounded-[2px] border px-3 text-ui-body text-ink outline-none hover:border-line-2 hover:bg-surface-2 data-disabled:opacity-40 data-focus-visible:border-accent-line aria-expanded:border-line-2 aria-expanded:bg-surface-2 ${bordered ? "border-line-2" : "border-transparent"}`}
       >
         {trigger}
       </Button>

@@ -289,9 +289,10 @@ function Notifications({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   return (
-    <section>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-ui-section font-medium">Notifications</h2>
+    <PushDevices
+      onNotify={onNotify}
+      refresh={pushRefresh}
+      action={
         <button
           type="button"
           disabled={testingNotify}
@@ -300,55 +301,52 @@ function Notifications({ onNotify }: { onNotify: (msg: string) => void }) {
         >
           {testingNotify ? "Sending..." : "Send test"}
         </button>
-      </div>
-      <div className="rounded-[2px] bg-surface p-4">
-        <PushDevices onNotify={onNotify} refresh={pushRefresh} />
+      }
+    >
+      {notifyError && (
+        <div role="alert" className="px-5 py-3.5 text-ui-meta text-err">
+          {notifyError}
+        </div>
+      )}
 
-        {notifyError && (
-          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
-            {notifyError}
-          </div>
-        )}
-
-        {notifyResult && (
-          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-ui-meta">
-            {notifyResult.command ? (
-              <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
-                notify.command exit status: {notifyResult.exit_code}
-                {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
-              </div>
-            ) : (
-              <div className="text-ink-3">notify.command isn&apos;t set.</div>
-            )}
-            <div className={(notifyResult.push.errors?.length ?? 0) > 0 ? "text-err" : "text-ink"}>
-              {notifyResult.push.devices > 0
-                ? `Web Push: sent to ${notifyResult.push.sent} of ${notifyResult.push.devices} device(s)` +
-                  (notifyResult.push.dropped > 0 ? `, dropped ${notifyResult.push.dropped} expired` : "")
-                : "Web Push: no device is subscribed."}
-              {notifyResult.push.errors?.map((e) => (
-                <div key={e} className="break-words">
-                  {e}
-                </div>
-              ))}
+      {notifyResult && (
+        <div className="space-y-2 px-5 py-3.5 font-mono text-ui-meta">
+          {notifyResult.command ? (
+            <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
+              notify.command exit status: {notifyResult.exit_code}
+              {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
             </div>
-            {notifyResult.stdout && (
-              <div>
-                <div className="text-ink-3">stdout</div>
-                <pre className="mt-0.5 whitespace-pre-wrap break-words text-ink">{notifyResult.stdout}</pre>
+          ) : (
+            <div className="text-ink-3">notify.command isn&apos;t set.</div>
+          )}
+          <div className={(notifyResult.push.errors?.length ?? 0) > 0 ? "text-err" : "text-ink"}>
+            {notifyResult.push.devices > 0
+              ? `Web Push: sent to ${notifyResult.push.sent} of ${notifyResult.push.devices} device(s)` +
+                (notifyResult.push.dropped > 0 ? `, dropped ${notifyResult.push.dropped} expired` : "")
+              : "Web Push: no device is subscribed."}
+            {notifyResult.push.errors?.map((e) => (
+              <div key={e} className="break-words">
+                {e}
               </div>
-            )}
-            {notifyResult.stderr && (
-              <div>
-                <div className="text-ink-3">stderr</div>
-                <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
-              </div>
-            )}
-            {notifyResult.command && !notifyResult.stdout && !notifyResult.stderr && (
-              <div className="text-ink-3">(no output)</div>
-            )}
+            ))}
           </div>
-        )}
-      </div>
-    </section>
+          {notifyResult.stdout && (
+            <div>
+              <div className="text-ink-3">stdout</div>
+              <pre className="mt-0.5 whitespace-pre-wrap break-words text-ink">{notifyResult.stdout}</pre>
+            </div>
+          )}
+          {notifyResult.stderr && (
+            <div>
+              <div className="text-ink-3">stderr</div>
+              <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
+            </div>
+          )}
+          {notifyResult.command && !notifyResult.stdout && !notifyResult.stderr && (
+            <div className="text-ink-3">(no output)</div>
+          )}
+        </div>
+      )}
+    </PushDevices>
   );
 }

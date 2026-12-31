@@ -486,7 +486,7 @@ export function FileBrowser({
             <>
               <Plus className="h-5 w-5 text-ink-2" />
               New
-              <ChevronDown className="h-5 w-5 text-ink-2" />
+              <ChevronDown className="h-5 w-5 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
             </>
           }
         >

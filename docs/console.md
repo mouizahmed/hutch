@@ -13,7 +13,7 @@ hutch web
 
 This prints a one-time sign-in link that expires in two minutes. When the machine is reached over SSH and the console listens only on its loopback, it also prints the `ssh -N -L …` command that forwards the console's port, and its preview port, to your computer. Open the link after the tunnel is up. Signing in sets a browser session that lasts 12 hours, listed on the [Access](#access) page; running `hutch web` again gives a new link. Signing in again in the same browser replaces its session.
 
-If the lead is on your tailnet (`hutch machine tailnet up`, or the Tailscale panel on the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. With [Tailscale sign-in](#sign-in-with-tailscale) on, that link has no sign-in code, and a code opened from a listed device is used up without making a session. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
+If the lead is on your tailnet (`hutch machine tailnet up`, or the **Tailscale** tab of the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. With [Tailscale sign-in](#sign-in-with-tailscale) on, that link has no sign-in code, and a code opened from a listed device is used up without making a session. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
 
 ## Sign in with a link or a key
 
@@ -76,7 +76,7 @@ Install the console as an app, then turn notifications on from it:
 
 Then open **Access**. Under **Notifications**, tap **Notify this device** and allow notifications. **Send test** (or `hutch notify test`) runs `notify.command` if it's set, pushes a test notification to every device, and reports how many pushes the push services accepted.
 
-The list under Notifications shows every subscribed device, with its push service and its last delivery. **Stop notifying this device**, or **Remove** next to any device, unsubscribes it. A device whose subscription has expired is dropped when its push service says so (404 or 410), for example after the app is deleted or the site's data is cleared. The API is `GET /v1/push`, `POST /v1/push/devices` and `DELETE /v1/push/devices/{id}`, all admin only.
+The list under Notifications shows every subscribed device, with its push service and its last delivery. **Remove** next to a device unsubscribes it. A device whose subscription has expired is dropped when its push service says so (404 or 410), for example after the app is deleted or the site's data is cleared. The API is `GET /v1/push`, `POST /v1/push/devices` and `DELETE /v1/push/devices/{id}`, all admin only.
 
 A push carries the box name, the terminal number and its title, encrypted for the device. It goes through the device's push service: Apple's, Google's or Mozilla's.
 
@@ -130,7 +130,7 @@ Use `hutch env rename <environment> --name <name> --slug <slug>` to change an en
 
 The Config page has three tabs.
 
-**Settings** lists every [setting](reference/settings.md) by section, with what it does, its default and its limits. Internal tunables, like `threads.echo_window`, are folded under **Internal settings**. Search them, choose an environment or a machine to see the values as they resolve there, or turn on **Changed only**.
+**Settings** lists every [setting](reference/settings.md) by section, with what it does, its default and its limits. Each section folds to its header, which says how many of its settings are changed; the browser remembers which you left open. Internal tunables, like `threads.echo_window`, are folded under **Internal settings**. Search them, which shows every match unfolded, choose an environment or a machine to see the values as they resolve there, or turn on **Changed only**.
 
 - A switch or menu saves at once. A text box saves with **Save** or Enter, and Escape puts it back. Lists are comma-separated. A value the server refuses shows why on the row, and changes nothing.
 - A change goes to your config or the machine config, whichever the setting allows; one in both stays in the layer it's set in. With a machine chosen, a setting that can differ between machines is saved to [that machine's own config](configuration.md).
@@ -145,7 +145,7 @@ The API is `GET /v1/config/explain`, and `PUT` and `DELETE` on `/v1/config/user/
 
 ## Everything else
 
-- **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), the lead's Tailscale node, and the backup bucket with its clean-up. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
+- **Machines:** each machine's role, state, and room, and how many more boxes of each size fit on it. A machine folds to its header; with more than three they start folded, and the browser remembers the ones you fold or open. Admins can also upgrade the machines, hand the lead to another one (**Make lead**), and open three more tabs: **Backups** has the backup bucket and its clean-up, **Tailscale** the lead's own node, and **Doctor** the checks, with the ones to act on first. A tab's name shows when its bucket or checks have a problem. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
 - **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, or star it as the default. The Providers section holds that profile's sign-ins, API keys and custom providers. Agent cards set its default agent and each agent's default provider, model and reasoning effort. Then come your GitHub accounts, which no profile holds: sign in to another, star the main one, and open one to set the name and email of its commits. The **Config** tab is a read-only inspector for the synced user layer pushed by `hutch user sync` (agent config files, MCP servers, fallback Git identity, and `user-setup.sh`). The new-box and new-environment forms pick a profile. See [credential profiles](agents.md#credential-profiles) and [GitHub accounts](agents.md#github-accounts).
 - **Config, Events, and Webhooks:** every [setting](#config), the machine's event log, and the endpoints hutchd posts box events to.
 

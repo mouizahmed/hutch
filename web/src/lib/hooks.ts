@@ -10,10 +10,13 @@ export type Load<T> =
   | { status: "error"; error: string; data?: T | undefined }
   | { status: "ready"; data: T };
 
+const kept = new Map<string, unknown>();
+
 /** useLoad fetches when the component mounts and when deps change; reload
- * fetches again. A failure shows as fallback when it has no message. */
-export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallback: string): [Load<T>, () => Promise<void>] {
-  const [load, setLoad] = useState<Load<T>>({ status: "loading" });
+ * fetches again. A failure shows as fallback when it has no message. With keepAs,
+ * the last result shows while the next visit's loads, until the page is reloaded. */
+export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallback: string, keepAs?: string): [Load<T>, () => Promise<void>] {
+  const [load, setLoad] = useState<Load<T>>(() => ({ status: "loading", data: keepAs ? (kept.get(keepAs) as T | undefined) : undefined }));
   const fetchRef = useRef(fetch);
   fetchRef.current = fetch;
   const seq = useRef(0);
@@ -22,11 +25,13 @@ export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallba
     setLoad((l) => ({ status: "loading", data: l.data }));
     try {
       const data = await fetchRef.current();
-      if (n === seq.current) setLoad({ status: "ready", data });
+      if (n !== seq.current) return;
+      if (keepAs) kept.set(keepAs, data);
+      setLoad({ status: "ready", data });
     } catch (err) {
       if (n === seq.current) setLoad((l) => ({ status: "error", error: errText(err, fallback), data: l.data }));
     }
-  }, [fallback]);
+  }, [fallback, keepAs]);
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps

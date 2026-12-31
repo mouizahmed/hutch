@@ -21,7 +21,7 @@ const button =
 const input = "ui-input w-full";
 
 /**
- * The lead's own Tailscale node, on the Machines page (admin only): join by
+ * The lead's own Tailscale node, in the Machines page's Tailscale tab (admin only): join by
  * approval link or auth key, see its state and the console's tailnet URL, and
  * leave.
  */
@@ -87,16 +87,13 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
   const on = state !== undefined && state !== "off";
 
   return (
-    <section id="machine-tailnet" className="mt-10">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-ui-title font-medium tracking-[-0.01em]">Tailscale</h2>
-          <p className="mt-1 text-ui-body text-ink-2">
-            The lead joins your tailnet itself, so this console, the API and previews open on your phone or laptop
-            without installing Tailscale on it. You still sign in, unless your Tailscale login or tag is in
-            api.tailscale_allow, which opens the console with no sign-in and refuses anyone else on the tailnet.
-          </p>
-        </div>
+    <div>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+        <p className="min-w-0 flex-1 basis-80 text-ui-body text-ink-2">
+          The lead joins your tailnet itself, so this console, the API and previews open on your phone or laptop
+          without installing Tailscale on it. You still sign in, unless your Tailscale login or tag is in
+          api.tailscale_allow, which opens the console with no sign-in and refuses anyone else on the tailnet.
+        </p>
         <button type="button" className={button} disabled={load.status === "loading"} onClick={() => void reload()}>
           <RefreshCw className={`h-4 w-4 ${load.status === "loading" ? "animate-spin" : ""}`} />
           Refresh
@@ -205,7 +202,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         )}
 
         {st?.state === "needs_login" && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3 text-ui-body">
+          <div className="flex flex-wrap items-center gap-3 border-t-2 border-bg px-5 py-3 text-ui-body">
             {st.auth_url ? (
               <>
                 <a
@@ -230,7 +227,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           </div>
         )}
         {st?.state === "needs_machine_auth" && (
-          <div className="border-t border-line px-5 py-3 text-ui-body text-ink-2">
+          <div className="border-t-2 border-bg px-5 py-3 text-ui-body text-ink-2">
             Approve {st.hostname} in your tailnet's admin console (device approval is on).
           </div>
         )}
@@ -295,7 +292,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         )}
 
         {st && on && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-bg px-5 py-3">
             {viaTailnet(window.location.hostname, st) ? (
               <span className="inline-flex items-center gap-1.5 text-ui-body text-warn">
                 <Warning className="h-5 w-5" />
@@ -316,13 +313,13 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         )}
 
         {error && (
-          <div role="alert" className="border-t border-line px-5 py-3 text-ui-body text-err">
+          <div role="alert" className="border-t-2 border-bg px-5 py-3 text-ui-body text-err">
             {error}
           </div>
         )}
         </>
         )}
       </div>
-    </section>
+    </div>
   );
 }
