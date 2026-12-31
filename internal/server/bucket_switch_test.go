@@ -13,6 +13,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -213,6 +214,21 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 	if got := s.bucketGet(t.Context()); got.Name != next.Config.Name {
 		t.Errorf("the answer names %q", got.Name)
 	}
+	wantLeft(t, s, old, next.Config.Name)
+	// A restore from the new bucket, before the restart, is already about it.
+	nb, err := bucket.New(next.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := t.TempDir()
+	if _, err := restoreFromBucket(t.Context(), restored, next.Config, setupPassphrase, "", nb); err != nil {
+		t.Fatal(err)
+	}
+	r := startIn(t, restored)
+	var uploaded, anchors int
+	if err := r.store.readDB.QueryRow(`SELECT (SELECT count(*) FROM boxes WHERE uploaded > 0), (SELECT count(*) FROM box_anchor)`).Scan(&uploaded, &anchors); err != nil || uploaded+anchors != 0 || r.bucketID() != s.bucketID() {
+		t.Errorf("restored from the new bucket: %d uploaded, %d remembered, bucket %q: %v", uploaded, anchors, r.bucketID(), err)
+	}
 	s = wantSwitched(t, s, next)
 	onlineWorker(t, s, "w-lead")
 	if since, told, err := s.store.bucketDown(); err != nil || !since.IsZero() || told {
@@ -248,6 +264,7 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 	if err := s.disconnectBucket(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	wantLeft(t, s, next, "")
 	s = wantSwitched(t, s, nil)
 	said := api.Box{Uploaded: 3}
 	s.fromWorker(&said)
@@ -256,6 +273,19 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 	}
 	if err := setUpBucket(t, s, newBuckets(t, "third")[0].Config, setupPassphrase); err != nil {
 		t.Fatalf("a bucket added after a disconnect: %v", err)
+	}
+}
+
+// wantLeft checks that the bucket left says when, and for which.
+func wantLeft(t *testing.T, s *Server, left *bucket.FakeS3, forBucket string) {
+	t.Helper()
+	data, err := (&durable.Store{Bucket: left}).GetObject(t.Context(), s.master.ServerKey(), api.RetiredKey)
+	var got api.RetiredBucket
+	if err == nil {
+		err = json.Unmarshal(data, &got)
+	}
+	if err != nil || got.Bucket != forBucket || time.Since(got.At) > time.Minute {
+		t.Errorf("the bucket left says %+v, %v; want %q", got, err, forBucket)
 	}
 }
 
