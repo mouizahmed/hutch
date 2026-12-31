@@ -129,9 +129,10 @@ func setupCommands() []*cobra.Command {
 	bucketCmd.Flags().BoolVar(&replaceKey, "key", false, "give the machine a new access key for its bucket, then revoke the old one at your provider")
 	bucketCmd.Flags().BoolVar(&newPass, "passphrase", false, "change the recovery passphrase")
 	bucketCmd.Flags().BoolVar(&checkPass, "check-passphrase", false, "check that you have the right recovery passphrase")
-	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "status", "json")
 	bucketCmd.Flags().BoolVar(&bucketStatus, "status", false, "show the machine's backup bucket status")
 	bucketCmd.Flags().BoolVar(&bucketJSON, "json", false, "print the bucket status as JSON")
+	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "status")
+	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "json")
 
 	gc := &cobra.Command{
 		Use:   "gc",
