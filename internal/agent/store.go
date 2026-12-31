@@ -25,6 +25,7 @@ type vault struct {
 	// direct is the bucket, reached with its key; nil on a worker without it,
 	// which goes through the lead.
 	direct  bucket.Bucket
+	id      string
 	refresh time.Duration
 	cache   *durable.Cache
 	keys    map[string]durable.Key
@@ -53,7 +54,8 @@ func (u *uploader) kick() {
 }
 
 func (u *uploader) configure(p *api.WorkerSettingsParams) {
-	v := &vault{cache: &durable.Cache{Dir: filepath.Join(u.w.Root, "cache", "chunks"), Limit: cacheLimit(u.w.Root, p.ChunkCache)},
+	u.w.SetBucket(p.BucketID, p.Copies)
+	v := &vault{id: p.BucketID, cache: &durable.Cache{Dir: filepath.Join(u.w.Root, "cache", "chunks"), Limit: cacheLimit(u.w.Root, p.ChunkCache)},
 		keys: map[string]durable.Key{}}
 	switch {
 	case p.Bucket != nil:
@@ -102,7 +104,7 @@ func (u *uploader) store(box string, st *worker.Store) (*durable.Store, durable.
 		k, ok := v.keys[namespace]
 		return k, ok
 	}
-	return &durable.Store{Bucket: b, Refresh: v.refresh, Cache: v.cache, KeyOf: keyOf}, k, true
+	return &durable.Store{Bucket: b, ID: v.id, Refresh: v.refresh, Cache: v.cache, KeyOf: keyOf}, k, true
 }
 
 func (u *uploader) run(ctx context.Context) {
@@ -118,7 +120,7 @@ func (u *uploader) run(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		for _, b := range due(boxes, failed, time.Now()) {
+		for _, b := range due(boxes, u.w.Pending, failed, time.Now()) {
 			s, k, ok := u.store(b.ID, b.Store)
 			if !ok {
 				continue
@@ -162,10 +164,10 @@ const templateTries = 3
 // wait. A default template is uploaded once a box made from it has something to
 // upload, ahead of it, so a machine building its template isn't also uploading
 // it, and one nobody saves a box of stays put.
-func due(boxes []*worker.Box, failed map[string]failure, now time.Time) []*worker.Box {
+func due(boxes []*worker.Box, pending func(*worker.Box) bool, failed map[string]failure, now time.Time) []*worker.Box {
 	wanted := map[string]bool{}
 	for _, b := range boxes {
-		if b.Pending() && b.Store.Shared != "" {
+		if pending(b) && b.Store.Shared != "" {
 			wanted[b.Store.Shared] = true
 		}
 	}
@@ -173,7 +175,7 @@ func due(boxes []*worker.Box, failed map[string]failure, now time.Time) []*worke
 	waiting := map[string]bool{}
 	for _, b := range boxes {
 		// A snapshot is uploaded once, and its backup says whether it was finished.
-		if !b.Pending() || b.Snapshot && b.Creating {
+		if !pending(b) || b.Snapshot && b.Creating {
 			continue
 		}
 		f := failed[b.Store.Prefix]

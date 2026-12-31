@@ -515,6 +515,8 @@ type WorkerSettingsParams struct {
 	// the lead longer stops writing its heartbeat.
 	BucketURLs *bucket.URLs      `json:"bucket_urls,omitempty"`
 	Keys       map[string][]byte `json:"keys,omitempty"` // environment ID → key
+	BucketID   string            `json:"bucket_id,omitempty"`
+	Copies     []string          `json:"copies,omitempty"`
 	// Overcommit above 1 turns on memory pressure handling, at these shares of the
 	// worker's memory, in percent; boxes count at their peak over PeakWindow.
 	Overcommit     float64       `json:"overcommit,omitempty"`
@@ -574,6 +576,7 @@ type Box struct {
 	MemMiB      int       `json:"mem_mib"`
 	Generation  int       `json:"generation"`
 	Uploaded    int       `json:"uploaded,omitempty"` // the generation the bucket has
+	Bucket      string    `json:"bucket,omitempty"`
 	Class       string    `json:"class"`
 	ReachIP     string    `json:"reach_ip,omitempty"`
 	Created     time.Time `json:"created"`

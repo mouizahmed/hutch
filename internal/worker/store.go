@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,8 +48,28 @@ func cloneDir(src, dst string) error {
 	return nil
 }
 
-// Pending reports whether the box has a generation the bucket doesn't have yet.
-func (b *Box) Pending() bool { return b.Store != nil && b.Uploaded < b.Generation }
+type bucketNow struct {
+	id     string
+	copies []string
+}
+
+func (w *Worker) SetBucket(id string, copies []string) { w.bucket.Store(&bucketNow{id, copies}) }
+
+func (w *Worker) bucketNow() bucketNow {
+	if now := w.bucket.Load(); now != nil {
+		return *now
+	}
+	return bucketNow{}
+}
+
+func (w *Worker) Pending(b *Box) bool {
+	now := w.bucketNow()
+	return b.pending(now.id) && !slices.Contains(now.copies, b.ID)
+}
+
+func (b *Box) pending(bucket string) bool {
+	return b.Store != nil && b.Generation > 0 && (b.Uploaded < b.Generation || b.Bucket != bucket)
+}
 
 // Upload stores the box's latest generation in the bucket. Only chunks whose blocks
 // changed since the last upload are read; the rest are taken from its manifest.
@@ -58,7 +79,7 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	up := &upload{cancel: cancel, done: make(chan struct{})}
-	b, err := w.prepareUpload(id, work, up)
+	b, err := w.prepareUpload(id, s.ID, work, up)
 	if err != nil || b == nil {
 		return st, err
 	}
@@ -73,6 +94,9 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	}
 	s = &sharing
 	ref := w.reference(id)
+	if b.Bucket != s.ID {
+		ref, b.RefFrom = nil, ""
+	}
 	// A copy reuses its source's chunks, which garbage collection keeps only while
 	// the source's manifest is there. Without it, every chunk is read and checked.
 	switch {
@@ -161,7 +185,7 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
 		return st, err
 	}
-	return st, w.finishUpload(id, work, b)
+	return st, w.finishUpload(id, work, s.ID, b)
 }
 
 func (w *Worker) reference(id string) *durable.Manifest {
@@ -180,14 +204,14 @@ func (w *Worker) reference(id string) *durable.Manifest {
 // the upload reads files nothing changes. It returns nil when there's nothing to do.
 // It registers up as the box's upload in flight, and does nothing for a box
 // being removed.
-func (w *Worker) prepareUpload(id, work string, up *upload) (*Box, error) {
+func (w *Worker) prepareUpload(id, bucket, work string, up *upload) (*Box, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	b, err := w.load(id)
-	if err != nil || !b.Pending() {
+	if err != nil || !b.pending(bucket) {
 		return nil, err
 	}
 	if !w.beginUpload(id, up) {
@@ -253,7 +277,7 @@ func (w *Worker) stopUploads(id string) func() {
 
 // finishUpload makes the uploaded files the new reference, unless the box was
 // removed or moved meanwhile.
-func (w *Worker) finishUpload(id, work string, uploaded *Box) error {
+func (w *Worker) finishUpload(id, work, bucket string, uploaded *Box) error {
 	unlock, err := w.lock(id)
 	if err != nil {
 		return err
@@ -263,7 +287,7 @@ func (w *Worker) finishUpload(id, work string, uploaded *Box) error {
 	if err != nil {
 		return err
 	}
-	if b.Store == nil || *b.Store != *uploaded.Store || b.Uploaded >= uploaded.Generation {
+	if b.Store == nil || *b.Store != *uploaded.Store || b.Bucket == bucket && b.Uploaded >= uploaded.Generation {
 		return nil
 	}
 	ref := w.refDir(id)
@@ -271,7 +295,7 @@ func (w *Worker) finishUpload(id, work string, uploaded *Box) error {
 	if err := os.Rename(work, ref); err != nil {
 		return err
 	}
-	b.Uploaded, b.RefFrom = uploaded.Generation, ""
+	b.Uploaded, b.RefFrom, b.Bucket = uploaded.Generation, "", bucket
 	return w.save(b)
 }
 
@@ -385,7 +409,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 		return nil, err
 	}
 	b := &Box{ID: id, Image: m.Box.Image, VCPUs: m.Box.VCPUs, MemMiB: m.Box.MemMiB, FCVersion: m.Box.FCVersion, GVisor: m.Box.GVisor, GVisorFeatures: m.Box.GVisorFeatures, Token: m.Box.GuestToken, GuestProto: m.Box.GuestProto, Class: m.Box.Class, Snapshot: m.Box.Snapshot,
-		State: Asleep, Generation: gen, Uploaded: gen, Created: time.Now().UTC(), Store: store,
+		State: Asleep, Generation: gen, Uploaded: gen, Bucket: s.ID, Created: time.Now().UTC(), Store: store,
 		Idle: Idle{Timeout: m.Box.IdleTimeout, CPUThreshold: m.Box.CPUThreshold}, Allow: m.Box.Allow, Egress: m.Box.Egress, Domains: m.Box.Domains}
 	if !warm {
 		b.State = Archived

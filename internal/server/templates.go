@@ -905,6 +905,7 @@ func (s *Server) finishPublish(ctx context.Context, w *workerConn, in intent) (b
 		Store: &api.Store{Environment: in.Environment, Prefix: in.Prefix}}, &b)
 	if err == nil {
 		v.renamed = true
+		s.fromWorker(&b)
 		b.Worker, b.Environment, b.Creating = w.id, in.Environment, ""
 		err = s.store.recordVersion(in, b)
 	}

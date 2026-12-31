@@ -229,21 +229,66 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	if err := st.Init(ctx); err != nil {
 		return err
 	}
+	cfg := p.Bucket
+	cfg.ID = randomHex(8)
+	if err := s.store.resetForBucket(cfg.ID, nil); err != nil {
+		return err
+	}
 	s.backupMu.Lock()
 	err = s.backupTo(ctx, st)
 	s.backupMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("first backup: %w", err)
 	}
-	if err := writeBucket(s.cfg.Dir, p.Bucket); err != nil {
+	if err := writeBucket(s.cfg.Dir, cfg); err != nil {
 		return err
 	}
-	s.vault.Store(&vault{bucket: b, cfg: p.Bucket})
+	s.vault.Store(&vault{bucket: b, cfg: cfg})
 	for _, w := range s.connectedWorkers() {
 		s.sendWorkerSettings(context.WithoutCancel(ctx), w)
 	}
 	log.Printf("bucket %s initialized", p.Bucket.Name)
 	return nil
+}
+
+func (s *Server) bucketID() string {
+	if v := s.vault.Load(); v != nil {
+		return v.cfg.ID
+	}
+	return ""
+}
+
+// fromWorker is applied to every box a machine sends: what it uploaded to another
+// bucket isn't in this one.
+func (s *Server) fromWorker(b *api.Box) {
+	if b.Bucket != s.bucketID() {
+		b.Uploaded = 0
+	}
+	b.Bucket = ""
+}
+
+func (s *Server) forBucket(db *store, id string) error {
+	if have, err := db.bucketID(); err != nil || have == id {
+		return err
+	}
+	purges, err := db.intents(intentPurge)
+	if err != nil {
+		return err
+	}
+	removals, err := db.intents(intentRemove)
+	if err != nil {
+		return err
+	}
+	var done []string
+	for _, purge := range purges {
+		// Kept while this machine has a copy to remove, which it could upload first.
+		if err := s.purgeLocal(purge); err != nil {
+			log.Printf("purge of %s: %v", purge.target, err)
+		} else if !slices.ContainsFunc(removals, func(r intent) bool { return s.uploads(r, purge) }) {
+			done = append(done, purge.id)
+		}
+	}
+	return db.resetForBucket(id, done)
 }
 
 // checkBucket tries everything Hutch does to a bucket on one object, so that a
@@ -524,9 +569,6 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 	if err := os.WriteFile(filepath.Join(stage, "master.key"), master[:], 0o600); err != nil {
 		return time.Time{}, err
 	}
-	if err := writeBucket(stage, cfg); err != nil {
-		return time.Time{}, err
-	}
 	// This is a new machine: the old one's boxes restore here from the bucket.
 	// Linked workers keep theirs. It leads at a term of its own, above the
 	// highest in the bucket, which it claims when it starts.
@@ -536,12 +578,19 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 		return time.Time{}, err
 	}
 	err = restored(ctx, db, b, address)
+	if err == nil {
+		// Another ID would drop the rollback records and upload every box again.
+		cfg.ID, err = db.bucketID()
+	}
 	closeErr := db.close()
 	if err != nil {
 		return time.Time{}, err
 	}
 	if closeErr != nil {
 		return time.Time{}, closeErr
+	}
+	if err := writeBucket(stage, cfg); err != nil {
+		return time.Time{}, err
 	}
 	if err := os.Chmod(dbPath, 0o600); err != nil {
 		return time.Time{}, err
@@ -1272,6 +1321,7 @@ func (s *Server) restoreClaimed(ctx context.Context, w *workerConn, box string, 
 		return b, err
 	}
 	defer s.live.end(moveID(claimed))
+	s.fromWorker(&b)
 	b.Worker, b.Environment, b.Creating = w.id, userEnvironment(b.Environment), ""
 	in, found, err := s.store.intent(moveID(claimed))
 	if err == nil && !found {

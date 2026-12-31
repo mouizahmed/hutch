@@ -354,7 +354,11 @@ func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerS
 		return api.WorkerSettingsParams{}, err
 	}
 	p := api.NewWorkerSettings(c)
+	if p.Copies, err = s.store.copiesOn(w.id); err != nil {
+		return api.WorkerSettingsParams{}, err
+	}
 	if v := s.vault.Load(); v != nil {
+		p.BucketID = v.cfg.ID
 		s.mu.Lock()
 		local := w.id == s.local
 		s.mu.Unlock()

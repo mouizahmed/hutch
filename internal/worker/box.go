@@ -393,10 +393,13 @@ func (w *Worker) copyFromSnapshot(srcID, id string, store *Store, warm func(src 
 // store.Shared names. Without any, b uploads everything.
 func (w *Worker) copyReference(src, b *Box, store *Store) {
 	var from, ref string
+	bucket := w.bucketNow().id
 	switch {
 	case store.Shared != "" && src.Store.Environment == store.Shared:
 		// The source is the template: what it saved, uploaded yet or not.
 		from, ref = ManifestName(src.Store, src.Generation), w.genDir(src.ID, src.Generation)
+	case src.Bucket != bucket:
+		return
 	case store.Shared != "" && src.Store.Shared == store.Shared:
 		from, ref = src.RefFrom, w.refDir(src.ID)
 		if from == "" && src.Uploaded > 0 {
@@ -418,7 +421,7 @@ func (w *Worker) copyReference(src, b *Box, store *Store) {
 		os.RemoveAll(dir)
 		return
 	}
-	b.RefFrom = from
+	b.RefFrom, b.Bucket = from, bucket
 }
 
 func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {

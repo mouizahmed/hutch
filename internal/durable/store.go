@@ -43,6 +43,7 @@ var (
 
 type Store struct {
 	Bucket bucket.Bucket
+	ID     string
 	// Cache, when set, keeps downloaded chunks on local disk.
 	Cache *Cache
 	// Refresh: a chunk that already exists but is older than this is written again,

@@ -23,6 +23,7 @@ type Config struct {
 	Name      string `json:"name"`
 	AccessKey string `json:"access_key,omitempty"`
 	SecretKey string `json:"secret_key,omitempty"`
+	ID        string `json:"id,omitempty"`
 }
 
 var (
