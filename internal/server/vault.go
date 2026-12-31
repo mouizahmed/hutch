@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -187,59 +188,62 @@ func (s *Server) environmentRecord(ctx context.Context, environment string) {
 	s.recorded.Store(environment, true)
 }
 
-func (s *Server) serverInit(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ServerInitParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
+func longEnough(passphrase string) error {
+	if len(passphrase) < api.MinPassphrase {
+		return rpc.Errorf(rpc.Invalid, "the recovery passphrase needs at least %d characters", api.MinPassphrase)
 	}
+	return nil
+}
+
+func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	s.bucketMu.Lock()
 	defer s.bucketMu.Unlock()
 	if s.vault.Load() != nil {
-		return nil, errors.New("the machine already has a bucket")
+		return rpc.Errorf(rpc.Conflict, "the machine already has a bucket")
 	}
-	if len(p.Passphrase) < api.MinPassphrase {
-		return nil, fmt.Errorf("the recovery passphrase needs at least %d characters", api.MinPassphrase)
+	if err := longEnough(p.Passphrase); err != nil {
+		return err
 	}
 	b, err := bucket.New(p.Bucket)
 	if err != nil {
-		return nil, err
+		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 	if err := checkBucket(ctx, b); err != nil {
-		return nil, err
+		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 	haveKeys, err := s.checkUnused(ctx, b, p.Passphrase)
 	if err != nil {
-		return nil, err
+		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 	// This machine changes only once the bucket holds a backup of it.
 	// server/master is written first: a retry knows its own setup by it.
 	if !haveKeys {
 		if err := b.Put(ctx, "server/master", durable.Wrap(s.master, p.Passphrase).Marshal(), true); err != nil {
-			return nil, fmt.Errorf("writing the machine's keys to the bucket: %w", err)
+			return fmt.Errorf("writing the machine's keys to the bucket: %w", err)
 		}
 	}
 	st, err := s.storeOn(b)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := st.Init(ctx); err != nil {
-		return nil, err
+		return err
 	}
 	s.backupMu.Lock()
 	err = s.backupTo(ctx, st)
 	s.backupMu.Unlock()
 	if err != nil {
-		return nil, fmt.Errorf("first backup: %w", err)
+		return fmt.Errorf("first backup: %w", err)
 	}
 	if err := writeBucket(s.cfg.Dir, p.Bucket); err != nil {
-		return nil, err
+		return err
 	}
 	s.vault.Store(&vault{bucket: b, cfg: p.Bucket})
 	for _, w := range s.connectedWorkers() {
 		s.sendWorkerSettings(context.WithoutCancel(ctx), w)
 	}
 	log.Printf("bucket %s initialized", p.Bucket.Name)
-	return nil, nil
+	return nil
 }
 
 // checkBucket tries everything Hutch does to a bucket on one object, so that a
@@ -696,41 +700,33 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 // passes setup's checks and opens this machine's newest backup there. The old
 // key isn't used: it may be revoked already. Workers get new URLs, since those
 // signed with the old key stop working when it is.
-func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams, _ *rpc.Out) (any, error) {
+func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams) error {
 	s.bucketMu.Lock()
 	defer s.bucketMu.Unlock()
 	v := s.vault.Load()
 	if v == nil {
-		return nil, errNoBucket
+		return rpc.Errorf(rpc.Conflict, "%w", errNoBucket)
 	}
 	cfg := v.cfg
 	cfg.AccessKey, cfg.SecretKey = strings.TrimSpace(p.AccessKey), strings.TrimSpace(p.SecretKey)
 	if cfg == v.cfg {
-		return nil, errors.New("that's the key the machine already uses")
+		return rpc.Errorf(rpc.Invalid, "that's the key the machine already uses")
 	}
 	b, err := bucket.New(cfg)
 	if err != nil {
-		return nil, err
+		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 	if _, err := b.Get(ctx, "server/master"); err != nil {
-		return nil, fmt.Errorf("reading the machine's keys with the new key (it needs permission to read, on the same bucket): %w", err)
+		return rpc.Errorf(rpc.Invalid, "reading the machine's keys with the new key (it needs permission to read, on the same bucket): %w", err)
 	}
 	if err := checkBucket(ctx, b); err != nil {
-		return nil, err
+		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
-	objs, err := b.List(ctx, "server/backups/")
-	if err != nil {
-		return nil, err
-	}
-	if len(objs) == 0 {
-		return nil, errors.New("the new key finds no backup of this machine: is it for the same bucket?")
-	}
-	sort.Slice(objs, func(i, j int) bool { return newerBackup(objs[i].Key, objs[j].Key) })
-	if _, err := (&durable.Store{Bucket: b}).GetManifest(ctx, s.master.ServerKey(), objs[0].Key); err != nil {
-		return nil, fmt.Errorf("the new key can't open this machine's newest backup: is it for the same bucket? %w", err)
+	if err := s.checkOurs(ctx, b); err != nil {
+		return rpc.Errorf(rpc.Invalid, "with the new key, %w", err)
 	}
 	if err := writeBucket(s.cfg.Dir, cfg); err != nil {
-		return nil, err
+		return err
 	}
 	s.vault.Store(&vault{bucket: b, cfg: cfg})
 	for _, w := range s.connectedWorkers() {
@@ -738,7 +734,71 @@ func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams, _ *rpc.Ou
 	}
 	s.store.event("", "bucket", "the machine uses a new access key for "+cfg.Name)
 	log.Printf("bucket %s: new access key", cfg.Name)
-	return nil, nil
+	return nil
+}
+
+// checkOurs opens this machine's newest backup on b, so that a bucket that
+// isn't this machine's is never used or written to.
+func (s *Server) checkOurs(ctx context.Context, b bucket.Bucket) error {
+	objs, err := b.List(ctx, "server/backups/")
+	if err != nil {
+		return fmt.Errorf("listing this machine's backups failed: %w", err)
+	}
+	if len(objs) == 0 {
+		return errors.New("the bucket has no backup of this machine: is it the same bucket?")
+	}
+	sort.Slice(objs, func(i, j int) bool { return newerBackup(objs[i].Key, objs[j].Key) })
+	if _, err := (&durable.Store{Bucket: b}).GetManifest(ctx, s.master.ServerKey(), objs[0].Key); err != nil {
+		return fmt.Errorf("this machine's newest backup can't be opened: is it the same bucket? %w", err)
+	}
+	return nil
+}
+
+// setPassphrase wraps the master key with a new passphrase. The old one isn't
+// needed: the lead has the key.
+func (s *Server) setPassphrase(ctx context.Context, p api.BucketPassphraseParams) error {
+	s.bucketMu.Lock()
+	defer s.bucketMu.Unlock()
+	v := s.vault.Load()
+	if v == nil {
+		return rpc.Errorf(rpc.Conflict, "%w", errNoBucket)
+	}
+	if err := longEnough(p.Passphrase); err != nil {
+		return err
+	}
+	if err := s.checkOurs(ctx, v.bucket); err != nil {
+		return rpc.Errorf(rpc.Conflict, "the passphrase was not changed: %w", err)
+	}
+	if err := v.bucket.Put(ctx, "server/master", durable.Wrap(s.master, p.Passphrase).Marshal(), false); err != nil {
+		return fmt.Errorf("writing the keys to the bucket failed, so either passphrase may work now: change it again: %w", err)
+	}
+	s.store.event("", "bucket", "the recovery passphrase was changed")
+	log.Printf("bucket %s: new recovery passphrase", v.cfg.Name)
+	return nil
+}
+
+// A bucket that can't be read is an error, not a wrong passphrase.
+func (s *Server) passphraseOpens(ctx context.Context, passphrase string) (bool, error) {
+	v := s.vault.Load()
+	if v == nil {
+		return false, rpc.Errorf(rpc.Conflict, "%w", errNoBucket)
+	}
+	data, err := v.bucket.Get(ctx, "server/master")
+	if err != nil {
+		return false, fmt.Errorf("reading the machine's keys from the bucket: %w", err)
+	}
+	var r durable.Recovery
+	if err := json.Unmarshal(data, &r); err != nil {
+		return false, fmt.Errorf("the machine's keys in the bucket can't be read: %w", err)
+	}
+	master, err := r.Unwrap(passphrase)
+	if errors.Is(err, durable.ErrPassphrase) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("the machine's keys in the bucket can't be read: %w", err)
+	}
+	return subtle.ConstantTimeCompare(master[:], s.master[:]) == 1, nil
 }
 
 // recur runs run again after the wait it returns. The first wait is at most

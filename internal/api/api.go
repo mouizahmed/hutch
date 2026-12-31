@@ -100,11 +100,9 @@ const (
 	WorkerBucketSign = "worker.bucket_sign"
 	WorkerBucketPut  = "worker.bucket_put"
 
-	ServerInit    = "server.init"
 	ServerGC      = "server.gc"
 	WorkerRm      = "worker.rm"
 	Hello         = "hello"
-	BucketKey     = "bucket.key"     // replace the lead's access key for its bucket
 	WorkerDoctor  = "worker.doctor"  // hutchd only
 	WorkerUpgrade = "worker.upgrade" // stream a release bundle to a worker, checkpoint, install, and restart
 	MachineLead   = "machine.lead"   // hand the lead to another machine
@@ -345,6 +343,21 @@ type BackupCount struct {
 	BackedUp int `json:"backed_up" doc:"How many have their newest saved state in the bucket"`
 }
 
+// BucketSetParams connects the lead to a bucket and backs up its master key
+// there, wrapped by the recovery passphrase.
+type BucketSetParams struct {
+	Bucket     bucket.Config `json:"bucket"`
+	Passphrase string        `json:"passphrase"`
+}
+
+type BucketPassphraseParams struct {
+	Passphrase string `json:"passphrase"`
+}
+
+type BucketPassphraseCheck struct {
+	OK bool `json:"ok"`
+}
+
 type BucketKeyParams struct {
 	AccessKey string `json:"access_key"`
 	SecretKey string `json:"secret_key"`
@@ -352,8 +365,8 @@ type BucketKeyParams struct {
 
 const MinPassphrase = 12
 
-// ServerInitParams connects the server to its bucket and backs up its master key
-// there, wrapped by the recovery passphrase.
+// ServerInitParams is what hutchd restore reads: the bucket to restore from and
+// its recovery passphrase.
 type ServerInitParams struct {
 	Bucket     bucket.Config `json:"bucket"`
 	Passphrase string        `json:"passphrase"`

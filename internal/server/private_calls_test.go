@@ -53,9 +53,7 @@ var privateCalls = map[string]string{
 	// No route.
 	api.UserPutConfig: "CLI-only: hutch user sync pushes the workstation user layer; /v1/user is read-only",
 	api.CheckProvider: "CLI preflight for split box and thread creation; POST /v1/boxes validates the requested thread before creating the box",
-	api.ServerInit:    "setup-only, before /v1 exists: gives a new machine its bucket and recovery passphrase",
 	api.WebLogin:      "mints the console's login code; the /v1 side is POST /v1/session, which redeems it",
-	api.BucketKey:     "CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file",
 }
 
 // registeredRoutes returns every pattern registered with HandleFunc or Handle in

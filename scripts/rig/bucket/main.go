@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/client"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/durable"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func main() {
@@ -50,7 +50,7 @@ func run() error {
 		return err
 	}
 	defer sess.Close()
-	if err := rpc.Call(context.Background(), sess, api.ServerInit, p, nil); err != nil {
+	if err := client.V1(sess).Do(context.Background(), http.MethodPut, "/v1/bucket", api.BucketSetParams{Bucket: p.Bucket, Passphrase: p.Passphrase}, nil); err != nil {
 		return err
 	}
 	fmt.Printf("%s backs up to %s\n", os.Args[1], p.Bucket.Name)

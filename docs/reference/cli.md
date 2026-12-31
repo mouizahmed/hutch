@@ -1463,8 +1463,10 @@ hutch machine bucket [flags]
 
 | Flag | |
 | --- | --- |
+| `--check-passphrase` | check that you have the right recovery passphrase |
 | `--json` | print the bucket status as JSON |
 | `--key` | give the machine a new access key for its bucket, then revoke the old one at your provider |
+| `--passphrase` | change the recovery passphrase |
 | `--status` | show the machine's backup bucket status |
 
 ### hutch machine drain

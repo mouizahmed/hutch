@@ -19,7 +19,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func setupCommands() []*cobra.Command {
@@ -77,7 +76,7 @@ func setupCommands() []*cobra.Command {
 	machineCmd.Flags().BoolVar(&machineJSON, "json", false, "print as JSON")
 
 	var bucketCmd *cobra.Command
-	var replaceKey, bucketStatus, bucketJSON bool
+	var replaceKey, newPass, checkPass, bucketStatus, bucketJSON bool
 	bucketCmd = &cobra.Command{
 		Use:   "bucket",
 		Short: "Back the machine up to a bucket, and set the recovery passphrase",
@@ -99,6 +98,12 @@ func setupCommands() []*cobra.Command {
 			if replaceKey {
 				return replaceBucketKey(ctx, sess, info)
 			}
+			if newPass {
+				return changePassphrase(ctx, sess, info)
+			}
+			if checkPass {
+				return checkBucketPassphrase(ctx, sess, info)
+			}
 			if info.Name != "" {
 				printBucketStatus(info)
 				fmt.Printf("\nThe machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
@@ -109,7 +114,7 @@ func setupCommands() []*cobra.Command {
 				return err
 			}
 			fmt.Println("Checking the bucket and writing the first backup...")
-			if err := rpc.Call(ctx, sess, api.ServerInit, api.ServerInitParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPut, "/v1/bucket", api.BucketSetParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Done. Everything durable now goes to %s, encrypted.\n%s\n", cfg.Name, uploadingNote)
@@ -122,8 +127,12 @@ func setupCommands() []*cobra.Command {
 	}
 
 	bucketCmd.Flags().BoolVar(&replaceKey, "key", false, "give the machine a new access key for its bucket, then revoke the old one at your provider")
+	bucketCmd.Flags().BoolVar(&newPass, "passphrase", false, "change the recovery passphrase")
+	bucketCmd.Flags().BoolVar(&checkPass, "check-passphrase", false, "check that you have the right recovery passphrase")
 	bucketCmd.Flags().BoolVar(&bucketStatus, "status", false, "show the machine's backup bucket status")
 	bucketCmd.Flags().BoolVar(&bucketJSON, "json", false, "print the bucket status as JSON")
+	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "status")
+	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "json")
 
 	gc := &cobra.Command{
 		Use:   "gc",
@@ -269,13 +278,119 @@ func replaceBucketKey(ctx context.Context, sess *yamux.Session, info api.BucketI
 	if err := checkPassphrase(ctx, cfg, pass); err != nil {
 		return err
 	}
-	if err := rpc.Call(ctx, sess, api.BucketKey, api.BucketKeyParams{AccessKey: cfg.AccessKey, SecretKey: cfg.SecretKey}, nil); err != nil {
+	if err := v1Do(ctx, sess, http.MethodPut, "/v1/bucket/key", api.BucketKeyParams{AccessKey: cfg.AccessKey, SecretKey: cfg.SecretKey}, nil); err != nil {
 		return err
 	}
 	if err := saveRecovery(cfg, pass); err != nil {
 		return err
 	}
 	fmt.Printf("The machine uses the new key, and %s has it. Revoke the old key at your provider: until then, any copy of it still works.\n", recoveryPath())
+	return nil
+}
+
+func notEmpty(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return fmt.Errorf("required")
+	}
+	return nil
+}
+
+func newPassphraseGroups(title string, pass *string, stored *bool) []*huh.Group {
+	var again string
+	return []*huh.Group{
+		huh.NewGroup(huh.NewInput().Title(title).
+			Description(fmt.Sprintf("At least %d characters. Unlocks the bucket on a new machine if this one is lost. Hutch never stores it.", api.MinPassphrase)).
+			EchoMode(huh.EchoModePassword).Value(pass).
+			Validate(func(s string) error {
+				if len(s) < api.MinPassphrase {
+					return fmt.Errorf("at least %d characters", api.MinPassphrase)
+				}
+				return notEmpty(s)
+			})),
+		huh.NewGroup(huh.NewInput().Title("Passphrase again").EchoMode(huh.EchoModePassword).Value(&again).
+			Validate(func(s string) error {
+				if s != *pass {
+					return fmt.Errorf("doesn't match")
+				}
+				return nil
+			})),
+		huh.NewGroup(huh.NewConfirm().Title("Have you stored the passphrase somewhere safe?").
+			Description("Without it, losing this machine means the bucket can never be read again.").
+			Affirmative("Yes, it's stored").Negative("Cancel").Value(stored)),
+	}
+}
+
+func changePassphrase(ctx context.Context, sess *yamux.Session, info api.BucketInfo) error {
+	if info.Name == "" {
+		return errors.New("the machine has no bucket: hutch machine bucket")
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New("this needs a terminal: the recovery passphrase is typed, never passed as an argument")
+	}
+	var pass string
+	stored := false
+	if err := huh.NewForm(newPassphraseGroups("New recovery passphrase", &pass, &stored)...).Run(); err != nil {
+		return err
+	}
+	if !stored {
+		return errors.New("cancelled")
+	}
+	if err := v1Do(ctx, sess, http.MethodPut, "/v1/bucket/passphrase", api.BucketPassphraseParams{Passphrase: pass}, &info); err != nil {
+		return err
+	}
+	fmt.Println("The recovery passphrase is changed.")
+	fmt.Println("Bucket details saved on other computers still open with the old one: run hutch machine bucket there.")
+	fmt.Println("If the old passphrase leaked, replace the access key too: hutch machine bucket --key.")
+	if info.Versioning != "off" {
+		fmt.Println("If the bucket keeps versions, older ones still hold the key locked with the old passphrase.")
+	}
+	resealRecovery(info, pass)
+	return nil
+}
+
+// The machine never gives out the bucket's secret, so re-sealing this computer's
+// details takes the old passphrase.
+func resealRecovery(info api.BucketInfo, pass string) {
+	const again = "To save the bucket's details on this computer with the new passphrase, run hutch machine bucket."
+	data, err := os.ReadFile(recoveryPath())
+	if err != nil {
+		fmt.Println(again)
+		return
+	}
+	var cfg bucket.Config
+	old, err := askPassphrase("The old one: it opens the bucket details saved on this computer, to lock them with the new one. Leave empty to skip.")
+	if err == nil {
+		cfg, err = openRecovery(data, old)
+	}
+	if err == nil && (cfg.Name != info.Name || cfg.Endpoint != info.Endpoint) {
+		err = fmt.Errorf("they are for another bucket, %s", cfg.Name)
+	}
+	if err == nil {
+		err = saveRecovery(cfg, pass)
+	}
+	if err != nil {
+		fmt.Printf("The details in %s weren't changed (%v). %s\n", recoveryPath(), err, again)
+		return
+	}
+	fmt.Printf("%s now opens with the new passphrase.\n", recoveryPath())
+}
+
+func checkBucketPassphrase(ctx context.Context, sess *yamux.Session, info api.BucketInfo) error {
+	if info.Name == "" {
+		return errors.New("the machine has no bucket: hutch machine bucket")
+	}
+	pass, err := passphraseForm("Checks it against the bucket's keys.")
+	if err != nil {
+		return err
+	}
+	var got api.BucketPassphraseCheck
+	if err := v1Do(ctx, sess, http.MethodPost, "/v1/bucket/passphrase/check", api.BucketPassphraseParams{Passphrase: pass}, &got); err != nil {
+		return err
+	}
+	if !got.OK {
+		return errors.New("that isn't the recovery passphrase. To set a new one: hutch machine bucket --passphrase")
+	}
+	fmt.Println("That's the recovery passphrase.")
 	return nil
 }
 
@@ -288,18 +403,8 @@ func bucketForm(cfg bucket.Config, init bool) (bucket.Config, string, error) {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return cfg, "", fmt.Errorf("this needs a terminal: the recovery passphrase is typed, never passed as an argument")
 	}
-	var pass, again string
+	var pass string
 	stored := false
-	notEmpty := func(s string) error {
-		if strings.TrimSpace(s) == "" {
-			return fmt.Errorf("required")
-		}
-		return nil
-	}
-	passDesc := "Unlocks the bucket on a new machine if this one is lost."
-	if init {
-		passDesc = fmt.Sprintf("At least %d characters. Unlocks the bucket on a new machine if this one is lost. Hutch never stores it.", api.MinPassphrase)
-	}
 	nameDesc := "The bucket the machine backs up to."
 	if init {
 		nameDesc = "An S3-compatible bucket with conditional writes, empty at init."
@@ -312,26 +417,13 @@ func bucketForm(cfg bucket.Config, init bool) (bucket.Config, string, error) {
 			huh.NewInput().Title("Access key").Value(&cfg.AccessKey).Validate(notEmpty),
 			huh.NewInput().Title("Secret key").EchoMode(huh.EchoModePassword).Value(&cfg.SecretKey).Validate(notEmpty),
 		),
-		huh.NewGroup(huh.NewInput().Title("Recovery passphrase").Description(passDesc).EchoMode(huh.EchoModePassword).Value(&pass).
-			Validate(func(s string) error {
-				if init && len(s) < api.MinPassphrase {
-					return fmt.Errorf("at least %d characters", api.MinPassphrase)
-				}
-				return notEmpty(s)
-			})),
 	}
 	if init {
-		groups = append(groups,
-			huh.NewGroup(huh.NewInput().Title("Passphrase again").EchoMode(huh.EchoModePassword).Value(&again).
-				Validate(func(s string) error {
-					if s != pass {
-						return fmt.Errorf("doesn't match")
-					}
-					return nil
-				})),
-			huh.NewGroup(huh.NewConfirm().Title("Have you stored the passphrase somewhere safe?").
-				Description("Without it, losing this machine means the bucket can never be read again.").
-				Affirmative("Yes, it's stored").Negative("Cancel").Value(&stored)))
+		groups = append(groups, newPassphraseGroups("Recovery passphrase", &pass, &stored)...)
+	} else {
+		groups = append(groups, huh.NewGroup(huh.NewInput().Title("Recovery passphrase").
+			Description("Unlocks the bucket on a new machine if this one is lost.").
+			EchoMode(huh.EchoModePassword).Value(&pass).Validate(notEmpty)))
 	}
 	if err := huh.NewForm(groups...).Run(); err != nil {
 		return cfg, "", err

@@ -440,6 +440,44 @@ func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, s.bucketGet(r.Context()))
 }
 
+// A change its caller gave up on is still finished; each request to the bucket
+// has a time limit of its own.
+func httpBucketChange[T any](s *Server, change func(context.Context, T) error) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+		body, err := decodeBody[T](r, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ctx := context.WithoutCancel(r.Context())
+		if err := change(ctx, body); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.bucketGet(ctx))
+	}
+}
+
+func (s *Server) httpPassphraseCheck(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	body, err := decodeBody[api.BucketPassphraseParams](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Opening the key takes 256 MiB of memory.
+	if !s.checkMu.TryLock() {
+		writeJSONError(w, http.StatusTooManyRequests, "a passphrase is being checked already: try again in a few seconds")
+		return
+	}
+	defer s.checkMu.Unlock()
+	ok, err := s.passphraseOpens(r.Context(), body.Passphrase)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.BucketPassphraseCheck{OK: ok})
+}
+
 type gcHTTPRequest struct {
 	DryRun *bool `json:"dry_run"`
 }

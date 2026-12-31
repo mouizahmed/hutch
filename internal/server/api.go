@@ -39,10 +39,8 @@ func (s *Server) apiMux() rpc.Mux {
 		api.UserPutConfig: s.userPutConfig,
 		api.CheckProvider: rpc.Typed(s.checkThreadProvider),
 		api.MCPMessage:    s.mcpMessage,
-		api.ServerInit:    s.serverInit,
 		api.ServerGC:      s.asOp(api.OpGC, nil, s.serverGC),
 		api.WorkerRm:      s.workerRm,
-		api.BucketKey:     rpc.Typed(s.bucketKey),
 		api.Hello:         s.hello,
 		api.MachineLogs:   s.machineLogs,
 	}

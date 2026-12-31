@@ -27,7 +27,7 @@ import (
 // changing are the calls that change the lead's state. A handover waits for
 // those under way and refuses new ones; the rest (reads, sessions in boxes,
 // sleep and wake, which workers' reports carry over) go on.
-var changing = []string{api.BoxBoot, api.BoxFork, api.BoxNewBatch, api.UserPutConfig, api.ServerInit, api.BucketKey, api.ServerGC, api.WorkerRm}
+var changing = []string{api.BoxBoot, api.BoxFork, api.BoxNewBatch, api.UserPutConfig, api.ServerGC, api.WorkerRm}
 
 type gate struct {
 	mu          sync.Mutex

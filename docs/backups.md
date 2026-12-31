@@ -41,6 +41,21 @@ Hutch also saves the bucket's details on this computer, sealed with the passphra
 
 A restore tries the details on the bucket before it installs or changes anything. The saved copy can be old, for example after you replaced the access key from another computer. Then the restore says what failed: the saved file didn't open, the bucket refused the key, the passphrase didn't open the bucket, or the bucket couldn't be reached. It then asks for the bucket's current details, filled in with what it knows except the secrets, and saves what works.
 
+To change the passphrase, or to make sure the one you stored is right:
+
+```sh
+hutch machine bucket --passphrase
+hutch machine bucket --check-passphrase
+```
+
+Changing it doesn't ask for the old one. The machine locks its key in the bucket with the new one, and nothing else is encrypted again. On this computer, give the old passphrase when asked and the saved details are locked with the new one; otherwise run `hutch machine bucket` to save them again. Three things still know the old one:
+
+- Details saved on other computers open with it: run `hutch machine bucket` there.
+- If the old one leaked, replace the access key too, with `hutch machine bucket --key`: that stops whoever has it from reading the bucket.
+- With versioning on, older versions of `server/master` keep the key locked with it.
+
+The same is on `/v1`: see [Key Endpoints](api-and-mcp.md#key-endpoints).
+
 ## What's backed up, and when
 
 | What | When | Kept |

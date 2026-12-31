@@ -45,7 +45,7 @@ func connectSecond(t *testing.T) (lead, second api.Worker) {
 	var have api.BucketInfo
 	mustV1(t, "GET", "/v1/bucket", nil, &have)
 	if have.Name == "" {
-		mustCall(t, api.ServerInit, init, nil)
+		mustV1(t, "PUT", "/v1/bucket", init, nil)
 	}
 	return addSecond(t)
 }

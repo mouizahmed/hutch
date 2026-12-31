@@ -59,7 +59,8 @@ type Server struct {
 	vault  atomic.Pointer[vault]
 	// Held by the calls that change the bucket or its key.
 	bucketMu sync.Mutex
-	recorded sync.Map // environments whose ID record is in the bucket
+	checkMu  sync.Mutex // one passphrase check at a time
+	recorded sync.Map   // environments whose ID record is in the bucket
 	chunks   chunkGuard
 	writes   writeGate // of boxes' manifests, which a purge waits for
 	prCache  sync.Map  // box + branch → cachedPR: the last pull request lookup

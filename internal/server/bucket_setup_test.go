@@ -39,12 +39,7 @@ func servedBucket(t *testing.T, before func(http.ResponseWriter, *http.Request) 
 
 func setUpBucket(t *testing.T, s *Server, cfg bucket.Config, passphrase string) error {
 	t.Helper()
-	raw, err := json.Marshal(api.ServerInitParams{Bucket: cfg, Passphrase: passphrase})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.serverInit(t.Context(), raw, nil)
-	return err
+	return s.setBucket(t.Context(), api.BucketSetParams{Bucket: cfg, Passphrase: passphrase})
 }
 
 func startIn(t *testing.T, dir string) *Server {
@@ -346,24 +341,25 @@ func TestKeyReplacedDuringHandover(t *testing.T) {
 			return nil, rpc.Decode(params, &taken)
 		},
 	})
-	mux := s.apiMux()
+	v1 := adminAPI(t, s)
 
-	replaced := make(chan error, 1)
+	replaced := make(chan struct{})
 	go func() {
-		raw, _ := json.Marshal(api.BucketKeyParams{AccessKey: "new-access", SecretKey: "new-secret"})
-		_, err := mux[api.BucketKey](context.Background(), raw, nil)
-		replaced <- err
+		defer close(replaced)
+		v1("PUT", "/v1/bucket/key", `{"access_key":"new-access","secret_key":"new-secret"}`, http.StatusOK)
 	}()
-	<-reached
+	select {
+	case <-reached:
+	case <-replaced:
+		t.FailNow()
+	}
 	handed := make(chan error, 1)
 	go func() {
 		handed <- s.handOver(context.Background(), api.MachineLeadParams{ID: "w1", Address: "203.0.113.8"}, nil, nil)
 	}()
 	waitFor(t, "the handover to stop changes", func() bool { closed, _ := s.gate.state(); return closed })
 	close(hold)
-	if err := <-replaced; err != nil {
-		t.Fatal(err)
-	}
+	<-replaced
 	if err := <-handed; err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +378,7 @@ func TestReplaceRevokedBucketKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		fake.Config.AccessKey, fake.Config.SecretKey = access, "new-secret"
-		if _, err := s.bucketKey(t.Context(), api.BucketKeyParams{AccessKey: access, SecretKey: "new-secret"}, nil); err != nil {
+		if err := s.bucketKey(t.Context(), api.BucketKeyParams{AccessKey: access, SecretKey: "new-secret"}); err != nil {
 			t.Fatalf("replace the revoked key with %s: %v", access, err)
 		}
 		if got := s.vault.Load().cfg.SecretKey; got != "new-secret" {

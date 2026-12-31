@@ -648,6 +648,34 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/bucket": {
 		"get": {summary: "Read backup bucket status and protection settings without credentials (admin)", resp: ty[api.BucketInfo]()},
+		"put": {
+			summary:     "Add a backup bucket (admin)",
+			description: "The bucket must be empty. Setup tries what Hutch does to a bucket, then writes the machine's keys, wrapped by the recovery passphrase (at least 12 characters), and a first backup; only then does the machine use it. A setup that was cut off is carried on by sending the same request again.",
+			body:        ty[api.BucketSetParams](), resp: ty[api.BucketInfo](),
+			other: map[int]string{http.StatusConflict: "The machine already has a bucket"},
+		},
+	},
+	"/v1/bucket/key": {
+		"put": {
+			summary: "Replace the access key for the backup bucket (admin)",
+			body:    ty[api.BucketKeyParams](), resp: ty[api.BucketInfo](),
+			other: map[int]string{http.StatusConflict: "The machine has no bucket"},
+		},
+	},
+	"/v1/bucket/passphrase": {
+		"put": {
+			summary:     "Change the recovery passphrase (admin)",
+			description: "The old passphrase isn't needed. Bucket details saved on computers still open with it, and a bucket with versioning on keeps the key locked with it in older versions.",
+			body:        ty[api.BucketPassphraseParams](), resp: ty[api.BucketInfo](),
+			other: map[int]string{http.StatusConflict: "The machine has no bucket, or the bucket isn't this machine's"},
+		},
+	},
+	"/v1/bucket/passphrase/check": {
+		"post": {
+			summary: "Check whether a recovery passphrase is the right one (admin)",
+			body:    ty[api.BucketPassphraseParams](), resp: ty[api.BucketPassphraseCheck](),
+			other: map[int]string{http.StatusConflict: "The machine has no bucket", http.StatusTooManyRequests: "A passphrase is being checked already"},
+		},
 	},
 	"/v1/gc": {
 		"post": {
