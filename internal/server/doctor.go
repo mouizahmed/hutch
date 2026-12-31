@@ -103,6 +103,14 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 		} else {
 			check("machine", "backup", nil, "current", "")
 		}
+		// Never a warning: a box not saved yet is behind on a healthy machine too.
+		c, err := s.store.backups()
+		if err != nil {
+			check("machine", "backed up", err, "", "see journalctl -u hutchd on the machine")
+		} else {
+			check("machine", "backed up", nil, fmt.Sprintf("boxes %d of %d, snapshots %d of %d, template versions %d of %d",
+				c.Boxes.BackedUp, c.Boxes.Total, c.Snapshots.BackedUp, c.Snapshots.Total, c.TemplateVersions.BackedUp, c.TemplateVersions.Total), "")
+		}
 		r.Checks = append(r.Checks, bucketChecks(ctx, v)...)
 	}
 

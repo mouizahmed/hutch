@@ -288,6 +288,24 @@ function BucketPanel({
           <div className="mt-1 font-mono text-ui-body text-ink">{formatUploadTime(bucket.last_upload)}</div>
         </div>
       </div>
+      {bucket.backups && (
+        <div className="border-t-2 border-bg px-5 py-3">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-ui-body text-ink">
+            {(
+              [
+                [bucket.backups.boxes, "boxes"],
+                [bucket.backups.snapshots, "snapshots"],
+                [bucket.backups.template_versions, "template versions"],
+              ] as const
+            ).map(([n, what]) => (
+              <span key={what}>
+                {n.backed_up} of {n.total} {what} backed up
+              </span>
+            ))}
+          </div>
+          <p className="mt-1 text-ui-meta text-ink-3">A running box is backed up as of its last checkpoint.</p>
+        </div>
+      )}
       <BucketGC onCollected={onCollected} />
       {bucket.warning && (
         <div

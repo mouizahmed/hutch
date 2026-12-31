@@ -781,7 +781,7 @@ func offerBucket(cmd *cobra.Command, sess *yamux.Session) error {
 	if err := rpc.Call(cmd.Context(), sess, api.ServerInit, api.ServerInitParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
 		return err
 	}
-	fmt.Printf("  ✓ bucket %s: everything durable goes there, encrypted\n", cfg.Name)
+	fmt.Printf("  ✓ bucket %s: everything durable goes there, encrypted\n    %s\n", cfg.Name, uploadingNote)
 	if err := saveRecovery(cfg, pass); err != nil {
 		return err
 	}

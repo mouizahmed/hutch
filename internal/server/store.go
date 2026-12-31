@@ -393,6 +393,12 @@ CREATE TABLE IF NOT EXISTS push_devices (
 	last_at    TIMESTAMP,
 	last_error TEXT NOT NULL DEFAULT ''
 );
+-- Set while the bucket takes no writes: since when, and whether the user was told.
+CREATE TABLE IF NOT EXISTS bucket_down (
+	id    INTEGER PRIMARY KEY CHECK (id = 1),
+	since TIMESTAMP NOT NULL,
+	told  INTEGER NOT NULL DEFAULT 0
+);
 -- The bucket cleanup: when one last finished, and why the latest run failed.
 -- since is when this database was made.
 CREATE TABLE IF NOT EXISTS gc (
@@ -624,6 +630,56 @@ func (s *store) changes() (int64, error) {
 	var n int64
 	err := s.writeDB.QueryRow(`SELECT total_changes()`).Scan(&n)
 	return n - s.heartbeats.Load(), err
+}
+
+// backups counts what's uploaded: boxes and snapshots, but not ones still being
+// made, and template versions, each with all its builds. A box that was never
+// saved has nothing in the bucket, whatever its numbers say.
+func (s *store) backups() (*api.Backups, error) {
+	var out api.Backups
+	boxes, err := s.boxes()
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range boxes {
+		c := &out.Boxes
+		switch {
+		case b.Creating != "" || !b.Kind.Yours():
+			continue
+		case b.Kind == api.BoxSnapshot:
+			c = &out.Snapshots
+		}
+		c.Total++
+		if b.Generation > 0 && b.Uploaded >= b.Generation {
+			c.BackedUp++
+		}
+	}
+	err = s.readDB.QueryRow(`SELECT count(*), COALESCE(sum(ok), 0) FROM (
+		SELECT min(COALESCE(uploaded > 0 AND uploaded >= generation, 0)) AS ok FROM (
+			SELECT environment_id, version, box_id FROM templates
+			UNION ALL SELECT environment_id, version, box_id FROM template_builds) v
+		LEFT JOIN boxes ON boxes.id = v.box_id GROUP BY environment_id, version)`).Scan(&out.TemplateVersions.Total, &out.TemplateVersions.BackedUp)
+	return &out, err
+}
+
+// bucketDown is since when the bucket has taken no writes, zero while it does,
+// and whether the user was told.
+func (s *store) bucketDown() (since time.Time, told bool, err error) {
+	err = s.readDB.QueryRow(`SELECT since, told FROM bucket_down`).Scan(&since, &told)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return since, told, err
+}
+
+func (s *store) setBucketDown(since time.Time, told bool) error {
+	_, err := s.exec(`INSERT OR REPLACE INTO bucket_down (id, since, told) VALUES (1, ?, ?)`, since.UTC(), told)
+	return err
+}
+
+func (s *store) clearBucketDown() error {
+	_, err := s.exec(`DELETE FROM bucket_down`)
+	return err
 }
 
 // copyTo writes a consistent copy of the database to path. It reads over a

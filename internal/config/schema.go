@@ -232,7 +232,7 @@ var Keys = []*Key{
 	{Path: "backup.interval", Kind: Duration, Default: "1m", Min: "10s", Max: "1h", Layers: machine,
 		Doc: "how often the machine backs up its database to the bucket, when it changed"},
 	{Path: "backup.warn_after", Kind: Duration, Default: "5m", Min: "1m", Max: "24h", Layers: machine,
-		Doc: "hutch doctor warns when changes have waited this long for a backup"},
+		Doc: "you are notified when the bucket has taken no write for this long, and hutch doctor warns when changes have waited this long for a backup"},
 	{Path: "retention.box_heads", Kind: Duration, Default: "30d", Min: "1d", Max: "3650d", Layers: machine,
 		Doc: "on a bucket with Object Lock, how long each box backup's head stays locked, so nobody can roll the box back by deleting its newest backups"},
 	{Path: "retention.backups", Kind: Duration, Default: "30d", Min: "1d", Max: "3650d", Layers: machine,

@@ -71,6 +71,7 @@ type Server struct {
 	lastBackup time.Time
 	lastUpload time.Time
 	backedUp   int64
+	lastWrite  time.Time // when the bucket last took the heartbeat; leadTick's alone
 	started    time.Time // when this hutchd started, which no backup can predate
 	imageMu    sync.Mutex
 	imagePins  map[string]int

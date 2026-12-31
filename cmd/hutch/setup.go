@@ -112,7 +112,7 @@ func setupCommands() []*cobra.Command {
 			if err := rpc.Call(ctx, sess, api.ServerInit, api.ServerInitParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
 				return err
 			}
-			fmt.Printf("Done. Everything durable now goes to %s, encrypted.\n", cfg.Name)
+			fmt.Printf("Done. Everything durable now goes to %s, encrypted.\n%s\n", cfg.Name, uploadingNote)
 			if err := saveRecovery(cfg, pass); err != nil {
 				return err
 			}
@@ -155,6 +155,8 @@ func setupCommands() []*cobra.Command {
 	return []*cobra.Command{setupCommand(), machineCmd}
 }
 
+const uploadingNote = "Your boxes are uploading now. See how many are backed up with hutch machine bucket --status, or on the console's Backups tab."
+
 func printBucketStatus(info api.BucketInfo) {
 	if !info.Configured && info.Name == "" {
 		writeTable("", func(tw io.Writer) {
@@ -195,6 +197,14 @@ func printBucketStatus(info api.BucketInfo) {
 		}
 		fmt.Fprintf(tw, "Object Lock\t%s\n", lock)
 		fmt.Fprintf(tw, "Last upload\t%s\n", lastUpload)
+		if b := info.Backups; b != nil {
+			for _, row := range []struct {
+				name string
+				n    api.BackupCount
+			}{{"Boxes", b.Boxes}, {"Snapshots", b.Snapshots}, {"Template versions", b.TemplateVersions}} {
+				fmt.Fprintf(tw, "%s\t%d of %d backed up\n", row.name, row.n.BackedUp, row.n.Total)
+			}
+		}
 		fmt.Fprintf(tw, "Health\t%s\n", health)
 		if info.Warning != "" {
 			fmt.Fprintf(tw, "Warning\t%s\n", info.Warning)

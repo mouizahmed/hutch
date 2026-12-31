@@ -51,7 +51,13 @@ A restore tries the details on the bucket before it installs or changes anything
 | Template versions | When they're made | As long as the version |
 | [Snapshots](boxes.md#snapshots) | When they're saved | Until you delete the snapshot |
 
-A box's backups are sealed with its environment's key; a box outside an environment has a key of its own. Backups are split into chunks, so unchanged data is uploaded once. Boxes outside an environment start from their machine's default template, the base image with the agents installed: the bucket holds that once per build, under a key of its own, and each box stores only what it changed since, under the box's key. The template's data stays for as long as any box or its backups use it, also after the template is rebuilt. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
+A box's backups are sealed with its environment's key; a box outside an environment has a key of its own. Backups are split into chunks, so unchanged data is uploaded once. Boxes outside an environment start from their machine's default template, the base image with the agents installed: the bucket holds that once per build, under a key of its own, and each box stores only what it changed since, under the box's key. The template's data stays for as long as any box or its backups use it, also after the template is rebuilt. The most work that losing a machine can lose is the time since a box's last checkpoint.
+
+## Knowing backups work
+
+`hutch machine bucket --status`, `hutch doctor` and the console's **Backups** tab say how many boxes, snapshots and template versions have their newest saved state in the bucket. After you add a bucket, the count goes up as they upload. A running box always has newer work than its last checkpoint, and one that was never saved yet isn't counted as backed up.
+
+When the bucket has taken no write for `backup.warn_after` (5 minutes), for example because its key expired, you're told once, and once more when it takes one again. That goes to [`notify.command`](configuration.md#notifications) and to the [devices subscribed in the console](console.md#notifications-on-your-phone), even when no box is in use. The lead writes to the bucket every 30 seconds to check. `hutch doctor` also warns when the lead's changes have waited that long to be backed up.
 
 ### Garbage collection
 

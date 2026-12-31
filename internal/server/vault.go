@@ -601,7 +601,12 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 			Warning:    "No backup bucket configured: losing this machine loses its boxes. Run hutch machine bucket.",
 		}
 	}
+	backups, err := s.store.backups()
+	if err != nil {
+		log.Printf("count backups: %v", err)
+	}
 	info := api.BucketInfo{
+		Backups:    backups,
 		Configured: true,
 		Name:       v.cfg.Name,
 		Provider:   bucketProvider(v.cfg.Endpoint),

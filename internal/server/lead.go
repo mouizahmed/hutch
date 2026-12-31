@@ -30,8 +30,16 @@ func (s *Server) leadTick(ctx context.Context) time.Duration {
 	// Alive and leading, whatever else failed: only a lead passed by a higher
 	// term stops.
 	if v := s.vault.Load(); !errors.Is(err, errNotLead) && v != nil {
-		if err := link.PutAlive(ctx, v.bucket, "lead", every); err != nil {
+		// A bucket that never answers is one that takes no writes.
+		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := link.PutAlive(pctx, v.bucket, "lead", every)
+		cancel()
+		if err != nil {
 			log.Printf("heartbeat: %v", err)
+		}
+		// One cut short by hutchd stopping says nothing about the bucket.
+		if ctx.Err() == nil {
+			s.watchBucket(err)
 		}
 	}
 	// A new lead claims its term as soon as its own worker attaches.
@@ -39,6 +47,56 @@ func (s *Server) leadTick(ctx context.Context) time.Duration {
 		return time.Second
 	}
 	return every
+}
+
+// watchBucket tells the user once when the bucket has taken no write for
+// backup.warn_after, and once when it takes one again. putErr is how the last
+// write went. What was said is in the database, so a restart doesn't say it again.
+func (s *Server) watchBucket(putErr error) {
+	since, told, err := s.store.bucketDown()
+	if err != nil {
+		log.Printf("bucket health: %v", err)
+		return
+	}
+	now := time.Now()
+	if putErr == nil {
+		s.lastWrite = now
+		if since.IsZero() {
+			return
+		}
+		if err := s.store.clearBucketDown(); err != nil {
+			log.Printf("bucket health: %v", err)
+		} else if told {
+			s.tellBackups("backup-restored", "Backups work again", "The backup bucket takes writes again. What changed meanwhile is being uploaded.")
+		}
+		return
+	}
+	cfg, err := s.settings()
+	if err != nil || told {
+		return
+	}
+	first := since.IsZero()
+	if first {
+		if since = s.lastWrite; since.IsZero() {
+			since = now
+		}
+	}
+	due := now.Sub(since) >= cfg.Duration("backup.warn_after")
+	if !first && !due {
+		return
+	}
+	// Recorded before it's said: a restart in between loses one, never repeats it.
+	if err := s.store.setBucketDown(since, due); err != nil {
+		log.Printf("bucket health: %v", err)
+	} else if due {
+		s.tellBackups("backup-failing", "Backups are failing", fmt.Sprintf("The backup bucket hasn't taken a write for %s, so new work isn't backed up. Check that the bucket is up and its access key still works.", strings.TrimSuffix(now.Sub(since).Round(time.Minute).String(), "0s")))
+	}
+}
+
+func (s *Server) tellBackups(event, title, msg string) {
+	s.store.event("", event, msg)
+	s.notify(event, "", title, msg)
+	s.pushAlert(pushMessage{Title: title, Body: msg, Tag: "hutch-backup", URL: "/machines?tab=backups"})
 }
 
 var errNotLead = errors.New("this machine no longer leads")
