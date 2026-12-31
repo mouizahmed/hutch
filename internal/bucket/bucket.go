@@ -23,6 +23,9 @@ type Config struct {
 	Name      string `json:"name"`
 	AccessKey string `json:"access_key,omitempty"`
 	SecretKey string `json:"secret_key,omitempty"`
+	// ID is new each time a machine is given a bucket: what is remembered of one
+	// bucket isn't true of another.
+	ID string `json:"id,omitempty"`
 }
 
 var (

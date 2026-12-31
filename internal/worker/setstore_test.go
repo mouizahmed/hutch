@@ -28,11 +28,11 @@ func TestSetStore(t *testing.T) {
 	}
 	store := &Store{Environment: "box:b-2", Prefix: "environments/y/boxes/b-2"}
 
-	if b, err := w.load("plain"); err != nil || b.Pending() {
+	if b, err := w.load("plain"); err != nil || w.Pending(b) {
 		t.Fatalf("before: %+v, %v", b, err)
 	}
 	b, err := w.SetStore("plain", store)
-	if err != nil || b.Store == nil || *b.Store != *store || !b.Pending() {
+	if err != nil || b.Store == nil || *b.Store != *store || !w.Pending(b) {
 		t.Fatalf("SetStore = %+v, %v; want it stored and pending upload", b, err)
 	}
 	if b, err := w.load("plain"); err != nil || b.Store == nil || *b.Store != *store || b.Uploaded != 0 {

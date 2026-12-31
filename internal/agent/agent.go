@@ -177,7 +177,7 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 		state = api.BoxCrashed
 	}
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
-		Generation: b.Generation, Uploaded: b.Uploaded, Rev: b.Rev, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest,
+		Generation: b.Generation, Uploaded: b.Uploaded, Bucket: b.Bucket, Rev: b.Rev, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest,
 		Egress: b.Egress, Domains: b.Domains, Allow: b.Allow}
 	if b.Creating {
 		ab.Creating = api.CreatingSetup
@@ -213,7 +213,7 @@ func boxHandler[P any](w *worker.Worker, m *monitor, u *uploader, op func(contex
 		if b.State == worker.Running {
 			m.kick()
 		}
-		if b.Pending() {
+		if w.Pending(b) {
 			u.kick()
 		}
 		return toAPI(w, b), nil
@@ -347,7 +347,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		}),
 		api.BoxCreated: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			b, err := w.SetCreating(p.ID, false)
-			if err == nil && b.Pending() {
+			if err == nil && w.Pending(b) {
 				u.kick()
 			}
 			return nil, err

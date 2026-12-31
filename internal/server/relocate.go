@@ -319,6 +319,7 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 	if err := rpc.Call(ctx, w.sess, api.BoxRename, p, &nb); err != nil {
 		return b, err
 	}
+	s.fromWorker(&nb)
 	nb.Worker, nb.Environment = w.id, userEnvironment(nb.Environment)
 	return nb, s.store.putBox(nb)
 }

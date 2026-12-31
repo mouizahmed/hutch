@@ -159,6 +159,7 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 		}
 		return b, err
 	}
+	s.fromWorker(&b)
 	b.Worker, b.Environment = w.id, userEnvironment(b.Environment)
 	// Whether it's being created is the lead's to say.
 	b.Creating = ""

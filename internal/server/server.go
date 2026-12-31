@@ -286,12 +286,19 @@ func New(cfg Config) (*Server, error) {
 		default:
 		}
 	}
-	go s.publish()
-	s.changed()
 	b, bcfg, err := loadBucket(cfg.Dir)
 	if err != nil {
 		return nil, err
 	}
+	id := ""
+	if bcfg != nil {
+		id = bcfg.ID
+	}
+	if err := s.forBucket(st, id); err != nil {
+		return nil, fmt.Errorf("forgetting what was recorded of another bucket: %w", err)
+	}
+	go s.publish()
+	s.changed()
 	if b != nil {
 		fctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		err := (&durable.Store{Bucket: b}).CheckFormat(fctx)
@@ -544,6 +551,9 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		return
 	}
 	info.ID, info.Online = id, true
+	for i := range info.Boxes {
+		s.fromWorker(&info.Boxes[i])
+	}
 	if info.NoBoxes {
 		if err := s.runNoBoxes(id); err != nil {
 			log.Printf("worker %s: machine.run_boxes: %v", id, err)
@@ -565,8 +575,11 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		log.Printf("worker %s: boxes it doesn't have any more: %v", id, err)
 	} else if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
 		log.Printf("worker %s: sync boxes: %v", id, err)
+	} else if err := s.store.diskOnlyCopies(id, w.reported); err != nil {
+		log.Printf("worker %s: record its copies: %v", id, err)
 	}
 	s.taking.RUnlock()
+	s.adoptVersions(ctx)
 	for _, b := range info.Boxes {
 		for _, problem := range b.Warnings {
 			if err := s.store.addWarning(b.ID, problem); err != nil {
@@ -743,6 +756,9 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 						return nil, err
 					}
 				}
+			}
+			for i := range r.Boxes {
+				s.fromWorker(&r.Boxes[i].Box)
 			}
 			stored, err := s.store.putReport(workerID, r.Boxes, sameGit)
 			if err != nil {

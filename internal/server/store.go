@@ -239,6 +239,7 @@ CREATE TABLE IF NOT EXISTS template_builds (
 CREATE TABLE IF NOT EXISTS version_copies (
 	box_id    TEXT NOT NULL,
 	worker_id TEXT NOT NULL,
+	disk_only INTEGER NOT NULL DEFAULT 0, -- it lacks the memory
 	PRIMARY KEY (box_id, worker_id)
 );
 -- An environment's secret files, encrypted with the server's secrets key.
@@ -408,6 +409,11 @@ CREATE TABLE IF NOT EXISTS gc (
 	error    TEXT NOT NULL DEFAULT ''
 );
 INSERT OR IGNORE INTO gc (id, since) VALUES (1, CURRENT_TIMESTAMP);
+-- The ID of the bucket that box_anchor, boxes.uploaded and gc are about.
+CREATE TABLE IF NOT EXISTS bucket (
+	id  INTEGER PRIMARY KEY CHECK (id = 1),
+	uid TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_environment_id ON box_meta(environment_id);
@@ -622,6 +628,103 @@ func (s *store) gcEnded(failed error) {
 	if _, err := s.exec(query, arg); err != nil {
 		log.Printf("gc: record: %v", err)
 	}
+}
+
+// bucketID is "" when the database is about no bucket.
+func (s *store) bucketID() (id string, err error) {
+	err = s.readDB.QueryRow(`SELECT uid FROM bucket`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return id, err
+}
+
+const putBucketID = `INSERT INTO bucket (id, uid) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET uid = excluded.uid`
+
+func (s *store) setBucketID(id string) error {
+	_, err := s.exec(putBucketID, id)
+	return err
+}
+
+// resetForBucket forgets what was recorded of another bucket, with the purges
+// there is nothing left to do for.
+func (s *store) resetForBucket(id string, purges []string) error {
+	return s.onDisk(func(tx *sql.Tx) error {
+		for _, query := range []string{`DELETE FROM box_anchor`, `UPDATE boxes SET uploaded = 0`,
+			`UPDATE gc SET since = CURRENT_TIMESTAMP, finished = NULL, error = ''`} {
+			if _, err := tx.Exec(query); err != nil {
+				return err
+			}
+		}
+		for _, purge := range purges {
+			if _, err := tx.Exec(`DELETE FROM intents WHERE id = ?`, purge); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(putBucketID, id)
+		return err
+	})
+}
+
+// diskOnlyCopies records which of a machine's version copies lack their memory.
+func (s *store) diskOnlyCopies(worker string, boxes []api.Box) error {
+	for _, b := range boxes {
+		if b.State != api.BoxAsleep {
+			if _, err := s.exec(`UPDATE version_copies SET disk_only = 1 WHERE box_id = ? AND worker_id = ?`, b.ID, worker); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// copiesOn is the template versions a machine has a copy of and others upload.
+func (s *store) copiesOn(worker string) ([]string, error) {
+	return queryAll(s.readDB, `SELECT box_id FROM version_copies WHERE worker_id = ?1
+		AND box_id NOT IN (SELECT id FROM boxes WHERE worker_id = ?1)`,
+		func(rows *sql.Rows) (string, error) {
+			var box string
+			err := rows.Scan(&box)
+			return box, err
+		}, worker)
+}
+
+// adoptVersions gives each template version whose machine is gone to one with a
+// copy of its disk and memory, which uploads it from then on. It returns those
+// machines.
+func (s *store) adoptVersions() (to []string, err error) {
+	err = s.inTx(func(tx *sql.Tx) error {
+		left, err := queryAll(tx, `SELECT c.box_id, c.worker_id FROM version_copies c
+			JOIN workers w ON w.id = c.worker_id AND w.gone = 0
+			JOIN boxes b ON b.id = c.box_id JOIN box_meta m ON m.box_id = b.id AND m.kind = ?
+			JOIN workers had ON had.id = b.worker_id AND had.gone = 1
+			WHERE c.disk_only = 0 ORDER BY w.last_seen DESC`,
+			func(rows *sql.Rows) (c [2]string, err error) {
+				return c, rows.Scan(&c[0], &c[1])
+			}, api.BoxVersion)
+		if err != nil {
+			return err
+		}
+		taken := map[string]bool{}
+		for _, c := range left {
+			box, worker := c[0], c[1]
+			if taken[box] {
+				continue
+			}
+			taken[box], to = true, append(to, worker)
+			if _, err := tx.Exec(`UPDATE boxes SET worker_id = ?, rev = 0 WHERE id = ?`, worker, box); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM version_copies WHERE box_id = ? AND worker_id = ?`, box, worker); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && len(to) > 0 {
+		s.changed()
+	}
+	return to, err
 }
 
 // changes counts the rows the server has changed since it started, but for

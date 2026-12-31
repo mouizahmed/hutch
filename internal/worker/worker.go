@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -64,6 +65,8 @@ type Worker struct {
 	exits sync.Map
 	// repairs is how often e2fsck failed on a dead box's disk, by id.
 	repairs sync.Map
+	// bucket is what the lead last said of the bucket (SetBucket).
+	bucket atomic.Pointer[bucketNow]
 
 	// reportMu guards what waits for the agent's next report: coldWakes are
 	// refused-snapshot fallbacks, and crashes what Crashes returns.
@@ -146,6 +149,8 @@ type Box struct {
 	// RefFrom is the manifest a copy's upload reference was taken from, its
 	// source's, until the copy has uploaded one of its own.
 	RefFrom string `json:"ref_from,omitempty"`
+	// Bucket is the ID of the bucket that Uploaded, RefFrom and ref/ are about.
+	Bucket string `json:"bucket,omitempty"`
 	// Checkpointed is when the box's state was last captured: a snapshot, or the start
 	// from one.
 	Checkpointed time.Time `json:"checkpointed,omitzero"`

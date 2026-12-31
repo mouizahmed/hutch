@@ -269,20 +269,8 @@ func (s *Server) finishOne(ctx context.Context, in intent, conn *workerConn) err
 		return err
 	}
 	if in.kind == intentPurge {
-		if in.Prefix == s.environmentPrefix(in.Environment) && userEnvironment(in.Environment) != "" {
-			if err := os.RemoveAll(s.mirrorDir(in.Environment)); err != nil {
-				return fmt.Errorf("the lead still has copies of the code of %s (%w): deleting them is tried again every minute", in.target, err)
-			}
-		}
-		// A removed template's key stays with the machines: boxes made from it
-		// still share its chunks.
-		if in.Prefix == s.environmentPrefix(in.Environment) && !strings.HasPrefix(in.Environment, durable.SharedPrefix) {
-			s.recorded.Delete(in.Environment)
-			s.mu.Lock()
-			for _, w := range s.workers {
-				delete(w.environments, in.Environment)
-			}
-			s.mu.Unlock()
+		if err := s.purgeLocal(in); err != nil {
+			return err
 		}
 		if first, err := s.uploading(in); err != nil {
 			return err
@@ -307,6 +295,26 @@ func (s *Server) finishOne(ctx context.Context, in intent, conn *workerConn) err
 		}
 	}
 	return s.store.dropIntent(in.id)
+}
+
+// purgeLocal deletes what the machines keep of what a purge is of.
+func (s *Server) purgeLocal(in intent) error {
+	if in.Prefix == s.environmentPrefix(in.Environment) && userEnvironment(in.Environment) != "" {
+		if err := os.RemoveAll(s.mirrorDir(in.Environment)); err != nil {
+			return fmt.Errorf("the lead still has copies of the code of %s (%w): deleting them is tried again every minute", in.target, err)
+		}
+	}
+	// A removed template's key stays with the machines: boxes made from it
+	// still share its chunks.
+	if in.Prefix == s.environmentPrefix(in.Environment) && !strings.HasPrefix(in.Environment, durable.SharedPrefix) {
+		s.recorded.Delete(in.Environment)
+		s.mu.Lock()
+		for _, w := range s.workers {
+			delete(w.environments, in.Environment)
+		}
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 // clearName finishes the removal of any earlier box called id on w, before

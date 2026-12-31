@@ -208,6 +208,20 @@ func (s *Server) waitStored(ctx context.Context, id string, store *api.Store, ge
 	}
 }
 
+// adoptVersions tells the machines that took a lost one's template versions, as
+// store.adoptVersions, to upload them.
+func (s *Server) adoptVersions(ctx context.Context) {
+	to, err := s.store.adoptVersions()
+	if err != nil {
+		log.Printf("template versions of lost machines: %v", err)
+	}
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(to))) {
+		if w, err := s.worker(id); err == nil {
+			s.sendWorkerSettings(ctx, w)
+		}
+	}
+}
+
 // workerRm forgets a worker and revokes its link certificate. A connected one is
 // drained first: each box moves to another machine (warm within its class, cold
 // across), and one that can't stops the drain where it is. A lost one (the CLI
@@ -254,6 +268,7 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 		}
 	}
 	s.settleLost(context.WithoutCancel(ctx))
+	s.adoptVersions(context.WithoutCancel(ctx))
 	s.store.event("", "worker removed", w.Name)
 	s.mu.Lock()
 	if c := s.workers[w.ID]; c != nil {

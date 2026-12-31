@@ -42,7 +42,7 @@ func TestTemplateIsUploadedForTheBoxesThatShareIt(t *testing.T) {
 		{"box failed just now", []*worker.Box{a, other, template}, tried(a, time.Second, 1), []string{"template", "b"}},
 	} {
 		var got []string
-		for _, b := range due(c.boxes, c.failed, now) {
+		for _, b := range due(c.boxes, (&worker.Worker{}).Pending, c.failed, now) {
 			got = append(got, b.ID)
 		}
 		if !slices.Equal(got, c.want) {
