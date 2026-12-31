@@ -233,7 +233,7 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 	}
 	r := startIn(t, restored)
 	var uploaded, anchors int
-	if err := r.store.readDB.QueryRow(`SELECT (SELECT count(*) FROM boxes WHERE uploaded > 0), (SELECT count(*) FROM box_anchor)`).Scan(&uploaded, &anchors); err != nil || uploaded+anchors != 0 || r.bucketID() != s.bucketID() {
+	if err := r.store.readDB.QueryRow(`SELECT (SELECT count(*) FROM boxes WHERE uploaded > 0), (SELECT count(*) FROM box_anchor)`).Scan(&uploaded, &anchors); err != nil || uploaded+anchors != 0 || r.bucketID() != s.switched.Load().ID {
 		t.Errorf("restored from the new bucket: %d uploaded, %d remembered, bucket %q: %v", uploaded, anchors, r.bucketID(), err)
 	}
 	s = wantSwitched(t, s, next)
