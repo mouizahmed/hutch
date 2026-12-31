@@ -358,17 +358,20 @@ func TestBucketKey(t *testing.T) {
 	if err := fake.Put(ctx, "server/master", []byte("wrapped"), true); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.backup(ctx); err != nil {
+		t.Fatal(err)
+	}
 	old := fake.Config
 	fake.Keys = map[string]string{"new-access": "new-secret"}
 
-	// A key for another bucket, with its own server/master.
-	other := bucket.NewFakeS3()
-	osrv := httptest.NewServer(other)
-	defer osrv.Close()
-	other.Config.Endpoint = osrv.URL
+	// A key for another machine's bucket.
+	another, other := bucketServer(t)
 	other.Keys = map[string]string{"other-access": "other-secret"}
 	other.Put(ctx, "server/master", []byte("someone else's"), true)
-	s.vault.Load().cfg.Endpoint = osrv.URL // so the new key's client points there
+	if err := another.backup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.vault.Load().cfg.Endpoint = other.Config.Endpoint // so the new key's client points there
 	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "other-access", SecretKey: "other-secret"}, nil); err == nil {
 		t.Fatal("took a key for another bucket")
 	}

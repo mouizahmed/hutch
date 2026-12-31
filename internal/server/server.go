@@ -55,8 +55,10 @@ type Server struct {
 	running atomic.Bool
 	store   *store
 	// master derives every key ([durable.Key]); vault is the bucket, once initialized.
-	master   durable.Key
-	vault    atomic.Pointer[vault]
+	master durable.Key
+	vault  atomic.Pointer[vault]
+	// Held by the calls that change the bucket or its key.
+	bucketMu sync.Mutex
 	recorded sync.Map // environments whose ID record is in the bucket
 	chunks   chunkGuard
 	writes   writeGate // of boxes' manifests, which a purge waits for

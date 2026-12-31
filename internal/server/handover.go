@@ -27,7 +27,7 @@ import (
 // changing are the calls that change the lead's state. A handover waits for
 // those under way and refuses new ones; the rest (reads, sessions in boxes,
 // sleep and wake, which workers' reports carry over) go on.
-var changing = []string{api.BoxBoot, api.BoxFork, api.BoxNewBatch, api.UserPutConfig, api.ServerInit, api.ServerGC, api.WorkerRm}
+var changing = []string{api.BoxBoot, api.BoxFork, api.BoxNewBatch, api.UserPutConfig, api.ServerInit, api.BucketKey, api.ServerGC, api.WorkerRm}
 
 type gate struct {
 	mu          sync.Mutex
@@ -152,9 +152,8 @@ func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout i
 	if !link.Dialable(p.Address) {
 		return rpc.Errorf(rpc.Invalid, "handover called off, nothing changed: other machines can't dial %s at %q: hutch config set --on %s machine.address <its address>", w.info.Name, p.Address, w.info.Name)
 	}
-	v := s.vault.Load()
 	l, err := s.store.link()
-	if v == nil || l == nil || err != nil {
+	if l == nil || err != nil {
 		return fmt.Errorf("a handover needs a bucket and the worker link: %w", err)
 	}
 	cfg, err := s.settings()
@@ -187,6 +186,11 @@ func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout i
 		if _, err := s.store.exec(`UPDATE workers SET ssh = ? WHERE id = ? AND ssh = ''`, p.Self, local); err != nil {
 			return fmt.Errorf("handover called off, nothing changed: %w", err)
 		}
+	}
+	// Read now that no call can change it: the new lead gets these details.
+	v := s.vault.Load()
+	if v == nil {
+		return errors.New("handover called off, nothing changed: a handover needs a bucket")
 	}
 	// The new lead's term, above any in the bucket.
 	h, ok, err := link.HighestRecord(ctx, v.bucket, l.ca.Cert)

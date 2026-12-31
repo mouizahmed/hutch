@@ -89,7 +89,7 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 	if v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {
-		check("machine", "bucket", checkBucket(ctx, v.bucket), v.cfg.Name, "check the bucket's credentials, and that it supports conditional writes")
+		check("machine", "bucket", checkBucket(ctx, v.bucket), v.cfg.Name, "give the machine a key that works: hutch machine bucket --key")
 		if w := s.cleanupWarning(time.Now()); w != "" {
 			warn("machine", "bucket cleanup", w, "hutch machine gc")
 		}

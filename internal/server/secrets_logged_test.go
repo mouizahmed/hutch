@@ -147,6 +147,10 @@ func TestSecretsAreNeverLogged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	fake.Keys = map[string]string{accessKey + "-2": bucketKey}
+	if _, err := s.bucketKey(t.Context(), api.BucketKeyParams{AccessKey: accessKey + "-2", SecretKey: bucketKey}, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	tables, err := queryAll(s.store.readDB, `SELECT name FROM sqlite_master WHERE type = 'table'`,
 		func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) })
