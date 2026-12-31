@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,11 +81,15 @@ func (s *Server) bucketStore() (*durable.Store, error) {
 	if v == nil {
 		return nil, errNoBucket
 	}
+	return s.storeOn(v.bucket)
+}
+
+func (s *Server) storeOn(b bucket.Bucket) (*durable.Store, error) {
 	cfg, err := s.settings()
 	if err != nil {
 		return nil, err
 	}
-	return &durable.Store{Bucket: v.bucket, Refresh: cfg.Duration("gc.grace") / 2}, nil
+	return &durable.Store{Bucket: b, Refresh: cfg.Duration("gc.grace") / 2}, nil
 }
 
 func (s *Server) environmentPrefix(environment string) string {
@@ -189,6 +192,8 @@ func (s *Server) serverInit(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	s.bucketMu.Lock()
+	defer s.bucketMu.Unlock()
 	if s.vault.Load() != nil {
 		return nil, errors.New("the machine already has a bucket")
 	}
@@ -202,43 +207,127 @@ func (s *Server) serverInit(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err := checkBucket(ctx, b); err != nil {
 		return nil, err
 	}
-	if _, err := b.Head(ctx, "server/master"); err == nil {
-		return nil, errors.New("this bucket already holds a Hutch machine's keys: restore from it with hutchd restore, or use an empty bucket")
-	} else if !errors.Is(err, bucket.ErrNotFound) {
+	haveKeys, err := s.checkUnused(ctx, b, p.Passphrase)
+	if err != nil {
 		return nil, err
 	}
-	st := &durable.Store{Bucket: b}
+	// This machine changes only once the bucket holds a backup of it.
+	// server/master is written first: a retry knows its own setup by it.
+	if !haveKeys {
+		if err := b.Put(ctx, "server/master", durable.Wrap(s.master, p.Passphrase).Marshal(), true); err != nil {
+			return nil, fmt.Errorf("writing the machine's keys to the bucket: %w", err)
+		}
+	}
+	st, err := s.storeOn(b)
+	if err != nil {
+		return nil, err
+	}
 	if err := st.Init(ctx); err != nil {
 		return nil, err
 	}
-	if err := b.Put(ctx, "server/master", durable.Wrap(s.master, p.Passphrase).Marshal(), true); err != nil {
-		return nil, err
+	s.backupMu.Lock()
+	err = s.backupTo(ctx, st)
+	s.backupMu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("first backup: %w", err)
 	}
 	if err := writeBucket(s.cfg.Dir, p.Bucket); err != nil {
 		return nil, err
 	}
 	s.vault.Store(&vault{bucket: b, cfg: p.Bucket})
-	if err := s.backup(ctx); err != nil {
-		return nil, fmt.Errorf("first backup: %w", err)
-	}
 	for _, w := range s.connectedWorkers() {
-		s.sendWorkerSettings(ctx, w)
+		s.sendWorkerSettings(context.WithoutCancel(ctx), w)
 	}
 	log.Printf("bucket %s initialized", p.Bucket.Name)
 	return nil, nil
 }
 
-// Manifests rely on conditional writes, so they never overwrite each other.
+// checkBucket tries everything Hutch does to a bucket on one object, so that a
+// missing permission or feature is named before anything depends on it.
 func checkBucket(ctx context.Context, b bucket.Bucket) error {
+	if _, err := b.List(ctx, "probe/"); err != nil {
+		return fmt.Errorf("listing the bucket failed (the key needs permission to list): %w", err)
+	}
 	probe := "probe/" + randomHex(8)
 	if err := b.Put(ctx, probe, []byte("probe"), true); err != nil {
-		return fmt.Errorf("bucket: %w", err)
+		return fmt.Errorf("writing to the bucket failed (the key needs permission to write): %w", err)
 	}
 	defer b.Delete(ctx, probe)
-	if err := b.Put(ctx, probe, []byte("probe"), true); !errors.Is(err, bucket.ErrExists) {
-		return fmt.Errorf("the bucket doesn't support conditional writes (If-None-Match); Hutch needs them (%w)", err)
+	switch err := b.Put(ctx, probe, []byte("probe"), true); {
+	case err == nil:
+		return errors.New("the bucket doesn't support conditional writes (If-None-Match); Hutch needs them")
+	case !errors.Is(err, bucket.ErrExists):
+		return fmt.Errorf("the bucket doesn't support conditional writes (If-None-Match); Hutch needs them: %w", err)
+	}
+	_, obj, err := b.Fetch(ctx, probe)
+	if err != nil {
+		return fmt.Errorf("reading from the bucket failed (the key needs permission to read): %w", err)
+	}
+	const noDelete = "deleting from the bucket failed (the key needs permission to delete, and the bucket conditional deletes, If-Match): %w"
+	switch err := b.DeleteIfMatch(ctx, probe, `"00000000000000000000000000000000"`); {
+	case err == nil:
+		return errors.New("the bucket doesn't support conditional deletes (If-Match); Hutch needs them")
+	case !errors.Is(err, bucket.ErrChanged):
+		return fmt.Errorf(noDelete, err)
+	}
+	if err := b.DeleteIfMatch(ctx, probe, obj.ETag); err != nil {
+		return fmt.Errorf(noDelete, err)
 	}
 	return nil
+}
+
+// checkUnused refuses a bucket with anything in it, since clean-up deletes what
+// this machine doesn't use. The one exception is a setup of this machine's that
+// was cut off: haveKeys then says its server/master is there already.
+func (s *Server) checkUnused(ctx context.Context, b bucket.Bucket, passphrase string) (haveKeys bool, err error) {
+	if l := (&vault{bucket: b}).locker(ctx); l != nil {
+		heads, err := l.Versions(ctx, headsPrefix)
+		if err != nil {
+			return false, fmt.Errorf("listing the locked bucket's versions failed (the key needs permission to list them): %w", err)
+		}
+		if len(heads) > 0 {
+			return false, errors.New("this bucket holds locked records of earlier backups (heads/): use a new bucket")
+		}
+	}
+	objs, err := b.List(ctx, "")
+	if err != nil {
+		return false, fmt.Errorf("listing the bucket failed (the key needs permission to list): %w", err)
+	}
+	var setup, other bool
+	for _, o := range objs {
+		switch {
+		case o.Key == "server/master":
+			haveKeys = true
+		case o.Key == "format" || strings.HasPrefix(o.Key, "chunks/") || strings.HasPrefix(o.Key, "server/backups/"):
+			setup = true
+		case !strings.HasPrefix(o.Key, "probe/"):
+			other = true
+		}
+	}
+	if !haveKeys {
+		if setup || other {
+			return false, errors.New("this bucket isn't empty, and Hutch's clean-up could delete what's in it: empty it, or use another empty bucket")
+		}
+		return false, nil
+	}
+	data, err := b.Get(ctx, "server/master")
+	if err != nil {
+		return false, fmt.Errorf("reading the keys already in the bucket: %w", err)
+	}
+	var r durable.Recovery
+	if err := json.Unmarshal(data, &r); err != nil {
+		return false, fmt.Errorf("the keys already in the bucket can't be read: use an empty bucket: %w", err)
+	}
+	master, err := r.Unwrap(passphrase)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("this bucket holds a Hutch machine's keys, and they don't open with this passphrase. If setting up this machine was cut off, try again with the passphrase you typed then; otherwise use an empty bucket: %w", err)
+	case master != s.master:
+		return false, errors.New("this bucket holds another Hutch machine's backups: to bring that machine back, run hutch machine restore <ssh-host> with a fresh machine; otherwise use an empty bucket")
+	case other:
+		return false, errors.New("this bucket holds more of this machine's backups than a cut-off setup leaves, or other things: use an empty bucket, so none of it is deleted")
+	}
+	return true, nil
 }
 
 func (s *Server) connectedWorkers() []*workerConn {
@@ -287,6 +376,12 @@ func (s *Server) backup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.backupTo(ctx, st)
+}
+
+// backupTo is backup to st, which the machine may not use yet. The caller holds
+// backupMu.
+func (s *Server) backupTo(ctx context.Context, st *durable.Store) error {
 	changes, _ := s.store.changes()
 	tmp := filepath.Join(s.cfg.Dir, "backup.db")
 	os.Remove(tmp)
@@ -593,49 +688,51 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 }
 
 // bucketKey replaces the lead's access key for its bucket, once the new one
-// reads the same machine keys there and can write, create and delete. Workers
-// get new URLs, since those signed with the old key stop working when it's
-// revoked.
+// passes setup's checks and opens this machine's newest backup there. The old
+// key isn't used: it may be revoked already. Workers get new URLs, since those
+// signed with the old key stop working when it is.
 func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams, _ *rpc.Out) (any, error) {
+	s.bucketMu.Lock()
+	defer s.bucketMu.Unlock()
 	v := s.vault.Load()
 	if v == nil {
 		return nil, errNoBucket
 	}
 	cfg := v.cfg
 	cfg.AccessKey, cfg.SecretKey = strings.TrimSpace(p.AccessKey), strings.TrimSpace(p.SecretKey)
-	if cfg.AccessKey == v.cfg.AccessKey {
+	if cfg == v.cfg {
 		return nil, errors.New("that's the key the machine already uses")
 	}
 	b, err := bucket.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	want, err := v.bucket.Get(ctx, "server/master")
-	if err != nil {
-		return nil, fmt.Errorf("reading the machine's keys with the current key: %w", err)
-	}
-	got, err := b.Get(ctx, "server/master")
-	if err != nil {
-		return nil, fmt.Errorf("reading the machine's keys with the new key: %w", err)
-	}
-	if !bytes.Equal(got, want) {
-		return nil, errors.New("the new key reads a different server/master: is it for the same bucket?")
+	if _, err := b.Get(ctx, "server/master"); err != nil {
+		return nil, fmt.Errorf("reading the machine's keys with the new key (it needs permission to read, on the same bucket): %w", err)
 	}
 	if err := checkBucket(ctx, b); err != nil {
 		return nil, err
 	}
-	if err := bucket.CheckConditionalDelete(ctx, b); err != nil {
+	objs, err := b.List(ctx, "server/backups/")
+	if err != nil {
 		return nil, err
+	}
+	if len(objs) == 0 {
+		return nil, errors.New("the new key finds no backup of this machine: is it for the same bucket?")
+	}
+	sort.Slice(objs, func(i, j int) bool { return newerBackup(objs[i].Key, objs[j].Key) })
+	if _, err := (&durable.Store{Bucket: b}).GetManifest(ctx, s.master.ServerKey(), objs[0].Key); err != nil {
+		return nil, fmt.Errorf("the new key can't open this machine's newest backup: is it for the same bucket? %w", err)
 	}
 	if err := writeBucket(s.cfg.Dir, cfg); err != nil {
 		return nil, err
 	}
 	s.vault.Store(&vault{bucket: b, cfg: cfg})
 	for _, w := range s.connectedWorkers() {
-		s.sendWorkerSettings(ctx, w)
+		s.sendWorkerSettings(context.WithoutCancel(ctx), w)
 	}
 	s.store.event("", "bucket", "the machine uses a new access key for "+cfg.Name)
-	log.Printf("bucket %s: new access key %s", cfg.Name, cfg.AccessKey)
+	log.Printf("bucket %s: new access key", cfg.Name)
 	return nil, nil
 }
 

@@ -107,7 +107,9 @@ type listedBucket struct {
 }
 
 func (b listedBucket) List(ctx context.Context, prefix string) ([]bucket.Object, error) {
-	b.onList()
+	if prefix != "probe/" { // the bucket check, which comes before the boxes are read
+		b.onList()
+	}
 	return b.Bucket.List(ctx, prefix)
 }
 
