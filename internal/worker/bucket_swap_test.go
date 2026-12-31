@@ -217,6 +217,7 @@ func (c *cluster) console() func(method, path string, body, out any) {
 		must(c.t, err)
 		r := httptest.NewRequest(method, "http://127.0.0.1"+path, bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Hutch-Request", "1")
 		for _, k := range cookie {
 			r.AddCookie(k)
 		}
@@ -494,7 +495,25 @@ func TestBucketSwapOverRestart(t *testing.T) {
 	c.fork("a", "late", tmpl, cfg.ID)
 	c.startLead()
 	c.backedUp(cfg.ID)
-	c.wantRestorable(b, "tmpl", "a", "early", "between", "late", "idle", "far", "ver")
+	all := []string{"tmpl", "a", "early", "between", "late", "idle", "far", "ver"}
+	c.wantRestorable(b, all...)
+
+	// The same change as a user makes it, with both machines connected.
+	b = newS3(t)
+	api3 := c.console()
+	eventually(t, "the linked machine to reconnect", func() bool {
+		var ws []api.Worker
+		api3("GET", "/v1/workers", nil, &ws)
+		return len(ws) == 2 && ws[0].Online && ws[1].Online
+	})
+	api3("PUT", "/v1/bucket", api.BucketSetParams{Bucket: b.Config, Passphrase: passphrase, Replace: true}, nil)
+	debug.FreeOSMemory()
+	cfg = b.Config
+	cfg.ID = c.bucketID()
+	c.stopLead()
+	c.startLead()
+	c.backedUp(cfg.ID)
+	c.wantRestorable(b, all...)
 
 	copied, err := c.far.Get("ver")
 	must(t, err)

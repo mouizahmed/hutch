@@ -94,6 +94,9 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 		if w := s.cleanupWarning(time.Now()); w != "" {
 			warn("machine", "bucket cleanup", w, "hutch machine gc")
 		}
+		if n, err := s.store.stillInOld(); err == nil && n > 0 {
+			warn("machine", "bucket change", keepOld(n), "hutch machine bucket --status")
+		}
 		s.backupMu.Lock()
 		last, at := s.backedUp, s.lastBackup
 		s.backupMu.Unlock()

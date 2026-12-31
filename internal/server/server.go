@@ -26,6 +26,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/agent"
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -59,6 +60,9 @@ type Server struct {
 	vault  atomic.Pointer[vault]
 	// Held by the calls that change the bucket or its key.
 	bucketMu sync.Mutex
+	// switched is what bucket.json names once it was changed, empty for none, until
+	// the restart.
+	switched atomic.Pointer[bucket.Config]
 	checkMu  sync.Mutex // one passphrase check at a time
 	recorded sync.Map   // environments whose ID record is in the bucket
 	chunks   chunkGuard

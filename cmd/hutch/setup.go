@@ -76,7 +76,7 @@ func setupCommands() []*cobra.Command {
 	machineCmd.Flags().BoolVar(&machineJSON, "json", false, "print as JSON")
 
 	var bucketCmd *cobra.Command
-	var replaceKey, newPass, checkPass, bucketStatus, bucketJSON bool
+	var replaceKey, newPass, checkPass, bucketStatus, bucketJSON, change, disconnect bool
 	bucketCmd = &cobra.Command{
 		Use:   "bucket",
 		Short: "Back the machine up to a bucket, and set the recovery passphrase",
@@ -104,7 +104,13 @@ func setupCommands() []*cobra.Command {
 			if checkPass {
 				return checkBucketPassphrase(ctx, sess, info)
 			}
-			if info.Name != "" {
+			if disconnect {
+				return disconnectBucket(ctx, sess, info)
+			}
+			if change && info.Name == "" {
+				return errors.New("the machine has no bucket to change from: hutch machine bucket")
+			}
+			if info.Name != "" && !change {
 				printBucketStatus(info)
 				fmt.Printf("\nThe machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
 				return saveExistingBucket(bucketCmd, info.Name)
@@ -114,10 +120,13 @@ func setupCommands() []*cobra.Command {
 				return err
 			}
 			fmt.Println("Checking the bucket and writing the first backup...")
-			if err := v1Do(ctx, sess, http.MethodPut, "/v1/bucket", api.BucketSetParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
+			if err := v1Do(ctx, sess, http.MethodPut, "/v1/bucket", api.BucketSetParams{Bucket: cfg, Passphrase: pass, Replace: change}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Done. Everything durable now goes to %s, encrypted.\n%s\n", cfg.Name, uploadingNote)
+			if change {
+				fmt.Printf("hutchd is restarting; boxes keep running. Keep %s until --status no longer says to.\n", info.Name)
+			}
 			if err := saveRecovery(cfg, pass); err != nil {
 				return err
 			}
@@ -131,8 +140,10 @@ func setupCommands() []*cobra.Command {
 	bucketCmd.Flags().BoolVar(&checkPass, "check-passphrase", false, "check that you have the right recovery passphrase")
 	bucketCmd.Flags().BoolVar(&bucketStatus, "status", false, "show the machine's backup bucket status")
 	bucketCmd.Flags().BoolVar(&bucketJSON, "json", false, "print the bucket status as JSON")
-	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "status")
-	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "json")
+	bucketCmd.Flags().BoolVar(&change, "change", false, "move the backups to another bucket: every box is uploaded again")
+	bucketCmd.Flags().BoolVar(&disconnect, "disconnect", false, "stop backing up to the bucket; nothing in it is deleted")
+	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "status", "change", "disconnect")
+	bucketCmd.MarkFlagsMutuallyExclusive("key", "passphrase", "check-passphrase", "json", "change", "disconnect")
 
 	gc := &cobra.Command{
 		Use:   "gc",
@@ -287,6 +298,30 @@ func replaceBucketKey(ctx context.Context, sess *yamux.Session, info api.BucketI
 		return err
 	}
 	fmt.Printf("The machine uses the new key, and %s has it. Revoke the old key at your provider: until then, any copy of it still works.\n", recoveryPath())
+	return nil
+}
+
+func disconnectBucket(ctx context.Context, sess *yamux.Session, info api.BucketInfo) error {
+	if info.Name == "" {
+		return errors.New("the machine has no bucket: hutch machine bucket")
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New("this needs a terminal: you type the bucket's name")
+	}
+	var name string
+	if err := huh.NewForm(huh.NewGroup(huh.NewInput().Title("Type " + info.Name + " to disconnect it").
+		Description("Nothing is backed up after this, and losing the machine loses its boxes. The bucket is left as it is.").
+		Value(&name))).Run(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(name) != info.Name {
+		return errors.New("cancelled: that isn't the bucket's name")
+	}
+	if err := v1Do(ctx, sess, http.MethodDelete, "/v1/bucket", nil, nil); err != nil {
+		return err
+	}
+	fmt.Printf("Disconnected from %s. hutchd is restarting; boxes keep running.\n", info.Name)
+	fmt.Printf("Bucket details saved on this computer are left: they still open %s.\n", info.Name)
 	return nil
 }
 

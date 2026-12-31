@@ -409,6 +409,11 @@ CREATE TABLE IF NOT EXISTS gc (
 	error    TEXT NOT NULL DEFAULT ''
 );
 INSERT OR IGNORE INTO gc (id, since) VALUES (1, CURRENT_TIMESTAMP);
+-- What was backed up when the bucket was left: until each is uploaded again,
+-- only the old bucket has a backup of it.
+CREATE TABLE IF NOT EXISTS left_boxes (
+	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE
+);
 -- The ID of the bucket that box_anchor, boxes.uploaded and gc are about.
 CREATE TABLE IF NOT EXISTS bucket (
 	id  INTEGER PRIMARY KEY CHECK (id = 1),
@@ -638,11 +643,19 @@ func (s *store) bucketID() (id string, err error) {
 	return id, err
 }
 
+func (s *store) hadBucket() (had bool) {
+	_ = s.readDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM bucket)`).Scan(&had)
+	return had
+}
+
 // resetForBucket forgets what was recorded of another bucket: kept, it would
 // refuse restores as rolled back, and call boxes backed up that aren't.
 func (s *store) resetForBucket(id string, purges []string) error {
 	return s.onDisk(func(tx *sql.Tx) error {
-		for _, query := range []string{`DELETE FROM box_anchor`, `UPDATE boxes SET uploaded = 0`,
+		for _, query := range []string{`DELETE FROM box_anchor`, `DELETE FROM bucket_down`,
+			`INSERT OR IGNORE INTO left_boxes SELECT id FROM boxes LEFT JOIN box_meta ON box_id = id
+				WHERE uploaded > 0 AND COALESCE(kind, '') != '` + string(api.BoxDefault) + `'`,
+			`UPDATE boxes SET uploaded = 0`,
 			`UPDATE gc SET since = CURRENT_TIMESTAMP, finished = NULL, error = ''`} {
 			if _, err := tx.Exec(query); err != nil {
 				return err
@@ -752,6 +765,16 @@ func (s *store) backups() (*api.Backups, error) {
 			UNION ALL SELECT environment_id, version, box_id FROM template_builds) v
 		LEFT JOIN boxes ON boxes.id = v.box_id GROUP BY environment_id, version)`).Scan(&out.TemplateVersions.Total, &out.TemplateVersions.BackedUp)
 	return &out, err
+}
+
+// stillInOld counts what only a bucket that was left has a backup of.
+func (s *store) stillInOld() (n int, err error) {
+	err = s.readDB.QueryRow(`SELECT count(*) FROM left_boxes JOIN boxes ON id = box_id WHERE uploaded = 0`).Scan(&n)
+	return n, err
+}
+
+func keepOld(n int) string {
+	return fmt.Sprintf("Still to upload since the bucket changed: %d. Keep the old bucket until then.", n)
 }
 
 // bucketDown is since when the bucket has taken no writes, zero while it does,

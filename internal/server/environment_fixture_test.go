@@ -1,5 +1,7 @@
 package server
 
+import "database/sql"
+
 import "github.com/mouizahmed/hutch/internal/api"
 
 // addTestEnvironment registers an environment under a fixed ID, with the ID as
@@ -13,4 +15,9 @@ func (s *store) addTestEnvironment(id, slug string) (api.Environment, error) {
 		e.Repos = []api.EnvironmentRepo{{Repo: repo, Path: api.RootPath}}
 	}
 	return s.addEnvironment(e, false)
+}
+
+// enrollWorker adds a linked machine without a token.
+func (s *store) enrollWorker(id, name, ssh string) error {
+	return s.inTx(func(tx *sql.Tx) error { return enrollIn(tx, id, name, ssh) })
 }

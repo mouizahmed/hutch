@@ -649,11 +649,12 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/bucket": {
 		"get": {summary: "Read backup bucket status and protection settings without credentials (admin)", resp: ty[api.BucketInfo]()},
 		"put": {
-			summary:     "Add a backup bucket (admin)",
-			description: "The bucket must be empty. Setup tries what Hutch does to a bucket, then writes the machine's keys, wrapped by the recovery passphrase (at least 12 characters), and a first backup; only then does the machine use it. A setup that was cut off is carried on by sending the same request again.",
+			summary:     "Add a backup bucket, or change to another (admin)",
+			description: "The bucket must be empty. Setup tries what Hutch does to a bucket, then writes the machine's keys, wrapped by the recovery passphrase (at least 12 characters), and a first backup; only then does the machine use it. A setup that was cut off is carried on by sending the same request again. With replace, the machine changes from its bucket to this one and hutchd restarts; the old bucket is kept as it is, and has the only backup of each box until that box is uploaded again.",
 			body:        ty[api.BucketSetParams](), resp: ty[api.BucketInfo](),
-			other: map[int]string{http.StatusConflict: "The machine already has a bucket"},
+			other: map[int]string{http.StatusConflict: "The machine already has a bucket and replace is not set, or something is in the way: blockers lists each"},
 		},
+		"delete": {summary: "Disconnect the backup bucket (admin)", description: "Nothing is deleted from the bucket. The machine must be the only one; hutchd restarts.", resp: ty[api.BucketInfo](), other: map[int]string{http.StatusConflict: "The machine has no bucket, or something is in the way: blockers lists each"}},
 	},
 	"/v1/bucket/key": {
 		"put": {

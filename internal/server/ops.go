@@ -167,7 +167,7 @@ func (s *Server) startOp(kind, box string, fn opFunc, by ...*api.APIToken) (*ope
 	// A handover waits for the operations under way, as for any changing call.
 	if !s.gate.enter() {
 		r.mu.Unlock()
-		return nil, errors.New("this machine is handing the lead to another: try again in a minute")
+		return nil, errors.New("this machine is handing the lead to another or changing its bucket: try again in a minute")
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	o := &operation{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}), begun: make(chan struct{}),

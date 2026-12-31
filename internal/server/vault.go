@@ -196,41 +196,20 @@ func longEnough(passphrase string) error {
 }
 
 func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
-	s.bucketMu.Lock()
+	if err := s.lockBucket(); err != nil {
+		return err
+	}
 	defer s.bucketMu.Unlock()
-	if s.vault.Load() != nil {
-		return rpc.Errorf(rpc.Conflict, "the machine already has a bucket")
-	}
-	if err := longEnough(p.Passphrase); err != nil {
-		return err
-	}
-	b, err := bucket.New(p.Bucket)
-	if err != nil {
-		return rpc.Errorf(rpc.Invalid, "%w", err)
-	}
-	if err := checkBucket(ctx, b); err != nil {
-		return rpc.Errorf(rpc.Invalid, "%w", err)
-	}
-	haveKeys, err := s.checkUnused(ctx, b, p.Passphrase)
-	if err != nil {
-		return rpc.Errorf(rpc.Invalid, "%w", err)
-	}
-	// This machine changes only once the bucket holds a backup of it.
-	// server/master is written first: a retry knows its own setup by it.
-	if !haveKeys {
-		if err := b.Put(ctx, "server/master", durable.Wrap(s.master, p.Passphrase).Marshal(), true); err != nil {
-			return fmt.Errorf("writing the machine's keys to the bucket: %w", err)
+	if v := s.vault.Load(); v != nil {
+		if !p.Replace {
+			return rpc.Errorf(rpc.Conflict, "the machine already has a bucket: to use another, change the bucket")
 		}
+		return s.switchBucket(ctx, v, &p)
 	}
-	st, err := s.storeOn(b)
+	b, st, cfg, err := s.newBucket(ctx, p)
 	if err != nil {
 		return err
 	}
-	if err := st.Init(ctx); err != nil {
-		return err
-	}
-	cfg := p.Bucket
-	cfg.ID = randomHex(8)
 	if err := s.store.resetForBucket(cfg.ID, nil); err != nil {
 		return err
 	}
@@ -251,7 +230,48 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	return nil
 }
 
+// newBucket checks p's bucket and writes the machine's keys to it. The machine
+// doesn't use it yet.
+func (s *Server) newBucket(ctx context.Context, p api.BucketSetParams) (b bucket.Bucket, st *durable.Store, cfg bucket.Config, err error) {
+	if err = longEnough(p.Passphrase); err != nil {
+		return
+	}
+	if b, err = bucket.New(p.Bucket); err == nil {
+		err = checkBucket(ctx, b)
+	}
+	if err != nil {
+		err = rpc.Errorf(rpc.Invalid, "%w", err)
+		return
+	}
+	haveKeys, err := s.checkUnused(ctx, b, p.Passphrase)
+	if err != nil {
+		err = rpc.Errorf(rpc.Invalid, "%w", err)
+		return
+	}
+	// This machine changes only once the bucket holds a backup of it.
+	// server/master is written first: a retry knows its own setup by it.
+	if !haveKeys {
+		if err = b.Put(ctx, "server/master", durable.Wrap(s.master, p.Passphrase).Marshal(), true); err != nil {
+			err = fmt.Errorf("writing the machine's keys to the bucket: %w", err)
+			return
+		}
+	}
+	if st, err = s.storeOn(b); err != nil {
+		return
+	}
+	if err = st.Init(ctx); err != nil {
+		return
+	}
+	cfg = p.Bucket
+	cfg.ID = randomHex(8)
+	return
+}
+
 func (s *Server) bucketID() string {
+	// Not after a change: the restart's reset has yet to note what the old bucket has.
+	if next := s.switched.Load(); next != nil && next.Name == "" {
+		return ""
+	}
 	if v := s.vault.Load(); v != nil {
 		return v.cfg.ID
 	}
@@ -261,7 +281,9 @@ func (s *Server) bucketID() string {
 // fromWorker is applied to every box a machine sends: what it uploaded to another
 // bucket isn't in this one.
 func (s *Server) fromWorker(b *api.Box) {
-	if b.Bucket != s.bucketID() {
+	// A disconnected machine has nothing in a bucket, also when the one it left
+	// had no ID.
+	if id := s.bucketID(); b.Bucket != id || id == "" && s.store.hadBucket() {
 		b.Uploaded = 0
 	}
 	b.Bucket = ""
@@ -439,21 +461,7 @@ func (s *Server) backupTo(ctx context.Context, st *durable.Store) error {
 		return err
 	}
 	now := time.Now().UTC()
-	m := &durable.Manifest{Created: now, Files: map[string]*durable.File{}}
-	k := s.master.ServerKey()
-	f, err := os.Open(tmp)
-	if err != nil {
-		return err
-	}
-	fi, err := f.Stat()
-	if err == nil {
-		m.Files["hutch.db"], _, err = st.PutFile(ctx, k, f, fi.Size(), nil, nil)
-	}
-	f.Close()
-	if err != nil {
-		return err
-	}
-	if err := st.PutManifest(ctx, k, backupName(s.store.term(), now), m); err != nil {
+	if err := s.putState(ctx, st, tmp, now); err != nil {
 		return err
 	}
 	s.lastBackup, s.backedUp = now, changes
@@ -465,6 +473,25 @@ func (s *Server) backupTo(ctx context.Context, st *durable.Store) error {
 		return err
 	}
 	return pruneBackups(ctx, st.Bucket, now, cfg.Duration("retention.backups"))
+}
+
+// putState writes the database copy at path to st as a state backup taken now.
+func (s *Server) putState(ctx context.Context, st *durable.Store, path string, now time.Time) error {
+	m := &durable.Manifest{Created: now, Files: map[string]*durable.File{}}
+	k := s.master.ServerKey()
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err == nil {
+		m.Files["hutch.db"], _, err = st.PutFile(ctx, k, f, fi.Size(), nil, nil)
+	}
+	f.Close()
+	if err != nil {
+		return err
+	}
+	return st.PutManifest(ctx, k, backupName(s.store.term(), now), m)
 }
 
 func pruneBackups(ctx context.Context, b bucket.Bucket, now time.Time, keep time.Duration) error {
@@ -649,6 +676,13 @@ const cantSeeVersions = "This key can't see whether the bucket keeps old version
 
 func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 	v := s.vault.Load()
+	// A switch that waits for the restart answers for what it switched to.
+	if next := s.switched.Load(); next != nil {
+		v = nil
+		if next.Name != "" {
+			return api.BucketInfo{Configured: true, Healthy: true, Name: next.Name, Provider: bucketProvider(next.Endpoint), Endpoint: next.Endpoint, Region: next.Region, Warning: "Waiting for hutchd to restart: if it doesn't, restart it."}
+		}
+	}
 	if v == nil {
 		return api.BucketInfo{
 			Configured: false,
@@ -726,6 +760,12 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 		}
 		bWarn = backupWarning(n, backedUp, lastBackup, s.started, time.Now(), warnAfter)
 	}
+	if info.KeepOld, err = s.store.stillInOld(); err != nil {
+		log.Printf("count what's to upload: %v", err)
+	}
+	if bWarn == "" && info.KeepOld > 0 {
+		bWarn = keepOld(info.KeepOld)
+	}
 
 	switch {
 	case listErr != nil:
@@ -756,7 +796,9 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 // key isn't used: it may be revoked already. Workers get new URLs, since those
 // signed with the old key stop working when it is.
 func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams) error {
-	s.bucketMu.Lock()
+	if err := s.lockBucket(); err != nil {
+		return err
+	}
 	defer s.bucketMu.Unlock()
 	v := s.vault.Load()
 	if v == nil {
@@ -812,7 +854,9 @@ func (s *Server) checkOurs(ctx context.Context, b bucket.Bucket) error {
 // setPassphrase wraps the master key with a new passphrase. The old one isn't
 // needed: the lead has the key.
 func (s *Server) setPassphrase(ctx context.Context, p api.BucketPassphraseParams) error {
-	s.bucketMu.Lock()
+	if err := s.lockBucket(); err != nil {
+		return err
+	}
 	defer s.bucketMu.Unlock()
 	v := s.vault.Load()
 	if v == nil {

@@ -1075,6 +1075,7 @@ func saveRecovery(cfg bucket.Config, pass string) error {
 var (
 	askPassphrase = passphraseForm
 	askBucket     = bucketForm
+	askGoOn       = confirm
 )
 
 func passphraseForm(desc string) (pass string, err error) {
@@ -1099,11 +1100,11 @@ func recoverBucket(ctx context.Context) (bucket.Config, string, error) {
 		}
 		if cfg, err = openRecovery(data, pass); err != nil {
 			fmt.Printf("  ! %s, saved on this computer, doesn't open: %v.\n    If you mistyped the passphrase, press Ctrl+C and run this again.\n", recoveryPath(), err)
-		} else if err = checkPassphrase(ctx, cfg, pass); err != nil {
+		} else if b, master, err := openBucket(ctx, cfg, pass); err != nil {
 			fmt.Printf("  ! The details saved on this computer don't work: %v.\n", err)
 		} else {
 			fmt.Printf("  ✓ bucket %s, from %s\n", cfg.Name, recoveryPath())
-			return cfg, pass, nil
+			return cfg, pass, goOnFromLeft(ctx, b, master)
 		}
 		fmt.Println("    Type the bucket's current details, or press Ctrl+C to stop.")
 	case !errors.Is(err, os.ErrNotExist):
@@ -1115,7 +1116,8 @@ func recoverBucket(ctx context.Context) (bucket.Config, string, error) {
 			return cfg, "", err
 		}
 		cfg = typed
-		if err := checkPassphrase(ctx, cfg, pass); err != nil {
+		b, master, err := openBucket(ctx, cfg, pass)
+		if err != nil {
 			fmt.Printf("  ! %v.\n    Check the details and try again, or press Ctrl+C to stop.\n", err)
 			continue
 		}
@@ -1123,8 +1125,29 @@ func recoverBucket(ctx context.Context) (bucket.Config, string, error) {
 			return cfg, "", err
 		}
 		fmt.Printf("  ✓ bucket %s; its details are in %s\n", cfg.Name, recoveryPath())
-		return cfg, pass, nil
+		return cfg, pass, goOnFromLeft(ctx, b, master)
 	}
+}
+
+// goOnFromLeft asks before a restore from a bucket that a machine left, saying
+// when and for which. A record that's missing or can't be opened says nothing.
+func goOnFromLeft(ctx context.Context, b bucket.Bucket, master durable.Key) error {
+	ctx, cancel := context.WithTimeout(ctx, bucketWait)
+	defer cancel()
+	data, err := (&durable.Store{Bucket: b}).GetObject(ctx, master.ServerKey(), api.RetiredKey)
+	var left api.RetiredBucket
+	if err != nil || json.Unmarshal(data, &left) != nil {
+		return nil
+	}
+	to := "when it was disconnected"
+	if left.Bucket != "" {
+		to = "for bucket " + left.Bucket
+	}
+	fmt.Printf("  ! This bucket was left on %s, %s. A restore from it brings back the machine as it was then.\n", left.At.Local().Format(time.DateTime), to)
+	if !askGoOn("Restore from it anyway?") {
+		return errors.New("stopped: nothing was changed")
+	}
+	return nil
 }
 
 func openRecovery(data []byte, pass string) (cfg bucket.Config, err error) {
@@ -1317,9 +1340,14 @@ func saveBucketFrom(cmd *cobra.Command, r remote, name string) error {
 var bucketWait = 30 * time.Second
 
 func checkPassphrase(ctx context.Context, cfg bucket.Config, pass string) error {
-	b, err := bucket.New(cfg)
-	if err != nil {
-		return err
+	_, _, err := openBucket(ctx, cfg, pass)
+	return err
+}
+
+// openBucket is the bucket and the machine's key, once pass has opened it.
+func openBucket(ctx context.Context, cfg bucket.Config, pass string) (b bucket.Bucket, master durable.Key, err error) {
+	if b, err = bucket.New(cfg); err != nil {
+		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, bucketWait)
 	defer cancel()
@@ -1327,20 +1355,20 @@ func checkPassphrase(ctx context.Context, cfg bucket.Config, pass string) error 
 	var unreached *url.Error
 	switch {
 	case errors.As(err, &unreached):
-		return fmt.Errorf("can't reach bucket %s: %w", cfg.Name, err)
+		return b, master, fmt.Errorf("can't reach bucket %s: %w", cfg.Name, err)
 	case errors.Is(err, bucket.ErrNotFound):
-		return fmt.Errorf("there's no Hutch backup in bucket %s: check its name and endpoint", cfg.Name)
+		return b, master, fmt.Errorf("there's no Hutch backup in bucket %s: check its name and endpoint", cfg.Name)
 	case err != nil:
-		return fmt.Errorf("read %s: %w", cfg.Name, err)
+		return b, master, fmt.Errorf("read %s: %w", cfg.Name, err)
 	}
 	var r durable.Recovery
-	if err := json.Unmarshal(data, &r); err != nil {
-		return err
+	if err = json.Unmarshal(data, &r); err != nil {
+		return
 	}
-	if _, err := r.Unwrap(pass); err != nil {
-		return fmt.Errorf("bucket %s doesn't open: %w", cfg.Name, err)
+	if master, err = r.Unwrap(pass); err != nil {
+		err = fmt.Errorf("bucket %s doesn't open: %w", cfg.Name, err)
 	}
-	return nil
+	return
 }
 
 func fileSHA256(path string) (string, error) {
