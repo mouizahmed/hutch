@@ -202,7 +202,7 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	defer s.bucketMu.Unlock()
 	if v := s.vault.Load(); v != nil {
 		if !p.Replace {
-			return rpc.Errorf(rpc.Conflict, "the machine already has a bucket: to move to another, run hutch machine bucket --change")
+			return rpc.Errorf(rpc.Conflict, "the machine already has a bucket: to use another, change the bucket")
 		}
 		return s.switchBucket(ctx, v, &p)
 	}

@@ -244,11 +244,11 @@ func (s *Server) checkSwitch(ctx context.Context, disconnect bool) error {
 			if err != nil {
 				return err
 			}
-			add("template_version", fmt.Sprintf("%s v%d", env, version), gone+"make a box from it to bring it back, or run hutch template rm %d --env %s", version, env)
+			add("template_version", fmt.Sprintf("%s v%d", env, version), gone+"make a box from it to bring it back, or delete the version")
 		case api.BoxSnapshot:
-			add("snapshot", b.ID, gone+"make a box from it to bring it back, or run hutch snapshot rm %s", b.ID)
+			add("snapshot", b.ID, gone+"make a box from it to bring it back, or delete it")
 		default:
-			add("box", b.ID, gone+"use it once to bring it back, or run hutch rm %s", b.ID)
+			add("box", b.ID, gone+"use it once to bring it back, or delete it")
 		}
 	}
 	left, err := s.store.intents()
