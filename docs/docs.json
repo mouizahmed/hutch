@@ -80,6 +80,7 @@
         "group": "Release notes",
         "pages": [
           "changelog",
+          "releases/v0.3.0",
           "releases/v0.2.5",
           "releases/v0.2.4",
           "releases/v0.2.3",

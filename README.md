@@ -11,7 +11,7 @@ Every coding agent gets its own computer, on a Linux machine you rent or own. Hu
 - **A box per task.** Each box has its own files, processes, services, and Git branch, copied in seconds from your environment's template.
 - **Work that keeps going.** Agents carry on with your computer closed; attach again from anywhere and see where they are.
 - **Your logins stay out of boxes.** Boxes hold placeholders; a proxy on the machine uses the real tokens only toward the granted credentials' allowed hosts.
-- **Your agents, as they are.** Claude Code, Codex and OpenCode are built in, with your config and MCP servers; any other agent CLI works through a TOML adapter.
+- **Your agents, as they are.** Claude Code, Codex, OpenCode, Antigravity and pi are built in, with your config and MCP servers, on the model provider you choose.
 - **One machine, or several.** Add machines for more boxes, with encrypted backups to an S3-compatible bucket.
 
 Hutch is early software and hasn't had an independent security review. See the [release notes](docs/changelog.md) for current limitations.
@@ -36,7 +36,8 @@ hutch login anthropic          # or: hutch login openai
 hutch login gh
 hutch user sync
 cd /path/to/your/checkout
-hutch init                     # an agent writes the recipe; review and save it
+hutch init                     # an agent writes the recipe; review it
+hutch env recipe import <environment> --template-box
 hutch template publish
 hutch new "Run the tests and fix any that fail"
 hutch web                      # the console
