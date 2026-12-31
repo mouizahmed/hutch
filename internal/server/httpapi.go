@@ -158,6 +158,10 @@ func (s *Server) apiRoutes() *http.ServeMux {
 
 	// Admin only, never environment-scoped.
 	mux.HandleFunc("GET /v1/bucket", s.withMachineAuth("admin", s.httpBucketGet))
+	mux.HandleFunc("PUT /v1/bucket", s.withMachineAuth("admin", httpBucketChange(s, s.setBucket)))
+	mux.HandleFunc("PUT /v1/bucket/key", s.withMachineAuth("admin", httpBucketChange(s, s.bucketKey)))
+	mux.HandleFunc("PUT /v1/bucket/passphrase", s.withMachineAuth("admin", httpBucketChange(s, s.setPassphrase)))
+	mux.HandleFunc("POST /v1/bucket/passphrase/check", s.withMachineAuth("admin", s.httpPassphraseCheck))
 	mux.HandleFunc("POST /v1/gc", s.withMachineAuth("admin", s.httpGC))
 	mux.HandleFunc("GET /v1/config", s.withMachineAuth("admin", s.httpConfigGet))
 	mux.HandleFunc("PUT /v1/config", s.withMachineAuth("admin", s.httpConfigPut))

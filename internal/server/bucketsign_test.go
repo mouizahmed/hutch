@@ -372,15 +372,15 @@ func TestBucketKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.vault.Load().cfg.Endpoint = other.Config.Endpoint // so the new key's client points there
-	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "other-access", SecretKey: "other-secret"}, nil); err == nil {
+	if err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "other-access", SecretKey: "other-secret"}); err == nil {
 		t.Fatal("took a key for another bucket")
 	}
 	s.vault.Load().cfg.Endpoint = old.Endpoint
 
-	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "unknown", SecretKey: "x"}, nil); err == nil {
+	if err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "unknown", SecretKey: "x"}); err == nil {
 		t.Fatal("took a key the bucket refuses")
 	}
-	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "new-access", SecretKey: "new-secret"}, nil); err != nil {
+	if err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "new-access", SecretKey: "new-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	// The old key is revoked; the machine and its workers carry on.

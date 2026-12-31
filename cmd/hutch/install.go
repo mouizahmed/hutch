@@ -778,7 +778,7 @@ func offerBucket(cmd *cobra.Command, sess *yamux.Session) error {
 		return err
 	}
 	fmt.Println("Checking the bucket and writing the first backup...")
-	if err := rpc.Call(cmd.Context(), sess, api.ServerInit, api.ServerInitParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
+	if err := v1Do(cmd.Context(), sess, http.MethodPut, "/v1/bucket", api.BucketSetParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
 		return err
 	}
 	fmt.Printf("  ✓ bucket %s: everything durable goes there, encrypted\n    %s\n", cfg.Name, uploadingNote)

@@ -164,6 +164,8 @@ type Recovery struct {
 
 const recoveryAAD = "server/master"
 
+var ErrPassphrase = errors.New("wrong recovery passphrase")
+
 func Wrap(master Key, passphrase string) Recovery {
 	return WrapBytes(recoveryAAD, master[:], passphrase)
 }
@@ -189,7 +191,7 @@ func (r Recovery) UnwrapBytes(aad, passphrase string) ([]byte, error) {
 	}
 	plain, err := r.kek(passphrase).Open(aad, r.Sealed)
 	if err != nil {
-		return nil, errors.New("wrong recovery passphrase")
+		return nil, ErrPassphrase
 	}
 	return plain, nil
 }

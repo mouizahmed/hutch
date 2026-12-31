@@ -52,6 +52,22 @@ func TestHTTPBucket(t *testing.T) {
 		t.Fatalf("environment-scoped token GET /v1/bucket = %d, want 403", resp.StatusCode)
 	}
 
+	envAdmin, err := s.createToken(api.TokenCreateParams{Name: "environment admin", Scopes: []string{"admin"}, Environment: "alpha"})
+	refused := []string{token("boxes:write"), projTok.Secret}
+	if err == nil {
+		refused = append(refused, envAdmin.Secret)
+	}
+	for _, route := range []string{"PUT /v1/bucket", "PUT /v1/bucket/key", "PUT /v1/bucket/passphrase", "POST /v1/bucket/passphrase/check"} {
+		method, path, _ := strings.Cut(route, " ")
+		for _, secret := range refused {
+			resp := doHTTPJSON(t, method, ts.URL+path, secret, map[string]any{})
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s without machine admin = %d, want 403", route, resp.StatusCode)
+			}
+		}
+	}
+
 	// Without a bucket configured, the response reports unconfigured with a warning.
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/bucket", admin, nil)
 	rawBody, err := io.ReadAll(resp.Body)
@@ -79,9 +95,8 @@ func TestHTTPBucket(t *testing.T) {
 	defer s3srv.Close()
 	fake.Config.Endpoint = s3srv.URL
 
-	initRaw, _ := json.Marshal(api.ServerInitParams{Bucket: fake.Config, Passphrase: passphrase})
-	if _, err := s.serverInit(t.Context(), initRaw, nil); err != nil {
-		t.Fatalf("serverInit: %v", err)
+	if err := s.setBucket(t.Context(), api.BucketSetParams{Bucket: fake.Config, Passphrase: passphrase}); err != nil {
+		t.Fatalf("setBucket: %v", err)
 	}
 
 	assertNoCredentials := func(body []byte) {

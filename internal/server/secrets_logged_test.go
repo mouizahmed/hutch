@@ -39,10 +39,12 @@ func TestSecretsAreNeverLogged(t *testing.T) {
 		accessKey    = "PLANTEDACCESSKEY"
 		bucketKey    = "planted-bucket-secret-key"
 		passphrase   = "planted-recovery-passphrase"
+		newPass      = "planted-second-passphrase"
+		wrongPass    = "planted-mistyped-passphrase"
 		githubToken  = "planted-github-token"
 		webCode      = "planted-web-login-code"
 	)
-	planted := []string{providerKey, envSecret, webhookKey, refreshToken, clientSecret, pushPath, signature, accessKey, bucketKey, passphrase, githubToken, webCode}
+	planted := []string{providerKey, envSecret, webhookKey, refreshToken, clientSecret, pushPath, signature, accessKey, bucketKey, passphrase, newPass, wrongPass, githubToken, webCode}
 
 	echo := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -137,20 +139,32 @@ func TestSecretsAreNeverLogged(t *testing.T) {
 	fake.Config = bucket.Config{Name: "backups", Region: "us-east-1", AccessKey: accessKey, SecretKey: bucketKey}
 	s3 := httptest.NewServer(fake)
 	t.Cleanup(s3.Close)
-	for _, endpoint := range []string{echo.URL, s3.URL} {
-		fake.Config.Endpoint = endpoint
-		raw, _ := json.Marshal(api.ServerInitParams{Bucket: fake.Config, Passphrase: passphrase})
-		_, err := s.serverInit(t.Context(), raw, nil)
-		if endpoint == echo.URL {
-			failed(err)
-		} else if err != nil {
-			t.Fatal(err)
-		}
+	setBucket := func(endpoint, pass string, want int) {
+		cfg := fake.Config
+		cfg.Endpoint = endpoint
+		body, _ := json.Marshal(api.BucketSetParams{Bucket: cfg, Passphrase: pass})
+		call("PUT", "/v1/bucket", string(body), want)
 	}
+	key := `{"access_key":"` + accessKey + `-2","secret_key":"` + bucketKey + `"}`
+	setPass := func(method, path, pass string, want int) {
+		call(method, path, `{"passphrase":"`+pass+`"}`, want)
+	}
+	setPass("PUT", "/v1/bucket/passphrase", newPass, http.StatusConflict)
+	setPass("POST", "/v1/bucket/passphrase/check", wrongPass, http.StatusConflict)
+	call("PUT", "/v1/bucket/key", key, http.StatusConflict)
+	setBucket(echo.URL, passphrase, http.StatusBadRequest)
+	fake.Config.Endpoint = s3.URL
+	setBucket(s3.URL, passphrase, http.StatusOK)
+	setBucket(s3.URL, passphrase, http.StatusConflict)
+	call("PUT", "/v1/bucket/key", key, http.StatusBadRequest)
 	fake.Keys = map[string]string{accessKey + "-2": bucketKey}
-	if _, err := s.bucketKey(t.Context(), api.BucketKeyParams{AccessKey: accessKey + "-2", SecretKey: bucketKey}, nil); err != nil {
-		t.Fatal(err)
-	}
+	call("PUT", "/v1/bucket/key", key, http.StatusOK)
+	setPass("PUT", "/v1/bucket/passphrase", newPass, http.StatusOK)
+	setPass("POST", "/v1/bucket/passphrase/check", newPass, http.StatusOK)
+	setPass("POST", "/v1/bucket/passphrase/check", wrongPass, http.StatusOK)
+	fake.Keys = map[string]string{}
+	setPass("PUT", "/v1/bucket/passphrase", passphrase, http.StatusConflict)
+	setPass("POST", "/v1/bucket/passphrase/check", passphrase, http.StatusInternalServerError)
 
 	tables, err := queryAll(s.store.readDB, `SELECT name FROM sqlite_master WHERE type = 'table'`,
 		func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) })
