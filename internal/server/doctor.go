@@ -89,7 +89,8 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 	if v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {
-		check("machine", "bucket", checkBucket(ctx, v.bucket), v.cfg.Name, "replace a key that no longer works with hutch machine bucket --key; the bucket must support conditional writes and deletes")
+		broken := checkBucket(ctx, v.bucket)
+		check("machine", "bucket", broken, v.cfg.Name, "replace a key that no longer works with hutch machine bucket --key; the bucket must support conditional writes and deletes")
 		if w := s.cleanupWarning(time.Now()); w != "" {
 			warn("machine", "bucket cleanup", w, "hutch machine gc")
 		}
@@ -99,6 +100,7 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 		if n, err := s.store.changes(); err != nil {
 			check("machine", "backup", err, "", "see journalctl -u hutchd on the machine")
 		} else if detail := backupWarning(n, last, at, s.started, time.Now(), cfg.Duration("backup.warn_after")); detail != "" {
+			broken = errors.New(detail)
 			warn("machine", "backup", detail, "see journalctl -u hutchd on the machine for backup errors")
 		} else {
 			check("machine", "backup", nil, "current", "")
@@ -111,7 +113,7 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 			check("machine", "backed up", nil, fmt.Sprintf("boxes %d of %d, snapshots %d of %d, template versions %d of %d",
 				c.Boxes.BackedUp, c.Boxes.Total, c.Snapshots.BackedUp, c.Snapshots.Total, c.TemplateVersions.BackedUp, c.TemplateVersions.Total), "")
 		}
-		r.Checks = append(r.Checks, bucketChecks(ctx, v)...)
+		r.Checks = append(r.Checks, bucketChecks(ctx, v, broken == nil)...)
 	}
 
 	ws, err := s.store.workers()
@@ -369,7 +371,7 @@ func (s *Server) doctorLead(ctx context.Context) []api.Check {
 
 // bucketChecks are the bucket's protection against a key holder replacing or
 // deleting objects, and how workers write to it.
-func bucketChecks(ctx context.Context, v *vault) []api.Check {
+func bucketChecks(ctx context.Context, v *vault, works bool) []api.Check {
 	s3, ok := v.bucket.(*bucket.S3)
 	if !ok {
 		return nil
@@ -377,6 +379,9 @@ func bucketChecks(ctx context.Context, v *vault) []api.Check {
 	c := api.Check{Area: "machine", Name: "bucket versioning", Status: "ok"}
 	p, err := s3.Protection(ctx)
 	switch {
+	case works && errors.Is(err, bucket.ErrRefused):
+		c.Status, c.Detail = "warn", cantSeeVersions+" Backups work."
+		c.Fix = "check at your provider that versioning or Object Lock is on, if it offers them"
 	case err != nil:
 		c.Status, c.Detail = "warn", "can't tell whether the bucket keeps old versions: "+err.Error()
 		c.Fix = "if your provider offers versioning or Object Lock, turn it on, so objects replaced or deleted can be recovered"

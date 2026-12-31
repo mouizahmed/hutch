@@ -2012,6 +2012,18 @@ class HutchAPI {
   getBucket() {
     return this.request<BucketInfo>("/v1/bucket");
   }
+  setBucket(bucket: { endpoint: string; region: string; name: string; access_key: string; secret_key: string }, passphrase: string) {
+    return this.request<BucketInfo>("/v1/bucket", { method: "PUT", body: JSON.stringify({ bucket, passphrase }) });
+  }
+  replaceBucketKey(access_key: string, secret_key: string) {
+    return this.request<BucketInfo>("/v1/bucket/key", { method: "PUT", body: JSON.stringify({ access_key, secret_key }) });
+  }
+  setBucketPassphrase(passphrase: string) {
+    return this.request<BucketInfo>("/v1/bucket/passphrase", { method: "PUT", body: JSON.stringify({ passphrase }) });
+  }
+  checkBucketPassphrase(passphrase: string) {
+    return this.request<{ ok: boolean }>("/v1/bucket/passphrase/check", { method: "POST", body: JSON.stringify({ passphrase }) });
+  }
 
   listSessions() {
     return this.request<BrowserSession[]>("/v1/sessions");

@@ -143,6 +143,20 @@ The Config page has three tabs.
 
 The API is `GET /v1/config/explain`, and `PUT` and `DELETE` on `/v1/config/user/{key}` and `/v1/config/machine/{key}` (`?on=<machine>` for one machine's own). In the CLI, use `hutch config explain`, `set` and `unset`.
 
+## Backups
+
+The **Backups** tab of the Machines page is for admins.
+
+Without a bucket, **Set up backups** takes two steps. First pick the provider (AWS S3, Cloudflare R2, or another S3-compatible one) and give the bucket's name and access key. Then type a [recovery passphrase](backups.md#the-recovery-passphrase) twice and tick that you've saved it. Hutch doesn't store it, and without it nobody can read the backups. If a check fails, the dialog says why and keeps what you typed. [What setup checks](backups.md#what-setup-checks) is the same as in the CLI.
+
+A browser can't save the bucket's details for a restore: run `hutch machine bucket` once on your computer.
+
+With a bucket, the tab has:
+
+- **Replace key:** give the machine a new access key, then revoke the old one at your provider. Run `hutch machine bucket` on your computers, whose saved details hold the old key.
+- **Change passphrase:** you don't need the old one. Saved details on your computers still open with it, so run `hutch machine bucket` there. If it leaked, replace the access key too.
+- **Check passphrase:** says whether the one you have is right.
+
 ## Everything else
 
 - **Machines:** each machine's role, state, and room, and how many more boxes of each size fit on it. A machine folds to its header; with more than three they start folded, and the browser remembers the ones you fold or open. Admins can also upgrade the machines, hand the lead to another one (**Make lead**), and open three more tabs: **Backups** has the backup bucket, how many boxes, snapshots and template versions are [backed up](backups.md#knowing-backups-work), and its clean-up, **Tailscale** the lead's own node, and **Doctor** the checks, with the ones to act on first. A tab's name shows when its bucket or checks have a problem. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).

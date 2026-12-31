@@ -179,6 +179,8 @@ func printBucketStatus(info api.BucketInfo) {
 	lock := "off"
 	if info.ObjectLock {
 		lock = "enabled"
+	} else if info.Versioning == "unknown" {
+		lock = "unknown"
 	}
 	lastUpload := "none"
 	if info.LastUpload != nil && !info.LastUpload.IsZero() {
