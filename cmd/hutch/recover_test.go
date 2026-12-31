@@ -76,7 +76,7 @@ esac
 	}{
 		{"old access key", with(func(c *bucket.Config) { c.AccessKey = "old-key" }), pass, pass, "the bucket refused the access key"},
 		{"old passphrase", current, "the old passphrase", "the old passphrase", "bucket fake doesn't open: wrong recovery passphrase"},
-		{"saved file doesn't open", current, "the old passphrase", pass, "saved on this computer, doesn't open"},
+		{"saved file doesn't open", current, "the old passphrase", pass, "If you mistyped the passphrase, press Ctrl+C and run this again."},
 		{"bucket refuses connections", with(func(c *bucket.Config) { c.Endpoint = closed.URL }), pass, pass, "can't reach bucket fake"},
 		{"bucket doesn't answer", with(func(c *bucket.Config) { c.Endpoint = silent.URL }), pass, pass, "can't reach bucket fake"},
 		{"no backup in the bucket", with(func(c *bucket.Config) { c.Name = "other" }), pass, pass, "there's no Hutch backup in bucket other"},

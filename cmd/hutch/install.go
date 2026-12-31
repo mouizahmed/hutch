@@ -1098,7 +1098,7 @@ func recoverBucket(ctx context.Context) (bucket.Config, string, error) {
 			return cfg, "", err
 		}
 		if cfg, err = openRecovery(data, pass); err != nil {
-			fmt.Printf("  ! %s, saved on this computer, doesn't open: %v.\n", recoveryPath(), err)
+			fmt.Printf("  ! %s, saved on this computer, doesn't open: %v.\n    If you mistyped the passphrase, press Ctrl+C and run this again.\n", recoveryPath(), err)
 		} else if err = checkPassphrase(ctx, cfg, pass); err != nil {
 			fmt.Printf("  ! The details saved on this computer don't work: %v.\n", err)
 		} else {
