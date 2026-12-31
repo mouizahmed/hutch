@@ -81,46 +81,53 @@ func TestPassphraseChangeKeepsOtherBucket(t *testing.T) {
 	}
 }
 
-// Stopped after any request to the bucket, a change leaves one of the two
-// passphrases working, and a retry finishes it.
+// Stopped after any request to the bucket, a change leaves the old passphrase
+// working, and a retry finishes it.
 func TestPassphraseChangeCutOffAtEveryStep(t *testing.T) {
-	for stop := 0; ; stop++ {
-		var mu sync.Mutex
-		left := -1
-		fake := servedBucket(t, func(w http.ResponseWriter, _ *http.Request) bool {
-			mu.Lock()
-			defer mu.Unlock()
-			if left == 0 {
-				http.Error(w, "cut off", http.StatusForbidden)
-				return true
-			}
-			left--
-			return false
-		})
-		cutAfter := func(n int) {
-			mu.Lock()
-			left = n
-			mu.Unlock()
+	var mu sync.Mutex
+	left := -1
+	fake := servedBucket(t, func(w http.ResponseWriter, _ *http.Request) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if left == 0 {
+			http.Error(w, "cut off", http.StatusForbidden)
+			return true
 		}
-		s := startIn(t, t.TempDir())
-		if err := setUpBucket(t, s, fake.Config, setupPassphrase); err != nil {
+		left--
+		return false
+	})
+	cutAfter := func(n int) {
+		mu.Lock()
+		left = n
+		mu.Unlock()
+	}
+	s := startIn(t, t.TempDir())
+	if err := setUpBucket(t, s, fake.Config, setupPassphrase); err != nil {
+		t.Fatal(err)
+	}
+	// Unchanged bytes still open with the old passphrase, without deriving its
+	// key again: each derivation takes 256 MiB.
+	keys := func() string {
+		b, err := s.vault.Load().bucket.Get(t.Context(), "server/master")
+		if err != nil {
 			t.Fatal(err)
 		}
+		return string(b)
+	}
+	before := keys()
+	for stop := 0; ; stop++ {
 		cutAfter(stop)
 		err := s.setPassphrase(t.Context(), api.BucketPassphraseParams{Passphrase: changedPassphrase})
 		cutAfter(-1)
 		if err == nil {
-			return
+			break
 		}
-		if err := opensWith(t, fake, setupPassphrase); err != nil {
-			t.Fatalf("stopped at request %d: %v", stop, err)
+		if keys() != before {
+			t.Fatalf("stopped at request %d: the bucket's keys changed", stop)
 		}
-		if err := s.setPassphrase(t.Context(), api.BucketPassphraseParams{Passphrase: changedPassphrase}); err != nil {
-			t.Fatalf("retry after a stop at request %d: %v", stop, err)
-		}
-		if err := opensWith(t, fake, changedPassphrase); err != nil {
-			t.Fatalf("retry after a stop at request %d: %v", stop, err)
-		}
+	}
+	if err := opensWith(t, fake, changedPassphrase); err != nil {
+		t.Fatal(err)
 	}
 }
 
