@@ -67,6 +67,7 @@ test("groupSettings filters and keeps internal settings apart", () => {
   assert.ok(all);
   assert.deepEqual(all.rows.map((s) => s.key), ["a.one"]);
   assert.deepEqual(all.internal.map((s) => s.key), ["a.two"]);
+  assert.equal(all.changed, 1);
   assert.deepEqual(groupSettings(list, "", true).flatMap((s) => s.rows), []);
   assert.deepEqual(groupSettings(list, "ONE DOC", false).flatMap((s) => s.internal), []);
   assert.deepEqual(groupSettings(list, "nothing", false), []);

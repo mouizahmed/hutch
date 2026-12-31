@@ -10,7 +10,7 @@ export function PageTabs<T extends string>({
   children,
 }: {
   label: string;
-  tabs: readonly (readonly [id: T, title: string])[];
+  tabs: readonly (readonly [id: T, title: ReactNode])[];
   active: T;
   onChange: (tab: T) => void;
   children?: ReactNode;

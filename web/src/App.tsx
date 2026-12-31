@@ -130,21 +130,10 @@ function currentLocation() {
   return parseLocation(window.location);
 }
 
-function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | undefined }) {
+function HutchLogo({ className }: { className: string }) {
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 1184 300"
-      fill="currentColor"
-      role="img"
-      aria-label="hutch"
-      className={className}
-    >
-      <path d="M0 0H61V79H192V115H225V300H164V137H61V300H0Z" />
-      <path d="M271 79H332V239H432V79H493V266H460V300H303V266H271Z" />
-      <path d="M565 23H625V79H705V137H625V239H686V300H597V266H565V137H522V79H565Z" />
-      <path d="M767 79H930V137H793V239H925V300H766V266H734V115H767Z" />
-      <path d="M973 0H1034V79H1149V115H1183V300H1122V137H1034V300H973Z" />
+    <svg viewBox="0 0 100 100" fill="currentColor" role="img" aria-label="Hutch" className={className}>
+      <path d="M2 38L32 8H58V22L36 44V72L16 92H2ZM98 62L68 92H42V78L64 56V28L84 8H98Z" />
     </svg>
   );
 }
@@ -908,7 +897,7 @@ export function App() {
       <div className="flex min-h-dvh items-center justify-center bg-bg p-4 text-ink">
         <div className="w-full max-w-[400px] rounded-[2px] border border-line-2 bg-surface p-6">
           <div className="mb-6 flex items-center text-ink">
-            <HutchWordmark className="h-10 w-auto" />
+            <HutchLogo className="h-12 w-auto" />
           </div>
           <p className="mb-4 text-ui-body text-ink-2">
             Run <code className="font-mono text-ink">hutch web</code> for a one-time login link, or paste an API key below to start an HttpOnly browser session.
@@ -954,18 +943,19 @@ export function App() {
     return b.machine || !name ? b : { ...b, machine: name };
   };
   const countSkeleton = <SkeletonLine width="22px" className="h-[11px]" />;
+  const fleetMenu = (
+    <FleetMenu
+      workers={workers}
+      loaded={fleetLoaded}
+      onManage={() => navigate({ page: "machines" })}
+      onAddMachine={() => {
+        setMobileNavOpen(false);
+        setOverlay({ kind: "addMachine" });
+      }}
+    />
+  );
   const sidebarContent = (
     <div className="flex flex-1 flex-col">
-      <FleetMenu
-        workers={workers}
-        loaded={fleetLoaded}
-        onManage={() => navigate({ page: "machines" })}
-        onAddMachine={() => {
-          setMobileNavOpen(false);
-          setOverlay({ kind: "addMachine" });
-        }}
-      />
-
       {/* Navigation */}
       <nav className="flex flex-1 flex-col gap-0.5 px-2 pt-2">
         <NavItem
@@ -1035,7 +1025,7 @@ export function App() {
           </div>
         ) : session.auth_method === "tailscale" && session.tailscale ? (
           <PreviewTrigger delay={150}>
-            <Button className="inset-focus block w-full cursor-default rounded-[2px] px-2 py-2.5 text-left data-hovered:bg-surface-2">
+            <Button className="inset-focus block w-full cursor-default rounded-[2px] px-2 py-2.5 text-left data-hovered:bg-surface-3">
               <span className="block text-ui-caption tracking-[0.06em] text-ink-3 uppercase">Tailscale</span>
               <span className="block truncate text-ui-meta text-ink">{tailscaleName(session.tailscale)}</span>
             </Button>
@@ -1067,7 +1057,7 @@ export function App() {
         )}
 
         <div className="border-t border-line py-1">
-          <div className="flex overflow-hidden rounded-[2px] border border-line-2 bg-bg" role="group" aria-label="Theme">
+          <div className="flex overflow-hidden rounded-[2px] border border-line-2" role="group" aria-label="Theme">
             {(
               [
                 ["light", "Light", <Sun key="sun" className="h-5 w-5" />],
@@ -1080,7 +1070,7 @@ export function App() {
                 onClick={() => setTheme(t)}
                 aria-pressed={theme === t}
                 className={`inset-focus flex h-10 flex-1 items-center justify-center gap-2 text-ui-meta ${
-                  theme === t ? "bg-surface-2 font-medium text-ink" : "text-ink-3 hover:text-ink"
+                  theme === t ? "bg-surface-3 font-medium text-ink" : "text-ink-3 hover:text-ink"
                 }`}
               >
                 {icon}
@@ -1107,7 +1097,7 @@ export function App() {
       <div className="-ml-2.5 flex">
         <IconButton icon={mobileNavOpen ? <X /> : <Menu />} label="Menu" onClick={() => setMobileNavOpen((v) => !v)} />
       </div>
-      <HutchWordmark className="h-5.5 w-auto text-ink" />
+      <HutchLogo className="h-7 w-auto" />
     </header>
   );
 
@@ -1115,24 +1105,26 @@ export function App() {
     <Environments.Provider value={environmentsByID}>
     <div className="grid min-h-dvh grid-cols-1 bg-bg text-ink md:grid-cols-[248px_minmax(0,1fr)]">
       {/* Desktop full-height sticky sidebar */}
-      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side pt-6 md:block">
+      <aside className="sidebar sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side pt-4 md:block">
         <div className="flex min-h-full flex-col">
-          <button
-            type="button"
-            onClick={() => navigate({ page: "boxes" })}
-            className="mb-5 block w-full px-4 text-left text-ink"
-          >
-            <HutchWordmark className="h-auto w-full" />
-          </button>
+          <div className="flex items-center gap-3 pr-2 pl-4">
+            <button type="button" onClick={() => navigate({ page: "boxes" })} className="shrink-0">
+              <HutchLogo className="h-10 w-auto" />
+            </button>
+            <div className="min-w-0 flex-1">{fleetMenu}</div>
+          </div>
           {sidebarContent}
         </div>
       </aside>
 
       {/* Small-screen menu */}
       {mobileNavOpen && (
-        <SidePanel label="Menu" side="left" onClose={() => setMobileNavOpen(false)} className="w-[248px] bg-side!">
+        <SidePanel label="Menu" side="left" onClose={() => setMobileNavOpen(false)} className="sidebar w-[248px] bg-side!">
           {mobileBar}
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-5">{sidebarContent}</div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-5">
+            <div className="mx-2">{fleetMenu}</div>
+            {sidebarContent}
+          </div>
         </SidePanel>
       )}
 
@@ -1242,6 +1234,8 @@ export function App() {
 
           {route.page === "machines" && (
             <MachinesPage
+              tab={route.tab}
+              onTab={(tab) => navigate({ page: "machines", tab })}
               loaded={fleetLoaded}
               workers={workers}
               boxes={boxes}
@@ -1610,8 +1604,8 @@ function NavItem({
       onClick={onClick}
       className={`inset-focus flex h-11 w-full items-center gap-3 rounded-[2px] px-2 text-left text-ui-body transition ${
         active
-          ? "bg-surface-2 font-medium text-ink"
-          : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+          ? "bg-surface-3 font-medium text-ink"
+          : "text-ink-2 hover:bg-surface-3 hover:text-ink"
       }`}
     >
       <span className={active ? "text-ink" : "text-ink-2"}>{icon}</span>

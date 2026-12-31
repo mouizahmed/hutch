@@ -75,16 +75,17 @@ export function resetTarget(s: ConfigSetting, machine: string): SettingTarget | 
   return { layer: "machine", on: isMachineOverrideSetting(s) ? machine : undefined };
 }
 
-/** The settings that match, by section, each with its internal ones apart. */
+/** The settings that match, by section, each with its internal ones apart and how many of both are changed. */
 export function groupSettings(settings: readonly ConfigSetting[], query: string, changedOnly: boolean) {
   const q = query.trim().toLowerCase();
-  const sections = new Map<string, { title: string; rows: ConfigSetting[]; internal: ConfigSetting[] }>();
+  const sections = new Map<string, { title: string; rows: ConfigSetting[]; internal: ConfigSetting[]; changed: number }>();
   for (const s of settings) {
     if (changedOnly && s.layer === "default") continue;
     if (q && !`${s.key} ${s.schema?.doc ?? ""} ${settingText(s.value)}`.toLowerCase().includes(q)) continue;
     const title = s.schema?.section ?? "";
-    const section = sections.get(title) ?? { title, rows: [], internal: [] };
+    const section = sections.get(title) ?? { title, rows: [], internal: [], changed: 0 };
     sections.set(title, section);
+    if (s.layer !== "default") section.changed++;
     (s.schema?.internal ? section.internal : section.rows).push(s);
   }
   return [...sections.values()];

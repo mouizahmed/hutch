@@ -21,10 +21,11 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { boxStateDot, threadStateDot, unsavedWork } from "../lib/states";
+import { boxStateDot, count, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
 import { useProfileAgents, useProfiles } from "../lib/hooks";
 import { ActionButton, IconButton } from "./Buttons";
+import { LineCounts } from "./LineCounts";
 import { ActionItem, ActionMenu } from "./Menus";
 import { NetworkCard } from "./NetworkCard";
 import { PageTabs, TabSection } from "./PageTabs";
@@ -282,7 +283,7 @@ export function BoxDetailPage({
                 <>
                   <Plug className="h-5 w-5 text-ink-2" />
                   Connect
-                  <ChevronDown className="h-5 w-5 text-ink-2" />
+                  <ChevronDown className="h-5 w-5 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
                 </>
               }
             >
@@ -368,8 +369,9 @@ export function BoxDetailPage({
             {hasGit ? (
               <>
                 <span className="break-all text-ink-2">{box.branch || "no branch"}</span>
-                {unsavedWork(box) && ` · ${unsavedWork(box)}`}
-                {(!!box.added || !!box.removed) && ` (+${box.added ?? 0} -${box.removed ?? 0})`}
+                {!!box.changes && ` · ${count(box.changes, "file")} changed`}
+                <LineCounts added={box.added} removed={box.removed} />
+                {!!box.unpushed && ` · ${count(box.unpushed, "commit")} not pushed`}
               </>
             ) : (
               "No repository"
@@ -426,7 +428,7 @@ export function BoxDetailPage({
                   <>
                     <Plus className="h-5 w-5 text-ink-2" />
                     New thread
-                    <ChevronDown className="h-5 w-5 text-ink-2" />
+                    <ChevronDown className="h-5 w-5 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
                   </>
                 }
               >

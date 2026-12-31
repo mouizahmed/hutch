@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Button, Cell } from "react-aria-components";
 import { api, APIError, errText, type PushDevice } from "../lib/api";
 import { useLoad } from "../lib/hooks";
-import { SkeletonList } from "./Loading";
+import { DataRow, DataTable } from "./DataTable";
 import {
   browserPushEnv,
   currentSubscription,
@@ -14,11 +15,25 @@ import {
 const button =
   "ui-button-secondary px-4 disabled:opacity-40";
 
+// A phone has room for a row's name and its button; the rest goes under the name.
+const wide = "max-md:hidden";
+
 function when(iso: string | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "never";
 }
 
-export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => void; refresh: number }) {
+/** The devices the console notifies. The action goes beside its own button, the children under the table. */
+export function PushDevices({
+  onNotify,
+  refresh,
+  action,
+  children,
+}: {
+  onNotify: (msg: string) => void;
+  refresh: number;
+  action: ReactNode;
+  children: ReactNode;
+}) {
   const [load, reload] = useLoad(() => api.getPush(), [refresh], "Failed to read the push devices");
   const info = load.data;
   const [support] = useState(() => pushSupport(browserPushEnv()));
@@ -84,76 +99,82 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
   };
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="min-w-0 text-ui-body text-ink-2">
-          Get told when an agent wants you or finishes, even with the console closed.
-        </p>
-        {support === "ok" &&
-          (subscribedHere && thisId ? (
-            <button type="button" disabled={busy} onClick={() => void remove(thisId)} className={button}>
-              {busy ? "Working..." : "Stop notifying this device"}
-            </button>
-          ) : (
+    <section>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-ui-section font-medium">Notifications</h2>
+        <div className="flex flex-wrap gap-2">
+          {support === "ok" && !subscribedHere && (
             <button type="button" disabled={busy || !info} onClick={() => void enable()} className={button}>
               {busy ? "Working..." : "Notify this device"}
             </button>
-          ))}
+          )}
+          {action}
+        </div>
       </div>
+      <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
+        {support === "insecure" && (
+          <div className="px-5 py-3.5 text-ui-meta text-ink-2">
+            Browsers allow notifications only on HTTPS pages (or localhost). To get them on a phone, open the console over
+            HTTPS: turn on HTTPS certificates for your tailnet so the lead&apos;s Tailscale node serves{" "}
+            <code className="font-mono text-ink">https://hutch-&lt;machine&gt;.&lt;tailnet&gt;.ts.net/</code>, or put
+            the console behind a reverse proxy with a certificate.
+          </div>
+        )}
+        {support === "ios-install" && (
+          <div className="px-5 py-3.5 text-ui-meta text-ink-2">
+            On iPhone and iPad, notifications work only from the Home Screen app: tap Share, then Add to Home Screen,
+            open Hutch from there, and come back to this page.
+          </div>
+        )}
+        {support === "unsupported" && (
+          <div className="px-5 py-3.5 text-ui-meta text-ink-2">
+            This browser doesn&apos;t support push notifications.
+          </div>
+        )}
+        {(error ?? (info && load.status === "error" ? load.error : null)) && (
+          <div role="alert" className="px-5 py-3.5 text-ui-meta text-err">
+            {error ?? (load.status === "error" ? load.error : null)}
+          </div>
+        )}
 
-      {support === "insecure" && (
-        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
-          Browsers allow notifications only on HTTPS pages (or localhost). To get them on a phone, open the console over
-          HTTPS: turn on HTTPS certificates for your tailnet so the lead&apos;s Tailscale node serves{" "}
-          <code className="font-mono text-ink">https://hutch-&lt;machine&gt;.&lt;tailnet&gt;.ts.net/</code>, or put
-          the console behind a reverse proxy with a certificate.
-        </div>
-      )}
-      {support === "ios-install" && (
-        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
-          On iPhone and iPad, notifications work only from the Home Screen app: tap Share, then Add to Home Screen,
-          open Hutch from there, and come back to this page.
-        </div>
-      )}
-      {support === "unsupported" && (
-        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
-          This browser doesn&apos;t support push notifications.
-        </div>
-      )}
-      {(error ?? (load.status === "error" ? load.error : null)) && (
-        <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
-          {error ?? (load.status === "error" ? load.error : null)}
-        </div>
-      )}
-
-      {!info && load.status === "loading" && <SkeletonList rows={1} rowClassName="px-3.5 py-4" className="mt-3 border border-line bg-bg" />}
-      {devices.length > 0 && (
-        <ul className="mt-3 divide-y divide-line rounded-[2px] border border-line bg-bg">
+        <DataTable
+          label="Notified devices"
+          bordered={false}
+          columns={[
+            { header: "Device" },
+            { header: "Service", className: wide },
+            { header: "Last push", className: wide },
+            { header: "Actions", srOnly: true, right: true },
+          ]}
+          loading={load.status === "loading" && !info}
+          skeletonRows={1}
+          empty={devices.length === 0 ? (load.status === "error" ? load.error : "No devices. One you add is told when an agent wants you or finishes, even with the console closed.") : null}
+        >
           {devices.map((d) => (
-            <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="min-w-0 text-ui-body">
+            <DataRow key={d.id}>
+              <Cell>
                 <div className="text-ink">
                   {d.name}
-                  {d.id === thisId && <span className="ml-2 text-ui-meta text-ink-3">(this device)</span>}
+                  {d.id === thisId && <span className="ml-2 text-ui-meta whitespace-nowrap text-ink-3">(this device)</span>}
                 </div>
-                <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
-                  {d.service} · last push {when(d.last_at)}
+                <div className="font-mono text-ui-caption break-words text-ink-3 md:hidden">
+                  <div>{d.service}</div>
+                  <div>last push {when(d.last_at)}</div>
                 </div>
-                {d.last_error && <div className="mt-0.5 break-words text-ui-meta text-err">{d.last_error}</div>}
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                aria-label={`Stop notifying ${d.name}`}
-                onClick={() => void remove(d.id)}
-                className="ui-button-secondary px-3 disabled:opacity-40"
-              >
-                Remove
-              </button>
-            </li>
+                {d.last_error && <div className="mt-0.5 text-ui-meta break-words text-err">{d.last_error}</div>}
+              </Cell>
+              <Cell className={`font-mono text-ui-meta text-ink-2 ${wide}`}>{d.service}</Cell>
+              <Cell className={`text-ui-meta text-ink-2 ${wide}`}>{when(d.last_at)}</Cell>
+              <Cell className="text-right">
+                <Button isDisabled={busy} aria-label={`Stop notifying ${d.name}`} onPress={() => void remove(d.id)} className={button}>
+                  Remove
+                </Button>
+              </Cell>
+            </DataRow>
           ))}
-        </ul>
-      )}
-    </div>
+        </DataTable>
+        {children}
+      </div>
+    </section>
   );
 }

@@ -1464,12 +1464,12 @@ function WorktreePicker({
         aria-haspopup="menu"
         aria-expanded={open}
         title="The checkout this page shows: the box's main one or a worktree"
-        className={`inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-3 text-ui-body font-medium text-ink-2 hover:border-line-2 hover:bg-bg hover:text-ink ${open ? "border-line-2 bg-bg" : "border-transparent"}`}
+        className={`group inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-3 text-ui-body font-medium text-ink-2 hover:border-line-2 hover:bg-bg hover:text-ink ${open ? "border-line-2 bg-bg" : "border-transparent"}`}
       >
         <Folder className="h-6 w-6" />
         <span className="max-w-[200px] truncate">{wt ? folderName(wt) : "Main checkout"}</span>
         {!wt && extra > 0 && <span className="font-mono text-ui-caption text-ink-3">+{extra}</span>}
-        <ChevronDown className="h-4 w-4 text-ink-2" />
+        <ChevronDown className="h-4 w-4 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
       </button>
       {open && (
         <div className="absolute top-full left-0 sm:right-0 sm:left-auto z-30 mt-1 w-[min(380px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">
@@ -1629,11 +1629,11 @@ function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: str
         aria-expanded={open}
         title="Start a thread in this worktree"
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-3 text-ui-body font-medium text-ink-2 hover:border-line-2 hover:bg-bg hover:text-ink ${open ? "border-line-2 bg-bg" : "border-transparent"}`}
+        className={`group inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-3 text-ui-body font-medium text-ink-2 hover:border-line-2 hover:bg-bg hover:text-ink ${open ? "border-line-2 bg-bg" : "border-transparent"}`}
       >
         <Terminal className="h-6 w-6" />
         {starting ? "Starting..." : "Start here"}
-        <ChevronDown className="h-4 w-4 text-ink-2" />
+        <ChevronDown className="h-4 w-4 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
       </button>
       {open && (
         <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[220px] sm:right-0 sm:left-auto rounded-[2px] border border-line-2 bg-bg py-1 font-sans shadow-lg">
@@ -1774,11 +1774,11 @@ function BranchPicker({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`-ml-2 inline-flex h-8 items-center gap-2 rounded-[2px] px-2 font-mono text-ui-section font-medium text-ink hover:bg-surface-2 ${open ? "bg-surface-2" : ""}`}
+        className={`group -ml-2 inline-flex h-8 items-center gap-2 rounded-[2px] px-2 font-mono text-ui-section font-medium text-ink hover:bg-surface-2 ${open ? "bg-surface-2" : ""}`}
       >
         <Branch className="h-5 w-5 shrink-0 text-ink-2" />
         <span className="max-w-[230px] truncate sm:max-w-[420px]">{label}</span>
-        <ChevronDown className="h-5 w-5 text-ink-2" />
+        <ChevronDown className="h-5 w-5 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
       </button>
       {open && (
         <div className="absolute top-full left-0 z-30 mt-1 w-[min(340px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">

@@ -78,7 +78,7 @@ hutch machine tailnet                      # its state, MagicDNS name, addresses
 hutch web                                  # a sign-in link, including one on the tailnet
 ```
 
-The Machines page of the console does the same for admins: connect by approval link or auth key, see the state and the URL to open on a phone, and disconnect.
+The **Tailscale** tab of the console's Machines page does the same for admins: connect by approval link or auth key, see the state and the URL to open on a phone, and disconnect.
 
 - **Name.** The node joins as `hutch-<machine>`. The console is at `http://hutch-<machine>.<tailnet>.ts.net:7420/` (the port of `api.listen`, 7420 when it isn't set). Previews are on the next port, as on `api.listen`, and on each box's own port (see [Preview addresses](#preview-addresses)). The node's MagicDNS name and short name pass the host check without adding them to `api.hosts`.
 - **HTTPS.** If your tailnet has MagicDNS and HTTPS certificates on (Tailscale admin console, DNS page), the node also serves the console and `/v1` at `https://hutch-<machine>.<tailnet>.ts.net/`, on port 443, with a certificate the tailnet issues. `hutch machine tailnet`, `hutch web` and the Tailscale panel then show that URL. Phones need it to install the console and get [push notifications](console.md#notifications-on-your-phone). The HTTP port keeps working. Preview ports answer HTTP and HTTPS alike, so a console opened over HTTPS gets HTTPS previews. Without certificates, as on most Headscale servers, the node serves HTTP only, and starts HTTPS within a minute of them being turned on. The certificate's name is published in the public Certificate Transparency logs.

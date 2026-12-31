@@ -9,6 +9,7 @@ import { boxStateDot, count } from "../lib/states";
 import { ActionButton } from "./Buttons";
 import { DataRow, DataTable } from "./DataTable";
 import { SearchInput, useFilter } from "./Filter";
+import { LineCounts } from "./LineCounts";
 import { Spinner } from "./Loading";
 import {
   AgentIcon,
@@ -199,8 +200,7 @@ function Changes({ box: b }: { box: Box }) {
   return (
     <>
       {!!b.changes && count(b.changes, "file")}
-      {!!b.added && <span className="text-[var(--add-text)]"> +{b.added}</span>}
-      {!!b.removed && <span className="text-[var(--del-text)]"> -{b.removed}</span>}
+      <LineCounts added={b.added} removed={b.removed} />
       {!!b.changes && !!b.unpushed && ", "}
       {!!b.unpushed && `${b.unpushed} unpushed`}
     </>
