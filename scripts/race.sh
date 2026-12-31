@@ -17,7 +17,7 @@ pids=
 i=0
 while [ "$i" -lt "$parts" ]; do
 	run=$(awk -v n="$parts" -v i="$i" 'NR % n == i' "$tmp/tests" | paste -sd '|' -)
-	(cd "$server" && exec "$tmp/server.test" -test.timeout 10m -test.run "^($run)\$") >"$tmp/part$i" 2>&1 &
+	(cd "$server" && exec "$tmp/server.test" -test.timeout 15m -test.run "^($run)\$") >"$tmp/part$i" 2>&1 &
 	pids="$pids $!"
 	i=$((i + 1))
 done

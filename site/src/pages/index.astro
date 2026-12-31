@@ -18,7 +18,7 @@ import consoleShot from '../../../docs/assets/console.png';
     <InstallCommand />
     <p class="lede">Hutch clones boxes from a template of your project's environment, keeps terminals running when you disconnect, and sleeps idle boxes — on a Linux machine you rent or own.</p>
     <p class="muted">Firecracker microVMs where there's KVM. gVisor everywhere else.</p>
-    <p class="muted">Works with Claude Code, Codex and OpenCode. Others via a TOML adapter.</p>
+    <p class="muted">Works with Claude Code, Codex, OpenCode, Antigravity and pi.</p>
     <p class="open">Open source. Apache 2.0 licensed. <a href="https://github.com/mouizahmed/hutch">Star on GitHub ↗</a></p>
     <p class="open">Early software, not yet independently reviewed. <a href="https://github.com/mouizahmed/hutch/blob/main/docs/security.md">Security model ↗</a></p>
   </div>
@@ -52,7 +52,7 @@ import consoleShot from '../../../docs/assets/console.png';
     </div>
     <figure class="shot">
       <Image src={consoleShot} widths={[800, 1400, 2000]} sizes="(max-width: 800px) 100vw, 66vw" alt="The Boxes page in the Hutch console, showing a box and its terminal." />
-      <figcaption>The console: every project, box, and terminal, across your machines.</figcaption>
+      <figcaption>The console: every environment, box, and terminal, across your machines.</figcaption>
     </figure>
   </section>
 
@@ -63,12 +63,13 @@ import consoleShot from '../../../docs/assets/console.png';
         <h3>Set up a machine.</h3>
         <p>Any x86_64 Linux server you reach over SSH. Setup installs everything, and offers backups to an S3-compatible bucket.</p>
         <pre><code><span class="prompt">$</span> hutch setup my-server
-<span class="prompt">$</span> hutch login claude gh</code></pre>
+<span class="prompt">$</span> hutch login anthropic</code></pre>
       </li>
       <li>
         <h3>Describe your project.</h3>
-        <p>Your agent writes the recipe in <code>.hutch/</code>: a Dockerfile, services, and a script that proves the project works. The published result is every box’s starting point.</p>
+        <p>Your agent writes the recipe: a Dockerfile, services, and a script that proves the project works. The published result is every box’s starting point.</p>
         <pre><code><span class="prompt">$</span> hutch init
+<span class="prompt">$</span> hutch env recipe import my-app --template-box
 <span class="prompt">$</span> hutch template publish</code></pre>
       </li>
       <li>

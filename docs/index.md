@@ -6,13 +6,13 @@ description: "What Hutch is, what you need, and where to start."
 
 Hutch gives every coding agent its own computer, on a Linux machine you rent or own. Each agent works in a box: an isolated machine cloned from a template of your environment's setup, with its own files, processes, and services. Terminals keep running when you disconnect, and idle boxes sleep until you come back.
 
-These guides describe Hutch v0.2.5. Hutch is early software and has not had an independent security review; read the [security model](security.md) before giving boxes access to anything you care about.
+These guides describe Hutch v0.3.0. Hutch is early software and has not had an independent security review; read the [security model](security.md) before giving boxes access to anything you care about.
 
 ## What you need
 
 - **A computer** running Linux, macOS, or Windows, for the `hutch` command and a browser for the web console.
 - **A Linux machine** you reach over SSH, where the boxes run: x86_64, systemd, kernel 6.1 or newer, and passwordless sudo. Machines with KVM run boxes as Firecracker microVMs; other machines use gVisor sandboxes.
-- **An agent CLI** with its own login: Claude Code, Codex and OpenCode are built in. Other agents work through a TOML adapter.
+- **An agent CLI** with its own login: Claude Code, Codex, OpenCode, Antigravity and pi are built in.
 - Optionally, **an S3-compatible bucket** for backups. Without one, losing the machine loses its boxes.
 
 See [install and requirements](install.md) for the details.

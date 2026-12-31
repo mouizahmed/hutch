@@ -1,9 +1,9 @@
 ---
 title: "Agents, logins, and MCPs"
-description: "Sign agents in, bring your config and MCP servers into boxes, and add other agents."
+description: "Sign agents in, choose providers and models, and bring your config and MCP servers into boxes."
 ---
 
-Hutch runs each agent's own CLI in a box, as you would on your computer. This page covers signing agents in, bringing your agent config and MCP servers into boxes, and adding an agent Hutch doesn't know. Antigravity CLI (`agy`), Claude Code, Codex, OpenCode, pi, and the GitHub CLI are built in.
+Hutch runs each agent's own CLI in a box, as you would on your computer. This page covers signing agents in, and bringing your agent config and MCP servers into boxes. Antigravity CLI (`agy`), Claude Code, Codex, OpenCode, pi, and the GitHub CLI are built in.
 
 ## Log in
 

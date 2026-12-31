@@ -22,7 +22,7 @@ Two variables change what it installs:
 
 ```sh
 curl -fsSL https://github.com/mouizahmed/hutch/releases/latest/download/install.sh \
-  | HUTCH_VERSION=v0.2.4 sh
+  | HUTCH_VERSION=v0.3.0 sh
 curl -fsSL https://github.com/mouizahmed/hutch/releases/latest/download/install.sh \
   | HUTCH_INSTALL_DIR=/usr/local/bin sh
 ```
@@ -34,8 +34,8 @@ curl -fsSL https://github.com/mouizahmed/hutch/releases/latest/download/install.
 Download `hutch_<version>_windows_amd64.tar.gz` (or `_arm64`) from the [latest release](https://github.com/mouizahmed/hutch/releases/latest), check it against `checksums.txt`, and extract `hutch.exe` somewhere on your `PATH`:
 
 ```powershell
-(Get-FileHash hutch_v0.2.4_windows_amd64.tar.gz).Hash.ToLower()   # compare with checksums.txt
-tar -xzf hutch_v0.2.4_windows_amd64.tar.gz hutch.exe
+(Get-FileHash hutch_v0.3.0_windows_amd64.tar.gz).Hash.ToLower()   # compare with checksums.txt
+tar -xzf hutch_v0.3.0_windows_amd64.tar.gz hutch.exe
 ```
 
 Install Git for Windows and the OpenSSH client (an optional Windows feature). Native Windows has one limit: `hutch cloud` and `hutch local` move code between your computer and a box, but agent conversations stay on the side they started on.

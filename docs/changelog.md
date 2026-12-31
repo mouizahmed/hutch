@@ -4,10 +4,11 @@ sidebarTitle: "All releases"
 description: "What changed in each release, and the limitations that still apply."
 ---
 
-Each release's notes say what changed, how to upgrade, and the limitations that still apply. Upgrading is the same each time: run the installer again for the new CLI, then `hutch machine upgrade`. See [install](install.md#upgrading).
+Each release's notes say what changed, how to upgrade, and the limitations that still apply. To upgrade, run the installer again for the new CLI, then `hutch machine upgrade`; see [install](install.md#upgrading). v0.3.0 needs a [fresh setup](releases/v0.3.0.md#coming-from-v02) instead.
 
 | Version | Published (UTC) | |
 | --- | --- | --- |
+| [v0.3.0](releases/v0.3.0.md) | 2026-12-31 | The web console, environments, the HTTP API and MCP, five agents on any provider, and boxes that survive crashes |
 | [v0.2.5](releases/v0.2.5.md) | 2026-11-04 | Machine reset, missing-agent errors, accurate worker timestamps, and clearer cloud handoffs |
 | [v0.2.4](releases/v0.2.4.md) | 2026-11-04 | Line counts for each box's work in the TUI, a clearer Git view, and fixes found setting up a fresh pair of machines |
 | [v0.2.3](releases/v0.2.3.md) | 2026-11-04 | Fixes for backups and canceling commands; garbage collection needs conditional deletes |

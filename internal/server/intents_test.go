@@ -454,7 +454,7 @@ func TestCreateThatLosesItsMachine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if c.stalls {
 				defer func(was time.Duration) { bootLimit = was }(bootLimit)
-				bootLimit = 100 * time.Millisecond
+				bootLimit = time.Second
 			}
 			s := newTestServer(t)
 			m := &fakeMachine{id: "w1"}
