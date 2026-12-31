@@ -758,6 +758,16 @@ export interface BucketInfo {
     snapshots: BackupCount;
     template_versions: BackupCount;
   };
+  /** How many only the bucket left behind still has a backup of. */
+  keep_old?: number;
+  /** The bucket was just changed or disconnected, and hutchd has yet to restart. */
+  restarting?: boolean;
+}
+
+export interface BucketBlocker {
+  kind: string;
+  name: string;
+  reason: string;
 }
 
 export interface BackupCount {
@@ -1259,6 +1269,8 @@ export class APIError extends Error {
     public status: number,
     public code?: string,
     public deletePlan?: DeletePlan,
+    /** What's in the way of changing or disconnecting the bucket. */
+    public blockers?: BucketBlocker[],
   ) {
     super(message);
   }
@@ -1283,19 +1295,21 @@ function apiError(resp: Response, text: string): APIError {
   let msg = text && !text.trimStart().startsWith("<") ? text.trim() : `${resp.status} ${resp.statusText}`;
   let code: string | undefined;
   let deletePlan: DeletePlan | undefined;
+  let blockers: BucketBlocker[] | undefined;
   try {
-    const obj = JSON.parse(text) as { error?: string; code?: string } & Partial<DeletePlan>;
+    const obj = JSON.parse(text) as { error?: string; code?: string; blockers?: BucketBlocker[] } & Partial<DeletePlan>;
     if (resp.status === 409 && Array.isArray(obj.goes) && Array.isArray(obj.lost) && typeof obj.blocked === "string") {
       deletePlan = { goes: obj.goes, lost: obj.lost, blocked: obj.blocked };
       msg = obj.blocked || obj.lost.join(" ");
     }
     if (obj.error) msg = obj.error;
     code = obj.code;
+    blockers = obj.blockers;
   } catch {
     // not JSON: the text is the message
   }
   if ((resp.status === 401 || code?.startsWith("tailscale_")) && !resp.url.endsWith("/v1/session")) accessDoubted();
-  return new APIError(msg, resp.status, code, deletePlan);
+  return new APIError(msg, resp.status, code, deletePlan, blockers);
 }
 
 async function readOpStream(resp: Response, onEvent: (ev: OpStreamEvent) => void): Promise<OpStreamEvent | null> {
@@ -2012,8 +2026,11 @@ class HutchAPI {
   getBucket() {
     return this.request<BucketInfo>("/v1/bucket");
   }
-  setBucket(bucket: { endpoint: string; region: string; name: string; access_key: string; secret_key: string }, passphrase: string) {
-    return this.request<BucketInfo>("/v1/bucket", { method: "PUT", body: JSON.stringify({ bucket, passphrase }) });
+  setBucket(bucket: { endpoint: string; region: string; name: string; access_key: string; secret_key: string }, passphrase: string, replace = false) {
+    return this.request<BucketInfo>("/v1/bucket", { method: "PUT", body: JSON.stringify({ bucket, passphrase, replace }) });
+  }
+  disconnectBucket() {
+    return this.request<BucketInfo>("/v1/bucket", { method: "DELETE" });
   }
   replaceBucketKey(access_key: string, secret_key: string) {
     return this.request<BucketInfo>("/v1/bucket/key", { method: "PUT", body: JSON.stringify({ access_key, secret_key }) });

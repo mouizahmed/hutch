@@ -677,14 +677,16 @@ const cantSeeVersions = "This key can't see whether the bucket keeps old version
 func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 	v := s.vault.Load()
 	// A switch that waits for the restart answers for what it switched to.
-	if next := s.switched.Load(); next != nil {
+	next := s.switched.Load()
+	if next != nil {
 		v = nil
 		if next.Name != "" {
-			return api.BucketInfo{Configured: true, Healthy: true, Name: next.Name, Provider: bucketProvider(next.Endpoint), Endpoint: next.Endpoint, Region: next.Region, Warning: "Waiting for hutchd to restart: if it doesn't, restart it."}
+			return api.BucketInfo{Restarting: true, Configured: true, Healthy: true, Name: next.Name, Provider: bucketProvider(next.Endpoint), Endpoint: next.Endpoint, Region: next.Region, Warning: "Waiting for hutchd to restart: if it doesn't, restart it."}
 		}
 	}
 	if v == nil {
 		return api.BucketInfo{
+			Restarting: next != nil,
 			Configured: false,
 			Healthy:    false,
 			Warning:    "No backup bucket configured: losing this machine loses its boxes. Run hutch machine bucket.",

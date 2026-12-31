@@ -211,8 +211,8 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 			t.Errorf("%s before the restart = %v", name, err)
 		}
 	}
-	if got := s.bucketGet(t.Context()); got.Name != next.Config.Name {
-		t.Errorf("the answer names %q", got.Name)
+	if got := s.bucketGet(t.Context()); got.Name != next.Config.Name || !got.Restarting {
+		t.Errorf("before the restart: name %q, restarting %v", got.Name, got.Restarting)
 	}
 	wantLeft(t, s, old, next.Config.Name)
 	// Until the restart, a machine's upload to the old bucket still counts, so
@@ -244,6 +244,9 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 
 	// How many boxes only the old bucket has.
 	info := s.bucketGet(t.Context())
+	if info.Restarting {
+		t.Error("restarted, and still waiting for it")
+	}
 	if info.KeepOld != 1 || !strings.Contains(info.Warning, "Keep the old bucket") {
 		t.Errorf("keep_old %d, warning %q", info.KeepOld, info.Warning)
 	}
@@ -272,6 +275,9 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLeft(t, s, next, "")
+	if got := s.bucketGet(t.Context()); got.Configured || !got.Restarting {
+		t.Errorf("disconnected, before the restart: configured %v, restarting %v", got.Configured, got.Restarting)
+	}
 	s = wantSwitched(t, s, nil)
 	said := api.Box{Uploaded: 3}
 	s.fromWorker(&said)

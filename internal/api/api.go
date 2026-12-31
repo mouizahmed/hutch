@@ -329,6 +329,7 @@ type BucketInfo struct {
 	Warning    string     `json:"warning,omitempty" doc:"Warning when unconfigured, unreachable, or protection is off"`
 	Backups    *Backups   `json:"backups,omitempty" doc:"How much of what the machine keeps is in the bucket, from its own records"`
 	KeepOld    int        `json:"keep_old,omitempty" doc:"How many boxes, snapshots and template versions only the bucket left behind still has a backup of: keep it until this is gone"`
+	Restarting bool       `json:"restarting,omitempty" doc:"The bucket was just changed or disconnected, and hutchd has yet to restart"`
 }
 
 // Backups counts what's kept in a bucket. A running box has newer work than its

@@ -13,9 +13,14 @@ export type Load<T> =
 const kept = new Map<string, unknown>();
 
 /** useLoad fetches when the component mounts and when deps change; reload
- * fetches again. A failure shows as fallback when it has no message. With keepAs,
+ * fetches again, and put shows what a change answered with. A failure shows as fallback when it has no message. With keepAs,
  * the last result shows while the next visit's loads, until the page is reloaded. */
-export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallback: string, keepAs?: string): [Load<T>, () => Promise<void>] {
+export function useLoad<T>(
+  fetch: () => Promise<T>,
+  deps: DependencyList,
+  fallback: string,
+  keepAs?: string,
+): [Load<T>, () => Promise<void>, (data: T) => void] {
   const [load, setLoad] = useState<Load<T>>(() => ({ status: "loading", data: keepAs ? (kept.get(keepAs) as T | undefined) : undefined }));
   const fetchRef = useRef(fetch);
   fetchRef.current = fetch;
@@ -32,11 +37,19 @@ export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallba
       if (n === seq.current) setLoad((l) => ({ status: "error", error: errText(err, fallback), data: l.data }));
     }
   }, [fallback, keepAs]);
+  const put = useCallback(
+    (data: T) => {
+      seq.current++;
+      if (keepAs) kept.set(keepAs, data);
+      setLoad({ status: "ready", data });
+    },
+    [keepAs],
+  );
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
-  return [load, reload];
+  return [load, reload, put];
 }
 
 /** useProfiles is the credential profiles: null while loading, none when the caller can't list them. */

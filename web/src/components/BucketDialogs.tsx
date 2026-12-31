@@ -4,14 +4,24 @@ import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
 import { Spinner } from "./Loading";
 import { PixelCheck as Check } from "./PixelIcons";
-import { api, type BucketInfo } from "../lib/api";
-import { bucketConfig, bucketProvider, bucketProviders, passphraseProblem, type BucketForm } from "../lib/bucket";
+import { api, APIError, type BucketBlocker, type BucketInfo } from "../lib/api";
+import { blockerRoute, bucketConfig, bucketProvider, bucketProviders, passphraseProblem, sentence, type BucketForm } from "../lib/bucket";
 import { useAction } from "../lib/hooks";
+import { routeToPath, type Route } from "../lib/routes";
 
-export type BucketDialogName = "setup" | "key" | "passphrase" | "check";
+export type BucketDialogName = "setup" | "change" | "disconnect" | "key" | "passphrase" | "check";
+
+/** Where the things in the way of leaving a bucket are dealt with. */
+export interface BlockerLinks {
+  boxes: readonly string[];
+  onNavigate: (route: Route) => void;
+  onOpenOperation: (id: string) => void;
+}
 
 export function BucketDialog({ name, ...props }: { name: BucketDialogName } & Props) {
   if (name === "setup") return <SetUp {...props} />;
+  if (name === "change") return <SetUp {...props} change />;
+  if (name === "disconnect") return <Disconnect {...props} />;
   if (name === "key") return <ReplaceKey {...props} />;
   if (name === "passphrase") return <ChangePassphrase {...props} />;
   return <CheckPassphrase {...props} />;
@@ -19,7 +29,10 @@ export function BucketDialog({ name, ...props }: { name: BucketDialogName } & Pr
 
 interface Props {
   bucket: BucketInfo;
+  links: BlockerLinks;
   onChanged: () => void;
+  /** The bucket was changed or disconnected: answer is how it is now. */
+  onSwitched: (answer: BucketInfo) => void;
   onClose: () => void;
 }
 
@@ -32,11 +45,17 @@ function FormDialog({
   ready,
   run,
   done,
+  doneTitle,
+  links,
   back,
   onClose,
   children,
 }: {
   title: string;
+  /** The title once it's done, if title still says what's left to do. */
+  doneTitle?: string | undefined;
+  /** For a change that can be refused for what's in the way. */
+  links?: BlockerLinks | undefined;
   cli: string;
   submit: string;
   working: string;
@@ -50,9 +69,12 @@ function FormDialog({
 }) {
   const { busy, error, setError, run: act } = useAction();
   const [finished, setFinished] = useState(false);
+  const [blockers, setBlockers] = useState<BucketBlocker[] | null>(null);
   return (
-    <ModalFrame title={title} footerHint={cli} dismissable={false} onClose={() => !busy && onClose()}>
-      {finished ? (
+    <ModalFrame title={finished ? (doneTitle ?? title) : title} footerHint={cli} dismissable={false} onClose={() => !busy && onClose()}>
+      {blockers && links ? (
+        <Refused blockers={blockers} links={links} onBack={() => setBlockers(null)} onClose={onClose} />
+      ) : finished ? (
         <div className="ui-form">
           <div role="status" className="space-y-2 text-ui-body text-ink-2">
             {done}
@@ -69,14 +91,21 @@ function FormDialog({
           onSubmit={(e) => {
             e.preventDefault();
             if (!ready || busy) return;
-            void act("That didn't work. Try again.", async () => setFinished(await run()));
+            void act("That didn't work. Try again.", async () => {
+              try {
+                setFinished(await run());
+              } catch (err) {
+                if (!(err instanceof APIError && err.blockers)) throw err;
+                setBlockers(err.blockers);
+              }
+            });
           }}
         >
           <fieldset disabled={busy} className="ui-form min-w-0">
             {children}
             {error && (
               <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-body break-words text-err">
-                {error}
+                {sentence(error)}
               </div>
             )}
             {busy && (
@@ -104,6 +133,75 @@ function FormDialog({
         </form>
       )}
     </ModalFrame>
+  );
+}
+
+function Refused({
+  blockers,
+  links,
+  onBack,
+  onClose,
+}: {
+  blockers: BucketBlocker[];
+  links: BlockerLinks;
+  onBack: () => void;
+  onClose: () => void;
+}) {
+  const link = "text-ui-meta text-ink underline";
+  return (
+    <div className="ui-form">
+      <p role="alert" className="text-ui-body text-err">
+        Nothing was changed. First:
+      </p>
+      <ul className="max-h-[50vh] divide-y-2 divide-bg overflow-y-auto">
+        {blockers.map((b) => {
+          const route = blockerRoute(b, links.boxes);
+          const name = b.kind === "operation" ? "Operation" : b.name;
+          return (
+            <li key={`${b.kind} ${b.name} ${b.reason}`} className="py-2.5 text-ui-body">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 font-mono font-medium break-words text-ink">{name}</span>
+                {route && (
+                  <a
+                    href={routeToPath(route)}
+                    className={link}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                      e.preventDefault();
+                      onClose();
+                      links.onNavigate(route);
+                    }}
+                  >
+                    Open {route.page}
+                  </a>
+                )}
+                {b.kind === "operation" && (
+                  <button
+                    type="button"
+                    className={`${link} cursor-pointer`}
+                    onClick={() => {
+                      onClose();
+                      links.onOpenOperation(b.name);
+                    }}
+                  >
+                    View log
+                  </button>
+                )}
+              </div>
+              <p className="text-ink-2">{sentence(b.reason)}</p>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onClose} className="ui-button-secondary px-4">
+          Close
+        </button>
+        <button type="button" autoFocus onClick={onBack} className="ui-button-primary px-4">
+          Back
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -149,7 +247,8 @@ function useNewPassphrase() {
     fields: (
       <>
         <p className="text-ui-body text-ink-2">
-          Hutch doesn't store it. Without it, nobody can read the backups, so put it somewhere safe that isn't this machine.
+          The recovery passphrase opens the backups on a new machine. Hutch doesn't store it: without it nobody can read them, so keep it
+          somewhere safe that isn't this machine.
         </p>
         <Field label="Recovery passphrase" value={passphrase} onChange={setPassphrase} secret autoFocus hint="At least 12 characters." />
         <Field label="Passphrase again" value={again} onChange={setAgain} secret />
@@ -177,7 +276,11 @@ function KeysLink({ href, children }: { href: string | undefined; children: stri
 
 const command = (c: string) => <code className="font-mono text-ink">{c}</code>;
 
-function SetUp({ onChanged, onClose }: Props) {
+const restarting = "hutchd is restarting. Running boxes keep running.";
+
+/** Sets up the first bucket, or changes to another. */
+function SetUp({ bucket, links, onChanged, onSwitched, onClose, change = false }: Props & { change?: boolean }) {
+  const [old] = useState(bucket.name);
   const [providerName, setProviderName] = useState("AWS S3");
   const provider = bucketProvider(providerName);
   const [form, setForm] = useState<BucketForm>({ region: provider.region, endpoint: "", name: "", accessKey: "", secretKey: "" });
@@ -186,11 +289,14 @@ function SetUp({ onChanged, onClose }: Props) {
   const pass = useNewPassphrase();
   const config = bucketConfig(provider, form);
 
+  const action = change ? "Change bucket" : "Set up backups";
   return (
     <FormDialog
-      title={`Set up backups · ${step} of 2`}
-      cli="CLI: hutch machine bucket"
-      submit={step === 1 ? "Next" : "Set up backups"}
+      title={`${action} · ${step} of 2`}
+      doneTitle={change ? "Bucket changed" : "Backups are set up"}
+      links={change ? links : undefined}
+      cli={change ? "CLI: hutch machine bucket --change" : "CLI: hutch machine bucket"}
+      submit={step === 1 ? "Next" : action}
       working="Checking the bucket and writing the first backup…"
       ready={step === 1 ? !!(config.name && config.region && config.access_key && config.secret_key && (!provider.endpoint || config.endpoint)) : pass.ready}
       back={step === 2 ? () => setStep(1) : undefined}
@@ -201,14 +307,21 @@ function SetUp({ onChanged, onClose }: Props) {
           return false;
         }
         pass.check();
-        await api.setBucket(config, pass.passphrase);
-        onChanged();
+        const answer = await api.setBucket(config, pass.passphrase, change);
+        if (change) onSwitched(answer);
+        else onChanged();
         return true;
       }}
       done={
         <>
-          <p className="text-ink">Backups are set up. Everything durable now goes to {config.name}, encrypted.</p>
-          <p>Your boxes are uploading now. The Backups tab shows how many are backed up.</p>
+          <p className="text-ink">Everything durable now goes to {config.name}, encrypted.</p>
+          {change ? (
+            <p>
+              {restarting} Then your boxes upload again. Keep {old} until the Backups tab says they're all there: it's left as it is.
+            </p>
+          ) : (
+            <p>Your boxes are uploading now. The Backups tab shows how many are backed up.</p>
+          )}
           <p>
             A browser can't save the details a restore needs. Run {command("hutch machine bucket")} once on your computer.
           </p>
@@ -217,6 +330,12 @@ function SetUp({ onChanged, onClose }: Props) {
     >
       {step === 1 ? (
         <>
+          {change && (
+            <p className="text-ui-body text-ink-2">
+              Your boxes upload again, to the new bucket. <span className="font-mono text-ink">{old}</span> is left as it is: keep it
+              until everything is uploaded.
+            </p>
+          )}
           <div>
             <div className="ui-label">Provider</div>
             <PixelSelect
@@ -240,6 +359,41 @@ function SetUp({ onChanged, onClose }: Props) {
       ) : (
         pass.fields
       )}
+    </FormDialog>
+  );
+}
+
+function Disconnect({ bucket, links, onSwitched, onClose }: Props) {
+  const [old] = useState(bucket.name ?? "");
+  const [typed, setTyped] = useState("");
+  return (
+    <FormDialog
+      title="Disconnect bucket"
+      doneTitle="Bucket disconnected"
+      links={links}
+      cli="CLI: hutch machine bucket --disconnect"
+      submit="Disconnect"
+      working="Disconnecting the bucket…"
+      ready={typed === old}
+      onClose={onClose}
+      run={async () => {
+        onSwitched(await api.disconnectBucket());
+        return true;
+      }}
+      done={
+        <>
+          <p className="text-ink">The machine has no backup bucket now.</p>
+          <p>
+            {restarting} Nothing was deleted from {old}.
+          </p>
+        </>
+      }
+    >
+      <p className="text-ui-body text-ink-2">
+        Losing this machine would then lose its boxes and templates. Nothing is deleted from{" "}
+        <span className="font-mono text-ink">{old}</span>. hutchd restarts, and running boxes keep running.
+      </p>
+      <Field label="The bucket's name" value={typed} onChange={setTyped} autoFocus hint={`Type ${old} to disconnect it.`} />
     </FormDialog>
   );
 }
