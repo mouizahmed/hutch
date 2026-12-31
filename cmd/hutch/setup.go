@@ -360,7 +360,7 @@ func resealRecovery(info api.BucketInfo, pass string) {
 		return
 	}
 	var cfg bucket.Config
-	old, err := passphraseForm("The old one: it opens the bucket details saved on this computer, to lock them with the new one. Leave empty to skip.")
+	old, err := askPassphrase("The old one: it opens the bucket details saved on this computer, to lock them with the new one. Leave empty to skip.")
 	if err == nil {
 		cfg, err = openRecovery(data, old)
 	}

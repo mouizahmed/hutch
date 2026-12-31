@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
 )
@@ -194,5 +195,46 @@ func TestRestoreWithCurrentSavedDetails(t *testing.T) {
 	got, pass, err := recoverBucket(t.Context())
 	if err != nil || got != cfg || pass != "the passphrase" {
 		t.Fatalf("%+v, %q, %v", got, pass, err)
+	}
+}
+
+// A new passphrase locks the saved details only when the old one opens them and
+// they are for the machine's bucket.
+func TestResealRecovery(t *testing.T) {
+	cfg := bucket.Config{Name: "backups", Region: "us-east-1", AccessKey: "key", SecretKey: "secret"}
+	oldAsk := askPassphrase
+	t.Cleanup(func() { askPassphrase = oldAsk })
+	for _, c := range []struct {
+		typed, bucket string
+		resealed      bool
+	}{
+		{"the old passphrase", "backups", true},
+		{"a mistyped passphrase", "backups", false},
+		{"", "backups", false},
+		{"the old passphrase", "another", false},
+	} {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		if err := os.MkdirAll(filepath.Dir(recoveryPath()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveRecovery(cfg, "the old passphrase"); err != nil {
+			t.Fatal(err)
+		}
+		askPassphrase = func(string) (string, error) { return c.typed, nil }
+		out, err := captureStdout(t, func() error {
+			resealRecovery(api.BucketInfo{Name: c.bucket}, "the new passphrase")
+			return nil
+		})
+		if err != nil || strings.Contains(out, cfg.SecretKey) {
+			t.Fatalf("%q, %s: %v: %s", c.typed, c.bucket, err, out)
+		}
+		data, _ := os.ReadFile(recoveryPath())
+		pass := "the old passphrase"
+		if c.resealed {
+			pass = "the new passphrase"
+		}
+		if got, err := openRecovery(data, pass); err != nil || got != cfg {
+			t.Errorf("%q, %s: saved file doesn't open with %q: %v\n%s", c.typed, c.bucket, pass, err, out)
+		}
 	}
 }
