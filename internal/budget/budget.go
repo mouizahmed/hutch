@@ -9,7 +9,7 @@ var budgets = map[string]int{
 	"go_lines":            83_500,
 	"go_comment_lines":    5_950,
 	"direct_dependencies": 18,
-	"hutchd_bytes":        43_300_000,
+	"hutchd_bytes":        43_740_000,
 	"hutch_bytes":         13_000_000,
 	"hutch_guest_bytes":   8_010_000,
 	"console_bytes":       1_763_000,

@@ -185,7 +185,6 @@ function SetUp({ onChanged, onClose }: Props) {
   const [step, setStep] = useState<1 | 2>(1);
   const pass = useNewPassphrase();
   const config = bucketConfig(provider, form);
-  const typedEndpoint = typeof provider.endpoint === "object" ? provider.endpoint : undefined;
 
   return (
     <FormDialog
@@ -232,7 +231,7 @@ function SetUp({ onChanged, onClose }: Props) {
             />
             <KeysLink href={provider.keys}>Where to make its access keys</KeysLink>
           </div>
-          {typedEndpoint && <Field label="Endpoint" value={form.endpoint} onChange={set("endpoint")} {...typedEndpoint} />}
+          {provider.endpoint && <Field label="Endpoint" value={form.endpoint} onChange={set("endpoint")} {...provider.endpoint} />}
           {provider.regionField && <Field value={form.region} onChange={set("region")} {...provider.regionField} />}
           <Field label="Bucket" value={form.name} onChange={set("name")} hint="An empty bucket. Hutch doesn't create it." />
           <Field label="Access key" value={form.accessKey} onChange={set("accessKey")} />
@@ -248,8 +247,7 @@ function SetUp({ onChanged, onClose }: Props) {
 function ReplaceKey({ bucket, onChanged, onClose }: Props) {
   const [accessKey, setAccessKey] = useState("");
   const [secretKey, setSecretKey] = useState("");
-  // An unknown address is "S3-compatible", which has no page of its own.
-  const keys = bucketProvider(bucket.provider ?? "S3-compatible").keys;
+  const keys = bucketProvider(bucket.provider).keys;
   return (
     <FormDialog
       title="Replace key"

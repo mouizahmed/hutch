@@ -1,12 +1,14 @@
 // What the console knows of each provider's S3 API, to fill in and explain the
-// set-up form. Names are the ones GET /v1/bucket answers with.
+// set-up form. Names are the ones GET /v1/bucket answers with. A provider is
+// named only if its docs say it has the conditional writes and deletes setup
+// tries.
 export interface BucketProvider {
   name: string;
   /** Prefilled, and sent as it is when there is no field for it. */
   region: string;
   regionField?: { label: string; placeholder: string; hint: string };
-  /** A URL made from the region, or typed. AWS needs none. */
-  endpoint?: ((region: string) => string) | { placeholder: string; hint: string };
+  /** The field for its address. AWS needs none. */
+  endpoint?: { placeholder: string; hint: string };
   /** Where its access keys are made and revoked. */
   keys?: string;
 }
@@ -16,6 +18,13 @@ const aws: BucketProvider = {
   region: "us-east-1",
   regionField: { label: "Region", placeholder: "eu-central-1", hint: "The bucket's region." },
   keys: "https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html",
+};
+
+const other: BucketProvider = {
+  name: "S3-compatible",
+  region: "us-east-1",
+  regionField: { label: "Region", placeholder: "us-east-1", hint: "If your server has none, leave us-east-1." },
+  endpoint: { placeholder: "https://host:port", hint: "It must support conditional writes (If-None-Match) and deletes (If-Match)." },
 };
 
 export const bucketProviders: readonly BucketProvider[] = [
@@ -29,31 +38,12 @@ export const bucketProviders: readonly BucketProvider[] = [
     },
     keys: "https://dash.cloudflare.com/?to=/:account/r2/overview",
   },
-  {
-    name: "Backblaze B2",
-    region: "",
-    regionField: { label: "Region", placeholder: "us-west-004", hint: "The middle of the bucket's endpoint. The master application key doesn't work." },
-    endpoint: (region) => `https://s3.${region}.backblazeb2.com`,
-    keys: "https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys",
-  },
-  {
-    name: "Hetzner Object Storage",
-    region: "fsn1",
-    regionField: { label: "Location", placeholder: "fsn1", hint: "Where the bucket is: fsn1, nbg1 or hel1." },
-    endpoint: (region) => `https://${region}.your-objectstorage.com`,
-    keys: "https://docs.hetzner.com/storage/object-storage/getting-started/generating-s3-keys/",
-  },
-  {
-    name: "S3-compatible",
-    region: "us-east-1",
-    regionField: { label: "Region", placeholder: "us-east-1", hint: "If your server has none, leave us-east-1." },
-    endpoint: { placeholder: "https://host:port", hint: "The address of its S3 API." },
-  },
+  other,
 ];
 
-/** The provider of that name, else the first. */
+/** The provider of that name; any other is just S3-compatible. */
 export function bucketProvider(name: string | undefined): BucketProvider {
-  return bucketProviders.find((p) => p.name === name) ?? aws;
+  return bucketProviders.find((p) => p.name === name) ?? other;
 }
 
 export interface BucketForm {
@@ -67,7 +57,7 @@ export interface BucketForm {
 /** The bucket as PUT /v1/bucket takes it. */
 export function bucketConfig(p: BucketProvider, f: BucketForm) {
   const region = p.regionField ? f.region.trim() : p.region;
-  const endpoint = typeof p.endpoint === "function" ? p.endpoint(region) : p.endpoint ? f.endpoint.trim() : "";
+  const endpoint = p.endpoint ? f.endpoint.trim() : "";
   return { endpoint, region, name: f.name.trim(), access_key: f.accessKey.trim(), secret_key: f.secretKey.trim() };
 }
 

@@ -19,6 +19,8 @@ Setup offers one; to add it later:
 hutch machine bucket
 ```
 
+Or use **Set up backups** on the **Backups** tab of the console's [Machines page](console.md#backups). A browser can't save the bucket's details for a restore, so afterwards run `hutch machine bucket` once on your computer.
+
 You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or RustFS. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's backups, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 and RustFS support both; Garage (2.1) supports neither.
 
 ### What setup checks
@@ -54,7 +56,7 @@ Changing it doesn't ask for the old one. The machine locks its key in the bucket
 - If the old one leaked, replace the access key too, with `hutch machine bucket --key`: that stops whoever has it from reading the bucket.
 - With versioning on, older versions of `server/master` keep the key locked with it.
 
-The same is on `/v1`: see [Key Endpoints](api-and-mcp.md#key-endpoints).
+The console's **Backups** tab has **Change passphrase**, **Check passphrase** and **Replace key**. The same is on `/v1`: see [Key Endpoints](api-and-mcp.md#key-endpoints).
 
 ## What's backed up, and when
 
@@ -73,6 +75,8 @@ A box's backups are sealed with its environment's key; a box outside an environm
 `hutch machine bucket --status`, `hutch doctor` and the console's **Backups** tab say how many boxes, snapshots and template versions have their newest saved state in the bucket. After you add a bucket, the count goes up as they upload. A running box always has newer work than its last checkpoint, and one that was never saved yet isn't counted as backed up.
 
 When the bucket has taken no write for `backup.warn_after` (5 minutes), for example because its key expired, you're told once, and once more when it takes one again. That goes to [`notify.command`](configuration.md#notifications) and to the [devices subscribed in the console](console.md#notifications-on-your-phone), even when no box is in use. The lead writes to the bucket every 30 seconds to check. `hutch doctor` also warns when the lead's changes have waited that long to be backed up.
+
+Some keys can't read a bucket's versioning and Object Lock settings, such as Cloudflare R2's keys for objects only. The status and `hutch doctor` then warn that the key can't see whether the bucket keeps old versions. Backups work all the same.
 
 ### Garbage collection
 

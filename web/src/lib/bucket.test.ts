@@ -13,11 +13,13 @@ test("each provider sends the endpoint and region it takes", () => {
   assert.deepEqual(got, [
     ["AWS S3", "", "eu-1"],
     ["Cloudflare R2", "https://typed.example", "auto"],
-    ["Backblaze B2", "https://s3.eu-1.backblazeb2.com", "eu-1"],
-    ["Hetzner Object Storage", "https://eu-1.your-objectstorage.com", "eu-1"],
     ["S3-compatible", "https://typed.example", "eu-1"],
   ]);
   assert.deepEqual(config("AWS S3"), { endpoint: "", region: "eu-1", name: "b", access_key: "a", secret_key: "s" });
+});
+
+test("a provider the console doesn't name is only S3-compatible", () => {
+  assert.equal(bucketProvider("Backblaze B2").keys, undefined);
 });
 
 test("a new passphrase must be long enough and typed the same twice", () => {
