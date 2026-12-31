@@ -9,7 +9,7 @@ One machine leads: it keeps the state, places boxes, backs up, and answers the C
 
 ## Add a machine
 
-The lead needs a backup bucket (`hutch machine bucket`), since workers write their boxes' backups to it. Then, for a machine set up like the first ([prerequisites](quickstart.md#prepare-the-machine)):
+The lead needs a backup bucket (`hutch machine bucket`), since workers write their boxes' backups to it. To [change the bucket](backups.md#change-or-disconnect-the-bucket), every machine has to be connected; to disconnect it, remove every other machine first. Then, for a machine set up like the first ([prerequisites](quickstart.md#prepare-the-machine)):
 
 ```sh
 hutch machine add <ssh-host>

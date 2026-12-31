@@ -166,6 +166,32 @@ func TestSecretsAreNeverLogged(t *testing.T) {
 	setPass("PUT", "/v1/bucket/passphrase", passphrase, http.StatusConflict)
 	setPass("POST", "/v1/bucket/passphrase/check", passphrase, http.StatusInternalServerError)
 
+	// Changing and disconnecting: refused, failed and done.
+	fake.Keys = nil
+	more := bucket.NewFakeS3()
+	more.Config = fake.Config
+	more.Config.Name = "more"
+	other := httptest.NewServer(more)
+	t.Cleanup(other.Close)
+	change := func(endpoint, pass string, want int) {
+		cfg := more.Config
+		cfg.Endpoint = endpoint
+		body, _ := json.Marshal(api.BucketSetParams{Bucket: cfg, Passphrase: pass, Replace: true})
+		call("PUT", "/v1/bucket", string(body), want)
+	}
+	change(echo.URL, passphrase, http.StatusBadRequest)
+	s.gate.beginHandover()
+	change(other.URL, passphrase, http.StatusConflict)
+	call("DELETE", "/v1/bucket", "", http.StatusConflict)
+	s.gate.endHandover()
+	change(other.URL, passphrase, http.StatusOK)
+	call("DELETE", "/v1/bucket", "", http.StatusConflict)
+	// As after the restart.
+	s.switched.Store(nil)
+	s.gate.endHandover()
+	s.gate.setClosed(false)
+	call("DELETE", "/v1/bucket", "", http.StatusOK)
+
 	tables, err := queryAll(s.store.readDB, `SELECT name FROM sqlite_master WHERE type = 'table'`,
 		func(r *sql.Rows) (name string, err error) { return name, r.Scan(&name) })
 	if err != nil {

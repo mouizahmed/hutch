@@ -58,6 +58,27 @@ Changing it doesn't ask for the old one. The machine locks its key in the bucket
 
 The console's **Backups** tab has **Change passphrase**, **Check passphrase** and **Replace key**. The same is on `/v1`: see [Key Endpoints](api-and-mcp.md#key-endpoints).
 
+## Change or disconnect the bucket
+
+```sh
+hutch machine bucket --change
+hutch machine bucket --disconnect
+```
+
+`--change` asks for the new bucket's details and a passphrase for it, which can be a new one. The new bucket must be empty, as when you add one. `--disconnect` asks for the old bucket's name, and leaves the machine without backups. Either way `hutchd` restarts, and running boxes keep running. Nothing is deleted from the old bucket, and Hutch never reads it again.
+
+Both are refused, with a list of what is in the way and what to do about each, while:
+
+- a machine is offline;
+- an operation, a move, a clean-up of the bucket or a handover runs, or something else isn't finished;
+- a box, snapshot or template version is only in the bucket because its machine was lost. Use it once to bring it back, or delete it. Deleting works also when the bucket no longer answers.
+
+Disconnecting also needs a single machine and no unused join token.
+
+After a change, every box is uploaded again. Until then, `hutch machine bucket --status` and `hutch doctor` say how many are left: keep the old bucket until they say nothing. History isn't copied, so the new bucket only has backups made from the change on. It can end up bigger than the old one: boxes that shared a default template's data there upload it under their own keys.
+
+The details saved on this computer are replaced with the new bucket's after `--change`. Run `hutch machine bucket` on your other computers. After `--disconnect` they are left, and still open the old bucket. A restore from a bucket you left says when it was left, and asks before it goes on.
+
 ## What's backed up, and when
 
 | What | When | Kept |

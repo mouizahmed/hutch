@@ -458,6 +458,15 @@ func httpBucketChange[T any](s *Server, change func(context.Context, T) error) a
 	}
 }
 
+func (s *Server) httpBucketDisconnect(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	ctx := context.WithoutCancel(r.Context())
+	if err := s.disconnectBucket(ctx); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.bucketGet(ctx))
+}
+
 func (s *Server) httpPassphraseCheck(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	body, err := decodeBody[api.BucketPassphraseParams](r, false)
 	if err != nil {

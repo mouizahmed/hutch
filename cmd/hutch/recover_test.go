@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -234,6 +235,68 @@ func TestResealRecovery(t *testing.T) {
 		}
 		if got, err := openRecovery(data, pass); err != nil || got != cfg {
 			t.Errorf("%q, %s: saved file doesn't open with %q: %v\n%s", c.typed, c.bucket, pass, err, out)
+		}
+	}
+}
+
+// A bucket a machine left says so, and a restore from it asks before going on.
+func TestRestoreFromALeftBucket(t *testing.T) {
+	const pass = "the current passphrase"
+	fake := bucket.NewFakeS3()
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	cfg := fake.Config
+	cfg.Endpoint = srv.URL
+	master := durable.NewKey()
+	if err := fake.Put(t.Context(), "server/master", durable.Wrap(master, pass).Marshal(), true); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	oldAsk, oldForm, oldGoOn := askPassphrase, askBucket, askGoOn
+	t.Cleanup(func() { askPassphrase, askBucket, askGoOn = oldAsk, oldForm, oldGoOn })
+	askPassphrase = func(string) (string, error) { return pass, nil }
+	askBucket = func(bucket.Config, bool) (bucket.Config, string, error) { return cfg, pass, nil }
+	var asked bool
+	var yes bool
+	askGoOn = func(string) bool { asked = true; return yes }
+	restore := func() (string, error) {
+		return captureStdout(t, func() error { _, _, err := recoverBucket(t.Context()); return err })
+	}
+
+	// Without a record, or with one that the server key didn't seal, nothing is asked.
+	for _, record := range [][]byte{nil, []byte(`{"at":"2026-01-02T03:04:05Z"}`)} {
+		if record != nil {
+			if err := fake.Put(t.Context(), api.RetiredKey, record, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := restore(); err != nil || asked {
+			t.Fatalf("restore = %v, asked %v", err, asked)
+		}
+	}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	data, err := json.Marshal(api.RetiredBucket{At: at, Bucket: "newer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&durable.Store{Bucket: fake}).PutObject(t.Context(), master.ServerKey(), api.RetiredKey, data); err != nil {
+		t.Fatal(err)
+	}
+	// From the saved details, and from typed ones.
+	for _, typed := range []bool{false, true} {
+		if typed {
+			if err := os.Remove(recoveryPath()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		yes, asked = false, false
+		said, err := restore()
+		if err == nil || !asked || !strings.Contains(said, at.Local().Format(time.DateTime)) || !strings.Contains(said, "for bucket newer") {
+			t.Fatalf("typed %v: %v, asked %v, said %q", typed, err, asked, said)
+		}
+		yes = true
+		if _, err := restore(); err != nil {
+			t.Fatalf("typed %v, going on: %v", typed, err)
 		}
 	}
 }

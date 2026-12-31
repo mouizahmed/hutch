@@ -1463,7 +1463,9 @@ hutch machine bucket [flags]
 
 | Flag | |
 | --- | --- |
+| `--change` | move the backups to another bucket: every box is uploaded again |
 | `--check-passphrase` | check that you have the right recovery passphrase |
+| `--disconnect` | stop backing up to the bucket; nothing in it is deleted |
 | `--json` | print the bucket status as JSON |
 | `--key` | give the machine a new access key for its bucket, then revoke the old one at your provider |
 | `--passphrase` | change the recovery passphrase |

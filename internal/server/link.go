@@ -86,23 +86,29 @@ func (s *store) addToken(secret string, expires time.Time, ssh string) error {
 	return err
 }
 
-// Each token enrolls one worker, before it expires.
-func (s *store) useToken(secret string) (string, error) {
-	var ssh string
-	err := s.writeDB.QueryRow(`UPDATE link_tokens SET used = ? WHERE hash = ? AND used IS NULL AND expires > ? RETURNING ssh`,
-		time.Now().UTC(), hashSecret(secret), time.Now().UTC()).Scan(&ssh)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("invalid, expired, or already used token: run hutch machine add again")
-	}
+// join uses the token secret and adds its machine in one step, so that no count
+// of machines and tokens sees neither. Each token enrolls one, before it expires.
+func (s *store) join(secret, id, name string) error {
+	err := s.inTx(func(tx *sql.Tx) error {
+		var ssh string
+		err := tx.QueryRow(`UPDATE link_tokens SET used = ? WHERE hash = ? AND used IS NULL AND expires > ? RETURNING ssh`,
+			time.Now().UTC(), hashSecret(secret), time.Now().UTC()).Scan(&ssh)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("invalid, expired, or already used token: run hutch machine add again")
+		} else if err != nil {
+			return err
+		}
+		return enrollIn(tx, id, name, ssh)
+	})
 	if err == nil {
 		s.changed()
 	}
-	return ssh, err
+	return err
 }
 
-func (s *store) enrollWorker(id, name, ssh string) error {
+func enrollIn(tx *sql.Tx, id, name, ssh string) error {
 	now := time.Now().UTC()
-	res, err := s.exec(`INSERT INTO workers (id, name, created, last_seen, linked, ssh)
+	res, err := tx.Exec(`INSERT INTO workers (id, name, created, last_seen, linked, ssh)
 		SELECT ?1, ?2, ?3, ?3, 1, ?4 WHERE NOT EXISTS (SELECT 1 FROM workers WHERE name = ?2 AND gone = 0)`, id, name, now, ssh)
 	if err != nil {
 		return err
@@ -338,16 +344,17 @@ func (s *Server) enroll(conn net.Conn) {
 		if err := s.store.nameFree(req.Name); err != nil {
 			return link.EnrollResponse{Error: err.Error()}
 		}
-		ssh, err := s.store.useToken(req.Secret)
-		if err != nil {
-			return link.EnrollResponse{Error: err.Error()}
+		// A bucket is disconnected while no machine is being added.
+		if !s.gate.enter() {
+			return link.EnrollResponse{Error: "the lead is busy changing: try again in a minute"}
 		}
+		defer s.gate.leave()
 		id := "w-" + randomHex(6)
 		cert, err := l.ca.SignWorker(req.CSR, id)
 		if err != nil {
 			return link.EnrollResponse{Error: err.Error()}
 		}
-		if err := s.store.enrollWorker(id, req.Name, ssh); err != nil {
+		if err := s.store.join(req.Secret, id, req.Name); err != nil {
 			return link.EnrollResponse{Error: err.Error()}
 		}
 		s.store.event("", "machine added", req.Name)

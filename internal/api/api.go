@@ -328,6 +328,7 @@ type BucketInfo struct {
 	Healthy    bool       `json:"healthy" doc:"Whether the bucket is configured and reachable"`
 	Warning    string     `json:"warning,omitempty" doc:"Warning when unconfigured, unreachable, or protection is off"`
 	Backups    *Backups   `json:"backups,omitempty" doc:"How much of what the machine keeps is in the bucket, from its own records"`
+	KeepOld    int        `json:"keep_old,omitempty" doc:"How many boxes, snapshots and template versions only the bucket left behind still has a backup of: keep it until this is gone"`
 }
 
 // Backups counts what's kept in a bucket. A running box has newer work than its
@@ -348,6 +349,24 @@ type BackupCount struct {
 type BucketSetParams struct {
 	Bucket     bucket.Config `json:"bucket"`
 	Passphrase string        `json:"passphrase"`
+	// Replace changes from the bucket the machine has to this one.
+	Replace bool `json:"replace,omitempty"`
+}
+
+// RetiredKey holds a RetiredBucket, sealed with the server key, in a bucket a
+// machine left.
+const RetiredKey = "server/retired"
+
+type RetiredBucket struct {
+	At     time.Time `json:"at"`
+	Bucket string    `json:"bucket,omitempty"` // the one it changed to, none for a disconnect
+}
+
+// BucketBlocker is one thing in the way of changing or disconnecting the bucket.
+type BucketBlocker struct {
+	Kind   string `json:"kind" doc:"machine, join_token, operation, move, cleanup, handover, pending, box, snapshot or template_version"`
+	Name   string `json:"name" doc:"The machine, box or snapshot; an environment and version for template_version"`
+	Reason string `json:"reason" doc:"What is in the way and what to do about it"`
 }
 
 type BucketPassphraseParams struct {

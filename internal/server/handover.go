@@ -85,7 +85,7 @@ func (s *Server) gated(mux rpc.Mux) {
 		h := mux[m]
 		mux[m] = func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 			if !s.gate.enter() {
-				return nil, errors.New("this machine is handing the lead to another: try again in a minute")
+				return nil, errors.New("this machine is handing the lead to another or changing its bucket: try again in a minute")
 			}
 			defer s.gate.leave()
 			return h(ctx, params, out)

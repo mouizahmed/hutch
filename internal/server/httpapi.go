@@ -44,13 +44,15 @@ func (s *Server) handoverGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// Canceling an operation, which the pause waits for, lets it go on.
-		if strings.HasPrefix(r.URL.Path, "/v1/operations/") {
+		// Canceling an operation, which the pause waits for, lets it go on. A
+		// bucket change pauses writes itself: inside the gate it would wait on
+		// its own request.
+		if strings.HasPrefix(r.URL.Path, "/v1/operations/") || r.URL.Path == "/v1/bucket" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if !s.gate.enter() {
-			writeJSONErrorCode(w, http.StatusServiceUnavailable, "handover", "this machine is handing the lead to another: try again in a minute")
+			writeJSONErrorCode(w, http.StatusServiceUnavailable, "handover", "this machine is handing the lead to another or changing its bucket: try again in a minute")
 			return
 		}
 		defer s.gate.leave()
@@ -159,6 +161,7 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	// Admin only, never environment-scoped.
 	mux.HandleFunc("GET /v1/bucket", s.withMachineAuth("admin", s.httpBucketGet))
 	mux.HandleFunc("PUT /v1/bucket", s.withMachineAuth("admin", httpBucketChange(s, s.setBucket)))
+	mux.HandleFunc("DELETE /v1/bucket", s.withMachineAuth("admin", s.httpBucketDisconnect))
 	mux.HandleFunc("PUT /v1/bucket/key", s.withMachineAuth("admin", httpBucketChange(s, s.bucketKey)))
 	mux.HandleFunc("PUT /v1/bucket/passphrase", s.withMachineAuth("admin", httpBucketChange(s, s.setPassphrase)))
 	mux.HandleFunc("POST /v1/bucket/passphrase/check", s.withMachineAuth("admin", s.httpPassphraseCheck))
@@ -344,6 +347,11 @@ func statusCode(status int) string {
 // writeErr answers with err, its status set by its rpc.Kind.
 func writeErr(w http.ResponseWriter, err error) {
 	if err == nil {
+		return
+	}
+	var blocked blockedError
+	if errors.As(err, &blocked) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": blocked.Error(), "code": rpc.Conflict, "blockers": blocked})
 		return
 	}
 	kind := rpc.KindOf(err)
