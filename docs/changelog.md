@@ -4,7 +4,7 @@ sidebarTitle: "All releases"
 description: "What changed in each release, and the limitations that still apply."
 ---
 
-Each release's notes say what changed, how to upgrade, and the limitations that still apply. To upgrade, run the installer again for the new CLI, then `hutch machine upgrade`; see [install](install.md#upgrading). v0.3.0 needs a [fresh setup](releases/v0.3.0.md#coming-from-v02) instead.
+Each release's notes say what changed, how to upgrade, and the limitations that still apply. To upgrade, run the installer again for the new CLI, then `hutch machine upgrade`; see [install](install.md#upgrading). v0.3.0 needs a [fresh setup](releases/v0.3.0.md#moving-from-an-older-version) instead.
 
 | Version | Published (UTC) | |
 | --- | --- | --- |
