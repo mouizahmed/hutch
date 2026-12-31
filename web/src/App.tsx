@@ -1251,6 +1251,13 @@ export function App() {
                 )
               }
               onReload={() => void loadFleet()}
+              onNavigate={navigate}
+              onOpenOperation={(id) =>
+                void api.getOperation(id).then(
+                  (op) => runStreamingOp(`${op.kind} ${op.box ?? ""}`, op.environment ?? "", op),
+                  (e: unknown) => notify(errText(e)),
+                )
+              }
               onLeadMoved={() => {
                 void api.getSession().then(setSession, () => setSession(null));
                 void api.health().then((h) => setVersion(h.version), () => {});

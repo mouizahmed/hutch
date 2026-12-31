@@ -1,3 +1,6 @@
+import type { BucketBlocker, BucketInfo } from "./api";
+import type { Route } from "./routes";
+
 // What the console knows of each provider's S3 API, to fill in and explain the
 // set-up form. Names are the ones GET /v1/bucket answers with. A provider is
 // named only if its docs say it has the conditional writes and deletes setup
@@ -66,4 +69,32 @@ export function passphraseProblem(passphrase: string, again: string): string | u
   if (passphrase.length < 12) return "The passphrase needs at least 12 characters.";
   if (passphrase !== again) return "The two passphrases don't match. Type them both again.";
   return undefined;
+}
+
+/** The server's errors start with a small letter; a dialog shows a sentence. */
+export const sentence = (message: string) => message.charAt(0).toUpperCase() + message.slice(1);
+
+/** Whether the bucket still lacks something, so its counts are worth reading again. */
+export function uploading(info: BucketInfo): boolean {
+  return !!info.keep_old || Object.values(info.backups ?? {}).some((n) => n.backed_up < n.total);
+}
+
+/** The page where what is in the way can be dealt with, if there is one. An
+ * operation's log isn't a page. */
+export function blockerRoute({ kind, name }: BucketBlocker, boxes: readonly string[]): Route | undefined {
+  switch (kind) {
+    case "machine":
+      return { page: "machines" };
+    case "box":
+      return { page: "box", id: name };
+    case "move":
+    case "pending":
+      return boxes.includes(name) ? { page: "box", id: name } : undefined;
+    case "snapshot":
+      return { page: "snapshots" };
+    case "template_version":
+      return { page: "environment", id: name.replace(/ v\d+$/, "") };
+    default:
+      return undefined;
+  }
 }

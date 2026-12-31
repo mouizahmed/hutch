@@ -156,6 +156,12 @@ With a bucket, the tab has:
 - **Replace key:** give the machine a new access key, then revoke the old one at your provider. Run `hutch machine bucket` on your computers, whose saved details hold the old key.
 - **Change passphrase:** you don't need the old one. Saved details on your computers still open with it, so run `hutch machine bucket` there. If it leaked, replace the access key too.
 - **Check passphrase:** says whether the one you have is right.
+- **Change bucket:** the same two steps as setting one up, for an empty bucket. Your boxes upload again, and the old bucket is left as it is: keep it until the tab stops saying how many are still to upload. The counts update by themselves. Run `hutch machine bucket` on your computers.
+- **Disconnect:** type the bucket's name. Losing the machine would then lose its boxes. Nothing is deleted from the bucket.
+
+After **Change bucket** or **Disconnect**, `hutchd` restarts and running boxes keep running. The tab says so and comes back by itself.
+
+While something [is in the way](backups.md#change-or-disconnect-the-bucket), neither is done: the dialog lists each thing with what to do, and a link to the machine, box, snapshot, environment or operation log.
 
 ## Everything else
 

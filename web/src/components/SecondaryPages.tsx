@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import { BucketDialog, type BucketDialogName } from "./BucketDialogs";
+import { BucketDialog, type BlockerLinks, type BucketDialogName } from "./BucketDialogs";
 import { SealAuthModal } from "./AuthForms";
 import { GitHubAccounts, GitHubSkeleton } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
@@ -44,6 +44,7 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
+import { uploading } from "../lib/bucket";
 import { modelEfforts, type ProfileModels } from "../lib/models";
 import { isBehindLead } from "../lib/fleet";
 import { partitionMachineOverrides } from "../lib/configEffective";
@@ -162,19 +163,25 @@ function BucketPanel({
   bucket,
   loading,
   error,
+  links,
   onChanged,
+  onSwitched,
 }: {
   bucket: BucketInfo | null;
   loading: boolean;
   error: string | null;
+  links: BlockerLinks;
   onChanged: () => void;
+  onSwitched: (answer: BucketInfo) => void;
 }) {
   const [dialog, setDialog] = useState<BucketDialogName | null>(null);
   // Outside the cards below: a dialog stays while they change under it.
   const withDialog = (card: ReactNode) => (
     <>
       {card}
-      {dialog && bucket && <BucketDialog name={dialog} bucket={bucket} onChanged={onChanged} onClose={() => setDialog(null)} />}
+      {dialog && bucket && (
+        <BucketDialog name={dialog} bucket={bucket} links={links} onChanged={onChanged} onSwitched={onSwitched} onClose={() => setDialog(null)} />
+      )}
     </>
   );
 
@@ -202,6 +209,22 @@ function BucketPanel({
           <SkeletonField width="148px" />
         </div>
       </div>
+    );
+  }
+  // Ahead of the error: while hutchd is down, reading it again fails.
+  if (bucket?.restarting) {
+    return withDialog(
+      <div role="status" className="flex items-start gap-3 rounded-[2px] bg-surface px-5 py-4">
+        <Spinner className="mt-0.5 shrink-0 text-warn-dot" />
+        <div>
+          <div className="text-ui-body font-medium break-words text-ink">
+            {bucket.configured ? `Changing the bucket to ${bucket.name}…` : "Disconnecting the bucket…"}
+          </div>
+          <p className="mt-1 text-ui-body text-ink-2">
+            hutchd is restarting, and this page comes back by itself. Boxes keep running. If it takes more than a minute, restart hutchd.
+          </p>
+        </div>
+      </div>,
     );
   }
   if (error) {
@@ -316,6 +339,17 @@ function BucketPanel({
               {label}
             </button>
           ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-bg px-5 py-3">
+        <div className="text-ui-body font-medium text-ink">Change or disconnect</div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setDialog("change")} className="ui-button-secondary px-4">
+            Change bucket
+          </button>
+          <button type="button" onClick={() => setDialog("disconnect")} className="ui-button-secondary px-4">
+            Disconnect
+          </button>
         </div>
       </div>
       <BucketGC onCollected={onChanged} />
@@ -536,6 +570,8 @@ export function MachinesPage({
   onReload,
   onLeadMoved,
   onNotify,
+  onNavigate,
+  onOpenOperation,
 }: {
   tab: string | undefined;
   onTab: (tab: string) => void;
@@ -550,6 +586,8 @@ export function MachinesPage({
   /** The console reached the new lead after a handover: load everything from it again. */
   onLeadMoved: () => void;
   onNotify: (msg: string) => void;
+  onNavigate: BlockerLinks["onNavigate"];
+  onOpenOperation: BlockerLinks["onOpenOperation"];
 }) {
   const [customSize, setCustomSize] = useState<{ cpu: number; memMiB: number }>();
   const [capacity, reloadCapacity] = useLoad(() => api.listSizes(customSize), [customSize], "Failed to load box sizes");
@@ -574,7 +612,7 @@ export function MachinesPage({
     "Failed to run machine doctor",
     "doctor",
   );
-  const [bucketLoad, reloadBucket] = useLoad(
+  const [bucketLoad, reloadBucket, putBucket] = useLoad(
     () => (canLogs ? api.getBucket() : Promise.resolve<BucketInfo | null>(null)),
     [canLogs],
     "Failed to load backup bucket",
@@ -665,8 +703,20 @@ export function MachinesPage({
   const failed = checks.filter((c) => c.status === "fail").length;
   const warned = checks.filter((c) => c.status === "warn").length;
   const bucket = bucketLoad.data;
-  const bucketFailed = bucketLoad.status === "error" || (bucket?.configured && !bucket.healthy);
-  const bucketWarns = bucket && (!bucket.configured || bucket.warning);
+  const bucketFailed = !bucket?.restarting && (bucketLoad.status === "error" || (bucket?.configured && !bucket.healthy));
+  const bucketWarns = !bucket?.restarting && bucket && (!bucket.configured || bucket.warning);
+  // Read again until hutchd is back from a change, and while the counts move.
+  const readAgain = !!bucket && (!!bucket.restarting || (active === "backups" && uploading(bucket)));
+  useEffect(() => {
+    if (!readAgain) return;
+    let busy = false;
+    const timer = window.setInterval(() => {
+      if (busy || document.hidden) return;
+      busy = true;
+      void reloadBucket().finally(() => (busy = false));
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [readAgain, reloadBucket]);
 
   const machines = (
     <div>
@@ -1104,6 +1154,8 @@ export function MachinesPage({
               loading={bucketLoad.status === "loading"}
               error={bucketLoad.status === "error" ? bucketLoad.error : null}
               onChanged={() => void reloadBucket()}
+              onSwitched={putBucket}
+              links={{ boxes: boxes.map((b) => b.id), onNavigate, onOpenOperation }}
             />
           </TabSection>
           <TabSection id="tailscale">

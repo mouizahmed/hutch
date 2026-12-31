@@ -65,6 +65,8 @@ hutch machine bucket --change
 hutch machine bucket --disconnect
 ```
 
+The console's **Backups** tab does both too: see [Backups in the console](console.md#backups).
+
 `--change` asks for the new bucket's details and a passphrase for it, which can be a new one. The new bucket must be empty, as when you add one. `--disconnect` asks for the old bucket's name, and leaves the machine without backups. Either way `hutchd` restarts, and running boxes keep running. Nothing is deleted from the old bucket, and Hutch never reads it again.
 
 Both are refused, with a list of what is in the way and what to do about each, while:
