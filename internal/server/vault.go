@@ -268,8 +268,9 @@ func (s *Server) newBucket(ctx context.Context, p api.BucketSetParams) (b bucket
 }
 
 func (s *Server) bucketID() string {
-	if next := s.switched.Load(); next != nil {
-		return next.ID
+	// Not after a change: the restart's reset has yet to note what the old bucket has.
+	if next := s.switched.Load(); next != nil && next.Name == "" {
+		return ""
 	}
 	if v := s.vault.Load(); v != nil {
 		return v.cfg.ID
@@ -679,7 +680,7 @@ func (s *Server) bucketGet(ctx context.Context) api.BucketInfo {
 	if next := s.switched.Load(); next != nil {
 		v = nil
 		if next.Name != "" {
-			return api.BucketInfo{Configured: true, Healthy: true, Name: next.Name, Provider: bucketProvider(next.Endpoint), Endpoint: next.Endpoint, Region: next.Region}
+			return api.BucketInfo{Configured: true, Healthy: true, Name: next.Name, Provider: bucketProvider(next.Endpoint), Endpoint: next.Endpoint, Region: next.Region, Warning: "Waiting for hutchd to restart: if it doesn't, restart it."}
 		}
 	}
 	if v == nil {

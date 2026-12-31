@@ -215,6 +215,13 @@ func TestSwitchStoppedAtBucketJSON(t *testing.T) {
 		t.Errorf("the answer names %q", got.Name)
 	}
 	wantLeft(t, s, old, next.Config.Name)
+	// Until the restart, a machine's upload to the old bucket still counts, so
+	// that the box is named as only there afterwards.
+	was := s.vault.Load().cfg.ID
+	report := api.Box{Uploaded: 2, Bucket: was}
+	if s.fromWorker(&report); report.Uploaded != 2 {
+		t.Error("a report before the restart dropped the upload to the old bucket")
+	}
 	// A restore from the new bucket, before the restart, is already about it.
 	nb, err := bucket.New(next.Config)
 	if err != nil {

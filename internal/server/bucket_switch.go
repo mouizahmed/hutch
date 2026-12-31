@@ -102,7 +102,6 @@ func (s *Server) switchBucket(ctx context.Context, v *vault, p *api.BucketSetPar
 		return err
 	}
 	s.retire(ctx, v.bucket, next.Name)
-	// From here, what a machine says it uploaded was to the bucket left.
 	s.switched.Store(&next)
 	if p != nil {
 		err = writeBucket(s.cfg.Dir, next)
