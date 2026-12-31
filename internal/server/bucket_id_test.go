@@ -98,7 +98,7 @@ func TestStartForgetsAnotherBucket(t *testing.T) {
 			dir := t.TempDir()
 			s := startIn(t, dir)
 			s.local = "w1"
-			if err := s.store.setBucketID("first"); err != nil {
+			if err := s.store.resetForBucket("first", nil); err != nil {
 				t.Fatal(err)
 			}
 			if now != "" {
@@ -164,6 +164,28 @@ func TestStartForgetsAnotherBucket(t *testing.T) {
 				t.Errorf("the deleted environment's mirror is still here: %v", err)
 			}
 		})
+	}
+}
+
+// A bucket added after another was left starts with nothing recorded.
+func TestAddedBucketStartsAfresh(t *testing.T) {
+	fake := servedBucket(t, nil)
+	s := startIn(t, t.TempDir())
+	if err := s.store.ensureWorker("w1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	store := storedBox(t, s, bucket.NewMem(), "x", "w1", 2)
+	if _, err := s.store.raiseAnchor(store.Prefix, "", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := setUpBucket(t, s, fake.Config, setupPassphrase); err != nil {
+		t.Fatal(err)
+	}
+	if _, gen, ok, _ := s.store.anchor(store.Prefix); ok {
+		t.Errorf("backup %d of the other bucket is remembered", gen)
+	}
+	if b, err := s.store.box("x"); err != nil || b.Uploaded != 0 {
+		t.Errorf("uploaded %d, %v; want 0", b.Uploaded, err)
 	}
 }
 

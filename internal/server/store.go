@@ -638,13 +638,8 @@ func (s *store) bucketID() (id string, err error) {
 	return id, err
 }
 
-const putBucketID = `INSERT INTO bucket (id, uid) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET uid = excluded.uid`
-
-func (s *store) setBucketID(id string) error {
-	_, err := s.exec(putBucketID, id)
-	return err
-}
-
+// resetForBucket forgets what was recorded of another bucket: kept, it would
+// refuse restores as rolled back, and call boxes backed up that aren't.
 func (s *store) resetForBucket(id string, purges []string) error {
 	return s.onDisk(func(tx *sql.Tx) error {
 		for _, query := range []string{`DELETE FROM box_anchor`, `UPDATE boxes SET uploaded = 0`,
@@ -658,7 +653,7 @@ func (s *store) resetForBucket(id string, purges []string) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(putBucketID, id)
+		_, err := tx.Exec(`INSERT INTO bucket (id, uid) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET uid = excluded.uid`, id)
 		return err
 	})
 }
@@ -684,6 +679,8 @@ func (s *store) copiesOn(worker string) ([]string, error) {
 		}, worker)
 }
 
+// adoptVersions gives each template version whose machine is gone to one with a
+// copy of its disk and memory: only a version's own machine uploads it.
 func (s *store) adoptVersions() (to []string, err error) {
 	err = s.inTx(func(tx *sql.Tx) error {
 		left, err := queryAll(tx, `SELECT c.box_id, c.worker_id FROM version_copies c

@@ -231,7 +231,7 @@ func (s *Server) setBucket(ctx context.Context, p api.BucketSetParams) error {
 	}
 	cfg := p.Bucket
 	cfg.ID = randomHex(8)
-	if err := s.store.setBucketID(cfg.ID); err != nil {
+	if err := s.store.resetForBucket(cfg.ID, nil); err != nil {
 		return err
 	}
 	s.backupMu.Lock()
@@ -258,6 +258,8 @@ func (s *Server) bucketID() string {
 	return ""
 }
 
+// fromWorker is applied to every box a machine sends: what it uploaded to another
+// bucket isn't in this one.
 func (s *Server) fromWorker(b *api.Box) {
 	if b.Bucket != s.bucketID() {
 		b.Uploaded = 0
@@ -577,6 +579,7 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 	}
 	err = restored(ctx, db, b, address)
 	if err == nil {
+		// Another ID would drop the rollback records and upload every box again.
 		cfg.ID, err = db.bucketID()
 	}
 	closeErr := db.close()
