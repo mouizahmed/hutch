@@ -295,7 +295,6 @@ func notEmpty(s string) error {
 	return nil
 }
 
-// newPassphraseGroups asks for a passphrase twice and to confirm it's stored.
 func newPassphraseGroups(title string, pass *string, stored *bool) []*huh.Group {
 	var again string
 	return []*huh.Group{
@@ -349,9 +348,8 @@ func changePassphrase(ctx context.Context, sess *yamux.Session, info api.BucketI
 	return nil
 }
 
-// resealRecovery locks the details saved on this computer with the new
-// passphrase. The machine never gives out the bucket's secret, so it takes the
-// old one to open them.
+// The machine never gives out the bucket's secret, so re-sealing this computer's
+// details takes the old passphrase.
 func resealRecovery(info api.BucketInfo, pass string) {
 	const again = "To save the bucket's details on this computer with the new passphrase, run hutch machine bucket."
 	data, err := os.ReadFile(recoveryPath())

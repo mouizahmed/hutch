@@ -440,9 +440,8 @@ func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, s.bucketGet(r.Context()))
 }
 
-// httpBucketChange finishes a change its caller gave up on, so that the machine
-// and the bucket aren't left between two states. Each request to the bucket has
-// a time limit of its own.
+// A change its caller gave up on is still finished; each request to the bucket
+// has a time limit of its own.
 func httpBucketChange[T any](s *Server, change func(context.Context, T) error) authedHandler {
 	return func(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 		body, err := decodeBody[T](r, false)

@@ -777,8 +777,7 @@ func (s *Server) setPassphrase(ctx context.Context, p api.BucketPassphraseParams
 	return nil
 }
 
-// passphraseOpens says whether passphrase opens the bucket's copy of this
-// machine's master key. A bucket that can't be read is an error, not a no.
+// A bucket that can't be read is an error, not a wrong passphrase.
 func (s *Server) passphraseOpens(ctx context.Context, passphrase string) (bool, error) {
 	v := s.vault.Load()
 	if v == nil {

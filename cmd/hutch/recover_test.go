@@ -198,8 +198,7 @@ func TestRestoreWithCurrentSavedDetails(t *testing.T) {
 	}
 }
 
-// A new passphrase locks the saved details only when the old one opens them and
-// they are for the machine's bucket.
+// The saved details are re-sealed only when they are this bucket's.
 func TestResealRecovery(t *testing.T) {
 	cfg := bucket.Config{Name: "backups", Region: "us-east-1", AccessKey: "key", SecretKey: "secret"}
 	oldAsk := askPassphrase
