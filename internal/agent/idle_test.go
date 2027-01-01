@@ -85,7 +85,10 @@ func runningBox(t *testing.T, pid int, active time.Duration, status ...guestprot
 				if wire.Read(c, &req) != nil {
 					return
 				}
-				st := append(status, guestproto.Status{})[0]
+				st := guestproto.Status{}
+				if len(status) > 0 {
+					st, status = status[0], status[min(1, len(status)-1):]
+				}
 				wire.Write(c, guestproto.Response{Type: guestproto.RespStatus, Status: &st})
 			}()
 		}
@@ -130,6 +133,33 @@ func TestAnOpenDesktopIsActivityOnlyWhenUsed(t *testing.T) {
 		}
 		if got := m.seen[b.ID].attached; got != c.attached {
 			t.Errorf("%s: attached %t, want %t", c.name, got, c.attached)
+		}
+	}
+}
+
+func TestTheDesktopsOwnCPUIsNotActivity(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		program       string
+		before, after time.Duration // what the desktop says it has used
+		sleeps        bool
+	}{
+		{"only the desktop is busy", "while :; do :; done", 0, time.Hour, true},
+		{"a program is busy beside it", "while :; do :; done", time.Hour, time.Hour, false},
+		{"a restarted desktop", "exec sleep 60", time.Hour, 0, true},
+	} {
+		cmd := exec.Command("sh", "-c", c.program)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		w, b := runningBox(t, cmd.Process.Pid, time.Hour, guestproto.Status{DesktopCPU: c.before}, guestproto.Status{DesktopCPU: c.after})
+		m := newMonitor(w, &uploader{})
+		m.checkBox(t.Context(), b)
+		m.seen[b.ID].sleepAfter = time.Now()
+		time.Sleep(time.Second)
+		if _, idle := m.checkBox(t.Context(), b); idle != c.sleeps {
+			t.Errorf("%s: sleeps %t, want %t", c.name, idle, c.sleeps)
 		}
 	}
 }
