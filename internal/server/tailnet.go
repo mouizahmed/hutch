@@ -43,11 +43,10 @@ const (
 )
 
 type tailnetNode struct {
-	srv      *tsnet.Server
-	hostname string
-	apiPort  string
-	// previewPort is empty when previews have no origin of their own.
-	previewPort string
+	srv         *tsnet.Server
+	hostname    string
+	apiPort     string
+	previewPort string // empty when previews have no origin of their own
 	cancel      context.CancelFunc
 	done        chan struct{} // closed once the listeners have stopped
 
@@ -150,8 +149,7 @@ func tailnetHostname(machine string) string {
 }
 
 // tailnetPorts are the node's API and preview ports: those of api.listen and
-// the preview listener, or 7420 and 7421 with no api.listen. Preview is empty
-// when previews have no origin of their own.
+// the preview listener, or 7420 and 7421 with no api.listen.
 func (s *Server) tailnetPorts() (apiPort, previewPort string) {
 	apiAddr := s.resolveHTTPListen()
 	apiPort = tailnetAPIPort
@@ -334,8 +332,7 @@ func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
 		log.Printf("tailnet: HTTPS: %v", err)
 		return
 	}
-	// The first certificate comes from the control server, which takes
-	// seconds: get it now rather than on the first visit.
+	// Getting the first certificate takes seconds: now, not on the first visit.
 	go func() {
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
@@ -355,7 +352,6 @@ func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
 	n.mu.Unlock()
 }
 
-// certDomain is the name a tailnet gives the node certificates for, "" without HTTPS.
 func certDomain(st *ipnstate.Status) string {
 	if st.CurrentTailnet == nil || !st.CurrentTailnet.MagicDNSEnabled || len(st.CertDomains) == 0 {
 		return ""
@@ -363,7 +359,6 @@ func certDomain(st *ipnstate.Status) string {
 	return st.CertDomains[0]
 }
 
-// nodeCert returns once n has its certificate, which may have to be issued.
 func nodeCert(ctx context.Context, n *tailnetNode, domain string) error {
 	lc, err := n.srv.LocalClient()
 	if err == nil {
@@ -372,7 +367,6 @@ func nodeCert(ctx context.Context, n *tailnetNode, domain string) error {
 	return err
 }
 
-// tailnetHTTPS is the node and the name it has a certificate for, or "".
 func (s *Server) tailnetHTTPS(ctx context.Context) (*tailnetNode, string) {
 	s.tailnetMu.Lock()
 	n := s.tailnetNode

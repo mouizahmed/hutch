@@ -214,8 +214,7 @@ type Server struct {
 	tailnetErr  string
 	// pushClient sends Web Push; nil is pushHTTPClient. Tests set their own.
 	pushClient *http.Client
-	// whoIsFn, ownAddrsFn and certFn are lookupWhoIs, ownAddrs and nodeCert, or a
-	// test's stand-ins.
+	// whoIsFn, ownAddrsFn and certFn are a test's to replace.
 	whoIsFn    whoIsFunc
 	ownAddrsFn func(ctx context.Context, viaNode bool) ([]netip.Addr, error)
 	certFn     func(ctx context.Context, n *tailnetNode, domain string) error

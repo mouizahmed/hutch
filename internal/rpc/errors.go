@@ -25,8 +25,7 @@ const (
 	// network keeps it from being fetched.
 	Unreachable Kind = "repository_unreachable"
 	NoDesktop   Kind = "no_desktop"
-	// NeedsHTTPS: a desktop has no address a browser would run it at.
-	NeedsHTTPS Kind = "needs_https"
+	NeedsHTTPS  Kind = "needs_https"
 )
 
 // Error is an error of a Kind. The kind crosses an RPC with the message.
