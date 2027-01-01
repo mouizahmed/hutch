@@ -359,7 +359,9 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = pr.Out.URL.Host
 
-			if pr.Out.URL.RawQuery != "" {
+			// Only /v1 takes a token in the query. A preview's is the app's own, as
+			// Vite's hot reload sends.
+			if consoleOrigin && pr.Out.URL.RawQuery != "" {
 				q, qerr := url.ParseQuery(pr.Out.URL.RawQuery)
 				if qerr == nil && q.Has("token") {
 					q.Del("token")
@@ -377,6 +379,16 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
+
+			// Only an origin that is this address's own: an app's check of it is
+			// what keeps other pages out. Next's dev server, under /_next/, takes
+			// a preview's *.localhost origin but refuses 127.0.0.1.
+			if strings.EqualFold(pr.Out.Header.Get("Upgrade"), "websocket") &&
+				sameOrigin(pr.In, pr.In.Header.Get("Origin")) && !strings.Contains(targetPath, "/_next/") {
+				pr.Out.Header.Set("Origin", "http://"+pr.Out.Host)
+				// An app that reads this before Host would still see them differ.
+				pr.Out.Header.Del("X-Forwarded-Host")
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			// The box never gets the browser's cookies. These three reach every
