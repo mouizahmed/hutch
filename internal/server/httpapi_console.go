@@ -414,10 +414,7 @@ func (s *Server) listenPreview(ctx context.Context, addr string) error {
 	s.previewListen = actual
 	s.mu.Unlock()
 	log.Printf("box preview proxy listening on %s (isolated origin)", actual)
-	s.tailnetMu.Lock()
-	node := s.tailnetNode
-	s.tailnetMu.Unlock()
-	s.restoreBoxPorts(node)
+	s.restoreBoxPorts(s.node())
 
 	srv := &http.Server{
 		Handler:           s.PreviewHandler(),

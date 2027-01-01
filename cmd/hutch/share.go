@@ -25,15 +25,17 @@ func shareCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "share <box> <port>",
 		Short: "Share a box's port with a link anyone can open, until it expires or you revoke it",
-		Long: `Share a box's port: print a link on the preview listener (api.preview_listen)
-that opens that one port, and nothing else, for whoever has it: no console, no
+		Long: `Share a box's port: print a link that opens that one port, and nothing else, for whoever has it: no console, no
 /v1, no other port or box. A request through it wakes the box if it sleeps.
 
 The link is shown only now. It works until --expires passes (at most 30d) or
 hutch share rm revokes it, which also ends every browser it was opened in.
 For your own browser, use hutch preview.
-Shares are refused while the box's inbound is locked. Making the preview
-listener reachable from outside your network is up to you; see
+Shares are refused while the box's inbound is locked.
+
+Each shared port has a port of its own on the machine, from api.preview_ports,
+for as long as the share lasts. Making that reachable from outside your network
+is up to you: point a tunnel or proxy at it, one for each app you share. See
 docs/networking.md.`,
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(2),
@@ -50,8 +52,11 @@ docs/networking.md.`,
 			if createJSON {
 				return writeJSON(os.Stdout, res)
 			}
-			fmt.Printf("Shared %s:%d as %s, until %s (%s).\n", res.Share.Box, res.Share.Port, res.Share.ID, res.Share.Expires.Local().Format("2006-01-02 15:04"), until(&res.Share.Expires))
+			fmt.Printf("Shared %s:%d as %s on the machine's port %d, until %s (%s).\n", res.Share.Box, res.Share.Port, res.Share.ID, res.Share.MachinePort, res.Share.Expires.Local().Format("2006-01-02 15:04"), until(&res.Share.Expires))
 			fmt.Printf("  %s\n", res.URL)
+			if res.Note != "" {
+				fmt.Printf("\n%s\n", res.Note)
+			}
 			fmt.Printf("\nThis link is shown only now. Revoke it with: hutch share rm %s %s\n", res.Share.Box, res.Share.ID)
 			return nil
 		}),
@@ -77,15 +82,21 @@ docs/networking.md.`,
 				fmt.Printf("No share links for %s. Share a port with: hutch share %s <port>\n", args[0], args[0])
 				return nil
 			}
-			return writeTable("ID\tPORT\tCREATED\tEXPIRES\tLAST USED", func(w io.Writer) {
+			err := writeTable("ID\tPORT\tMACHINE PORT\tCREATED\tEXPIRES\tLAST USED", func(w io.Writer) {
 				for _, s := range shares {
 					used := "-"
 					if s.LastUsed != nil {
 						used = ago(*s.LastUsed)
 					}
-					fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", s.ID, s.Port, ago(s.Created), until(&s.Expires), used)
+					fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\n", s.ID, s.Port, s.MachinePort, ago(s.Created), until(&s.Expires), used)
 				}
 			})
+			for _, s := range shares {
+				if s.Problem != "" {
+					fmt.Printf("%s: %s\n", s.ID, s.Problem)
+				}
+			}
+			return err
 		}),
 	}
 	lsCmd.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
@@ -108,7 +119,7 @@ docs/networking.md.`,
 	return cmd
 }
 
-// The preview listener listens on every address, so the link names something a browser can reach.
+// A share's port may be on every address, so the link names something a browser can reach.
 func shareURL(link string, machine func() string) string {
 	u, err := url.Parse(link)
 	if err != nil {

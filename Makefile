@@ -23,6 +23,7 @@ fuzz:
 
 vet:
 	go vet ./...
+	@for os in darwin windows; do GOOS=$$os go vet ./cmd/hutch ./internal/agents ./internal/config ./internal/release || exit 1; done
 
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...

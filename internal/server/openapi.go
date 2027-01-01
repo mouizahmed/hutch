@@ -530,8 +530,8 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/boxes/{id}/ports/{port}/shares": {
 		"post": {
-			summary:     "Share a box port: a revocable link on the preview origin that opens only this port, for anyone who has it, until it expires",
-			description: "The link's key is returned only here. Opening the link gives the browser a cookie for this box port alone, with no access to /v1 or the console; a request through it wakes an asleep box. Refused (403 inbound_locked) while the box's inbound is locked.",
+			summary:     "Share a box port: a revocable link on an address of its own that opens only this port, for anyone who has it, until it expires",
+			description: "The link's key is returned only here. Opening the link gives the browser a cookie for this box port alone, with no access to /v1 or the console; a request through it wakes an asleep box. The link stays on one port of the lead, machine_port, for as long as it lasts: a tunnel or proxy for it points there. Refused (403 inbound_locked) while the box's inbound is locked.",
 			body:        ty[shareCreateHTTPRequest](),
 			status:      http.StatusCreated,
 			resp:        ty[api.ShareCreateResult](),

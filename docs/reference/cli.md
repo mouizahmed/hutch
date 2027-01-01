@@ -415,9 +415,11 @@ hutch send <box>/<terminal> "<message>"
 
 ### hutch share
 
-Share a box's port: print a link on the preview listener (api.preview_listen) that opens that one port, and nothing else, for whoever has it: no console, no /v1, no other port or box. A request through it wakes the box if it sleeps.
+Share a box's port: print a link that opens that one port, and nothing else, for whoever has it: no console, no /v1, no other port or box. A request through it wakes the box if it sleeps.
 
-The link is shown only now. It works until `--expires` passes (at most 30d) or hutch share rm revokes it, which also ends every browser it was opened in. For your own browser, use hutch preview. Shares are refused while the box's inbound is locked. Making the preview listener reachable from outside your network is up to you; see docs/networking.md.
+The link is shown only now. It works until `--expires` passes (at most 30d) or hutch share rm revokes it, which also ends every browser it was opened in. For your own browser, use hutch preview. Shares are refused while the box's inbound is locked.
+
+Each shared port has a port of its own on the machine, from api.preview_ports, for as long as the share lasts. Making that reachable from outside your network is up to you: point a tunnel or proxy at it, one for each app you share. See docs/networking.md.
 
 ```text
 hutch share <box> <port> [flags]

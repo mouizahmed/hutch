@@ -29,7 +29,7 @@ export function PortShareForm({
   onNotify: (msg: string) => void;
 }) {
   const [expiresIn, setExpiresIn] = useState("24h");
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ url: string; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,7 +38,7 @@ export function PortShareForm({
     setError(null);
     try {
       const res = await api.createShare(boxId, port, expiresIn);
-      setLink(res.url);
+      setLink(res);
       onCreated(res.share);
     } catch (err) {
       setError(errText(err, "Failed to share the port"));
@@ -50,7 +50,7 @@ export function PortShareForm({
   const copy = async () => {
     if (!link) return;
     try {
-      await copyText(link);
+      await copyText(link.url);
       onNotify(`Copied the share link for :${port}`);
     } catch (err) {
       onNotify(errText(err, "Failed to copy the link"));
@@ -65,11 +65,12 @@ export function PortShareForm({
             Anyone with this link can open <span className="font-mono">:{port}</span>, and nothing else, until it
             expires or you revoke it. It's shown only now.
           </div>
+          {link.note && <div className="mb-2 text-ui-meta text-ink-2">{link.note}</div>}
           <div className="flex gap-2">
             <input
               readOnly
               aria-label={`Share link for port ${port}`}
-              value={link}
+              value={link.url}
               onFocus={(e) => e.currentTarget.select()}
               className="ui-input min-w-0 flex-1"
             />
@@ -153,9 +154,10 @@ export function ShareList({
               <span className="font-mono text-ui-body font-medium text-ink">:{sh.port}</span>
               <span className="ml-2 font-mono text-ui-meta text-ink-3">{sh.id}</span>
               <div className="text-ui-meta text-ink-3">
-                expires {new Date(sh.expires).toLocaleString()} · last used{" "}
+                the lead's port {sh.machine_port} · expires {new Date(sh.expires).toLocaleString()} · last used{" "}
                 {sh.last_used ? new Date(sh.last_used).toLocaleString() : "never"}
               </div>
+              {sh.problem && <div className="text-ui-meta text-err">{sh.problem}</div>}
             </div>
             <button
               type="button"

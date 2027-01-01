@@ -43,12 +43,11 @@ const (
 )
 
 type tailnetNode struct {
-	srv         *tsnet.Server
-	hostname    string
-	apiPort     string
-	previewPort string // empty when previews have no origin of their own
-	cancel      context.CancelFunc
-	done        chan struct{} // closed once the listeners have stopped
+	srv      *tsnet.Server
+	hostname string
+	apiPort  string
+	cancel   context.CancelFunc
+	done     chan struct{} // closed once the listeners have stopped
 
 	mu sync.Mutex
 	// names are the node's MagicDNS name and its first label, which the host
@@ -148,24 +147,12 @@ func tailnetHostname(machine string) string {
 	return strings.TrimRight(("hutch-" + name)[:min(63, len("hutch-"+name))], "-")
 }
 
-// tailnetPorts are the node's API and preview ports: those of api.listen and
-// the preview listener, or 7420 and 7421 with no api.listen.
-func (s *Server) tailnetPorts() (apiPort, previewPort string) {
-	apiAddr := s.resolveHTTPListen()
-	apiPort = tailnetAPIPort
-	if _, p, err := net.SplitHostPort(apiAddr); err == nil && p != "" && p != "0" {
-		apiPort = p
-	} else {
-		apiAddr = net.JoinHostPort("", apiPort)
+// tailnetPort is the node's API port: that of api.listen, or 7420 without it.
+func (s *Server) tailnetPort() string {
+	if _, p, err := net.SplitHostPort(s.resolveHTTPListen()); err == nil && p != "" && p != "0" {
+		return p
 	}
-	paddr := s.resolvePreviewListen()
-	if paddr == "" {
-		paddr = nextPort(apiAddr)
-	}
-	if _, p, err := net.SplitHostPort(paddr); err == nil && p != "0" {
-		previewPort = p
-	}
-	return apiPort, previewPort
+	return tailnetAPIPort
 }
 
 func validControlURL(raw string) error {
@@ -228,36 +215,21 @@ func (s *Server) newTailnetNode(ctx context.Context, c *tailnetConfig) (*tailnet
 		srv.Close()
 		return nil, fmt.Errorf("tailnet: %w", err)
 	}
-	apiPort, previewPort := s.tailnetPorts()
+	apiPort := s.tailnetPort()
 	nctx, cancel := context.WithCancel(ctx)
-	n := &tailnetNode{srv: srv, hostname: c.hostname, apiPort: apiPort, previewPort: previewPort, cancel: cancel, done: make(chan struct{}), boxPorts: map[int]*http.Server{}}
-	type served struct {
-		port string
-		h    http.Handler
-	}
-	var serve []served
-	serve = append(serve, served{apiPort, s.HTTPHandler()})
-	if previewPort != "" && previewPort != apiPort {
-		serve = append(serve, served{previewPort, s.PreviewHandler()})
+	n := &tailnetNode{srv: srv, hostname: c.hostname, apiPort: apiPort, cancel: cancel, done: make(chan struct{}), boxPorts: map[int]*http.Server{}}
+	ln, err := srv.Listen("tcp", ":"+apiPort)
+	if err != nil {
+		cancel()
+		srv.Close()
+		return nil, fmt.Errorf("tailnet: listen on port %s: %w", apiPort, err)
 	}
 	var wg sync.WaitGroup
-	for _, sv := range serve {
-		listen := func(port string) (net.Listener, error) { return srv.Listen("tcp", ":"+port) }
-		if sv.port != apiPort {
-			listen = n.listen
+	wg.Go(func() {
+		if err := serveTailnet(nctx, ln, s.HTTPHandler()); err != nil {
+			n.setErr(err)
 		}
-		ln, err := listen(sv.port)
-		if err != nil {
-			cancel()
-			srv.Close()
-			return nil, fmt.Errorf("tailnet: listen on port %s: %w", sv.port, err)
-		}
-		wg.Go(func() {
-			if err := serveTailnet(nctx, ln, sv.h); err != nil {
-				n.setErr(err)
-			}
-		})
-	}
+	})
 	wg.Go(func() { s.serveTailnetHTTPS(nctx, n) })
 	go func() { wg.Wait(); close(n.done) }()
 	go s.watchTailnet(nctx, n)
@@ -303,7 +275,7 @@ func serveTailnet(ctx context.Context, ln net.Listener, h http.Handler) error {
 // Without certificates, as on most Headscale servers, the node serves HTTP on
 // the API port only, and this waits in case they're turned on.
 func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
-	if n.apiPort == "443" || n.previewPort == "443" {
+	if n.apiPort == "443" {
 		return
 	}
 	lc, err := n.srv.LocalClient()
@@ -368,10 +340,8 @@ func nodeCert(ctx context.Context, n *tailnetNode, domain string) error {
 }
 
 func (s *Server) tailnetHTTPS(ctx context.Context) (*tailnetNode, string) {
-	s.tailnetMu.Lock()
-	n := s.tailnetNode
-	s.tailnetMu.Unlock()
-	if n == nil || n.previewPort == "" {
+	n := s.node()
+	if n == nil {
 		return nil, ""
 	}
 	lc, err := n.srv.LocalClient()

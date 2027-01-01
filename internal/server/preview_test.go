@@ -246,7 +246,7 @@ func TestPreviewPathsAreTheApps(t *testing.T) {
 	b.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res := r.link(t, r.admin, "box-a", 3000, lead)
 	expectStatus(t, b, res.URL, http.StatusFound)
-	for _, path := range []string{"/", "/a//b", "//a", "/a/../b", "/@scope%2Fpkg", "/_s/a/box-b/3000/", "/_hutch_share", "/_hutch_waker"} {
+	for _, path := range []string{"/", "/a//b", "//a", "/a/../b", "/@scope%2Fpkg", "/_s/a/box-b/3000/", "/_hutch_waker"} {
 		u, _ := url.Parse(res.PreviewOrigin)
 		u.Path, _ = url.PathUnescape(path)
 		u.RawPath = path
@@ -567,46 +567,50 @@ func TestPreviewHTTPAndTLSOnOnePort(t *testing.T) {
 	}
 }
 
-// Shares have one origin, so nothing but the path keeps one box's page from
-// another's; revoking a share or locking inbound ends what it holds open.
-func TestSharesOfTwoBoxesInOneBrowser(t *testing.T) {
-	lo, hi := freePorts(t, 1)
-	r := newPreviewRig(t, t.TempDir(), lo, hi)
-	origin := r.preview.URL
+// Two boxes' shares, and two ports of one, open in one browser at once, each at
+// its own address; revoking a share or locking inbound ends what it holds open.
+func TestSharesInOneBrowser(t *testing.T) {
+	r := newShareRig(t)
 	b := browser(t)
-	connect := func(path string) stream {
-		t.Helper()
-		in, err := socket(t, origin, path+"ws", shareCookieName+"="+cookieValue(t, b, origin, path, shareCookieName))
+	sa, a4, sb := r.share(t, "box-a", 3000, ""), r.share(t, "box-a", 4000, ""), r.share(t, "box-b", 3000, "")
+	again := r.share(t, "box-a", 3000, "")
+	open := map[string]stream{}
+	origins := map[string]bool{}
+	for _, sh := range []api.ShareCreateResult{sa, a4, sb} {
+		origin := openShare(t, b, sh.URL)
+		origins[origin] = true
+		grant := shareGrant(t, b, origin, sh.Share)
+		in, err := socket(t, origin, "/ws", grant.Name+"="+grant.Value, "Origin", origin)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return in
+		open[sh.Share.ID] = in
+		if _, err := socket(t, origin, "/ws", grant.Name+"="+grant.Value, "Origin", r.preview.URL); err == nil {
+			t.Error("another page's WebSocket was let in")
+		}
 	}
-	sa, sb := r.share(t, "box-a", 3000, ""), r.share(t, "box-b", 3000, "")
-	a, bb := openShare(t, b, sa.URL), openShare(t, b, sb.URL)
-	expectStatus(t, b, origin+a, http.StatusOK)
-	expectStatus(t, b, origin+bb, http.StatusOK)
-
-	// What box-a's page can ask for, knowing its own path and box-b's name.
-	key := strings.TrimSuffix(a, "/box-a/3000/")
-	for _, p := range []string{key + "/box-b/3000/", "/_s/" + strings.Repeat("0", 32) + "/box-b/3000/", "/box-b/3000/"} {
-		expectStatus(t, b, origin+p, http.StatusUnauthorized)
+	if len(origins) != 3 {
+		t.Fatalf("the shares are at %v", origins)
 	}
-	expectStatus(t, tabs(t), origin+bb, http.StatusUnauthorized)
-	// A preview's name serves no share.
-	_, port, _ := net.SplitHostPort(r.s.previewListen)
-	expectStatus(t, tabs(t), strings.Replace(sa.URL, origin, "http://3000.box-a.localhost:"+port, 1), http.StatusUnauthorized)
-
-	openA, openB := connect(a), connect(bb)
-	if code, body := r.call(t, r.admin, http.MethodDelete, "/v1/boxes/box-b/shares/"+sb.Share.ID, ""); code != http.StatusOK {
-		t.Fatalf("revoke = %d %s", code, body)
+	for origin := range origins {
+		expectStatus(t, b, origin+"/src/main.js", http.StatusOK)
 	}
-	openB.ended(t, "a revoked share's WebSocket")
-	expectStatus(t, b, origin+a, http.StatusOK)
+	revoke := func(sh api.ShareCreateResult) {
+		t.Helper()
+		if code, body := r.call(t, r.admin, http.MethodDelete, "/v1/boxes/"+sh.Share.Box+"/shares/"+sh.Share.ID, ""); code != http.StatusOK {
+			t.Fatalf("revoke = %d %s", code, body)
+		}
+		open[sh.Share.ID].ended(t, "a revoked share's WebSocket")
+	}
+	revoke(sb)
+	// A port's other share outlives it, in the same browser too.
+	origin := openShare(t, b, again.URL)
+	revoke(sa)
+	expectStatus(t, b, origin+"/", http.StatusOK)
 	if err := r.s.store.setBoxNetwork("box-a", keys.EgressOpen, nil, api.InboundLocked); err != nil {
 		t.Fatal(err)
 	}
-	openA.ended(t, "a locked box's shared WebSocket")
+	open[a4.Share.ID].ended(t, "a locked box's shared WebSocket")
 }
 
 // An app that takes a WebSocket only from its own origin takes one from the
@@ -617,7 +621,9 @@ func TestAppChecksWebSocketOrigin(t *testing.T) {
 	b := tabs(t)
 	preview := r.open(t, b, r.admin, "box-a", 3000, lead)
 	previewCookieName := previewCookiePrefix + "box-a_3000"
-	share := openShare(t, b, r.share(t, "box-a", 3000, "").URL)
+	shared := r.share(t, "box-a", 3000, "")
+	share := openShare(t, b, shared.URL)
+	grant := shareGrant(t, b, share, shared.Share)
 	const v1 = "/v1/boxes/box-a/ports/3000/"
 	// {own} is the origin the request is sent to.
 	for _, way := range []struct {
@@ -626,7 +632,7 @@ func TestAppChecksWebSocketOrigin(t *testing.T) {
 		foreign            string
 	}{
 		{"preview", preview, "/", []string{"Cookie", previewCookieName + "=" + cookieValue(t, b, preview, "/", previewCookieName)}, "refused as a request from another page"},
-		{"share", r.preview.URL, share, []string{"Cookie", shareCookieName + "=" + cookieValue(t, b, r.preview.URL, share, shareCookieName)}, "refused as a request from another page"},
+		{"share", share, "/", []string{"Cookie", grant.Name + "=" + grant.Value}, "refused as a request from another page"},
 		{"v1 token", r.api.URL, v1, []string{"Authorization", "Bearer " + r.admin}, "app refused Origin "},
 		{"v1 cookie", r.api.URL, v1, []string{"Cookie", sessionCookieName + "=" + r.admin}, "origin_forbidden"},
 	} {
@@ -661,8 +667,8 @@ func TestTokenInQueryIsTheAppsOnPreviews(t *testing.T) {
 	preview := r.open(t, b, r.admin, "box-a", 3000, lead)
 	share := openShare(t, b, r.share(t, "box-a", 3000, "").URL)
 	for u, want := range map[string]string{
-		preview + "/?token=apps":                                   "token=apps",
-		r.preview.URL + share + "?token=apps":                      "token=apps",
+		preview + "/?token=apps": "token=apps",
+		share + "/?token=apps":   "token=apps",
 		r.api.URL + "/v1/boxes/box-a/ports/3000/?token=" + r.admin: "",
 	} {
 		resp, err := b.Get(u)
