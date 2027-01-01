@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -38,7 +39,7 @@ type service struct {
 
 // Init is PID 1 in every box, whatever the image: images need no systemd. It mounts
 // what the kernel or sandbox didn't, supervises hutch-guest serve, sshd and dockerd
-// when the image has them, and the project's services, and reaps orphans.
+// when the image has them, the desktop and the project's services, and reaps orphans.
 func Init(listen, backend string) error {
 	log.SetPrefix("hutch-init: ")
 	log.SetFlags(0)
@@ -88,8 +89,8 @@ func Init(listen, backend string) error {
 	sigs := make(chan os.Signal, 16)
 	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
 	running := map[int]*service{}
-	all := append([]*service{}, fixed...)
-	all = append(all, readServices(nil)...)
+	desktop := desktopServices()
+	all := slices.Concat(fixed, desktop, readServices(nil))
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -117,7 +118,11 @@ func Init(listen, backend string) error {
 				reap(running)
 				writeStatus(all)
 			case syscall.SIGHUP:
-				all = append(append([]*service{}, fixed...), readServices(all)...)
+				// A template's build installs it in a running box.
+				if desktop == nil {
+					desktop = desktopServices()
+				}
+				all = slices.Concat(fixed, desktop, readServices(all))
 				stopRemoved(running, all)
 				writeStatus(all)
 			default:

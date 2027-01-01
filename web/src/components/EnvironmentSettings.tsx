@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, errText, type Environment, type EnvironmentGitHubAccount } from "../lib/api";
-import { useAction, useProfiles } from "../lib/hooks";
+import { withDesktop } from "../lib/environments";
+import { useAction, useLoad, useProfiles } from "../lib/hooks";
 import { PixelSelect } from "./PixelSelect";
 import { SettingRow } from "./Sections";
+import { Toggle } from "./SettingsTab";
 
 /** A name typed over, saved with its own button; a refusal is shown under it. */
 function TextRow({ title, help, value, onSave }: { title: string; help: string; value: string; onSave: (next: string) => Promise<void> }) {
@@ -78,11 +80,17 @@ export function SettingsCard({
     };
   }, [environment.id, refreshSeq]);
 
-  const save = async (change: Parameters<typeof api.updateEnvironment>[1], done: string) => {
+  const [desktop] = useLoad(
+    async () => (await api.explainConfig({ environment: environment.id })).settings.find((s) => s.key === "desktop")?.value === true,
+    [environment.id, environment.config_version],
+    "Failed to load the settings",
+  );
+
+  const change = async (what: () => Promise<unknown>, done: string) => {
     if (saving) return;
     setSaving(true);
     try {
-      await api.updateEnvironment(environment.id, change);
+      await what();
       onNotify(done);
       await onChanged();
     } catch (e) {
@@ -91,6 +99,12 @@ export function SettingsCard({
       setSaving(false);
     }
   };
+  const save = (body: Parameters<typeof api.updateEnvironment>[1], done: string) => change(() => api.updateEnvironment(environment.id, body), done);
+  const setDesktop = (on: boolean) =>
+    void change(async () => {
+      const { path, text, sha } = await api.getEnvironmentRecipeFile(environment.id, "hutch.toml");
+      await api.saveEnvironmentRecipeFile(environment.id, { path, text: withDesktop(text, on), sha: sha || undefined });
+    }, `${environment.slug}'s next template has ${on ? "a" : "no"} desktop`);
   const setIsolated = (isolated: boolean) => {
     if (
       !isolated &&
@@ -178,6 +192,13 @@ export function SettingsCard({
             disabled={saving}
             onChange={(e) => setIsolated(e.target.checked)}
           />
+        </SettingRow>
+        <SettingRow
+          title="Desktop"
+          help="A Linux desktop in its boxes, where the agents' browser opens. Rebuild the template to apply it."
+          warning={desktop.status === "error" ? desktop.error : undefined}
+        >
+          <Toggle label="Desktop" on={desktop.data === true} disabled={saving || desktop.data === undefined} onChange={setDesktop} />
         </SettingRow>
         <SettingRow title="Delete environment" help="With its templates, recipe, secrets and history. Its repositories aren't touched.">
           <button type="button" onClick={onDelete} className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90">

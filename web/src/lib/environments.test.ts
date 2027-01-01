@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanPath, createEnvironmentBody, buildRefs, freeSlug, normalizeRepo, remoteRepo, reposProblem, slugify } from "./environments.ts";
+import { cleanPath, createEnvironmentBody, buildRefs, freeSlug, normalizeRepo, remoteRepo, reposProblem, slugify, withDesktop } from "./environments.ts";
 
 test("repository names are normalized", () => {
   assert.equal(normalizeRepo("git@GitHub.com:Acme/App.git"), "github.com/Acme/App");
@@ -26,6 +26,14 @@ test("mount paths are relative to /workspace", () => {
   assert.match(reposProblem([at("a.com/b/c", "a"), at("a.com/b/d", "/workspace/a")]), /Two repositories/);
   assert.match(reposProblem([at("a.com/b/c", "../a")]), /leaves/);
   assert.match(reposProblem([at("github.com/b/c", "."), at("https://github.com/B/C.git", "c")]), /b\/c is here twice/);
+});
+
+test("the desktop is set in hutch.toml, and the rest of it stays", () => {
+  assert.equal(withDesktop("", true), "version = 1\ndesktop = true\n");
+  assert.equal(withDesktop("version = 1 # v\n", true), "version = 1 # v\ndesktop = true\n");
+  assert.equal(withDesktop("version = 1\ndesktop = true # for QA\nbase = 'x'\n", false), "version = 1\ndesktop = false # for QA\nbase = 'x'\n");
+  assert.equal(withDesktop("version = 1\n\n[size]\ncpu = 2\n", true), "version = 1\ndesktop = true\n\n[size]\ncpu = 2\n");
+  assert.equal(withDesktop("[size]\ncpu = 2\n", true), "version = 1\ndesktop = true\n[size]\ncpu = 2\n");
 });
 
 test("slugs", () => {

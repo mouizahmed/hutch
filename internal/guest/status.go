@@ -89,8 +89,12 @@ func gitStatus() *guestproto.GitStatus {
 }
 
 func listeningPorts() []guestproto.ListenPort {
+	_, err := os.Stat(guestproto.DesktopEnvPath)
+	desktop := err == nil
 	return slices.DeleteFunc(listeningPortsFrom("/proc/net/tcp", "/proc/net/tcp6"),
-		func(p guestproto.ListenPort) bool { return p.Port == guestproto.Port })
+		func(p guestproto.ListenPort) bool {
+			return p.Port == guestproto.Port || desktop && p.Port == guestproto.DesktopPort
+		})
 }
 
 func listeningPortsFrom(files ...string) []guestproto.ListenPort {

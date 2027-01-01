@@ -38,17 +38,15 @@ func sshEnvPAM(path, pathConf string) error {
 	if err := os.WriteFile(pathConf, []byte(sshPathLine), 0o644); err != nil {
 		return fmt.Errorf("%s: %w", pathConf, err)
 	}
-	line := "session optional pam_env.so envfile=" + guestproto.EnvPath + " conffile=" + pathConf
 	var keep []string
 	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
-		if t := strings.TrimSpace(l); t == line {
-			return nil
-		} else if strings.Contains(t, "envfile="+guestproto.EnvPath) || strings.HasPrefix(t, "# Hutch: the keys proxy") {
-			continue
+		if !strings.Contains(l, "envfile=/etc/hutch/") && !strings.HasPrefix(l, "# Hutch: ") {
+			keep = append(keep, l)
 		}
-		keep = append(keep, l)
 	}
-	keep = append(keep, "# Hutch: the keys proxy's environment and PATH for ssh sessions.", line)
+	keep = append(keep, "# Hutch: the keys proxy's environment, PATH and the desktop's for ssh sessions.",
+		"session optional pam_env.so envfile="+guestproto.EnvPath+" conffile="+pathConf,
+		"session optional pam_env.so envfile="+guestproto.DesktopEnvPath)
 	if err := os.WriteFile(path, []byte(strings.Join(keep, "\n")+"\n"), 0o644); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

@@ -28,6 +28,7 @@ var settingChecks = map[string]string{
 	"base":                   "TestEnvironmentSettings",
 	"credentials":            "TestContract, TestUserSettings",
 	"default_agent":          "TestEnvironmentSettings",
+	"desktop":                "TestDesktop",
 	"disk.size":              "TestEnvironmentSettings",
 	"idle.cpu_threshold":     "TestIdleAndLifetime",
 	"idle_timeout":           "TestIdleAndLifetime",

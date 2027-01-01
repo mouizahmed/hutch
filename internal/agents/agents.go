@@ -373,6 +373,11 @@ var builtinFS embed.FS
 //go:embed tools.sh
 var Tools []byte
 
+// Desktop installs the desktop of an environment with desktop = true.
+//
+//go:embed desktop.sh
+var Desktop []byte
+
 var builtins = func() map[string]*Adapter {
 	m := map[string]*Adapter{}
 	entries, _ := builtinFS.ReadDir("builtin")
