@@ -36,6 +36,8 @@ Opening a link gives that browser a grant to that box port, for 12 hours. It end
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.
 
+A preview wakes its box only when you ask. Opening a new preview link wakes it. After that, nothing the previewed app requests does, so a tab left open doesn't keep the box running: loading the page shows that the box is asleep, with a button to wake it, and other requests get `409` with the code `box_asleep`.
+
 After a warm wake, the service is still running. After a cold boot, it starts again only if it's in the recipe's [`services`](templates.md#the-recipe); a dev server you started by hand needs starting again, and your client may need to retry while it comes up.
 
 ## Share a port

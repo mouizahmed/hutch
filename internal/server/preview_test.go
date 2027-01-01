@@ -644,3 +644,112 @@ func TestTokenInQueryIsTheAppsOnPreviews(t *testing.T) {
 		}
 	}
 }
+
+// A preview grant alone never wakes a box: a tab left open would keep it running.
+// A new link does, and so does the asleep page's button.
+func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
+	lo, hi := freePorts(t, 2)
+	r := newPreviewRig(t, t.TempDir(), lo, hi)
+	b := tabs(t)
+	a := r.open(t, b, r.admin, "box-a", 3000, lead)
+	name := previewCookiePrefix + "box-a_3000"
+	cookie := name + "=" + cookieValue(t, b, a, "/", name)
+	b.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	sleep := func() {
+		t.Helper()
+		box, err := r.s.store.box("box-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		box.State = api.BoxAsleep
+		if err := r.s.store.putBox(box); err != nil {
+			t.Fatal(err)
+		}
+	}
+	do := func(method, u string, header ...string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), method, u, nil)
+		for i := 0; i < len(header); i += 2 {
+			req.Header.Set(header[i], header[i+1])
+		}
+		resp, err := b.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, string(body)
+	}
+	wakes := func(want int32) {
+		t.Helper()
+		if got := r.wakes.Load(); got != want {
+			t.Fatalf("wakes = %d, want %d", got, want)
+		}
+	}
+	page := a + "/box-a/3000/app?q=1&wake=1"
+	sleep()
+
+	for _, req := range [][]string{
+		{http.MethodGet, a + "/box-a/3000/"},
+		{http.MethodGet, page},
+		{http.MethodGet, page, "X-Hutch-Wake", "1"},
+		{http.MethodGet, page, "Accept", "text/html", "Sec-Fetch-Mode", "cors"},
+		{http.MethodPost, page, "Accept", "text/html"},
+	} {
+		resp, body := do(req[0], req[1], req[2:]...)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(body, `"box_asleep"`) {
+			t.Errorf("%v = %d %q, want the box_asleep refusal", req, resp.StatusCode, body)
+		}
+	}
+	if _, err := socket(t, a, "/box-a/3000/ws", cookie); err == nil {
+		t.Error("a WebSocket reached the sleeping box")
+	}
+	resp, body := do(http.MethodGet, page, "Accept", "text/html,*/*", "Sec-Fetch-Mode", "navigate")
+	action := `action="/_hutch_wake/box-a/3000/app?q=1&amp;wake=1"`
+	if resp.StatusCode != http.StatusConflict || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+		resp.Header.Get("Referrer-Policy") != "same-origin" || !strings.Contains(body, "box-a is asleep") || !strings.Contains(body, action) {
+		t.Fatalf("page load = %d %v %q", resp.StatusCode, resp.Header, body)
+	}
+	button := a + "/_hutch_wake/box-a/3000/app?q=1&wake=1"
+	if resp, _ := do(http.MethodPost, button, "Origin", "http://"+lead+":1"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("another page's wake = %d, want 403", resp.StatusCode)
+	}
+	if resp, _ := do(http.MethodGet, button); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("reopening the button's address = %d", resp.StatusCode)
+	}
+	// A dial for a request let through just before the box slept.
+	if c, err := r.s.dialBoxPort(context.WithValue(t.Context(), noWakeKey{}, true), "box-a", 3000); err == nil {
+		c.Close()
+		t.Error("the dial reached a sleeping box")
+	}
+	wakes(0)
+
+	// A wake that has to wait for room says so on the page.
+	setMachine(t, r.s, fmt.Sprintf("api.preview_ports = \"%d-%d\"\nlimits.awake_boxes = 1\nports.wake_wait = \"1s\"\n", lo, hi))
+	resp, body = do(http.MethodPost, button, "Origin", a)
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "waiting for room") || !strings.Contains(body, action) {
+		t.Fatalf("a wake with no room = %d %q", resp.StatusCode, body)
+	}
+	wakes(0)
+	setMachine(t, r.s, fmt.Sprintf("api.preview_ports = \"%d-%d\"\n", lo, hi))
+
+	resp, _ = do(http.MethodPost, button, "Origin", a)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/box-a/3000/app?q=1&wake=1" {
+		t.Fatalf("button = %d %v", resp.StatusCode, resp.Header)
+	}
+	wakes(1)
+
+	sleep()
+	b.CheckRedirect = nil
+	r.open(t, b, r.admin, "box-a", 3000, lead)
+	wakes(2)
+
+	// hutch forward's dial still wakes.
+	sleep()
+	c, err := r.s.dialBoxPort(t.Context(), "box-a", 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	wakes(3)
+}

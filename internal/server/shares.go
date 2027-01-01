@@ -241,7 +241,7 @@ func (s *Server) httpSharedPort(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		s.store.touchShare(sh, now)
-		s.proxyWhile(w, r, fmt.Sprintf("/_s/%s/%s/%s", key, box, port), true, changed, func() (bool, error) {
+		s.proxyWhile(w, r, fmt.Sprintf("/_s/%s/%s/%s", key, box, port), changed, func() (bool, error) {
 			if _, _, inbound := s.store.boxNetwork(box); inbound == api.InboundLocked {
 				return true, errInboundLocked(box)
 			}

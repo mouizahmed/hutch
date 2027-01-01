@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"log"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ const (
 	previewCookiePrefix = "hutch_preview_"
 	previewCodeTTL      = 2 * time.Minute
 	previewGrantTTL     = 12 * time.Hour
+	previewWakePrefix   = "/_hutch_wake"
 )
 
 // previewBy is the sign-in that made a link; empty for the CLI's.
@@ -362,6 +364,9 @@ func (s *Server) previewMux(port int) *http.ServeMux {
 	serve := func(w http.ResponseWriter, r *http.Request) { s.httpIsolatedPreviewPort(w, r, port) }
 	mux.HandleFunc("/{id}/{port}", serve)
 	mux.HandleFunc("/{id}/{port}/{rest...}", serve)
+	// "_" is in no box name, so no box's app has these paths.
+	mux.HandleFunc(previewWakePrefix+"/{id}/{port}", serve)
+	mux.HandleFunc(previewWakePrefix+"/{id}/{port}/{rest...}", serve)
 	return mux
 }
 
@@ -425,7 +430,70 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request, por
 		Secure:   secureRequest(r),
 		MaxAge:   int(previewGrantTTL.Seconds()),
 	})
-	http.Redirect(w, r, fmt.Sprintf("/%s/%d/", url.PathEscape(entry.box), entry.port), http.StatusFound)
+	path := fmt.Sprintf("/%s/%d/", url.PathEscape(entry.box), entry.port)
+	// A new link is someone asking for the box.
+	if err := s.wakeForPreview(r.Context(), entry.box); err != nil {
+		s.previewAsleep(w, entry.box, path, err)
+		return
+	}
+	http.Redirect(w, r, path, http.StatusFound)
+}
+
+func (s *Server) wakeForPreview(ctx context.Context, box string) error {
+	if !s.asleep(box) {
+		return nil
+	}
+	cfg, err := s.settings()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.Duration("ports.wake_wait"))
+	defer cancel()
+	_, err = s.awake(ctx, box)
+	return err
+}
+
+func (s *Server) asleep(box string) bool {
+	kind, _ := s.kindOf(box)
+	b, err := s.store.box(box)
+	return err == nil && (kind == holdSleep || kind != holdRestart && b.State.Sleeping())
+}
+
+var asleepPage = template.Must(template.New("asleep").Parse(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Box}} is asleep</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;overflow-wrap:anywhere}button{font:inherit;padding:.5rem 1.25rem}</style>
+<h1>{{.Box}} is asleep</h1>
+{{with .Failed}}<p role="alert">It didn't wake: {{.}}</p>
+{{end}}<p>Wake it to see this preview.</p>
+<form method="post" action="{{.Action}}"><button>Wake box</button></form>
+`))
+
+func (s *Server) previewAsleep(w http.ResponseWriter, box, path string, failed error) {
+	page := struct{ Box, Action, Failed string }{Box: box, Action: previewWakePrefix + path}
+	status := http.StatusConflict
+	if failed != nil {
+		page.Failed, status = rpc.Plain(failed), http.StatusServiceUnavailable
+		if errors.Is(failed, context.DeadlineExceeded) {
+			page.Failed = "it's taking a while, and may be waiting for room on its machine. Try again."
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	// With no-referrer the button's POST would say "Origin: null", which
+	// previewGuard refuses.
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.WriteHeader(status)
+	_ = asleepPage.Execute(w, page)
+}
+
+func pageLoad(r *http.Request) bool {
+	mode := r.Header.Get("Sec-Fetch-Mode")
+	return r.Method == http.MethodGet && (mode == "" || mode == "navigate") &&
+		strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 // final is a definite no.
@@ -461,11 +529,11 @@ func (s *Server) previewGrantLive(hash, box, port string) (final bool, err error
 	return true, gone
 }
 
-func (s *Server) proxyWhile(w http.ResponseWriter, r *http.Request, prefix string, wake bool, changed <-chan struct{}, check func() (bool, error)) {
+func (s *Server) proxyWhile(w http.ResponseWriter, r *http.Request, prefix string, changed <-chan struct{}, check func() (bool, error)) {
 	ctx, end := context.WithCancel(r.Context())
 	defer end()
 	go s.watchAccess(ctx, end, changed, check)
-	s.proxyBoxPortRequest(w, r.WithContext(ctx), prefix, false, wake)
+	s.proxyBoxPortRequest(w, r.WithContext(ctx), prefix, false, true)
 }
 
 func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request, port int) {
@@ -486,16 +554,42 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request,
 				continue
 			}
 			hash := hashSecret(c.Value)
-			if _, refused = s.previewGrantLive(hash, box, port); refused == nil {
-				s.proxyWhile(w, r, fmt.Sprintf("/%s/%s", box, port), false, changed, func() (bool, error) { return s.previewGrantLive(hash, box, port) })
+			if _, refused = s.previewGrantLive(hash, box, port); refused != nil {
+				continue
+			}
+			if path, ok := strings.CutPrefix(r.URL.RequestURI(), previewWakePrefix); ok {
+				s.previewWake(w, r, box, path)
 				return
 			}
+			if s.asleep(box) {
+				if pageLoad(r) {
+					s.previewAsleep(w, box, r.URL.RequestURI(), nil)
+				} else {
+					writeAsleep(w, box, api.BoxAsleep)
+				}
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), noWakeKey{}, true))
+			s.proxyWhile(w, r, fmt.Sprintf("/%s/%s", box, port), changed, func() (bool, error) { return s.previewGrantLive(hash, box, port) })
+			return
 		}
 	}
 	if refused == nil {
 		refused = errors.New("unauthorized preview session; open preview from Hutch Console")
 	}
 	http.Error(w, refused.Error(), http.StatusUnauthorized)
+}
+
+// previewWake is the asleep page's button. It goes back to path, so reloading
+// the tab doesn't wake the box again.
+func (s *Server) previewWake(w http.ResponseWriter, r *http.Request, box, path string) {
+	if r.Method == http.MethodPost {
+		if err := s.wakeForPreview(r.Context(), box); err != nil {
+			s.previewAsleep(w, box, path, err)
+			return
+		}
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
 func (s *store) previewPorts() (ports map[string]int, last int, err error) {
