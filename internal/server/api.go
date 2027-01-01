@@ -825,6 +825,9 @@ func (s *Server) apiStreams() rpc.Streams {
 	}
 }
 
+// noWakeKey marks a dial that leaves a sleeping box asleep.
+type noWakeKey struct{}
+
 // Waits up to ports.wake_wait (bounded by ports.parked_max).
 func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.Conn, error) {
 	b, err := s.store.box(boxID)
@@ -855,7 +858,12 @@ func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.C
 			s.mu.Unlock()
 		}()
 		wctx, cancel := context.WithTimeout(ctx, c.Duration("ports.wake_wait"))
-		_, err = s.awake(wctx, boxID)
+		if ctx.Value(noWakeKey{}) == nil {
+			_, err = s.awake(wctx, boxID)
+		} else if err = s.settled(wctx, boxID, nil); err == nil && s.asleep(boxID) {
+			// It fell asleep since the request was let through.
+			err = errSlept
+		}
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("wake %s for port %d: %w", boxID, port, err)

@@ -311,8 +311,8 @@ func (s *Server) dialBoxPortHTTP(ctx context.Context, id string, port int) (net.
 
 // proxyBoxPortRequest proxies to a box port. consoleOrigin: the response is
 // served on the console's own origin, so it's sandboxed into an opaque origin,
-// where it can't call /v1 with the console's session. wake: an asleep box is
-// woken even for a browser with a console session, which checkNoWake refuses.
+// where it can't call /v1 with the console's session. wake: checkNoWake isn't
+// asked, so the dial wakes an asleep box unless the context has noWakeKey.
 func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string, consoleOrigin, wake bool) {
 	id := r.PathValue("id")
 	portStr := r.PathValue("port")
