@@ -359,7 +359,9 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = pr.Out.URL.Host
 
-			if pr.Out.URL.RawQuery != "" {
+			// Only /v1 takes a token in the query. A preview's is the app's own, as
+			// Vite's hot reload sends.
+			if consoleOrigin && pr.Out.URL.RawQuery != "" {
 				q, qerr := url.ParseQuery(pr.Out.URL.RawQuery)
 				if qerr == nil && q.Has("token") {
 					q.Del("token")

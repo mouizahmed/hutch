@@ -62,6 +62,7 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 			}
 		}
 		http.SetCookie(w, &http.Cookie{Name: shareCookieName, Value: "evil", Path: "/"})
+		w.Header().Set("X-Seen-Query", r.URL.RawQuery)
 		_, _ = io.WriteString(w, "served "+r.Header.Get("X-Forwarded-Prefix")+" "+r.URL.Path)
 	}))
 	t.Cleanup(guestApp.Close)

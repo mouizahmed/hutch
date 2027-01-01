@@ -620,3 +620,27 @@ func TestAppChecksWebSocketOrigin(t *testing.T) {
 		}
 	}
 }
+
+// ?token= is Hutch's login on /v1 alone: on a preview or a share it is the
+// app's, and Vite's hot reload needs it.
+func TestTokenInQueryIsTheAppsOnPreviews(t *testing.T) {
+	lo, hi := freePorts(t, 1)
+	r := newPreviewRig(t, t.TempDir(), lo, hi)
+	b := tabs(t)
+	preview := r.open(t, b, r.admin, "box-a", 3000, lead)
+	share := openShare(t, b, r.share(t, "box-a", 3000, "").URL)
+	for u, want := range map[string]string{
+		preview + "/box-a/3000/?token=apps":                        "token=apps",
+		r.preview.URL + share + "?token=apps":                      "token=apps",
+		r.api.URL + "/v1/boxes/box-a/ports/3000/?token=" + r.admin: "",
+	} {
+		resp, err := b.Get(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("X-Seen-Query"); resp.StatusCode != http.StatusOK || got != want {
+			t.Errorf("%s: %d, the app got %q, want %q", strings.Split(u, "?")[0], resp.StatusCode, got, want)
+		}
+	}
+}
