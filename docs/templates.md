@@ -165,7 +165,7 @@ Submodules are initialised in builds and new boxes, with the box's own GitHub lo
 
 The image's build, including a Dockerfile's `RUN` steps, reaches the internet, but not your private network.
 
-When the environment's `network.egress` is `deny` or `allowlist` (an [isolated environment's](#isolated-environments) is `deny` unless it says otherwise), the box is then online only while Hutch sets it up: missing tools, the clone, the agents' CLIs, agent-browser, tuistory and your `user-setup.sh`. The limit is in force before the environment's secret files are written and before `services`, `on-create.sh` and `verify.sh` run, and stays on a build that fails. Those can download only from hosts the policy allows, so put other downloads in the Dockerfile or list their hosts in `network.domains`.
+When the environment's `network.egress` is `deny` or `allowlist` (an [isolated environment's](#isolated-environments) is `deny` unless it says otherwise), the box is then online only while Hutch sets it up: missing tools, the clone, the agents' CLIs, agent-browser, tuistory, the [desktop](#a-desktop) and your `user-setup.sh`. The limit is in force before the environment's secret files are written and before `services`, `on-create.sh` and `verify.sh` run, and stays on a build that fails. Those can download only from hosts the policy allows, so put other downloads in the Dockerfile or list their hosts in `network.domains`.
 
 A template like this keeps the agents' CLIs it was built with until you rebuild it.
 
@@ -216,6 +216,17 @@ tctl -s demo type "echo hello" && tctl -s demo press enter
 tctl -s demo screenshot -o /tmp/demo.png
 tctl -s demo close
 ```
+
+## A desktop
+
+With `desktop = true` in `hutch.toml`, or the **Desktop** switch in the environment's settings, the next template and every box from it have a Linux desktop: XFCE, with [Selkies](https://github.com/selkies-project/selkies) to stream it. It's running when a box starts, and windows stay open through sleep, wake and a fork.
+
+- **Programs** started in a terminal, by an agent or with `hutch exec` open on the desktop.
+- **agent-browser** opens its Chrome there instead of hiding it, so you can watch it, or sign in to a site for the agent to carry on from. An agent can use whatever you sign in to in its browser.
+- **Chrome** is also the desktop's own browser, for the dock and for links. Its logins are kept apart from agent-browser's, but not out of an agent's reach: both run as `dev`.
+- **The screen** is 1280x800 until a viewer opens, then takes the size of the viewer's window, up to 3840x2160. It never blanks.
+
+It works on the default image and on any image with `apt-get`; the build fails on another. It adds about 200 MB to the template's disk and about 170 MB to an idle box's memory, before any program is opened. Selkies is served on port 6080 of the box's loopback, without a password, so anything in the box can see and control the desktop.
 
 ## Change the environment
 
