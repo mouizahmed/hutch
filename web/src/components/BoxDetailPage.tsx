@@ -239,9 +239,7 @@ export function BoxDetailPage({
     ? "Hutch is setting it up. Only delete works until then."
     : creating
       ? "on-create.sh is running. Terminals, commands, files and ports work; the rest waits until it ends."
-      : isRunning
-        ? null
-        : "This page doesn't wake it. Console, Prompt and Run command do.";
+      : null;
 
   const details = (
     [
