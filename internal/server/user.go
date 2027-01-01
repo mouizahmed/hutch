@@ -456,9 +456,8 @@ func (s *Server) agentsToInstall(set agents.Set, toml ...[]byte) (install, skipp
 	return install, skipped
 }
 
-// installAgents runs each active agent adapter's install command, the tools
-// agents use (agents.Tools), the desktop toml asks for, and the user's
-// user-setup.sh in a template box, as dev.
+// installAgents installs each active agent, the tools agents use (agents.Tools)
+// and the desktop toml asks for, then runs the user's user-setup.sh.
 func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, toml []byte, stdout, stderr io.Writer) error {
 	l, _, err := s.userLayer()
 	if err != nil {

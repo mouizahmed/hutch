@@ -30,8 +30,7 @@ fi
 exec startxfce4`
 )
 
-// desktopServices are those of the desktop in an image that has one
-// (agents.Desktop), none in another.
+// desktopServices are none in a box without a desktop (agents.Desktop).
 func desktopServices() []*service {
 	if _, err := os.Stat(guestproto.DesktopEnvPath); err != nil {
 		return nil

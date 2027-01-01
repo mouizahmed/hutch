@@ -20,13 +20,10 @@ const (
 	sshPathLine = "PATH DEFAULT=@{HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
 )
 
-// sshEnvPAM makes sshd sessions read guestproto.EnvPath itself, as login and
-// non-interactive sessions both run the PAM session stack and pam_env exports what
-// it reads to the session's process. Reading the one file at each session start
-// means the keys proxy's changes reach new sessions without a second copy. The
-// line is optional so a missing file never blocks a login. A box without sshd's PAM
-// config is left alone. The same line sets PATH from pathConf. pam_env drops a value from its first '#' on; the values
-// the machine writes (placeholders, proxy and base URLs) have none.
+// sshEnvPAM makes sshd sessions, login or not, read guestproto.EnvPath and
+// DesktopEnvPath themselves, so changes reach new ones without a second copy. The
+// lines are optional, so a missing file never blocks a login. pam_env drops a
+// value from its first '#' on; the values there have none.
 func sshEnvPAM(path, pathConf string) error {
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
