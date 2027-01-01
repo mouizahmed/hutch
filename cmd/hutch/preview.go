@@ -29,41 +29,64 @@ func previewCommand() *cobra.Command {
 			if err != nil || port < 1 || port > 65535 {
 				return fmt.Errorf("invalid port %q: want 1-65535", args[1])
 			}
-			var preview struct {
-				URL  string `json:"url"`
-				Note string `json:"note,omitempty"`
-			}
-			path := fmt.Sprintf("/v1/boxes/%s/ports/%d/link", url.PathEscape(args[0]), port)
-			if err := v1Do(ctx, sess, http.MethodGet, path, nil, &preview); err != nil {
-				return err
-			}
-			link, err := url.Parse(preview.URL)
-			if err != nil {
-				return errors.New("the machine returned an invalid preview link")
-			}
-			if !link.IsAbs() {
-				return errors.New("preview needs the preview listener: enable api.listen or set api.preview_listen on the machine")
-			}
-			if preview.Note != "" {
-				fmt.Fprintln(os.Stderr, preview.Note)
-			}
-			host := link.Hostname()
-			loopback := host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback()
-			if target := machineTarget(); target != "" && loopback {
-				// The other machine needn't resolve <box>.localhost.
-				if strings.HasSuffix(host, ".localhost") {
-					host = "localhost"
-				}
-				forward := fmt.Sprintf("%s:%s", link.Port(), net.JoinHostPort(host, link.Port()))
-				fmt.Fprintf(os.Stderr, "SSH tunnel: ssh -N -L %s %s\n", shellQuote(forward), shellQuote(target))
-			}
-			if asJSON {
-				return printJSON(preview)
-			}
-			fmt.Println(preview.URL)
-			return nil
+			return printPreviewLink(ctx, sess, v1Path("boxes", args[0], "ports", strconv.Itoa(port), "link"), asJSON)
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
+}
+
+func desktopCommand() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "desktop <box>",
+		Short: "Print a one-time link that opens a box's desktop",
+		Long: "Print a one-time link that opens a box's desktop in your own browser, to watch\n" +
+			"it or take over. The link expires in two minutes, and opening it wakes the box.\n" +
+			"A box has a desktop when its environment's hutch.toml had desktop = true as its\n" +
+			"template was built. Browsers show one only over HTTPS or on localhost: the link\n" +
+			"is on the machine's tailnet name when that has HTTPS.",
+		GroupID: "boxes",
+		Args:    cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			return printPreviewLink(ctx, sess, v1Path("boxes", args[0], "desktop", "link"), asJSON)
+		}),
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	return cmd
+}
+
+func printPreviewLink(ctx context.Context, sess *yamux.Session, path string, asJSON bool) error {
+	var preview struct {
+		URL  string `json:"url"`
+		Note string `json:"note,omitempty"`
+	}
+	if err := v1Do(ctx, sess, http.MethodGet, path, nil, &preview); err != nil {
+		return err
+	}
+	link, err := url.Parse(preview.URL)
+	if err != nil {
+		return errors.New("the machine returned an invalid preview link")
+	}
+	if !link.IsAbs() {
+		return errors.New("preview needs the preview listener: enable api.listen or set api.preview_listen on the machine")
+	}
+	if preview.Note != "" {
+		fmt.Fprintln(os.Stderr, preview.Note)
+	}
+	host := link.Hostname()
+	loopback := host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback()
+	if target := machineTarget(); target != "" && loopback {
+		// The other machine needn't resolve <box>.localhost.
+		if strings.HasSuffix(host, ".localhost") {
+			host = "localhost"
+		}
+		forward := fmt.Sprintf("%s:%s", link.Port(), net.JoinHostPort(host, link.Port()))
+		fmt.Fprintf(os.Stderr, "SSH tunnel: ssh -N -L %s %s\n", shellQuote(forward), shellQuote(target))
+	}
+	if asJSON {
+		return printJSON(preview)
+	}
+	fmt.Println(preview.URL)
+	return nil
 }

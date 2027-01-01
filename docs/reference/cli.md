@@ -67,6 +67,18 @@ A relative box path is under /workspace. A destination that is a folder, or ends
 hutch cp <local> <box>:<path>
 ```
 
+### hutch desktop
+
+Print a one-time link that opens a box's desktop in your own browser, to watch it or take over. The link expires in two minutes, and opening it wakes the box. A box has a desktop when its environment's hutch.toml had desktop = true as its template was built. Browsers show one only over HTTPS or on localhost: the link is on the machine's tailnet name when that has HTTPS.
+
+```text
+hutch desktop <box> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
 ### hutch diff
 
 Show a box's changes against its base, committed or not.

@@ -43,6 +43,7 @@ type BoxInfo struct {
 	Expires *time.Time `json:"expires,omitempty"`
 	// Warnings are what failed or was skipped when the box was set up.
 	Warnings []string `json:"warnings,omitempty"`
+	Desktop  bool     `json:"desktop,omitempty"`
 }
 
 // ProfileInfo is a credential profile: what a box that takes it runs when a

@@ -145,6 +145,7 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/boxes/{id}/console", s.withBoxAuth("boxes:read", s.httpBoxConsole))
 	mux.HandleFunc("GET /v1/boxes/{id}/status", s.withBoxAuth("boxes:read", s.httpBoxStatus))
 	mux.HandleFunc("GET /v1/boxes/{id}/ports/{port}/link", s.withBoxAuth("boxes:write", s.httpPortPreviewLink))
+	mux.HandleFunc("GET /v1/boxes/{id}/desktop/link", s.withBoxAuth("boxes:write", s.httpDesktopLink))
 
 	s.registerBoxOpRoutes(mux)
 	s.registerOperationRoutes(mux)
@@ -359,7 +360,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch kind {
 	case rpc.NotFound:
 		status = http.StatusNotFound
-	case rpc.Conflict, rpc.ThreadExited, rpc.NotAnAgent, rpc.Unreachable:
+	case rpc.Conflict, rpc.ThreadExited, rpc.NotAnAgent, rpc.Unreachable, rpc.NoDesktop, rpc.NeedsHTTPS:
 		status = http.StatusConflict
 	case rpc.Invalid:
 		status = http.StatusBadRequest
@@ -1814,6 +1815,7 @@ func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 		Unpushed:    b.Unpushed,
 		Expires:     b.Expires,
 		Warnings:    b.Warnings,
+		Desktop:     b.Desktop,
 	}
 }
 

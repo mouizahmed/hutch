@@ -214,9 +214,11 @@ type Server struct {
 	tailnetErr  string
 	// pushClient sends Web Push; nil is pushHTTPClient. Tests set their own.
 	pushClient *http.Client
-	// whoIsFn and ownAddrsFn are lookupWhoIs and ownAddrs, or a test's stand-ins.
+	// whoIsFn, ownAddrsFn and certFn are lookupWhoIs, ownAddrs and nodeCert, or a
+	// test's stand-ins.
 	whoIsFn    whoIsFunc
 	ownAddrsFn func(ctx context.Context, viaNode bool) ([]netip.Addr, error)
+	certFn     func(ctx context.Context, n *tailnetNode, domain string) error
 	// accessEvery and accessGrace pace watchAccess; a test shortens them.
 	accessEvery, accessGrace time.Duration
 	// whoIsCache keeps callers' Tailscale identities for whoIsTTL.
@@ -275,7 +277,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, holds: map[string]*boxHold{}, live: underWay{work: map[string]*work{}, deleting: map[string]bool{}}, defaultBuilds: map[string]*operation{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, boxPorts: map[int]*http.Server{}, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local, startWait: 5 * time.Minute, waits: defaultWaits}
-	s.whoIsFn, s.ownAddrsFn = s.lookupWhoIs, s.ownAddrs
+	s.whoIsFn, s.ownAddrsFn, s.certFn = s.lookupWhoIs, s.ownAddrs, nodeCert
 	s.accessEvery, s.accessGrace = accessEvery, accessGrace
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change, expiresAt time.Time) error {

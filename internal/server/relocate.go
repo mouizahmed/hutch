@@ -330,10 +330,15 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 func (s *Server) putReturned(b api.Box, of string, m boxMeta) error {
 	egress, domains, inbound := s.store.boxNetwork(of)
 	allow := s.store.boxAllow(of)
+	was, err := s.store.meta(of)
+	if err != nil {
+		return err
+	}
+	m.desktop = was.desktop
 	if egress == "" {
 		egress, domains, allow = cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow
 	}
-	_, err := s.store.decide(func(tx *sql.Tx) ([]intent, error) {
+	_, err = s.store.decide(func(tx *sql.Tx) ([]intent, error) {
 		if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...); err != nil {
 			return nil, err
 		}

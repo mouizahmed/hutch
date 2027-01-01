@@ -513,6 +513,14 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/boxes/{id}/ports/{port}/link": {
 		"get": {summary: "Get a link that opens a box port on the preview origin (boxes:write)", query: withWake(), resp: ty[previewLinkHTTPResponse]()},
 	},
+	"/v1/boxes/{id}/desktop/link": {
+		"get": {
+			summary:     "Get a link that opens a box's desktop in a browser (boxes:write)",
+			description: "A preview link at an address browsers treat as secure, which the desktop's page needs: HTTPS, or <box>.localhost for an SSH tunnel. Refused (409) with no_desktop for a box without one, and with needs_https when this machine has no such address.",
+			query:       withWake(),
+			resp:        ty[previewLinkHTTPResponse](),
+		},
+	},
 	"/v1/boxes/{id}/ports/{port}/shares": {
 		"post": {
 			summary:     "Share a box port: a revocable link on the preview origin that opens only this port, for anyone who has it, until it expires",
