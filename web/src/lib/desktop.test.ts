@@ -17,7 +17,7 @@ test("a console on plain HTTP says the desktop needs HTTPS, and offers the addre
 
 test("with no such address it says how to get one, and has nothing to open", () => {
   const notice = desktopNotice("b", { secure: false, asleep: true, refused: "join a tailnet" });
-  assert.deepEqual(notice, { title: "The desktop needs HTTPS", body: "join a tailnet" });
+  assert.deepEqual(notice, { title: "The desktop needs HTTPS", body: "Join a tailnet" });
 });
 
 test("a sleeping box is woken only when asked", () => {
