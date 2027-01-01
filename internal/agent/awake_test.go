@@ -27,7 +27,7 @@ func TestKeptAwakeBoxDoesntSleep(t *testing.T) {
 		sleeps bool
 	}{
 		{"never kept awake", -365 * 24 * time.Hour, true},
-		{"until turned off", api.KeptUntilOff.Sub(time.Now()), false},
+		{"until turned off", time.Until(api.KeptUntilOff), false},
 		{"for another hour", time.Hour, false},
 		{"ended a minute ago", -time.Minute, false},
 		{"ended longer ago than its idle timeout", -4 * time.Minute, true},

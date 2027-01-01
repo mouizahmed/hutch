@@ -400,7 +400,8 @@ func (s *Server) archiveIdle(ctx context.Context) {
 }
 
 // sleepOverdue puts boxes to sleep that have been awake for limits.box_max_awake,
-// counted anew from the end of a keep-awake, even mid-task: a checkpoint loses nothing, and waking gives a fresh allowance.
+// counted anew from the end of a keep-awake, even mid-task: a checkpoint loses
+// nothing, and waking gives a fresh allowance.
 func (s *Server) sleepOverdue(ctx context.Context) {
 	v, err := s.limits("limits.box_max_awake")
 	if err != nil {

@@ -119,6 +119,8 @@ func TestKeepABoxAwake(t *testing.T) {
 	// A sleeping box follows the usual wake rule, and turning it off wakes none.
 	patch("asleep?wake=0", admin, "1h", http.StatusConflict)
 	patch("asleep?wake=0", admin, "", http.StatusOK)
+	bad := doHTTPJSON(t, http.MethodPatch, ts.URL+"/v1/boxes/asleep?wake=1", admin, map[string]any{"keep_awake": "1h", "ttl": "soon"})
+	wantStatus(t, bad, http.StatusBadRequest, "a bad ttl beside it")
 	if len(woken) != 0 || len(told) != 0 {
 		t.Fatalf("woke %d, told %d", len(woken), len(told))
 	}

@@ -1025,6 +1025,12 @@ func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.A
 	}
 	id := r.PathValue("id")
 	// Before anything is changed, so that a refusal changes nothing.
+	if req.TTL != nil {
+		if _, err := parseTokenTTL(*req.TTL); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	if req.KeepAwake != nil {
 		if _, err := keepAwakeUntil(*req.KeepAwake); err != nil {
 			writeErr(w, err)
@@ -1059,7 +1065,6 @@ func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.A
 	s.httpGetBox(w, r, tok)
 }
 
-// settable is a box whose settings a PATCH may change.
 func (s *Server) settable(id, setting string) (api.Box, error) {
 	b, err := s.store.box(id)
 	if err != nil {
@@ -1076,7 +1081,6 @@ func (s *Server) settable(id, setting string) (api.Box, error) {
 }
 
 func keepAwakeUntil(value string) (time.Time, error) {
-	// Whole seconds, as it's shown.
 	now := time.Now().UTC().Truncate(time.Second)
 	switch value {
 	case "on":

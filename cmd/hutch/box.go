@@ -894,7 +894,6 @@ func awakeWhen(v string) string {
 	return fmt.Sprintf("until %s (%s)", t.Local().Format("2006-01-02 15:04"), until(&t))
 }
 
-// awakeShort is keep_awake in a table.
 func awakeShort(v string) string {
 	t, err := time.Parse(time.RFC3339, v)
 	if err != nil {

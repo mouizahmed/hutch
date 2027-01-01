@@ -112,9 +112,8 @@ type Box struct {
 	BaseMem string `json:"base_mem,omitempty"`
 	// Fresh is a VM that booted and hasn't been saved since, not even in part: what
 	// it wrote since it booted is all of its memory.
-	Fresh bool `json:"fresh,omitempty"`
-	Idle  Idle `json:"idle"`
-	// AwakeUntil keeps the box from sleeping for being idle until then.
+	Fresh      bool      `json:"fresh,omitempty"`
+	Idle       Idle      `json:"idle"`
 	AwakeUntil time.Time `json:"awake_until,omitzero"`
 	// Allow lists private targets (host:port) the box may reach despite the blocked ranges.
 	Allow []string `json:"allow,omitempty"`

@@ -535,7 +535,6 @@ func (s *Server) boxSleep(ctx context.Context, params json.RawMessage, out *rpc.
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
-	// Sleeping it by hand turns keep-awake off.
 	if b.KeepAwake != "" {
 		if err := s.setKeepAwake(ctx, b.ID, ""); err != nil {
 			return nil, err

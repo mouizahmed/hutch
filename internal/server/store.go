@@ -2574,7 +2574,6 @@ func (s *store) setBoxAwake(id string, until time.Time) error {
 	return err
 }
 
-// awake is until when each box that was ever kept awake is, or was.
 func (s *store) awake() (map[string]time.Time, error) {
 	rows, err := s.readDB.Query(`SELECT box_id, until FROM box_awake`)
 	if err != nil {

@@ -668,7 +668,6 @@ type Box struct {
 // KeptUntilOff is the keep-awake time of a box kept awake until it's turned off.
 var KeptUntilOff = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// KeepAwake is Box.KeepAwake for a box kept awake until then.
 func KeepAwake(until time.Time) string {
 	switch {
 	case !until.After(time.Now()):

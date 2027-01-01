@@ -44,7 +44,8 @@ func (m *monitor) measure(b *worker.Box, a *boxActivity) (now, peak int) {
 // relieve handles memory pressure under overcommit, mildest step first: take back
 // memory guests aren't using, sleep idle boxes (they lose nothing), ask the server
 // to move a working box, and past the critical mark, sleep the least recently
-// active working box, one kept awake only when there's no other. It runs on the worker, so it works while the server is down.
+// active working box, one kept awake only when there's no other. It runs on the
+// worker, so it works while the server is down.
 func (m *monitor) relieve(ctx context.Context, boxes []*worker.Box, report *api.Report) {
 	m.killOrder(boxes)
 	total, avail := worker.HostMemory()
