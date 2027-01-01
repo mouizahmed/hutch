@@ -115,6 +115,8 @@ var operations = func() []opRow {
 		{op: "read a file", v1: get(box + "/files?path=/workspace/README"), mcp: call{"hutch_read_file", args{"box": "{box}", "path": "/workspace/README"}}, why: "hutch cp copies with tar over exec", given: "box", wrong: noBox},
 		{op: "write a file", v1: call{"PUT " + box + "/files?path=/workspace/new", args{"content": "x"}}, mcp: call{"hutch_write_file", args{"box": "{box}", "path": "/workspace/new", "content": "x"}},
 			why: "hutch cp copies with tar over exec", given: "box", wrong: noBox},
+		{op: "change when a box is deleted", v1: call{"PATCH " + box, args{"ttl": "{ttl}"}}, cli: overTunnel, mcp: call{"hutch_update_box", args{"box": "{box}", "ttl": "{ttl}"}},
+			given: "box", vars: map[string]string{"ttl": "2d"}, wrong: []map[string]string{{"ttl": "soon"}, {"box": "no-such"}}},
 		{op: "read a box's network", v1: get(box + "/network"), cli: overTunnel, mcp: onBox("hutch_box_network"), given: "box", reads: []string{"egress", "domains", "inbound"}, wrong: noBox},
 		{op: "change a box's network", v1: call{"PATCH " + box + "/network", args{"egress": "{egress}"}}, cli: overTunnel, mcp: call{"hutch_box_network", args{"box": "{box}", "egress": "{egress}"}},
 			given: "box", vars: map[string]string{"egress": "deny"}, wrong: []map[string]string{{"egress": "sometimes"}, {"box": "no-such"}}, holds: `"deny"`},

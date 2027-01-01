@@ -2532,9 +2532,8 @@ func (s *store) setBoxExpiry(id string, expires time.Time) error {
 	return err
 }
 
-// changeBoxExpiry sets when the box is removed, or never with a zero expires.
-// A time that has passed has claimed the box: the sweep reads it after any
-// change begun before then (removeExpired).
+// changeBoxExpiry sets when the box is removed, or never with a zero expires. A
+// time that has passed has claimed the box (removeExpired).
 func (s *store) changeBoxExpiry(id string, expires time.Time) error {
 	err := s.onDisk(func(tx *sql.Tx) error {
 		b, err := boxIn(tx, id)

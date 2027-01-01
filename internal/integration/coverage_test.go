@@ -63,10 +63,10 @@ hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box h
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back
 hutch_save_snapshot hutch_list_snapshots hutch_remove_snapshot
 hutch_update_environment hutch_remove_environment hutch_environment_secrets hutch_recipe_files hutch_template hutch_resize_box hutch_move_box
-hutch_box_network hutch_box_ports hutch_terminal hutch_git hutch_add_repo hutch_cancel_operation`)
+hutch_update_box hutch_box_network hutch_box_ports hutch_terminal hutch_git hutch_add_repo hutch_cancel_operation`)
 
 var otherCommands = strings.Fields(`api attach auth command completion config console cp desktop diff doctor env events exec forward github help init local login ls
-machine mcp models move network notify operations pr preview profile repo resize rm runs send setup share shell sizes sleep snapshot ssh-config status template terminal user wake web webhook`)
+machine mcp models move network notify operations pr preview profile repo resize rm runs send setup share shell sizes sleep snapshot ssh-config status template terminal ttl user wake web webhook`)
 
 func TestEveryWayIsCovered(t *testing.T) {
 	s := newSuite(t)

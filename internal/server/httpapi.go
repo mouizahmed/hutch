@@ -1011,7 +1011,6 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 	writeJSON(w, http.StatusOK, s.enrichBox(box))
 }
 
-// boxPatchHTTPRequest changes the box itself; a field left out changes nothing.
 type boxPatchHTTPRequest struct {
 	TTL *string `json:"ttl,omitempty" doc:"How long from now until the box is deleted, like 1h or 2d, as at creation; empty removes the time, so that it stays."`
 }

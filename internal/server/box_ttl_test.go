@@ -37,7 +37,8 @@ func TestChangeBoxDeletionTime(t *testing.T) {
 		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 	})
 	expiringBox(t, s, "running", api.BoxWork, api.BoxRunning, 0)
-	expiringBox(t, s, "asleep", api.BoxWork, api.BoxAsleep, time.Second)
+	expiringBox(t, s, "asleep", api.BoxWork, api.BoxAsleep, 3*time.Second)
+	old := time.Now().Add(3 * time.Second)
 	expiringBox(t, s, "shorter", api.BoxWork, api.BoxAsleep, time.Hour)
 	expiringBox(t, s, "other", api.BoxWork, api.BoxAsleep, 0)
 	expiringBox(t, s, "tmpl", api.BoxTemplate, api.BoxAsleep, 0)
@@ -97,7 +98,7 @@ func TestChangeBoxDeletionTime(t *testing.T) {
 	about(patch("running", admin, map[string]any{}, http.StatusOK), 48*time.Hour)
 	patch("running", admin, map[string]any{"tll": "1h"}, http.StatusBadRequest)
 	patch("running", admin, map[string]any{"ttl": "soon"}, http.StatusBadRequest)
-	about(patch("shorter", admin, map[string]any{"ttl": "1ms"}, http.StatusOK), 0)
+	about(patch("shorter", admin, map[string]any{"ttl": "500ms"}, http.StatusOK), 500*time.Millisecond)
 	about(patch("asleep", admin, map[string]any{"ttl": "1h"}, http.StatusOK), time.Hour)
 	if b := patch("running", admin, map[string]any{"ttl": ""}, http.StatusOK); b.Expires != nil {
 		t.Fatalf("removed time: %v", b.Expires)
@@ -107,7 +108,7 @@ func TestChangeBoxDeletionTime(t *testing.T) {
 	}
 
 	// Past the old time of the extended box, only the shortened one goes.
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(time.Until(old) + 100*time.Millisecond)
 	s.removeExpired(t.Context())
 	for id, want := range map[string]bool{"running": true, "asleep": true, "shorter": false} {
 		if _, err := s.store.box(id); (err == nil) != want {
@@ -149,8 +150,9 @@ func TestChangedDeletionTimeOutlastsARestart(t *testing.T) {
 	serveWorker(t, s, "w1", api.Worker{ID: "w1", Name: "m1"}, rpc.Mux{
 		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 	})
-	expiringBox(t, s, "kept", api.BoxWork, api.BoxAsleep, time.Second)
-	expiringBox(t, s, "later", api.BoxWork, api.BoxAsleep, time.Second)
+	expiringBox(t, s, "kept", api.BoxWork, api.BoxAsleep, 3*time.Second)
+	expiringBox(t, s, "later", api.BoxWork, api.BoxAsleep, 3*time.Second)
+	old := time.Now().Add(3 * time.Second)
 	for id, ttl := range map[string]string{"kept": "", "later": "1h"} {
 		if err := s.setBoxTTL(id, ttl); err != nil {
 			t.Fatal(err)
@@ -162,7 +164,7 @@ func TestChangedDeletionTimeOutlastsARestart(t *testing.T) {
 	}
 	s.store.close()
 	s.store = st
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(time.Until(old) + 100*time.Millisecond)
 	s.removeExpired(t.Context())
 	for _, id := range []string{"kept", "later"} {
 		if _, err := s.store.box(id); err != nil {
