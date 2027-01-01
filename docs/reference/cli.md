@@ -557,6 +557,16 @@ Close a terminal, and what runs in it.
 hutch terminal rm <box>/<terminal>
 ```
 
+### hutch ttl
+
+Show when a box will be deleted, or change or remove that time.
+
+A duration like 8h or 2d counts from now: the box is then removed, running or asleep, with its backups and any work not pushed. off removes the time, so the box stays until you delete it. A sleeping box isn't woken. Once the old time has passed the box is being deleted, and the change is refused.
+
+```text
+hutch ttl <box> [<duration>|off]
+```
+
 ### hutch wake
 
 Restore a sleeping box.

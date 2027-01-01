@@ -282,6 +282,10 @@ func (h *hub) boxEnvironment(id string) (string, bool) {
 	return p, ok
 }
 
+func expiresEqual(a, b *time.Time) bool {
+	return a == b || a != nil && b != nil && a.Equal(*b)
+}
+
 func boxEqual(a, b api.Box) bool {
 	return a.ID == b.ID &&
 		a.Worker == b.Worker &&
@@ -298,6 +302,7 @@ func boxEqual(a, b api.Box) bool {
 		a.Class == b.Class &&
 		a.ReachIP == b.ReachIP &&
 		a.Created.Equal(b.Created) &&
+		expiresEqual(a.Expires, b.Expires) &&
 		a.Environment == b.Environment &&
 		a.Kind == b.Kind &&
 		a.Branch == b.Branch &&

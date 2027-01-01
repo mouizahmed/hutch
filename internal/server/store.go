@@ -2532,6 +2532,31 @@ func (s *store) setBoxExpiry(id string, expires time.Time) error {
 	return err
 }
 
+// changeBoxExpiry sets when the box is removed, or never with a zero expires.
+// A time that has passed has claimed the box: the sweep reads it after any
+// change begun before then (removeExpired).
+func (s *store) changeBoxExpiry(id string, expires time.Time) error {
+	err := s.onDisk(func(tx *sql.Tx) error {
+		b, err := boxIn(tx, id)
+		if err != nil {
+			return err
+		}
+		if b.Expires != nil && !time.Now().Before(*b.Expires) {
+			return rpc.Errorf(rpc.Conflict, "%s was to be deleted at %s, which has passed: it's being deleted", id, b.Expires.Format(time.RFC3339))
+		}
+		if expires.IsZero() {
+			_, err = tx.Exec(`DELETE FROM box_expiry WHERE box_id = ?`, id)
+		} else {
+			_, err = tx.Exec(`INSERT OR REPLACE INTO box_expiry (box_id, expires) VALUES (?, ?)`, id, expires.UTC())
+		}
+		return err
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
 // raiseAnchor records that the bucket has the backup (owner, gen) of the box
 // store at prefix, unless a newer one is recorded.
 func (s *store) raiseAnchor(prefix, owner string, gen int) (bool, error) {

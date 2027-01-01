@@ -765,6 +765,7 @@ func TestEveryInterfaceDoesTheSame(t *testing.T) {
 var console = map[string][2]string{
 	"post /v1/boxes":                                     {"lib/api.ts|interface CreateBoxRequest", "disk_bytes dry_run"},
 	"post /v1/boxes/{id}/fork":                           {"lib/api.ts|forkBox(|body:", "egress domains credentials"},
+	"patch /v1/boxes/{id}":                               {"lib/api.ts|patchBox(|body:", ""},
 	"patch /v1/boxes/{id}/network":                       {"lib/api.ts|patchNetwork(|body:", ""},
 	"post /v1/boxes/{id}/repos":                          {"lib/api.ts|addBoxRepo(|body:", ""},
 	"post /v1/boxes/{id}/exec":                           {"lib/api.ts|interface ExecBody", "argv stdin detach"},

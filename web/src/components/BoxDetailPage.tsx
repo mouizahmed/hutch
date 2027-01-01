@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Separator } from "react-aria-components";
+import { Button, Separator } from "react-aria-components";
 import {
   AgentIcon,
   PixelArrowLeft as ArrowLeft,
@@ -67,6 +67,15 @@ const TABS = [
   ["overview", "Overview"],
   ["network", "Network"],
   ["settings", "Settings"],
+] as const;
+
+const deletionTimes = [
+  ["1h", "In 1 hour"],
+  ["8h", "In 8 hours"],
+  ["1d", "In 1 day"],
+  ["3d", "In 3 days"],
+  ["7d", "In 7 days"],
+  ["30d", "In 30 days"],
 ] as const;
 
 const shortDate = (at: string) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -218,6 +227,17 @@ export function BoxDetailPage({
       onRefresh();
     });
 
+  const changeTTL = (ttl: string) =>
+    runAction("ttl", async () => {
+      try {
+        const res = await api.patchBox(box.id, { ttl });
+        onNotify(res.expires ? `${box.id} is deleted ${shortDate(res.expires)}` : `${box.id} stays until you delete it`);
+      } catch (err) {
+        onNotify(errText(err, "Failed to change the deletion time"));
+      }
+      onRefresh();
+    });
+
   const restartThread = (th: Thread) =>
     runAction(`restart-${th.n}`, async () => {
       try {
@@ -346,7 +366,14 @@ export function BoxDetailPage({
             </h2>
             <div className="mt-1 font-mono text-ui-meta text-ink-3">
               {box.vcpus} vCPU, {(box.mem_mib / 1024).toFixed(0)} GB · {box.machine || box.worker || "local"}
-              {box.expires && ` · deleted ${shortDate(box.expires)}`}
+              {box.expires && (
+                <>
+                  {" · "}
+                  <Button onPress={() => onTab("settings")} className="cursor-pointer underline underline-offset-2 hover:text-ink">
+                    deleted {shortDate(box.expires)}
+                  </Button>
+                </>
+              )}
             </div>
             {stateNote && <p className="mt-1 text-ui-meta text-ink-2">{stateNote}</p>}
           </div>
@@ -594,6 +621,32 @@ export function BoxDetailPage({
                   Move...
                 </button>
               </SettingRow>
+              {!box.kind && (
+                <SettingRow
+                  title="Deletion"
+                  help={box.expires ? `Deleted ${shortDate(box.expires)}, with its backups and any work not pushed.` : "It stays until you delete it."}
+                >
+                  <div className="flex w-full max-w-[280px] items-center gap-2">
+                    <PixelSelect
+                      ariaLabel="Delete the box"
+                      value=""
+                      onChange={(v) => {
+                        if (busy === null) void changeTTL(v);
+                      }}
+                      options={[
+                        { value: "", label: "Set a time...", disabled: true },
+                        ...deletionTimes.map(([value, label]) => ({ value, label, disabled: creating })),
+                      ]}
+                      mono={false}
+                    />
+                    {box.expires && (
+                      <button type="button" disabled={creating || busy !== null} onClick={() => void changeTTL("")} className="ui-button-secondary shrink-0 px-4 disabled:opacity-45">
+                        Keep it
+                      </button>
+                    )}
+                  </div>
+                </SettingRow>
+              )}
             </div>
           </div>
 

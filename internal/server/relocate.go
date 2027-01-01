@@ -461,13 +461,22 @@ func (s *Server) removeExpired(ctx context.Context) {
 		if !s.gate.enter() {
 			return
 		}
-		err := s.removeBox(ctx, b.ID)
+		// Read again on the writer: a change begun before the time passed is in
+		// it, and none is taken after (changeBoxExpiry).
+		now, err := boxIn(s.store.writeDB, b.ID)
+		if err == nil && (now.Expires == nil || time.Now().Before(*now.Expires)) {
+			s.gate.leave()
+			continue
+		}
+		if err == nil {
+			err = s.removeBox(ctx, b.ID)
+		}
 		s.gate.leave()
 		if err != nil {
 			log.Printf("expire %s: %v", b.ID, err)
 			continue
 		}
-		log.Printf("expire %s: removed, its ttl passed at %s", b.ID, b.Expires.Format(time.RFC3339))
+		log.Printf("expire %s: removed, its ttl passed at %s", b.ID, now.Expires.Format(time.RFC3339))
 	}
 }
 
