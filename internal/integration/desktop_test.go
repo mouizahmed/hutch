@@ -102,7 +102,7 @@ screen '1280 x 800'`)
 func TestDesktopNeedsApt(t *testing.T) {
 	s := newSuite(t)
 	setConfig(t, "user", noAgents)
-	e := s.environment("noapt", map[string]string{"hutch.toml": "desktop = true\n", "Dockerfile": "FROM alpine:3.22\n"})
+	e := s.environment("noapt", map[string]string{"hutch.toml": "desktop = true\n[size]\ncpu = 1\nmemory = \"1G\"\n", "Dockerfile": "FROM alpine:3.22\n"})
 	if out, err := e.publish(""); err == nil || !strings.Contains(fmt.Sprint(err, out), "needs an image with apt-get") {
 		t.Errorf("got %v, want the reason:\n%s", err, tail(out))
 	}
