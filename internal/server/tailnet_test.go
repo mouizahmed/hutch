@@ -273,6 +273,30 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	if err != nil || boxURL.Hostname() != st.DNSName || boxURL.Port() == "7421" {
 		t.Fatalf("preview link = %q", link.URL)
 	}
+	// A desktop's link is on the name with a certificate, and refused without one.
+	if err := s.store.putMeta("box-a", boxMeta{desktop: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, certErr := range []error{errors.New("no certificate"), nil} {
+		s.certFn = func(context.Context, *tailnetNode, string) error { return certErr }
+		for _, cli := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, "http://"+tsHost+"/v1/boxes/box-a/desktop/link", nil)
+			req.Header.Set("Authorization", "Bearer "+admin.Secret)
+			rctx := context.WithValue(req.Context(), viaTailnetKey{}, true)
+			if cli {
+				rctx = context.WithValue(req.Context(), cliCaller{}, &api.APIToken{Scopes: []string{"admin"}})
+			}
+			w := httptest.NewRecorder()
+			s.HTTPHandler().ServeHTTP(w, req.WithContext(rctx))
+			want := `"preview_origin":"https://` + boxURL.Host + `"`
+			if certErr != nil {
+				want = `"needs_https"`
+			}
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("desktop link (CLI: %v, certificate: %v) = %s, want %s", cli, certErr, w.Body, want)
+			}
+		}
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	expect(do(http.MethodGet, boxURL.Host, boxURL.RequestURI(), nil), http.StatusFound, "a box's preview port on the node")
 

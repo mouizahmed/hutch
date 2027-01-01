@@ -32,6 +32,22 @@ A box keeps its port across a `hutchd` restart and a lead handover, so open tabs
 
 Opening a link gives that browser a grant to that box port, for 12 hours. It ends sooner, closing what it holds open, when the box is removed, its inbound is locked, or the sign-in that made the link ends: the token or console session is revoked or expires, or `api.tailscale_allow` stops letting the caller in. A link made by the CLI stands by itself. Previews and shared links refuse requests whose `Origin` is another page's, and don't run service workers. The app gets `Host: 127.0.0.1:<port>`, and a WebSocket from the preview's or link's own page gets an `Origin` that matches it, so an app that checks one against the other accepts it. Paths under `/_next/` keep the browser's `Origin`, which Next.js's dev server needs.
 
+### Open a desktop
+
+A box whose template has [a desktop](templates.md#a-desktop) opens it from the **Desktop** button on its page in the console, or with a link for your own browser:
+
+```sh
+hutch desktop <box>
+```
+
+The link is a preview link, and works like one: open it within two minutes, for a grant of 12 hours. Opening it wakes the box. Browsers run a desktop's page only over HTTPS or on localhost, so the link is always at one of these:
+
+- **The lead's [tailnet](#reach-the-lead-over-your-tailnet) name**, when the tailnet gives it an HTTPS certificate. `hutch desktop` prefers it, as it needs no tunnel, and the console offers it when you opened the console over plain HTTP.
+- **An HTTPS reverse proxy**, for a console opened through one that passes [the preview ports](#preview-addresses) on. `hutch desktop` doesn't know of the proxy, so use the console's button.
+- **`http://<box>.localhost:<preview port>`**, through an SSH tunnel to a preview listener on the lead's loopback. `hutch desktop` prints the tunnel's command. Use Chrome, Edge or Firefox: whether Safari accepts such a name over HTTP depends on its version.
+
+With none of them, making the link fails with the code `needs_https`. The quickest fix is `hutch machine tailnet up`, on a tailnet with MagicDNS and HTTPS certificates on.
+
 ### Sleeping boxes
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.

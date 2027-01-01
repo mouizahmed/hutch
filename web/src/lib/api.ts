@@ -59,6 +59,8 @@ export interface Box {
   withheld?: ConfigSetting[];
   /** What failed or was skipped when it was set up; it stays until the box is removed. */
   warnings?: string[];
+  /** Whether it has a desktop to open. */
+  desktop?: boolean;
   /** Set while it is being created: in "setup" only delete works; in "on_create" terminals, files, ports and commands do too. */
   creating?: "setup" | "on_create";
   machine?: string;
@@ -1682,6 +1684,10 @@ class HutchAPI {
     return this.request<{ url: string; preview_origin?: string; separate_origin: boolean; note?: string }>(
       `/v1/boxes/${encodeURIComponent(id)}/ports/${port}/link`,
     );
+  }
+  /** The link of an asleep box too: opening it is what wakes the box. */
+  desktopLink(id: string) {
+    return this.request<{ url: string; preview_origin?: string; note?: string }>(`/v1/boxes/${encodeURIComponent(id)}/desktop/link?wake=1`);
   }
 
 

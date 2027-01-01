@@ -608,6 +608,7 @@ type Box struct {
 	// Warnings are what failed or was skipped when it was set up. They stay
 	// with its disk: a copy or a template version of it has them too.
 	Warnings []string `json:"warnings,omitempty" doc:"What failed or was skipped when the box was set up, like a failed on-create.sh. The box is usable. They stay until the box is removed, and a copy of it has them too"`
+	Desktop  bool     `json:"desktop,omitempty" doc:"Whether it has a desktop to open, from its template's desktop = true"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`

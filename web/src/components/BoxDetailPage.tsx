@@ -25,6 +25,7 @@ import { boxStateDot, count, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
 import { useProfileAgents, useProfiles } from "../lib/hooks";
 import { ActionButton, IconButton } from "./Buttons";
+import { DesktopButton } from "./DesktopButton";
 import { LineCounts } from "./LineCounts";
 import { ActionItem, ActionMenu } from "./Menus";
 import { NetworkCard } from "./NetworkCard";
@@ -313,6 +314,7 @@ export function BoxDetailPage({
               <Separator className="my-1.5 h-px bg-line-2" />
               <ActionItem icon={<Trash2 />} label="Delete permanently..." danger onAction={onOpenDelete} />
             </ActionMenu>
+            {box.desktop && <DesktopButton box={box} onNotify={onNotify} />}
             <button
               type="button"
               disabled={settingUp}

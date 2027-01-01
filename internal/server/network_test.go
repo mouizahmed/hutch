@@ -480,7 +480,7 @@ func TestReturnedBoxKeepsNetworkPolicy(t *testing.T) {
 	})
 	serveWorker(t, n.s, "w1", api.Worker{ID: "w1", Name: "m1"}, mux)
 	n.box(t, "a", api.BoxAsleep)
-	if err := n.s.store.setBoxNetwork("a", keys.EgressDeny, nil, api.InboundLocked); err != nil {
+	if err := errors.Join(n.s.store.setBoxNetwork("a", keys.EgressDeny, nil, api.InboundLocked), n.s.store.putMeta("a", boxMeta{desktop: true})); err != nil {
 		t.Fatal(err)
 	}
 	w, err := n.s.worker("w1")
@@ -493,6 +493,9 @@ func TestReturnedBoxKeepsNetworkPolicy(t *testing.T) {
 	}
 	if egress, _, inbound := n.s.store.boxNetwork(r.ID); egress != keys.EgressDeny || inbound != api.InboundLocked {
 		t.Fatalf("%s recorded %q %q", r.ID, egress, inbound)
+	}
+	if b, err := n.s.store.box(r.ID); err != nil || !b.Desktop {
+		t.Fatalf("its desktop is gone: %+v, %v", b, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"database/sql"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -99,6 +101,23 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, tok
 		writeErr(w, err)
 		return
 	}
+	s.writePreviewLink(w, r, tok, port, s.previewOrigin)
+}
+
+func (s *Server) httpDesktopLink(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	b, err := s.store.box(r.PathValue("id"))
+	if err == nil && !b.Desktop {
+		err = rpc.Errorf(rpc.NoDesktop, "%s has no desktop: set desktop = true in its environment's hutch.toml, publish its template, and make a new box", b.ID)
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	s.writePreviewLink(w, r, tok, guestproto.DesktopPort, s.desktopOrigin)
+}
+
+func (s *Server) writePreviewLink(w http.ResponseWriter, r *http.Request, tok *api.APIToken, port int, originOf func(*http.Request, string) (origin, note string, err error)) {
+	id := r.PathValue("id")
 	if _, _, inbound := s.store.boxNetwork(id); inbound == api.InboundLocked {
 		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
 		return
@@ -106,7 +125,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, tok
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	origin, note, err := s.previewOrigin(r, id)
+	origin, note, err := originOf(r, id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -185,6 +204,29 @@ func (s *Server) previewOrigin(r *http.Request, box string) (origin, note string
 		return "", "", err
 	}
 	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)), note, nil
+}
+
+// desktopOrigin is previewOrigin where a browser runs the desktop's page: on
+// HTTPS or localhost only.
+func (s *Server) desktopOrigin(r *http.Request, box string) (origin, note string, err error) {
+	origin, note, err = s.previewOrigin(r, box)
+	if err != nil {
+		return "", "", err
+	}
+	scheme, host, _ := strings.Cut(origin, "://")
+	secure := scheme == "https" || loopbackHost(hostName(host))
+	// The CLI's localhost needs a tunnel, and the tailnet doesn't.
+	if secure && r.Context().Value(cliCaller{}) == nil {
+		return origin, note, nil
+	}
+	if node, name := s.tailnetHTTPS(r.Context()); name != "" {
+		port, moved, err := s.boxPreviewPort(box, node)
+		return "https://" + net.JoinHostPort(name, strconv.Itoa(port)), cmp.Or(note, moved), err
+	}
+	if !secure {
+		return "", "", rpc.Errorf(rpc.NeedsHTTPS, "a desktop opens only over HTTPS or on localhost, and this machine has no such address: put it on a tailnet with HTTPS certificates (hutch machine tailnet up), or open its desktop from the console over an HTTPS reverse proxy or an SSH tunnel; see https://docs.usehutch.dev/networking#open-a-desktop")
+	}
+	return origin, note, nil
 }
 
 func (s *Server) reservedPorts(node *tailnetNode) []string {

@@ -175,7 +175,8 @@ CREATE TABLE IF NOT EXISTS box_meta (
 	uid            TEXT NOT NULL DEFAULT '',
 	owner          TEXT NOT NULL DEFAULT '',
 	isolated       INTEGER NOT NULL DEFAULT 0,
-	shared         TEXT NOT NULL DEFAULT ''
+	shared         TEXT NOT NULL DEFAULT '',
+	desktop        INTEGER NOT NULL DEFAULT 0
 );
 -- The user layer: "config" and one "credentials/<adapter>[/mcp]" part per login.
 CREATE TABLE IF NOT EXISTS user_layer (
@@ -1227,7 +1228,7 @@ const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, gen
 	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
 	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0),
 	CASE c.stage WHEN '` + intentCreate + `' THEN '` + api.CreatingSetup + `' WHEN '` + intentOnCreate + `' THEN '` + api.CreatingOnCreate + `' ELSE '' END,
-	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid))
+	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid)), COALESCE(m.desktop, 0)
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
 	LEFT JOIN box_expiry x ON x.box_id = boxes.id
 	LEFT JOIN (SELECT target, worker_id AS maker, kind AS stage FROM intents WHERE kind IN ('` + intentCreate + `', '` + intentOnCreate + `')) c
@@ -1240,7 +1241,7 @@ type rowScanner interface {
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
 	var expires sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings})
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings}, &b.Desktop)
 	if expires.Valid {
 		t := expires.Time.UTC()
 		b.Expires = &t
@@ -1456,6 +1457,7 @@ type boxMeta struct {
 	image         string // a template box's image: what it was built from, pinned
 	isolated      bool   // its disk never held the operator's logins or user layer
 	agents        string // a template box's agent set key: what it was installed with
+	desktop       bool   // its disk has one (agents.Desktop)
 	shared        string // the default template a box outside an environment shares chunks with
 }
 
@@ -1483,15 +1485,15 @@ func putMetaIn(x execer, box string, m boxMeta) error {
 	case m.secrets == nil:
 		secrets = secretState{Known: secretRecord{}, Files: secretRecord{}}
 	}
-	res, err := x.Exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE NOT EXISTS (`+environmentGone+`?2)
+	res, err := x.Exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared, desktop)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13 WHERE NOT EXISTS (`+environmentGone+`?2)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
 			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
 			verified = excluded.verified, version = excluded.version,
-			isolated = excluded.isolated,
+			isolated = excluded.isolated, desktop = MAX(box_meta.desktop, excluded.desktop),
 			shared = CASE WHEN excluded.shared = '' THEN box_meta.shared ELSE excluded.shared END,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, secrets.encode(), m.version, m.uid, m.isolated, m.shared)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, secrets.encode(), m.version, m.uid, m.isolated, m.shared, m.desktop)
 	if err != nil {
 		return err
 	}
@@ -1548,11 +1550,16 @@ func (s *store) setAgents(box, key string) error {
 	return err
 }
 
+func (s *store) setDesktop(box string) error {
+	_, err := s.exec(`UPDATE box_meta SET desktop = 1 WHERE box_id = ?`, box)
+	return err
+}
+
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
 	var commits, secrets string
-	err := s.readDB.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated, &m.shared)
+	err := s.readDB.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared, desktop FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated, &m.shared, &m.desktop)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}
@@ -1947,7 +1954,7 @@ func (s *store) recordVersion(in intent, b api.Box) error {
 			return nil, err
 		}
 		if err := putMetaIn(tx, v.Box, boxMeta{environment: v.Environment, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest,
-			configVersion: v.ConfigVersion, uid: in.UID, secrets: built.secrets, isolated: built.isolated}); err != nil {
+			configVersion: v.ConfigVersion, uid: in.UID, secrets: built.secrets, isolated: built.isolated, desktop: built.desktop}); err != nil {
 			return nil, err
 		}
 		for _, q := range []string{

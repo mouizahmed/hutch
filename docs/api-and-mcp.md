@@ -91,6 +91,7 @@ The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, `hutch_remove_templat
 - `GET /v1/boxes/{id}/git/{status,diff,branches,log,stashes,...}`, `POST /v1/boxes/{id}/git/{op}`, `POST /v1/boxes/{id}/git/apply` — read a box's git state and stage, commit, branch, fetch, pull (fast-forward only) and push (never forced); also `git/worktrees`, `git/blame`, `git/compare`, `git/commits/{sha}`, `git/pr` and `git/pr-draft`; `?repo=<path>` picks one of [several repositories](#environments)
 - `POST /v1/boxes/{id}/pr` — push the box's branch and open a pull request (`base`, `title`, `body`, `draft`, `repo`)
 - `GET/PATCH /v1/boxes/{id}/network`, `GET /v1/boxes/{id}/ports/{port}/link`, `PATCH/DELETE /v1/boxes/{id}/threads/{n}`, `POST /v1/boxes/{id}/threads/{n}/resume`, `GET /v1/boxes/{id}/workspace/stat` — egress and inbound settings, preview links (on [the box's own address](networking.md#preview-addresses); `note` says when a box's preview moved ports), thread rename/delete/resume, and a file's size and revision. A network change to a sleeping box, or to one whose machine is offline, answers `applied: "on_wake"` and is in force before the box next runs
+- `GET /v1/boxes/{id}/desktop/link` — a preview link that opens the box's desktop in a browser, for a box whose `desktop` is `true`. It's always HTTPS or `<box>.localhost`, as browsers run a desktop nowhere else; with no such address it fails with `409` and the code `needs_https`, and for a box without a desktop with `no_desktop`. See [Open a desktop](networking.md#open-a-desktop)
 - `POST /v1/boxes/{id}/ports/{port}/shares`, `GET /v1/boxes/{id}/shares`, `DELETE /v1/boxes/{id}/shares/{share}` — revocable, expiring links that open one box port for anyone who has them; see [Share a port](networking.md#share-a-port)
 - `/v1/environments/*` — create, change, delete, repositories, recipe, template build/publish/doctor (SSE), apply config and secret files; see [Environments](#environments). A template box that gets logins needs the `logins` scope
 - `DELETE /v1/environments/{id}/templates/{version}` — remove a template version (`2` or `v2`). Requires `boxes:write` and a token without a box allowlist. The version in use is protected. Use `force=true` to remove a base version that boxes still use.
@@ -268,7 +269,7 @@ hutch webhook add http://receiver.example:8080/ --events created,removed,finishe
 
 ### Errors
 
-Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`, `origin_forbidden`, `host_forbidden`, `repository_unreachable` (`409`: a box's repository refused Hutch for want of a login, or the box's [network keeps it from being fetched](networking.md#git-in-a-limited-box)).
+Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `no_desktop`, `needs_https`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`, `origin_forbidden`, `host_forbidden`, `repository_unreachable` (`409`: a box's repository refused Hutch for want of a login, or the box's [network keeps it from being fetched](networking.md#git-in-a-limited-box)).
 
 ### Domain-Restricted Egress (`network.egress = "allowlist"`)
 
@@ -344,7 +345,7 @@ Every tool but `hutch_wait`, `hutch_git_diff` and `hutch_list_profiles` is a `/v
   - `hutch_template` (`box`, `build`, `publish`, `doctor`) starts the template box, builds, publishes and checks a template.
   - `hutch_resize_box` and `hutch_move_box` resize and move a box.
   - `hutch_box_network` reads a box's network limits, or changes the ones passed.
-  - `hutch_box_ports` gives a box's status with its listening ports, or with `port` a preview link.
+  - `hutch_box_ports` gives a box's status with its listening ports, or with `port` a preview link, or with `desktop` a link that opens its desktop.
   - `hutch_terminal` (`list`, `start`, `send`, `resume`, `rename`, `close`) works with a box's terminals.
   - `hutch_git` does the `git/*` routes and `pr`: `status`, `diff`, `log`, `show`, `branches`, `stashes`, `stash-show`, `worktrees`, `pr` (the pull request now), `open-pr`, `worktree-add`, `worktree-remove`, and each `git/{op}` (`commit`, `push`, `pull`, `stash` and the rest). `repo` and `worktree` pick the checkout.
   - `hutch_cancel_operation` cancels an operation, or with `give_up` one still waiting for room.

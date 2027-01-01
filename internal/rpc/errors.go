@@ -24,6 +24,8 @@ const (
 	// Unreachable: a repository refused Hutch for want of a login, or the box's
 	// network keeps it from being fetched.
 	Unreachable Kind = "repository_unreachable"
+	NoDesktop   Kind = "no_desktop"
+	NeedsHTTPS  Kind = "needs_https"
 )
 
 // Error is an error of a Kind. The kind crosses an RPC with the message.

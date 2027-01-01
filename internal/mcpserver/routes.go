@@ -230,10 +230,15 @@ func RouteTools() []RouteTool {
 		},
 		{
 			Name:        "hutch_box_ports",
-			Description: "A box's status, with its listening ports; with port, a preview link to it.",
-			Routes:      map[string]string{"status": "GET /v1/boxes/{box}/status", "link": "GET /v1/boxes/{box}/ports/{port}/link"},
-			properties:  map[string]any{"box": str, "port": integer},
+			Description: "A box's status, with its listening ports; with port, a preview link to it; with desktop, a link that opens its desktop in a person's browser.",
+			Routes:      map[string]string{"status": "GET /v1/boxes/{box}/status", "link": "GET /v1/boxes/{box}/ports/{port}/link", "desktop": "GET /v1/boxes/{box}/desktop/link"},
+			properties:  map[string]any{"box": str, "port": integer, "desktop": boolean},
 			pick: func(args map[string]any) string {
+				desktop := args["desktop"] == true
+				delete(args, "desktop")
+				if desktop {
+					return "desktop"
+				}
 				if args["port"] != nil {
 					return "link"
 				}

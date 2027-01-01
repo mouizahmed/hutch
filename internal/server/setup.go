@@ -328,7 +328,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	b.Creating = ""
 	b.Withheld = withheld(n.settings, n.env)
 	if recorded, err := s.store.box(b.ID); err == nil {
-		b.Warnings = recorded.Warnings
+		b.Warnings, b.Desktop = recorded.Warnings, recorded.Desktop
 	}
 	return b, w, nil
 }

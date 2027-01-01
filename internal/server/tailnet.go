@@ -19,6 +19,7 @@ import (
 
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
 
@@ -42,11 +43,10 @@ const (
 )
 
 type tailnetNode struct {
-	srv      *tsnet.Server
-	hostname string
-	apiPort  string
-	// previewPort is empty when previews have no origin of their own.
-	previewPort string
+	srv         *tsnet.Server
+	hostname    string
+	apiPort     string
+	previewPort string // empty when previews have no origin of their own
 	cancel      context.CancelFunc
 	done        chan struct{} // closed once the listeners have stopped
 
@@ -149,8 +149,7 @@ func tailnetHostname(machine string) string {
 }
 
 // tailnetPorts are the node's API and preview ports: those of api.listen and
-// the preview listener, or 7420 and 7421 with no api.listen. Preview is empty
-// when previews have no origin of their own.
+// the preview listener, or 7420 and 7421 with no api.listen.
 func (s *Server) tailnetPorts() (apiPort, previewPort string) {
 	apiAddr := s.resolveHTTPListen()
 	apiPort = tailnetAPIPort
@@ -323,8 +322,7 @@ func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
 		if err != nil || st.BackendState != ipn.Running.String() {
 			continue
 		}
-		if st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0 {
-			domain = st.CertDomains[0]
+		if domain = certDomain(st); domain != "" {
 			break
 		}
 		wait = 30 * time.Second
@@ -334,12 +332,11 @@ func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
 		log.Printf("tailnet: HTTPS: %v", err)
 		return
 	}
-	// The first certificate comes from the control server, which takes
-	// seconds: get it now rather than on the first visit.
+	// Getting the first certificate takes seconds: now, not on the first visit.
 	go func() {
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		if _, _, err := lc.CertPair(cctx, domain); err != nil && ctx.Err() == nil {
+		if err := s.certFn(cctx, n, domain); err != nil && ctx.Err() == nil {
 			log.Printf("tailnet: HTTPS certificate for %s: %v", domain, err)
 		}
 	}()
@@ -353,6 +350,49 @@ func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
 	n.mu.Lock()
 	n.https = false
 	n.mu.Unlock()
+}
+
+func certDomain(st *ipnstate.Status) string {
+	if st.CurrentTailnet == nil || !st.CurrentTailnet.MagicDNSEnabled || len(st.CertDomains) == 0 {
+		return ""
+	}
+	return st.CertDomains[0]
+}
+
+func nodeCert(ctx context.Context, n *tailnetNode, domain string) error {
+	lc, err := n.srv.LocalClient()
+	if err == nil {
+		_, _, err = lc.CertPair(ctx, domain)
+	}
+	return err
+}
+
+func (s *Server) tailnetHTTPS(ctx context.Context) (*tailnetNode, string) {
+	s.tailnetMu.Lock()
+	n := s.tailnetNode
+	s.tailnetMu.Unlock()
+	if n == nil || n.previewPort == "" {
+		return nil, ""
+	}
+	lc, err := n.srv.LocalClient()
+	if err != nil {
+		return nil, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	st, err := lc.StatusWithoutPeers(ctx)
+	if err != nil || st.BackendState != ipn.Running.String() {
+		return nil, ""
+	}
+	domain := certDomain(st)
+	if domain == "" {
+		return nil, ""
+	}
+	if err := s.certFn(ctx, n, domain); err != nil {
+		log.Printf("tailnet: HTTPS certificate for %s: %v", domain, err)
+		return nil, ""
+	}
+	return n, domain
 }
 
 // watchTailnet keeps the node's names current for the host check.

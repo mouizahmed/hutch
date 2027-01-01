@@ -507,6 +507,9 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 		if err := s.runStep(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-ec", string(agents.Desktop)}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install the desktop: %w", err)
 		}
+		if err := s.store.setDesktop(box); err != nil {
+			return err
+		}
 	}
 	if l.UserSetup != "" {
 		step(stdout, "user-setup.sh (as dev)")
