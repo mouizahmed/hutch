@@ -425,6 +425,8 @@ export interface OpStreamEvent {
   box?: Box;
   template?: EnvironmentTemplate;
   commit?: string;
+  /** The repository added to a box, and where it is. */
+  repo?: EnvironmentRepo;
   /** Why the agent in a new template box didn't start. */
   thread_error?: string;
   checks?: DoctorResult;
@@ -1521,10 +1523,17 @@ class HutchAPI {
   getCommand(boxId: string, id: string) {
     return this.request<DetachedCommand>(`/v1/boxes/${encodeURIComponent(boxId)}/commands/${encodeURIComponent(id)}`);
   }
+  /** Clones a repository into a running box; path and ref are hutchd's to choose when left out. */
+  async addBoxRepo(box: string, body: { repo: string; path?: string; ref?: string; add_to_environment?: boolean }): Promise<EnvironmentRepo> {
+    const end = await this.streamOperation(`/v1/boxes/${encodeURIComponent(box)}/repos`, body, { onEvent: () => {} });
+    if (!end?.repo) throw new Error(end?.error ?? "Lost the connection to hutchd, which may still be adding it. Reload the page to see.");
+    return end.repo;
+  }
   openPR(repo: GitRepo, body: { base?: string | undefined; title?: string | undefined; body?: string | undefined; draft?: boolean | undefined }, wake = false) {
     const box = typeof repo === "string" ? repo : repo.box;
     const q = new URLSearchParams();
     if (typeof repo !== "string" && repo.wt) q.set("wt", repo.wt);
+    if (typeof repo !== "string" && repo.repo) q.set("repo", repo.repo);
     if (wake) q.set("wake", "1");
     const qs = q.toString();
     return this.request<PRResult>(`/v1/boxes/${encodeURIComponent(box)}/pr${qs ? `?${qs}` : ""}`, {

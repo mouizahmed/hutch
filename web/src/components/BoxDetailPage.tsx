@@ -119,7 +119,7 @@ export function BoxDetailPage({
   // until it's set up, then what would change it until on-create.sh has ended.
   const settingUp = box.creating === "setup";
   const creating = !!box.creating;
-  // A blank sandbox has no Git page, unless /workspace was made a repository.
+  // A blank sandbox has no repository, unless one was made in it or added.
   const blank = !!environment && !environment.repos.length;
   const [madeRepo, setMadeRepo] = useState(false);
   useEffect(() => {
@@ -381,11 +381,9 @@ export function BoxDetailPage({
             <ActionButton icon={<Send />} disabled={settingUp} onClick={onOpenPrompt}>
               Prompt
             </ActionButton>
-            {hasGit && (
-              <ActionButton icon={<FileDiff />} disabled={settingUp} onClick={onOpenGit}>
-                Git
-              </ActionButton>
-            )}
+            <ActionButton icon={<FileDiff />} disabled={settingUp} onClick={onOpenGit}>
+              Git
+            </ActionButton>
             <ActionButton icon={<Folder />} disabled={settingUp} onClick={onOpenFiles}>
               Files
             </ActionButton>

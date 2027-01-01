@@ -275,6 +275,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_box_ports",
 		"hutch_terminal",
 		"hutch_git",
+		"hutch_add_repo",
 		"hutch_cancel_operation",
 	}
 	if len(parsed.Tools) != len(wantNames) {
@@ -375,6 +376,7 @@ func TestToolsSendTheirRoutes(t *testing.T) {
 		{"hutch_restore_recipe", `{"environment":"github.com/acme/demo"}`, "GET " + env + "/recipe/revisions", ""},
 		{"hutch_restore_recipe", `{"environment":"github.com/acme/demo","revision":2}`, "POST " + env + "/recipe/restore", `{"revision":2}`},
 		{"hutch_import_recipe", `{"environment":"github.com/acme/demo","repo":"r"}`, "POST " + env + "/recipe/import", `{"repo":"r"}`},
+		{"hutch_add_repo", `{"box":"box-1","repo":"r","path":"p"}`, "POST /v1/boxes/box-1/repos", `{"path":"p","repo":"r"}`},
 		{"hutch_git", `{"box":"box-1","operation":"status","repo":"a","worktree":"b"}`, "GET /v1/boxes/box-1/git/status?repo=a&wt=b", ""},
 	} {
 		fb := newFakeBackend()

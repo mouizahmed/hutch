@@ -282,18 +282,19 @@ func (s *sseOpStream) emitLog(c opChunk) {
 // event, with type done. Output is what it printed, in a JSON response only;
 // over SSE that came as log events.
 type opDoneHTTPResponse struct {
-	Type        string             `json:"type,omitempty" doc:"done, over SSE"`
-	Box         *api.Box           `json:"box,omitempty"`
-	Environment *api.Environment   `json:"environment,omitempty"`
-	Template    *api.Template      `json:"template,omitempty"`
-	Thread      *api.Thread        `json:"thread,omitempty" doc:"The agent started in a new template box"`
-	ThreadError string             `json:"thread_error,omitempty" doc:"Why that agent didn't start; the box is usable"`
-	Commit      string             `json:"commit,omitempty"`
-	Checks      *api.DoctorResult  `json:"checks,omitempty"`
-	Result      *api.MoveResult    `json:"result,omitempty"`
-	Upgrade     *api.UpgradeResult `json:"upgrade,omitempty"`
-	Output      string             `json:"output,omitempty"`
-	Operation   string             `json:"operation,omitempty" doc:"The operation that ran it, which GET /v1/operations/{id} reads"`
+	Type        string               `json:"type,omitempty" doc:"done, over SSE"`
+	Box         *api.Box             `json:"box,omitempty"`
+	Environment *api.Environment     `json:"environment,omitempty"`
+	Template    *api.Template        `json:"template,omitempty"`
+	Thread      *api.Thread          `json:"thread,omitempty" doc:"The agent started in a new template box"`
+	ThreadError string               `json:"thread_error,omitempty" doc:"Why that agent didn't start; the box is usable"`
+	Commit      string               `json:"commit,omitempty"`
+	Checks      *api.DoctorResult    `json:"checks,omitempty"`
+	Result      *api.MoveResult      `json:"result,omitempty"`
+	Upgrade     *api.UpgradeResult   `json:"upgrade,omitempty"`
+	Repo        *api.EnvironmentRepo `json:"repo,omitempty" doc:"The repository added to a box, and where it is"`
+	Output      string               `json:"output,omitempty"`
+	Operation   string               `json:"operation,omitempty" doc:"The operation that ran it, which GET /v1/operations/{id} reads"`
 }
 
 func (s *sseOpStream) Done(status int, payload opDoneHTTPResponse) {

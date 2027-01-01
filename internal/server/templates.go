@@ -515,22 +515,30 @@ func (s *Server) lockDown(ctx context.Context, b api.Box, p api.TemplateParams) 
 	return nil
 }
 
-// prepareRepoScript readies $1 for the clone of the repository at path $2,
-// which the root one (when there is one) is told to leave out. It prints
-// "checkout <origin>" when there is one already, and refuses to clone over files,
-// including those commit $3 of the root repository tracks there.
-const prepareRepoScript = `if [ "$2" != . ] && [ -d /workspace/.git ]; then
+// free_spot <dir> <path> [<root commit>] refuses to put a repository over files,
+// including those the root one tracks there; leave_out has the root one ignore it.
+const repoSpotShell = `free_spot() {
+  if [ -d /workspace/.git ] && [ -n "$(git -C /workspace ls-tree --name-only "${3:-HEAD}" -- "$2" 2>/dev/null)" ]; then
+    echo "the repository at . tracks $2: another one there would overwrite its files" >&2; exit 3
+  fi
+  if [ -L "$1" ] || { [ -e "$1" ] && { [ ! -d "$1" ] || [ -n "$(ls -A "$1")" ]; }; }; then
+    echo "$1 already exists and is not empty" >&2; exit 3
+  fi
+}
+leave_out() {
+  [ -d /workspace/.git ] || return 0
   mkdir -p /workspace/.git/info
-  grep -qxF "/$2/" /workspace/.git/info/exclude 2>/dev/null || echo "/$2/" >> /workspace/.git/info/exclude
-fi
+  grep -qxF "/$1/" /workspace/.git/info/exclude 2>/dev/null || echo "/$1/" >> /workspace/.git/info/exclude
+}
+`
+
+// prepareRepoScript readies $1 for the clone of the repository at path $2. It
+// prints "checkout <origin>" when there is one already. $3 is the root
+// repository's commit.
+const prepareRepoScript = repoSpotShell + `[ "$2" = . ] || leave_out "$2"
 if [ -e "$1/.git" ]; then echo "checkout $(git -C "$1" config --get remote.origin.url)"; exit 0; fi
 [ "$2" != . ] || exit 0
-if [ -d /workspace/.git ] && [ -n "$(git -C /workspace ls-tree --name-only "${3:-HEAD}" -- "$2" 2>/dev/null)" ]; then
-  echo "the repository at . tracks $2: another one there would overwrite its files" >&2; exit 2
-fi
-if [ -L "$1" ] || { [ -e "$1" ] && { [ ! -d "$1" ] || [ -n "$(ls -A "$1")" ]; }; }; then
-  echo "$1 already exists and is not empty" >&2; exit 2
-fi
+free_spot "$@"
 mkdir -p "$1" || exit
 case "$(cd "$1" && pwd -P)/" in "$(cd /workspace && pwd -P)"/?*) ;; *) echo "$1 is outside /workspace" >&2; exit 2 ;; esac`
 
@@ -554,19 +562,7 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 		}
 		return nil
 	}
-	step(stdout, "clone %s", url)
-	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", url, dir}}, stdout, io.MultiWriter(stderr, held(&msg))); err != nil {
-		if _, ok := githubRepo(r.Repo); ok {
-			// The account may have changed since the build began.
-			if acct, _, aerr := s.boxGitHub(id); aerr == nil && acct != nil {
-				err = fmt.Errorf("%w; the environment's GitHub account is %s: if that one can't see the repository, give the environment another account", err, acct.Login)
-			} else if aerr == nil {
-				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: sign in to GitHub, then give the environment that account", err)
-			}
-		}
-		return refused(fmt.Errorf("clone: %w", err), msg.String())
-	}
-	return nil
+	return s.clone(ctx, w, id, r.Repo, url, dir, stdout, stderr)
 }
 
 // nonImageRecipeFiles are recipe files that run inside the VM or configure Hutch

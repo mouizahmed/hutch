@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Separator } from "react-aria-components";
+import { CheckboxButton, CheckboxField, Separator } from "react-aria-components";
 import {
   PixelArchive as Archive,
   PixelArrowDown as ArrowDown,
@@ -27,6 +27,7 @@ import { OpenPRModal } from "./BoxOps";
 import { useEnvironments } from "../lib/environmentNames";
 import { gitRepoPaths, workspacePath } from "../lib/environments";
 import { ActionButton } from "./Buttons";
+import { AddRepoModal } from "./EnvironmentRepos";
 import { DiffViewer, type FileVersions } from "./DiffViewer";
 import { PageTabs } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
@@ -152,6 +153,7 @@ export function GitView(props: GitViewProps) {
   const [picked, setPicked] = useState<string>();
   const [reported, setReported] = useState<string[]>();
   const paths = gitRepoPaths(reported, environment);
+  const [adding, setAdding] = useState(false);
   // Unpicked is hutchd's default, /workspace; side-by-side layouts have none there.
   const repoPath = picked ?? (paths.length > 0 && !paths.includes(".") ? paths[0] : undefined);
   const selector =
@@ -169,13 +171,62 @@ export function GitView(props: GitViewProps) {
       />
     ) : null;
   return (
-    <GitCheckout
-      key={`${repoPath ?? ""}:${props.wt ?? ""}`}
-      {...props}
-      repoPath={repoPath === "." ? undefined : repoPath}
-      selector={selector}
-      onRepos={setReported}
-    />
+    <>
+      <GitCheckout
+        key={`${picked ?? ""}:${repoPath ?? ""}:${props.wt ?? ""}`}
+        {...props}
+        repoPath={repoPath === "." ? undefined : repoPath}
+        selector={selector}
+        onRepos={setReported}
+        onAddRepo={() => setAdding(true)}
+      />
+      {adding && (
+        <AddBoxRepo
+          box={props.box}
+          paths={reported ?? []}
+          onClose={() => setAdding(false)}
+          onAdded={(path) => {
+            setAdding(false);
+            props.onNotify(`Added ${workspacePath(path)}`);
+            setReported([...(reported ?? []), path]);
+            setPicked(path);
+            if (props.wt) props.onWorktree(undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function AddBoxRepo({ box, paths, onClose, onAdded }: { box: Box; paths: string[]; onClose: () => void; onAdded: (path: string) => void }) {
+  const [toEnvironment, setToEnvironment] = useState(false);
+  return (
+    <AddRepoModal
+      // Only their folders are known here, so each stands for its repository.
+      repos={paths.map((path) => ({ repo: path, path }))}
+      account={box.github}
+      onClose={onClose}
+      onAdd={async ({ repo, path, ref }, chosen) => {
+        const added = await api.addBoxRepo(box.id, {
+          repo,
+          ...(chosen ? { path } : {}),
+          ...(ref ? { ref } : {}),
+          ...(toEnvironment ? { add_to_environment: true } : {}),
+        });
+        onAdded(added.path);
+      }}
+    >
+      {box.environment && (
+        <CheckboxField isSelected={toEnvironment} onChange={setToEnvironment}>
+          <CheckboxButton className="group flex cursor-pointer items-center gap-2.5 text-ui-body text-ink">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] border border-line-strong bg-bg text-transparent group-data-focus-visible:border-accent group-data-selected:text-accent">
+              <Check className="h-4 w-4" />
+            </span>
+            Also add it to the environment
+          </CheckboxButton>
+        </CheckboxField>
+      )}
+    </AddRepoModal>
   );
 }
 
@@ -190,10 +241,12 @@ function GitCheckout({
   repoPath,
   selector,
   onRepos,
+  onAddRepo,
 }: GitViewProps & {
   repoPath: string | undefined;
   selector: React.ReactNode;
   onRepos: (repos: string[]) => void;
+  onAddRepo: () => void;
 }) {
   // What its credential profile is signed in to.
   const agents = useProfileAgents(box.profile) ?? [];
@@ -403,7 +456,16 @@ function GitCheckout({
 
       <div className="mb-6 flex shrink-0 flex-wrap items-center justify-between gap-4">
         <h1 className="font-mono text-ui-title leading-none font-medium tracking-[-0.01em] text-ink">Git</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={asleepGate || busy !== null}
+            onClick={onAddRepo}
+            className="inline-flex ui-button-secondary items-center gap-1.5 px-3.5 disabled:opacity-40"
+          >
+            <Plus className="h-4 w-4" />
+            Add repository
+          </button>
           <ActionMenu label="More Git actions" disabled={!status || busy !== null} trigger={<More className="h-5 w-5 text-ink-2" />}>
             <ActionItem icon={<ArrowDown />} label="Fetch" hint="Read what's new on GitHub" onAction={() => void run("fetch", {}, "Fetched")} />
             {canUpdate &&
@@ -582,8 +644,7 @@ function GitCheckout({
         <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">{error}</div>
       ) : noRepo ? (
         <div className="rounded-[2px] bg-surface px-5 py-4 text-ui-body text-ink-2">
-          No Git repository in {workspacePath(repoPath ?? ".")}. Run <span className="font-mono text-ink">git init</span> there, or add a repository to
-          the environment for its next boxes.
+          No Git repository in {workspacePath(repoPath ?? ".")}. Run <span className="font-mono text-ink">git init</span> there, or add a repository.
         </div>
       ) : (
         <>

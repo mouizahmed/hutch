@@ -90,6 +90,7 @@ hutch diff <box> [flags]
 | Flag | |
 | --- | --- |
 | `--json` | print as JSON: files with lines added and removed, untracked files, and the patch (not with `--stat`) |
+| `--repo <string>` | path of the repository under /workspace, in a box with several (default: the one at /workspace, else the first) |
 | `--stat` | only a summary per file |
 
 ### hutch events
@@ -163,8 +164,12 @@ hutch forward <box> [<port>[:<local port>]...]
 Bring a box's branch and agent sessions into this checkout; the box sleeps.
 
 ```text
-hutch local <box>
+hutch local <box> [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--repo <string>` | path of the repository under /workspace, in a box with several (default: the one at /workspace, else the first) |
 
 ### hutch ls
 
@@ -274,7 +279,7 @@ hutch pr <box> [-- <gh pr create flags>] [flags]
 
 | Flag | |
 | --- | --- |
-| `--repo <string>` | path of the repository under /workspace, in an environment with several (default `.`) |
+| `--repo <string>` | path of the repository under /workspace, in a box with several (default: the one at /workspace, else the first) |
 
 ### hutch preview
 
@@ -303,6 +308,29 @@ hutch profile <box> [<profile>] [flags]
 | Flag | |
 | --- | --- |
 | `--restart` | restart the agents running in the box without asking |
+
+### hutch repo
+
+Add a repository to a box.
+
+### hutch repo add
+
+Clone a repository into a box, on its branch hutch/`<box>.` Nothing in the box is overwritten.
+
+A repository is written `<url>`[:`<path>`][@`<ref>`]. The URL is any remote one: github.com/owner/repo, https://github.com/owner/repo.git or git@host:owner/repo. :`<path>` is its directory under /workspace, with . for /workspace itself, and @`<ref>` a branch, tag or commit instead of the default branch. For example, github.com/owner/repo:api@release/v2 checks that branch out at /workspace/api.
+
+Without a path it goes to /workspace if that is empty, or to a directory named after it. `--path` and `--ref` say the same as :`<path>` and @`<ref>`.
+
+```text
+hutch repo add <box> <repo> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--add-to-environment` | add it to the box's environment too, for boxes made once its template is rebuilt |
+| `--detach` | print the operation's ID and don't wait for it |
+| `--path <string>` | directory under /workspace |
+| `--ref <string>` | branch, tag or commit to start from (default: the default branch) |
 
 ### hutch resize
 

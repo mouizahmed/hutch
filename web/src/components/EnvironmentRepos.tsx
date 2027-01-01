@@ -72,22 +72,38 @@ export function ReposCard({
           ))}
         </div>
       )}
-      {adding && <AddRepoModal environment={environment} onClose={() => setAdding(false)} onChanged={onChanged} onNotify={onNotify} />}
+      {adding && (
+        <AddRepoModal
+          repos={repos}
+          account={environment.github}
+          onClose={() => setAdding(false)}
+          onAdd={async (r) => {
+            await api.addEnvironmentRepo(environment.id, r);
+            onNotify(`Added ${shortRepo(remoteRepo(r.repo))}`);
+            setAdding(false);
+            await onChanged();
+          }}
+        />
+      )}
       {editing && <EditRepoModal environment={environment} repo={editing} onClose={() => setEditing(null)} onChanged={onChanged} />}
     </div>
   );
 }
 
-function AddRepoModal({
-  environment,
+export function AddRepoModal({
+  repos,
+  account,
   onClose,
-  onChanged,
-  onNotify,
+  onAdd,
+  children,
 }: {
-  environment: Environment;
+  /** Those there already. */
+  repos: EnvironmentRepo[];
+  account: string | undefined;
   onClose: () => void;
-  onChanged: () => Promise<void>;
-  onNotify: (msg: string) => void;
+  /** Adds it and closes the dialog; chosen says the folder was typed rather than proposed. */
+  onAdd: (repo: EnvironmentRepo, chosen: boolean) => Promise<void>;
+  children?: React.ReactNode;
 }) {
   const github = useGitHubRepos();
   const [repo, setRepo] = useState("");
@@ -95,7 +111,6 @@ function AddRepoModal({
   const [ref, setRef] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { repos } = environment;
   const id = remoteRepo(repo);
   // The first repository goes at /workspace.
   const mount = path ?? (repos.length === 0 ? "" : repoName(id));
@@ -106,14 +121,7 @@ function AddRepoModal({
     setBusy(true);
     setError(null);
     try {
-      await api.addEnvironmentRepo(environment.id, {
-        repo: repo.trim(),
-        path: cleanPath(mount),
-        ...(ref.trim() ? { ref: ref.trim() } : {}),
-      });
-      onNotify(`Added ${shortRepo(id)}`);
-      onClose();
-      await onChanged();
+      await onAdd({ repo: repo.trim(), path: cleanPath(mount), ...(ref.trim() ? { ref: ref.trim() } : {}) }, path !== null);
     } catch (err) {
       setError(errText(err));
       setBusy(false);
@@ -127,7 +135,7 @@ function AddRepoModal({
           label="Repository"
           github={github}
           exclude={repos}
-          account={environment.github}
+          account={account}
           value={repo}
           onChange={(r) => {
             setRepo(r);
@@ -140,8 +148,9 @@ function AddRepoModal({
         </label>
         <div>
           <span className="ui-label">Branch</span>
-          <RefPicker key={id} ariaLabel="Branch" repo={id} account={environment.github} value={ref} onChange={setRef} />
+          <RefPicker key={id} ariaLabel="Branch" repo={id} account={account} value={ref} onChange={setRef} />
         </div>
+        {children}
         {(problem || error) && <p role="alert" className="text-ui-meta text-err">{problem || error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="ui-button-secondary px-4">

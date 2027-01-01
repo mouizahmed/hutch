@@ -141,24 +141,24 @@ exec git log --reverse --format='%s%x1f%b%x1e' "$ref..HEAD"`
 )
 
 func (s *Server) registerGitRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitStatus)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitDiff)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitBranches)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitPRDraft)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitLog)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.gitAuth("boxes:read", s.withCheckout(s.httpGitStatus)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.gitAuth("boxes:read", s.withCheckout(s.httpGitDiff)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.gitAuth("boxes:read", s.withCheckout(s.httpGitBranches)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.gitAuth("boxes:read", s.withCheckout(s.httpGitPRDraft)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.gitAuth("boxes:read", s.withCheckout(s.httpGitLog)))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.gitAuth("boxes:read", s.httpGitPR))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitStashes)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitBlob)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitBlame)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitText)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitCompare)))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.gitAuth("exec", s.withRunningBox(s.httpGitApply)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitStashShow)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitShow)))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/worktrees", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitWorktrees)))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees", s.gitAuth("exec", s.withRunningBox(s.httpGitWorktreeAdd)))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees/remove", s.gitAuth("exec", s.withRunningBox(s.httpGitWorktreeRemove)))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.gitAuth("exec", s.withRunningBox(s.httpGitAction)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.gitAuth("boxes:read", s.withCheckout(s.httpGitStashes)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.gitAuth("boxes:read", s.withCheckout(s.httpGitBlob)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.gitAuth("boxes:read", s.withCheckout(s.httpGitBlame)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.gitAuth("boxes:read", s.withCheckout(s.httpGitText)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.gitAuth("boxes:read", s.withCheckout(s.httpGitCompare)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.gitAuth("exec", s.withCheckout(s.httpGitApply)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.gitAuth("boxes:read", s.withCheckout(s.httpGitStashShow)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.gitAuth("boxes:read", s.withCheckout(s.httpGitShow)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/worktrees", s.gitAuth("boxes:read", s.withCheckout(s.httpGitWorktrees)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees", s.gitAuth("exec", s.withCheckout(s.httpGitWorktreeAdd)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees/remove", s.gitAuth("exec", s.withCheckout(s.httpGitWorktreeRemove)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.gitAuth("exec", s.withCheckout(s.httpGitAction)))
 }
 
 type gitFile struct {
@@ -313,9 +313,9 @@ func writeGitErr(w http.ResponseWriter, err error) {
 
 // gitStatusScript prints, separated by GS: git status, the operation in
 // progress, "unpushed" when HEAD is on no remote branch, HEAD's subject, and
-// "behind ahead" against origin/$1 (the base branch), and which of the paths
-// after $1 are checkouts.
-const gitStatusScript = gitPrefix + `git status --porcelain=v2 --branch -z --untracked-files=all || exit $?
+// "behind ahead" against origin/$1 (the base branch), and the box's checkouts
+// (checkoutsShell, of the paths after $1).
+const gitStatusScript = gitPrefix + checkoutsShell + `git status --porcelain=v2 --branch -z --untracked-files=all || exit $?
 printf '\035'
 g=$(git rev-parse --git-dir)
 if [ -d "$g/rebase-merge" ] || [ -d "$g/rebase-apply" ]; then printf rebase
@@ -332,18 +332,11 @@ printf '\035'
 case $1 in -*|'') ;; *) git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && git rev-list --left-right --count "origin/$1...HEAD" ;; esac
 printf '\035'
 shift
-for r; do [ ! -e "$ws/$r/.git" ] || printf '%s\n' "$r"; done`
+checkouts "$@"`
 
 func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) {
 	base := s.gitBase(ctx, id)
-	paths := []string{api.RootPath}
-	if e, err := s.boxEnvironment(id); err == nil && len(e.Repos) > 0 {
-		paths = paths[:0]
-		for _, r := range e.Repos {
-			paths = append(paths, r.Path)
-		}
-	}
-	res, err := s.runGit(ctx, id, gitStatusScript, nil, append([]string{base}, paths...)...)
+	res, err := s.runGit(ctx, id, gitStatusScript, nil, append([]string{base}, s.knownPaths(id)...)...)
 	if err != nil {
 		return gitStatus{}, err
 	}
@@ -365,11 +358,7 @@ func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) 
 		st.BaseBehind, _ = strconv.Atoi(f[0])
 		st.BaseAhead, _ = strconv.Atoi(f[1])
 	}
-	for _, p := range strings.Split(parts[5], "\n") {
-		if p != "" {
-			st.Repos = append(st.Repos, p)
-		}
-	}
+	st.Repos = parseCheckouts(parts[5])
 	return st, nil
 }
 
@@ -382,15 +371,14 @@ func (s *Server) boxEnvironment(id string) (api.Environment, error) {
 }
 
 // gitBase is the branch the request's repository is counted against: the box's
-// for the root one, else its environment ref or origin's default branch.
+// for the root one when it was made with it, else its environment ref or origin's
+// default branch.
 func (s *Server) gitBase(ctx context.Context, id string) string {
 	repo := repoOf(ctx)
 	if repo == "" {
-		b, err := s.store.box(id)
-		if err != nil {
-			return ""
+		if b, err := s.store.box(id); err != nil || b.Base != "" {
+			return b.Base
 		}
-		return b.Base
 	}
 	if e, err := s.boxEnvironment(id); err == nil {
 		for _, r := range e.Repos {
@@ -1112,6 +1100,7 @@ func (s *Server) httpGitPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
+	r = s.inFirstCheckout(r)
 	a, err := s.lookupPR(r.Context(), id, branch)
 	if err != nil {
 		writeErr(w, err)

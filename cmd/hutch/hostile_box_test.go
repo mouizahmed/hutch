@@ -65,11 +65,11 @@ func TestBringBackTakesOnlySessionFilesFromABox(t *testing.T) {
 func TestBringBackRefusesABranchOrCommitThatIsNotOne(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	for _, answer := range []string{"x:refs/heads/main " + sha + " no", "-f " + sha + " no", "main --orphan no"} {
-		if branch, head, _, err := commitBox(t.Context(), boxSaying(t, []byte(answer)), "box"); err == nil {
+		if branch, head, _, err := commitBox(t.Context(), boxSaying(t, []byte(answer)), "box", "/workspace"); err == nil {
 			t.Errorf("%q was taken as branch %q at %q", answer, branch, head)
 		}
 	}
-	if branch, _, _, err := commitBox(t.Context(), boxSaying(t, []byte("fix/a-b "+sha+" yes")), "box"); err != nil || branch != "fix/a-b" {
+	if branch, _, _, err := commitBox(t.Context(), boxSaying(t, []byte("fix/a-b "+sha+" yes")), "box", "/workspace"); err != nil || branch != "fix/a-b" {
 		t.Fatal(branch, err)
 	}
 }

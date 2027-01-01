@@ -40,6 +40,7 @@ In a checkout of the box's repository:
 
 ```sh
 hutch local <box>
+hutch local <box> --repo lib   # one of several repositories, in a checkout of it
 ```
 
 This:

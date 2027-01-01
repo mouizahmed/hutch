@@ -139,13 +139,14 @@ const (
 	OpUpgrade           = "upgrade"
 	OpDefaultTemplate   = "default_template"
 	OpGC                = "gc"
+	OpAddRepo           = "add_repo"
 )
 
 // An Operation is a long box operation hutchd runs on its own, whoever started
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID          string         `json:"id"`
-	Kind        string         `json:"kind" doc:"move, resize, fork, snapshot, boot, create_boxes, template_box, template_build, template_publish, template_doctor, environment_create, upgrade or default_template"`
+	Kind        string         `json:"kind" doc:"move, resize, fork, snapshot, boot, create_boxes, template_box, template_build, template_publish, template_doctor, environment_create, add_repo, upgrade or default_template"`
 	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
 	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`

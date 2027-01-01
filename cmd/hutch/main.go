@@ -58,6 +58,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(sessionCommands()...)
 	root.AddCommand(threadCommands()...)
 	root.AddCommand(gitCommands()...)
+	root.AddCommand(repoCommand())
 	root.AddCommand(handoffCommands()...)
 	root.AddCommand(forwardCommands()...)
 	root.AddCommand(networkCommand(), previewCommand(), desktopCommand(), shareCommand())

@@ -127,7 +127,10 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 	if err != nil {
 		return err
 	}
-	mirror := s.mirrorPath(b.Environment, r.Repo)
+	return s.sendMirror(ctx, w, box, s.mirrorPath(b.Environment, r.Repo), r)
+}
+
+func (s *Server) sendMirror(ctx context.Context, w *workerConn, box, mirror string, r api.EnvironmentRepo) error {
 	ours, head, err := s.fetchMirror(ctx, mirror, r.Repo)
 	if err != nil {
 		egress, _, _ := s.store.boxNetwork(box)

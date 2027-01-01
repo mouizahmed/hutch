@@ -266,6 +266,48 @@ func printRepos(repos []api.EnvironmentRepo) error {
 	})
 }
 
+func repoArg(spec, dir, ref string) (api.EnvironmentRepo, error) {
+	r, err := parseRepo(spec)
+	if err == nil && (dir != "" && r.Path != "" || ref != "" && r.Ref != "") {
+		err = errors.New("give the path and ref once: in the repository or with --path and --ref")
+	}
+	r.Path, r.Ref = cmp.Or(dir, r.Path), cmp.Or(ref, r.Ref)
+	return r, err
+}
+
+func repoCommand() *cobra.Command {
+	repo := &cobra.Command{Use: "repo", Short: "Add a repository to a box", GroupID: "boxes"}
+	var change struct {
+		api.EnvironmentRepo
+		AddToEnvironment bool `json:"add_to_environment,omitempty"`
+	}
+	var dir, ref string
+	var detach bool
+	add := &cobra.Command{
+		Use:   "add <box> <repo>",
+		Short: "Clone a repository into a box, on the box's branch",
+		Long: "Clone a repository into a box, on its branch hutch/<box>. Nothing in the box is\n" +
+			"overwritten.\n\n" +
+			repoSyntax + "\n\nWithout a path it goes to /workspace if that is empty, or to a directory named\nafter it. --path and --ref say the same as :<path> and @<ref>.",
+		Args: cobra.ExactArgs(2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) (err error) {
+			if change.EnvironmentRepo, err = repoArg(args[1], dir, ref); err != nil {
+				return err
+			}
+			if detach {
+				return v1Start(ctx, sess, v1Path("boxes", args[0], "repos"), change)
+			}
+			return v1Operation(ctx, sess, v1Path("boxes", args[0], "repos"), change, nil, os.Stdout)
+		}),
+	}
+	add.Flags().StringVar(&dir, "path", "", "directory under /workspace")
+	add.Flags().StringVar(&ref, "ref", "", "branch, tag or commit to start from (default: the default branch)")
+	add.Flags().BoolVar(&change.AddToEnvironment, "add-to-environment", false, "add it to the box's environment too, for boxes made once its template is rebuilt")
+	add.Flags().BoolVar(&detach, "detach", false, detachHelp)
+	repo.AddCommand(add)
+	return repo
+}
+
 func environmentRepoCommands() *cobra.Command {
 	repo := &cobra.Command{Use: "repo", Short: "Show or change an environment's repositories"}
 	var asJSON bool
@@ -291,14 +333,10 @@ func environmentRepoCommands() *cobra.Command {
 			repoSyntax + "\n\nWithout a path it goes to a directory named after it, or to /workspace if it is\nthe only one. --path and --ref say the same as :<path> and @<ref>.",
 		Args: cobra.ExactArgs(2),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
-			r, err := parseRepo(args[0])
+			r, err := repoArg(args[0], dir, ref)
 			if err != nil {
 				return err
 			}
-			if dir != "" && r.Path != "" || ref != "" && r.Ref != "" {
-				return errors.New("give the path and ref once: in the repository or with --path and --ref")
-			}
-			r.Path, r.Ref = cmp.Or(dir, r.Path), cmp.Or(ref, r.Ref)
 			var now api.Environment
 			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "repos"), r, &now); err != nil {
 				return err

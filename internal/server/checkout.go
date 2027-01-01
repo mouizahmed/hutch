@@ -71,7 +71,7 @@ func submodulesShell() string {
 
 // The exit codes of these scripts that say what failed.
 const (
-	exitNoBase     = 3
+	exitRefused    = 3
 	exitSubmodules = 4
 )
 
@@ -86,7 +86,7 @@ func (s *Server) gitSetup(ctx context.Context, w *workerConn, box, dir, script s
 		return "", err
 	case code == 0:
 		return strings.TrimSpace(out.String()), nil
-	case code == exitNoBase:
+	case code == exitRefused:
 		return "", rpc.Errorf(rpc.Invalid, "%s", msg)
 	}
 	err = fmt.Errorf("exit %d: %s", code, msg)

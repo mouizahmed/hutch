@@ -801,6 +801,9 @@ func (s *Server) setUpCode(ctx context.Context, w *workerConn, n *newBox, b *api
 		if n.row.disk == diskSource && n.Delta.Size() > 0 {
 			return s.extractFiles(ctx, w, b.ID, n.Delta, stderr)
 		}
+		if n.row.disk == diskSource && n.source.Kind.Yours() && !n.Snapshot {
+			return s.branchOthers(ctx, w, n, b.ID, "hutch/"+b.ID, nil)
+		}
 	case codeLatest, codeWork:
 		return s.checkOutLatest(ctx, w, n, b, repos, work, stdout, stderr)
 	case codeSources:
@@ -921,7 +924,7 @@ func (s *Server) branchCopy(ctx context.Context, w *workerConn, n *newBox, box s
 			}
 		}
 	}
-	return nil
+	return s.branchOthers(ctx, w, n, box, branch, repos)
 }
 
 // resizeBox gives a new box the size asked for, where it differs from the one

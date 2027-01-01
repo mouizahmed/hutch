@@ -53,16 +53,18 @@ func handoffCommands() []*cobra.Command {
 	cloud.Flags().BoolVar(&o.noSession, "no-session", false, "move only the code; start a new agent")
 	cloud.MarkFlagsMutuallyExclusive("agent", "no-session")
 
+	var localRepo string
 	local := &cobra.Command{
 		Use:     "local <box>",
 		Short:   "Bring a box's branch and agent sessions into this checkout; the box sleeps",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			_, err := bringBack(ctx, sess, args[0], ".", os.Stdout)
+			_, err := bringBack(ctx, sess, args[0], localRepo, ".", os.Stdout)
 			return err
 		}),
 	}
+	local.Flags().StringVar(&localRepo, "repo", "", repoFlagHelp)
 	return []*cobra.Command{cloud, local}
 }
 
@@ -242,9 +244,9 @@ type broughtBack struct {
 	Continue map[string]string `json:"continue,omitempty"`
 }
 
-func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.Writer) (broughtBack, error) {
+func bringBack(ctx context.Context, sess *yamux.Session, id, path, dir string, out io.Writer) (broughtBack, error) {
 	res := broughtBack{Box: id}
-	b, err := boxBranch(ctx, sess, id)
+	b, at, _, err := boxRepository(ctx, sess, id, path)
 	if err != nil {
 		return res, err
 	}
@@ -252,14 +254,12 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	if err != nil {
 		return res, err
 	}
-	var environment api.Environment
-	if b.Environment != "" {
-		if environment, err = environmentFor(ctx, sess, b.Environment); err != nil {
-			return res, err
-		}
+	of, err := repoAt(ctx, sess, b, at)
+	if err != nil {
+		return res, err
 	}
-	if repo == nil || !strings.EqualFold(repo.ID, environment.RootRepo()) {
-		return res, fmt.Errorf("run this in a checkout of %s", cmp.Or(environment.RootRepo(), "its repository"))
+	if of == "" || repo == nil || !strings.EqualFold(repo.ID, of) {
+		return res, fmt.Errorf("run this in a checkout of %s", rpc.Printable(cmp.Or(of, "its repository")))
 	}
 	// Every session of the box's agents comes back; the agent's own picker
 	// chooses among them.
@@ -276,14 +276,14 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		return res, fmt.Errorf("%s has uncommitted changes; commit or stash them first, so the box's branch can come in", repo.Root)
 	}
 
-	branch, head, wip, err := commitBox(ctx, sess, id)
+	branch, head, wip, err := commitBox(ctx, sess, id, at)
 	if err != nil {
 		return res, err
 	}
 	if wip {
 		fmt.Fprintf(out, "Committed %s's uncommitted work as \"WIP (hutch)\".\n", id)
 	}
-	if err := fetchBox(ctx, sess, id, repo.Root, "refs/heads/"+branch, head); err != nil {
+	if err := fetchBox(ctx, sess, id, at, repo.Root, "refs/heads/"+branch, head); err != nil {
 		return res, err
 	}
 
@@ -292,7 +292,10 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		// Their paths are the box's; on Windows they stay there.
 		agentNames = nil
 	}
-	from := cmp.Or(b.Path, "/workspace")
+	from := at
+	if at == boxRepoDir(api.RootPath) {
+		from = cmp.Or(b.Path, at)
+	}
 	sessions, err := boxSessions(ctx, sess, id, set, agentNames, from, out)
 	if err != nil {
 		return res, err
@@ -369,6 +372,23 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		fmt.Fprintf(out, "\nContinue a %s session here:\n  %s\n", name, res.Continue[name])
 	}
 	return res, nil
+}
+
+func repoAt(ctx context.Context, sess *yamux.Session, b api.Box, dir string) (string, error) {
+	if b.Environment != "" {
+		e, err := environmentFor(ctx, sess, b.Environment)
+		if err != nil {
+			return "", err
+		}
+		for _, r := range e.Repos {
+			if boxRepoDir(r.Path) == dir {
+				return r.Repo, nil
+			}
+		}
+	}
+	var origin bytes.Buffer
+	_, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: dir, Argv: []string{"git", "config", "--get", "remote.origin.url"}}, &origin, io.Discard)
+	return config.NormalizeRemote(strings.TrimSpace(origin.String())), err
 }
 
 func gitDelta(root string, p *api.ForkParams, out io.Writer) error {
@@ -545,7 +565,7 @@ func openCodeHereOnly(id, dir, root string) bool {
 }
 
 // The one commit Hutch makes itself, as WIP.
-func commitBox(ctx context.Context, sess *yamux.Session, box string) (branch, head string, wip bool, err error) {
+func commitBox(ctx context.Context, sess *yamux.Session, box, dir string) (branch, head string, wip bool, err error) {
 	// A box made before it had a git identity commits as this computer's.
 	script := `set -e
 branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
@@ -558,7 +578,7 @@ if ! git diff --cached --quiet; then
 fi
 echo "$branch $(git rev-parse HEAD) $wip"`
 	var out, stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: "/workspace", Argv: []string{"sh", "-c", script, "sh", gitGlobal("user.name"), gitGlobal("user.email")}}, &out, &stderr)
+	code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir, Argv: []string{"sh", "-c", script, "sh", gitGlobal("user.name"), gitGlobal("user.email")}}, &out, &stderr)
 	if err == nil && code != 0 {
 		err = errors.New(strings.TrimSpace(stderr.String()))
 	}
@@ -576,7 +596,7 @@ echo "$branch $(git rev-parse HEAD) $wip"`
 }
 
 // Over Hutch's connection, as a git bundle, so no remote is needed.
-func fetchBox(ctx context.Context, sess *yamux.Session, box, root, ref, head string) error {
+func fetchBox(ctx context.Context, sess *yamux.Session, box, dir, root, ref, head string) error {
 	if _, err := git(root, "cat-file", "-e", head+"^{commit}"); err == nil {
 		return nil
 	}
@@ -593,7 +613,7 @@ git bundle create -q - "$0" $not`
 	}
 	defer os.Remove(f.Name())
 	var stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: "/workspace", Argv: append([]string{"sh", "-c", script, ref}, strings.Fields(tips)...)}, f, &stderr)
+	code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir, Argv: append([]string{"sh", "-c", script, ref}, strings.Fields(tips)...)}, f, &stderr)
 	f.Close()
 	if err == nil && code != 0 {
 		err = errors.New(strings.TrimSpace(stderr.String()))
