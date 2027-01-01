@@ -167,7 +167,7 @@ var Keys = []*Key{
 	{Path: "api.preview_listen", Kind: String, Restart: true, Layers: machine,
 		Doc: "listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen"},
 	{Path: "api.preview_ports", Kind: String, Default: "7500-7999", Layers: machine, Check: checkPortRange,
-		Doc: "ports previews take, one for each box port previewed, unless reached on a loopback address: open them in a firewall or proxy along with the preview listener"},
+		Doc: "ports previews and share links take, one for each box port, except previews reached on a loopback address: open them in a firewall or proxy"},
 	{Path: "api.hosts", Kind: List, Layers: machine,
 		Doc: "names the HTTP API, console and previews answer to, like homelab.tailnet.ts.net; IP addresses and localhost always work, and other names are refused so a DNS-rebinding page can't reach them"},
 	{Path: "api.tailscale_allow", Kind: List, Layers: machine, Check: checkTailscaleAllow,

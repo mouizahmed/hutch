@@ -1094,6 +1094,10 @@ export interface PortShare {
   id: string;
   box: string;
   port: number;
+  /** The lead's port the link is on. */
+  machine_port: number;
+  /** Why the link doesn't open now. */
+  problem?: string;
   created: string;
   expires: string;
   last_used?: string;
@@ -1678,7 +1682,7 @@ class HutchAPI {
     return this.request<PortShare[]>(`/v1/boxes/${encodeURIComponent(id)}/shares`);
   }
   createShare(id: string, port: number, expiresIn: string) {
-    return this.request<{ share: PortShare; url: string; path: string }>(
+    return this.request<{ share: PortShare; url: string; path: string; note?: string }>(
       `/v1/boxes/${encodeURIComponent(id)}/ports/${port}/shares`,
       { method: "POST", body: JSON.stringify({ expires_in: expiresIn }) },
     );

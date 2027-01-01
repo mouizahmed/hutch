@@ -2154,7 +2154,7 @@ type WebhookAddResult struct {
 	Secret  string  `json:"secret"`
 }
 
-// PortShare is a revocable link to one box port on the preview listener. Its
+// PortShare is a revocable link to one box port, at an address of its own. Its
 // key is returned only when it's created.
 type PortShare struct {
 	ID       string     `json:"id"`
@@ -2163,6 +2163,9 @@ type PortShare struct {
 	Created  time.Time  `json:"created"`
 	Expires  time.Time  `json:"expires"`
 	LastUsed *time.Time `json:"last_used,omitempty"`
+
+	MachinePort int    `json:"machine_port" doc:"The lead's port the link is on, for as long as it lasts: what a tunnel or proxy for it points at"`
+	Problem     string `json:"problem,omitempty" doc:"Why the link doesn't open now, such as its port being in use"`
 }
 
 type ShareCreateParams struct {
@@ -2175,9 +2178,10 @@ type ShareCreateParams struct {
 type ShareCreateResult struct {
 	Share PortShare `json:"share"`
 	// URL opens the port for anyone who has it; Path is the same link without
-	// its origin, for a caller that reaches the preview listener by another name.
-	URL  string `json:"url" doc:"The share link on the preview listener; shown only now"`
+	// its origin, for a tunnel or proxy in front of the share's MachinePort.
+	URL  string `json:"url" doc:"The share link; shown only now"`
 	Path string `json:"path" doc:"The share link's path and query, for building it on another origin"`
+	Note string `json:"note,omitempty" doc:"Something to tell the user, such as which port to point a tunnel at"`
 }
 
 type APIInfoResult struct {

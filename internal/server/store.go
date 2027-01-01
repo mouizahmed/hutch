@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS webhooks (
 	last_status INTEGER NOT NULL DEFAULT 0,
 	last_error  TEXT NOT NULL DEFAULT ''
 );
--- Revocable links to one box port on the preview listener (shares.go): the
+-- Revocable links to one box port (shares.go): the
 -- link's key and each browser grant it made are kept only as SHA-256 hashes.
 CREATE TABLE IF NOT EXISTS port_shares (
 	id        TEXT PRIMARY KEY,

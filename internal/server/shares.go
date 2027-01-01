@@ -16,15 +16,15 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A share is a revocable link to one box port on the preview listener. Opening
+// A share is a revocable link to one box port, at its preview's address. Opening
 // it gives the browser a grant: a cookie for that box and port alone, kept (as
 // its hash) in the lead's database beside the share, so revoking the share,
 // its expiry or removing the box refuses the next request, across restarts and
 // lead handovers.
 const (
-	shareCookieName = "hutch_share"
-	shareDefaultTTL = 24 * time.Hour
-	shareMaxTTL     = 30 * 24 * time.Hour
+	shareCookiePrefix = "hutch_share_"
+	shareDefaultTTL   = 24 * time.Hour
+	shareMaxTTL       = 30 * 24 * time.Hour
 	// shareMaxGrants bounds the browsers one link can have open; opening it
 	// again past that drops the oldest.
 	shareMaxGrants = 100
@@ -56,9 +56,8 @@ func errInboundLocked(box string) error {
 	return rpc.Errorf(rpc.Conflict, "inbound ports are locked for box %q: set its inbound to proxy to share a port", box)
 }
 
-// createShare makes a share for a box port. origin is the preview listener's
-// origin as the caller reaches it, for the returned URL.
-func (s *Server) createShare(p api.ShareCreateParams, origin func(listen string) string) (api.ShareCreateResult, error) {
+// createShare makes a share for a box port, linked to as r's caller reaches it.
+func (s *Server) createShare(p api.ShareCreateParams, r *http.Request) (api.ShareCreateResult, error) {
 	if p.Port < 1 || p.Port > 65535 {
 		return api.ShareCreateResult{}, rpc.Errorf(rpc.Invalid, "invalid port %d", p.Port)
 	}
@@ -78,40 +77,29 @@ func (s *Server) createShare(p api.ShareCreateParams, origin func(listen string)
 	if _, _, inbound := s.store.boxNetwork(b.ID); inbound == api.InboundLocked {
 		return api.ShareCreateResult{}, errInboundLocked(b.ID)
 	}
-	listen := s.resolvePreviewListen()
-	if listen == "" {
+	scheme, host, err := s.previewHost(r)
+	if err != nil {
+		return api.ShareCreateResult{}, err
+	}
+	if host == "" {
 		return api.ShareCreateResult{}, rpc.Errorf(rpc.Unavailable, "sharing needs the preview listener: enable the HTTP API (api.listen), or set api.preview_listen")
 	}
+	port, note, err := s.previewPort(boxPort{b.ID, p.Port}, s.node())
+	if err != nil {
+		return api.ShareCreateResult{}, err
+	}
+	origin := scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port))
+	if loopbackHost(host) {
+		note = strings.TrimSpace(fmt.Sprintf("%s\nOnly the machine itself can open %s. To share the link, point a tunnel or proxy at port %d there, put its address in the link instead, and add its name to api.hosts.", note, origin, port))
+	}
 	now := time.Now().UTC().Truncate(time.Second)
-	sh := api.PortShare{ID: "sh_" + randomHex(6), Box: b.ID, Port: p.Port, Created: now, Expires: now.Add(ttl)}
+	sh := api.PortShare{ID: "sh_" + randomHex(6), Box: b.ID, Port: p.Port, Created: now, Expires: now.Add(ttl), MachinePort: port}
 	key := "hs_" + randomHex(16)
 	if err := s.store.createShare(sh, hashSecret(key)); err != nil {
 		return api.ShareCreateResult{}, err
 	}
 	path := "/_hutch_share?key=" + url.QueryEscape(key)
-	return api.ShareCreateResult{Share: sh, URL: origin(listen) + path, Path: path}, nil
-}
-
-// requestOrigin is the preview listener's origin as the browser that sent r
-// reaches this machine: r's host name with the preview listener's port. The CLI's
-// names no host, so it gets the listener's own address, and fills in its
-// machine's name when that names none.
-func requestOrigin(r *http.Request) func(listen string) string {
-	return func(listen string) string {
-		if r.Context().Value(cliCaller{}) != nil {
-			return "http://" + listen
-		}
-		_, port, _ := net.SplitHostPort(listen)
-		host := r.Host
-		if h, _, err := net.SplitHostPort(r.Host); err == nil {
-			host = h
-		}
-		scheme := "http"
-		if secureRequest(r) {
-			scheme = "https"
-		}
-		return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, port))
-	}
+	return api.ShareCreateResult{Share: sh, URL: origin + path, Path: path, Note: note}, nil
 }
 
 func (s *Server) listShares(box string) ([]api.PortShare, error) {
@@ -119,10 +107,29 @@ func (s *Server) listShares(box string) ([]api.PortShare, error) {
 		return nil, err
 	}
 	out, err := s.store.listShares(box, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	node := s.node()
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	ports, _, err := s.store.previewPorts()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		sh := &out[i]
+		if sh.MachinePort = ports[boxPort{sh.Box, sh.Port}]; sh.MachinePort == 0 {
+			continue // the box has just been removed
+		}
+		if err := s.openBoxPort(sh.MachinePort, node); err != nil {
+			sh.Problem = fmt.Sprintf("port %d can't be listened on, so this link doesn't open until it's free: %v", sh.MachinePort, err)
+		}
+	}
 	if out == nil {
 		out = []api.PortShare{}
 	}
-	return out, err
+	return out, nil
 }
 
 type shareCreateHTTPRequest struct {
@@ -146,7 +153,7 @@ func (s *Server) registerShareRoutes(mux *http.ServeMux) {
 			writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", errInboundLocked(id).Error())
 			return
 		}
-		res, err := s.createShare(api.ShareCreateParams{Box: id, Port: port, ExpiresIn: body.ExpiresIn}, requestOrigin(r))
+		res, err := s.createShare(api.ShareCreateParams{Box: id, Port: port, ExpiresIn: body.ExpiresIn}, r)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -179,17 +186,26 @@ func shareRefused(w http.ResponseWriter, status int, msg string) {
 // httpShareExchange opens a share link: it gives this browser a grant for the
 // share's box port, and sends it there. The key leaves the address bar with the
 // redirect.
-func (s *Server) httpShareExchange(w http.ResponseWriter, r *http.Request) {
+func (s *Server) httpShareExchange(w http.ResponseWriter, r *http.Request, at boxPort) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	key := strings.TrimSpace(r.URL.Query().Get("key"))
 	now := time.Now().UTC()
 	sh, err := s.store.shareByHash(hashSecret(key), now)
 	if err != nil {
-		shareRefused(w, http.StatusUnauthorized, "this share link was revoked or has expired; ask for a new one")
+		shareRefused(w, http.StatusUnauthorized, errShareEnded.Error())
 		return
 	}
 	if _, _, inbound := s.store.boxNetwork(sh.Box); inbound == api.InboundLocked {
 		shareRefused(w, http.StatusForbidden, "this box's ports are locked")
+		return
+	}
+	if own := (boxPort{sh.Box, sh.Port}); at != own {
+		ports, _, err := s.store.previewPorts()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		shareRefused(w, http.StatusNotFound, fmt.Sprintf("This link's app is at port %d of this machine, not at this address. If you share it through a tunnel or proxy, point that at port %[1]d.", ports[own]))
 		return
 	}
 	grant := "sg_" + randomHex(16)
@@ -198,55 +214,23 @@ func (s *Server) httpShareExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.store.touchShare(sh, now)
-	path := fmt.Sprintf("/_s/%s/%s/%d/", sharePathKey(grant), url.PathEscape(sh.Box), sh.Port)
 	http.SetCookie(w, &http.Cookie{
-		Name:     shareCookie(r),
+		Name:     shareCookie(r, at) + sh.ID,
 		Value:    grant,
-		Path:     path,
+		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secureRequest(r),
 		Expires:  sh.Expires,
 	})
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, path, http.StatusFound)
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-func shareCookie(r *http.Request) string {
-	if secureRequest(r) {
-		return "__Secure-" + shareCookieName
-	}
-	return shareCookieName
-}
-
-// sharePathKey is in the path a grant opens. Shares have one origin, so another
-// box's page could use the grant if it could guess the path.
-func sharePathKey(grant string) string { return hashSecret("path " + grant)[:32] }
-
-func (s *Server) httpSharedPort(w http.ResponseWriter, r *http.Request) {
-	box, port, key := r.PathValue("id"), r.PathValue("port"), r.PathValue("key")
-	// Watched from before the check, so a change during it is seen.
-	changed := s.store.accessWatch()
-	for _, c := range r.Cookies() {
-		if c.Name != shareCookie(r) || sharePathKey(c.Value) != key {
-			continue
-		}
-		hash, now := hashSecret(c.Value), time.Now().UTC()
-		sh, err := s.store.shareByGrant(hash, now)
-		if err != nil || sh.Box != box || strconv.Itoa(sh.Port) != port {
-			break
-		}
-		s.store.touchShare(sh, now)
-		s.proxyWhile(w, r, fmt.Sprintf("/_s/%s/%s/%s", key, box, port), changed, func() (bool, error) {
-			if _, _, inbound := s.store.boxNetwork(box); inbound == api.InboundLocked {
-				return true, errInboundLocked(box)
-			}
-			_, err := s.store.shareByGrant(hash, time.Now().UTC())
-			return errors.Is(err, errNoShare), err
-		})
-		return
-	}
-	shareRefused(w, http.StatusUnauthorized, "this share link was revoked or has expired; ask for a new one")
+// shareCookie is the start of the name; the share's ID ends it, as one browser
+// may open several of a port's.
+func shareCookie(r *http.Request, at boxPort) string {
+	return cookieName(fmt.Sprintf("%s%s_%d_", shareCookiePrefix, at.box, at.port), r)
 }
 
 func (s *store) createShare(sh api.PortShare, hash string) error {
@@ -280,6 +264,11 @@ func (s *store) listShares(box string, now time.Time) ([]api.PortShare, error) {
 	}, box, now)
 }
 
+func (s *store) shared(at boxPort, now time.Time) (yes bool, err error) {
+	err = s.readDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM port_shares WHERE box_id = ? AND port = ? AND expires > ?)`, at.box, at.port, now).Scan(&yes)
+	return yes, err
+}
+
 func (s *store) deleteShare(box, id string) error {
 	res, err := s.execOnDisk(`DELETE FROM port_shares WHERE id = ? AND box_id = ?`, id, box)
 	if err != nil {
@@ -292,7 +281,10 @@ func (s *store) deleteShare(box, id string) error {
 	return nil
 }
 
-var errNoShare = errors.New("no live share")
+var (
+	errNoShare    = errors.New("no live share")
+	errShareEnded = errors.New("this share link was revoked or has expired; ask for a new one")
+)
 
 // shareByHash is the live share whose key has this hash. Keys are random, so
 // looking one up by its hash says nothing about any other.

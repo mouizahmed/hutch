@@ -64,6 +64,12 @@ func previewName(at boxPort) string {
 	return fmt.Sprintf("%d.%s.localhost", at.port, label)
 }
 
+func (s *Server) node() *tailnetNode {
+	s.tailnetMu.Lock()
+	defer s.tailnetMu.Unlock()
+	return s.tailnetNode
+}
+
 func hostName(hostport string) string {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
@@ -165,48 +171,57 @@ func (s *Server) writePreviewLink(w http.ResponseWriter, r *http.Request, tok *a
 	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: origin + "/_hutch_preview?code=" + code, PreviewOrigin: origin, SeparateOrigin: true, Note: note})
 }
 
-// previewOrigin is at's, as r's caller reaches this machine; "" when previews
-// have no origin of their own.
-func (s *Server) previewOrigin(r *http.Request, at boxPort) (origin, note string, err error) {
+// previewHost is how r's caller reaches this machine's preview ports; "" when
+// there are none. The CLI names no host, so its is the listener's own.
+func (s *Server) previewHost(r *http.Request) (scheme, host string, err error) {
 	listen := s.resolvePreviewListen()
-	lhost, lport, _ := net.SplitHostPort(listen)
-	s.tailnetMu.Lock()
-	node := s.tailnetNode
-	s.tailnetMu.Unlock()
+	lhost, _, _ := net.SplitHostPort(listen)
+	lhost = cmp.Or(lhost, "0.0.0.0")
 	cli := r.Context().Value(cliCaller{}) != nil
-	if listen == "" && (node == nil || node.previewPort == "" || !cli && !viaTailnet(r)) {
+	if listen == "" && (s.node() == nil || !cli && !viaTailnet(r)) {
 		return "", "", nil
 	}
-	scheme, host := "http", hostName(r.Host)
+	if cli && listen == "" {
+		st, err := s.tailnetStatusNow(r.Context())
+		if err != nil {
+			return "", "", err
+		}
+		u, err := url.Parse(st.URL)
+		if err != nil {
+			return "", "", nil
+		}
+		return "http", u.Hostname(), nil
+	}
+	if cli {
+		return "http", lhost, nil
+	}
+	scheme, host = "http", hostName(r.Host)
 	if secureRequest(r) {
 		scheme = "https"
 	}
-	// The CLI names no host: the listener's address says where it is.
-	if cli {
-		scheme, host = "http", lhost
-		if ip := net.ParseIP(host); host == "" && listen != "" || ip != nil && ip.IsUnspecified() {
-			host = "localhost"
-		}
-		if listen == "" {
-			st, err := s.tailnetStatusNow(r.Context())
-			if err != nil {
-				return "", "", err
-			}
-			u, err := url.Parse(st.URL)
-			if err != nil || st.URL == "" {
-				return "", "", nil
-			}
-			host = u.Hostname()
-		}
-	}
-	if loopbackHost(host) && listen != "" {
-		ip := net.ParseIP(lhost)
-		if lhost == "" || loopbackHost(lhost) || ip != nil && ip.IsUnspecified() {
-			return "http://" + net.JoinHostPort(previewName(at), lport), "", nil
-		}
+	if listen != "" && loopbackHost(host) && !onLoopback(lhost) {
 		host = lhost
 	}
-	port, note, err := s.previewPort(at, node)
+	return scheme, host, nil
+}
+
+// onLoopback is whether a listener on host takes loopback connections.
+func onLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return loopbackHost(host) || ip != nil && ip.IsUnspecified()
+}
+
+// previewOrigin is at's, as r's caller reaches this machine; "" when previews
+// have no origin of their own.
+func (s *Server) previewOrigin(r *http.Request, at boxPort) (origin, note string, err error) {
+	scheme, host, err := s.previewHost(r)
+	if err != nil || host == "" {
+		return "", "", err
+	}
+	if _, lport, err := net.SplitHostPort(s.resolvePreviewListen()); err == nil && onLoopback(host) {
+		return "http://" + net.JoinHostPort(previewName(at), lport), "", nil
+	}
+	port, note, err := s.previewPort(at, s.node())
 	if err != nil {
 		return "", "", err
 	}
@@ -247,7 +262,7 @@ func (s *Server) reservedPorts(node *tailnetNode) []string {
 		}
 	}
 	if node != nil {
-		ports = append(ports, node.apiPort, node.previewPort)
+		ports = append(ports, node.apiPort)
 	}
 	return ports
 }
@@ -274,12 +289,20 @@ func (s *Server) previewPort(at boxPort, node *tailnetNode) (port int, note stri
 	}
 	had := taken[at]
 	if had != 0 {
-		err := errors.New("it isn't in api.preview_ports now, or Hutch uses it")
-		if usable(had) {
+		shared, err := s.store.shared(at, time.Now().UTC())
+		if err != nil {
+			return 0, "", err
+		}
+		err = errors.New("it isn't in api.preview_ports now, or Hutch uses it")
+		if shared || usable(had) {
 			err = s.openBoxPort(had, node)
 		}
 		if err == nil {
 			return had, "", nil
+		}
+		// Someone has pointed a tunnel at it.
+		if shared {
+			return 0, "", rpc.Errorf(rpc.Unavailable, "%s's port %d is shared on port %d, which can't be listened on (%v): free that port, or revoke the shares to move it", at.box, at.port, had, err)
 		}
 		note = fmt.Sprintf("the preview of %s's port %d has moved off port %d, which can't be listened on (%v): tabs and bookmarks on it won't work", at.box, at.port, had, err)
 		log.Print(note)
@@ -363,15 +386,16 @@ func (s *Server) closeGoneBoxPorts(ctx context.Context) {
 		case <-changed:
 		case <-tick.C:
 		}
-		s.tailnetMu.Lock()
-		node := s.tailnetNode
-		s.tailnetMu.Unlock()
+		node := s.node()
 		s.previewMu.Lock()
 		ports, _, err := s.store.previewPorts()
 		if err == nil || ctx.Err() != nil {
 			kept := map[int]bool{}
 			for _, p := range ports {
-				kept[p] = ctx.Err() == nil
+				if kept[p] = ctx.Err() == nil; kept[p] {
+					// It may have been in use before.
+					_ = s.openBoxPort(p, node)
+				}
 			}
 			maps := []map[int]*http.Server{s.boxPorts}
 			if node != nil {
@@ -395,27 +419,10 @@ func (s *Server) closeGoneBoxPorts(ctx context.Context) {
 
 // PreviewHandler is apart from the console's, so a previewed app can't read the
 // console's cookie or call /v1.
-func (s *Server) PreviewHandler() http.Handler {
-	shares := http.NewServeMux()
-	shares.HandleFunc("GET /_hutch_share", s.httpShareExchange)
-	shares.HandleFunc("/_s/{key}/{id}/{port}", s.httpSharedPort)
-	shares.HandleFunc("/_s/{key}/{id}/{port}/{rest...}", s.httpSharedPort)
-	shares.HandleFunc("/", previewNowhere)
-	return s.previewGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(hostName(r.Host), ".localhost") {
-			s.httpPreview(w, r, 0)
-			return
-		}
-		shares.ServeHTTP(w, r)
-	}))
-}
+func (s *Server) PreviewHandler() http.Handler { return s.boxPortHandler(0) }
 
 func (s *Server) boxPortHandler(port int) http.Handler {
 	return s.previewGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.httpPreview(w, r, port) }))
-}
-
-func previewNowhere(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, "no preview is at this address; open it again from the Hutch Console", http.StatusUnauthorized)
 }
 
 // previewGuard refuses another page's requests: cookies ignore ports, so the
@@ -456,8 +463,10 @@ func (s *Server) httpPreview(w http.ResponseWriter, r *http.Request, port int) {
 	switch {
 	case err != nil:
 		writeErr(w, err)
+	case r.URL.Path == "/_hutch_share":
+		s.httpShareExchange(w, r, at)
 	case !ok:
-		previewNowhere(w, r)
+		http.Error(w, "no preview is at this address; open it again from the Hutch Console", http.StatusUnauthorized)
 	case r.URL.Path == "/_hutch_preview":
 		s.httpPreviewExchange(w, r, at)
 	default:
@@ -604,6 +613,8 @@ func (s *Server) proxyWhile(w http.ResponseWriter, r *http.Request, prefix strin
 
 func (s *Server) httpPreviewPort(w http.ResponseWriter, r *http.Request, at boxPort, changed <-chan struct{}) {
 	refused := errors.New("unauthorized preview session; open preview from Hutch Console")
+	r.SetPathValue("id", at.box)
+	r.SetPathValue("port", strconv.Itoa(at.port))
 	for _, c := range r.CookiesNamed(previewCookie(r, at)) {
 		hash := hashSecret(c.Value)
 		if _, err := s.previewGrantLive(hash, at); err != nil {
@@ -629,9 +640,28 @@ func (s *Server) httpPreviewPort(w http.ResponseWriter, r *http.Request, at boxP
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), noWakeKey{}, true))
-		r.SetPathValue("id", at.box)
-		r.SetPathValue("port", strconv.Itoa(at.port))
 		s.proxyWhile(w, r, "", changed, func() (bool, error) { return s.previewGrantLive(hash, at) })
+		return
+	}
+	// After the previews, which unlike shares never wake the box.
+	for _, c := range r.Cookies() {
+		if !strings.HasPrefix(c.Name, shareCookie(r, at)) {
+			continue
+		}
+		hash, now := hashSecret(c.Value), time.Now().UTC()
+		sh, err := s.store.shareByGrant(hash, now)
+		if err != nil || sh.Box != at.box || sh.Port != at.port {
+			refused = errShareEnded
+			continue
+		}
+		s.store.touchShare(sh, now)
+		s.proxyWhile(w, r, "", changed, func() (bool, error) {
+			if _, _, inbound := s.store.boxNetwork(at.box); inbound == api.InboundLocked {
+				return true, errInboundLocked(at.box)
+			}
+			_, err := s.store.shareByGrant(hash, time.Now().UTC())
+			return errors.Is(err, errNoShare), err
+		})
 		return
 	}
 	http.Error(w, refused.Error(), http.StatusUnauthorized)
