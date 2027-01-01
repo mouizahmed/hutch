@@ -90,14 +90,14 @@ func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) 
 		return true
 	}
 	if explicitBlock || isCookieAuth(r) {
-		writeAsleep(w, id, b.State)
+		writeAsleep(w, http.StatusConflict, id, b.State)
 		return false
 	}
 	return true
 }
 
-func writeAsleep(w http.ResponseWriter, id string, state api.BoxState) {
-	writeJSON(w, http.StatusConflict, map[string]any{
+func writeAsleep(w http.ResponseWriter, status int, id string, state api.BoxState) {
+	writeJSON(w, status, map[string]any{
 		"error": fmt.Sprintf("box %q is %s; pass wake=1 to wake it", id, state),
 		"code":  "box_asleep",
 		"state": state,

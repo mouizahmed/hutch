@@ -76,6 +76,16 @@ type monitor struct {
 	diskPaused, diskResumed []string
 }
 
+const desktopDials = "/desktop"
+
+// An open desktop's viewer isn't someone using it, so its connections count apart.
+func dialKey(box string, port int) string {
+	if port == guestproto.DesktopPort {
+		return box + desktopDials
+	}
+	return box
+}
+
 func (m *monitor) dial(box string, delta int) {
 	m.dialMu.Lock()
 	defer m.dialMu.Unlock()
@@ -481,12 +491,26 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	}
 	r.Git = st.Git
 	open, dialed := m.dialing(b.ID)
+	viewers, viewed := m.dialing(b.ID + desktopDials)
+	if st.InputIdle == nil {
+		open += viewers
+		if viewed.After(dialed) {
+			dialed = viewed
+		}
+	}
 	a.attached = st.Clients > 0 || st.Sessions > 0 || open > 0
 	if a.attached {
 		a.lastActive = now
 	}
 	if dialed.After(a.lastActive) {
 		a.lastActive = dialed
+	}
+	if st.InputIdle != nil {
+		idle := max(*st.InputIdle, 0)
+		if used := now.Add(-idle); used.After(a.lastActive) {
+			a.lastActive = used
+		}
+		a.attached = a.attached || viewers > 0 && idle < policy.Timeout
 	}
 	r.Threads = m.threadStates(a, st, now)
 	a.reported = r.Threads

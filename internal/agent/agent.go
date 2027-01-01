@@ -476,8 +476,9 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 				g.Close()
 				return err
 			}
-			m.dial(p.ID, 1)
-			defer m.dial(p.ID, -1)
+			key := dialKey(p.ID, p.Port)
+			m.dial(key, 1)
+			defer m.dial(key, -1)
 			rpc.Splice(conn, g)
 			return nil
 		},

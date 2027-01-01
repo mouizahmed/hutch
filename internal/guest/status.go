@@ -26,6 +26,7 @@ func status(p guestproto.StatusParams) guestproto.Status {
 	st := guestproto.Status{Sessions: int(sessions.Load()) + waitingCommands()}
 	st.Threads, st.Clients = defaultPTYManager.snapshot()
 	st.Ports = listeningPorts()
+	st.InputIdle = inputIdle()
 	if p.Git {
 		st.Git = gitStatus()
 	}
@@ -88,9 +89,31 @@ func gitStatus() *guestproto.GitStatus {
 	return g
 }
 
-func listeningPorts() []guestproto.ListenPort {
+func hasDesktop() bool {
 	_, err := os.Stat(guestproto.DesktopEnvPath)
-	desktop := err == nil
+	return err == nil
+}
+
+func inputIdle() *time.Duration {
+	if !hasDesktop() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := asDev(ctx, "/", "xprintidle")
+	if err != nil {
+		return nil
+	}
+	ms, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		return nil
+	}
+	idle := time.Duration(ms) * time.Millisecond
+	return &idle
+}
+
+func listeningPorts() []guestproto.ListenPort {
+	desktop := hasDesktop()
 	return slices.DeleteFunc(listeningPortsFrom("/proc/net/tcp", "/proc/net/tcp6"),
 		func(p guestproto.ListenPort) bool {
 			return p.Port == guestproto.Port || desktop && p.Port == guestproto.DesktopPort

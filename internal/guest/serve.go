@@ -192,6 +192,15 @@ func session(conn net.Conn) func() {
 	}
 }
 
+// A desktop's viewer isn't a session; hutchd counts it if the desktop can't say more.
+func forwarded(conn net.Conn, port int) func() {
+	if port != guestproto.DesktopPort {
+		return session(conn)
+	}
+	track(conn, true)
+	return func() { track(conn, false) }
+}
+
 // serve answers req; an error it returns is the reply. Status and thread
 // requests are quick questions, attached terminals count as clients, and the
 // rest are sessions.
@@ -230,7 +239,7 @@ func serve(ctx context.Context, conn net.Conn, r *responder, req guestproto.Requ
 		if req.Dial == nil {
 			return errors.New("dial request without a port")
 		}
-		defer session(conn)()
+		defer forwarded(conn, req.Dial.Port)()
 		dial(conn, *req.Dial)
 		return nil
 	case guestproto.TypePTY:

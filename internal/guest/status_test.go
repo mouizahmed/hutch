@@ -4,10 +4,13 @@ package guest
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
 func TestListeningPortsReallocAndDedup(t *testing.T) {
@@ -81,5 +84,19 @@ relative/src /abs/dst none bind 0 0
 		if got[i] != want[i] {
 			t.Errorf("bind %d: got %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestADesktopConnectionIsNoSession(t *testing.T) {
+	conn, other := net.Pipe()
+	defer conn.Close()
+	defer other.Close()
+	before := sessions.Load()
+	for port, want := range map[int]int64{guestproto.DesktopPort: 0, 3000: 1} {
+		done := forwarded(conn, port)
+		if got := sessions.Load() - before; got != want {
+			t.Errorf("a connection to %d is %d sessions, want %d", port, got, want)
+		}
+		done()
 	}
 }

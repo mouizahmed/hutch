@@ -7,7 +7,7 @@ import "testing"
 // are exact, so that one more is refused.
 var budgets = map[string]int{
 	"go_lines":            84_600,
-	"go_comment_lines":    6_020,
+	"go_comment_lines":    6_023,
 	"direct_dependencies": 18,
 	"hutchd_bytes":        43_740_000,
 	"hutch_bytes":         13_000_000,

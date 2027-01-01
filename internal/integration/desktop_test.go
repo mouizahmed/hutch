@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
 // waitWindow waits for a window whose title or class holds $1.
@@ -57,8 +59,28 @@ agent-browser open http://localhost:6080/
 screen '1600 x 900'
 agent-browser set viewport 1024 768
 screen '1024 x 768'
+agent-browser set viewport 800 2400
+screen '800 x 2400'
 agent-browser close`)
 	t.Log("the screen follows the viewer")
+
+	input := func() time.Duration {
+		t.Helper()
+		var st guestproto.Status
+		mustCall(t, api.BoxStatus, api.IDParams{ID: id}, &st)
+		if st.InputIdle == nil {
+			t.Fatal("the box doesn't say when its desktop was last used")
+		}
+		return *st.InputIdle
+	}
+	time.Sleep(3 * time.Second)
+	if d := input(); d < 2*time.Second {
+		t.Errorf("an untouched desktop was used %s ago", d)
+	}
+	inBox(t, id, `xdotool mousemove 10 10`)
+	if d := input(); d >= 2*time.Second {
+		t.Errorf("the pointer just moved, and the desktop was used %s ago", d)
+	}
 
 	inBox(t, id, waitWindow+`printf '<title>%s</title>' suite-agent >/tmp/agent.html
 printf '<title>%s</title>' suite-link >/tmp/link.html

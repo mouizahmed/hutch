@@ -652,6 +652,7 @@ func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
 	r := newPreviewRig(t, t.TempDir(), lo, hi)
 	b := tabs(t)
 	a := r.open(t, b, r.admin, "box-a", 3000, lead)
+	r.open(t, b, r.admin, "box-a", 6080, lead)
 	name := previewCookiePrefix + "box-a_3000"
 	cookie := name + "=" + cookieValue(t, b, a, "/", name)
 	b.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -709,6 +710,16 @@ func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
 		resp.Header.Get("Referrer-Policy") != "same-origin" || !strings.Contains(body, "box-a is asleep") || !strings.Contains(body, action) {
 		t.Fatalf("page load = %d %v %q", resp.StatusCode, resp.Header, body)
+	}
+	// A desktop's open viewer reloads on a 401, and so gets the asleep page.
+	if resp, body := do(http.MethodGet, a+"/box-a/6080/api/status"); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"box_asleep"`) {
+		t.Errorf("the desktop's background request = %d %q", resp.StatusCode, body)
+	}
+	if resp, _ := do(http.MethodHead, a+"/box-a/6080/"); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the viewer's probe = %d", resp.StatusCode)
+	}
+	if resp, body := do(http.MethodGet, a+"/box-a/6080/", "Accept", "text/html", "Sec-Fetch-Mode", "navigate"); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "box-a is asleep") {
+		t.Errorf("the desktop's page load = %d %q", resp.StatusCode, body)
 	}
 	button := a + "/_hutch_wake/box-a/3000/app?q=1&wake=1"
 	if resp, _ := do(http.MethodPost, button, "Origin", "http://"+lead+":1"); resp.StatusCode != http.StatusForbidden {
