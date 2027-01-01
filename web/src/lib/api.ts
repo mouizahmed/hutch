@@ -1465,6 +1465,10 @@ class HutchAPI {
   getNetwork(id: string) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`);
   }
+  patchBox(id: string, body: { ttl: string }) {
+    return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+  }
+
   patchNetwork(id: string, body: { egress?: EgressMode | undefined; domains?: string[] | undefined; inbound?: InboundMode | undefined }) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`, {
       method: "PATCH",

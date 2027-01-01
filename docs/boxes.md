@@ -26,7 +26,7 @@ A box name has up to 63 lowercase letters, digits and hyphens, and starts with a
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a box, running or asleep, as `hutch fork` does (below), and start an agent in the copy. Takes `--branch`, `--cpu` and `--memory` too. |
 | `--cpu <n>`, `--memory <size>` | With `--image` or `--from`. A box of an environment is the size its template was built with: these are refused, so change `size.cpu` and `size.memory` in its `hutch.toml` and rebuild, or `hutch resize` the box. |
-| `--ttl 2h` | Remove the box after this long, running or asleep, with its backups; `hutch ls` shows when. Unpushed work goes with it. |
+| `--ttl 2h` | Remove the box after this long, running or asleep, with its backups; `hutch ls` shows when. Unpushed work goes with it. [Change it later](#change-when-a-box-is-deleted). |
 | `--dry-run` | Say which template, logins, and network access the box would get, and start nothing. |
 
 Outside an environment, or with `--image`, a box has no template, checkout or secret files. See [what a new box gets](how-boxes-are-made.md).
@@ -219,6 +219,16 @@ hutch rm <box>
 ```
 
 This deletes the box and all its backups. Its name is free at once. When its machine is offline or the bucket doesn't answer, the box is deleted all the same, and the answer says what is still to be freed: that is done when the machine connects again, and tried every minute otherwise. `hutch doctor` lists what is left after five minutes. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced. A box made with `--ttl` (or `ttl` in the API) is removed this way, forced, once it expires.
+
+## Change when a box is deleted
+
+```sh
+hutch ttl <box>       # when it will be deleted, if ever
+hutch ttl <box> 2d    # delete it two days from now
+hutch ttl <box> off   # keep it until you delete it
+```
+
+Set, extend, shorten or remove the time of any box, made with `--ttl` or not, running or asleep; a sleeping box isn't woken. A time counts from now. The console has it under **Deletion** in the box's **Settings** tab. `PATCH /v1/boxes/{id}` with `{"ttl": "2d"}` (`""` removes it) and the MCP `hutch_update_box` tool do the same. Once the old time has passed the box is being deleted and the change is refused. Template boxes, versions and snapshots have no deletion time, and a box still being created can't be changed.
 
 ## Name, branch, and base
 

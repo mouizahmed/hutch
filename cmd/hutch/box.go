@@ -799,6 +799,9 @@ box's model requests through the keys proxy came to since the machine started:
 				return enc.Encode(b)
 			}
 			fmt.Println(boxSummary(b))
+			if b.Expires != nil {
+				fmt.Println("deleted " + deletedWhen(b.Expires))
+			}
 			for _, w := range b.Warnings {
 				fmt.Printf("warning: %s\n", w)
 			}
@@ -825,6 +828,49 @@ box's model requests through the keys proxy came to since the machine started:
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
+}
+
+func deletedWhen(t *time.Time) string {
+	return fmt.Sprintf("%s (%s)", until(t), t.Local().Format("2006-01-02 15:04"))
+}
+
+func ttlCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "ttl <box> [<duration>|off]",
+		Short: "Show when a box will be deleted, or change or remove that time",
+		Long: `Show when a box will be deleted, or change or remove that time.
+
+A duration like 8h or 2d counts from now: the box is then removed, running or
+asleep, with its backups and any work not pushed. off removes the time, so the
+box stays until you delete it. A sleeping box isn't woken. Once the old time has
+passed the box is being deleted, and the change is refused.`,
+		GroupID: "boxes",
+		Args:    cobra.RangeArgs(1, 2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			var b api.Box
+			if len(args) == 1 {
+				found, err := findBox(ctx, sess, args[0])
+				if err != nil {
+					return err
+				}
+				b = found
+			} else {
+				ttl := args[1]
+				if ttl == "off" {
+					ttl = ""
+				}
+				if err := v1Do(ctx, sess, http.MethodPatch, v1Path("boxes", args[0]), map[string]string{"ttl": ttl}, &b); err != nil {
+					return err
+				}
+			}
+			if b.Expires == nil {
+				fmt.Printf("%s has no deletion time: it stays until you delete it.\n", b.ID)
+			} else {
+				fmt.Printf("%s is deleted %s.\n", b.ID, deletedWhen(b.Expires))
+			}
+			return nil
+		}),
+	}
 }
 
 func moveCommand() *cobra.Command {

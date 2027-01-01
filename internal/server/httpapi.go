@@ -119,6 +119,7 @@ func (s *Server) apiRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/boxes/batch", s.withAuth("boxes:write", s.httpCreateBoxes))
 	mux.HandleFunc("POST /v1/run", s.withAuth("boxes:write", s.httpRunOnce))
 	mux.HandleFunc("GET /v1/boxes/{id}", s.withBoxAuth("boxes:read", s.httpGetBox))
+	mux.HandleFunc("PATCH /v1/boxes/{id}", s.withBoxAuth("boxes:write", s.httpPatchBox))
 	mux.HandleFunc("DELETE /v1/boxes/{id}", s.withBoxAuth("boxes:write", s.httpDeleteBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/wake", s.withBoxAuth("boxes:write", s.httpWakeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/sleep", s.withBoxAuth("boxes:write", s.httpSleepBox))
@@ -1008,6 +1009,48 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		return
 	}
 	writeJSON(w, http.StatusOK, s.enrichBox(box))
+}
+
+type boxPatchHTTPRequest struct {
+	TTL *string `json:"ttl,omitempty" doc:"How long from now until the box is deleted, like 1h or 2d, as at creation; empty removes the time, so that it stays."`
+}
+
+func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[boxPatchHTTPRequest](r, false)
+	if err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if req.TTL != nil {
+		if err := s.setBoxTTL(r.PathValue("id"), *req.TTL); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	s.httpGetBox(w, r, tok)
+}
+
+func (s *Server) setBoxTTL(id, ttl string) error {
+	d, err := parseTokenTTL(ttl)
+	if err != nil {
+		return err
+	}
+	b, err := s.store.box(id)
+	if err != nil {
+		return err
+	}
+	if b.Kind != api.BoxWork {
+		return rpc.Errorf(rpc.Conflict, "%s is a %s box, which has no deletion time", id, b.Kind)
+	}
+	// Its create still sets the expiry it was asked for (createWithExpiry).
+	if _, making := s.creatingNames.Load(id); making || b.Creating != "" {
+		return stillCreating(id)
+	}
+	var expires time.Time
+	if d > 0 {
+		expires = time.Now().Add(d)
+	}
+	return s.store.changeBoxExpiry(id, expires)
 }
 
 // deletedHTTPResponse answers a delete; ID is the box's or token's.

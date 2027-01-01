@@ -383,6 +383,8 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/boxes/{id}": {
 		"get": {summary: "Get a box by ID", resp: ty[api.Box]()},
+		"patch": {summary: "Change a box's deletion time, without waking it", body: ty[boxPatchHTTPRequest](), resp: ty[api.Box](),
+			description: "ttl counts from now; empty removes the deletion time. Refused with 409 for a snapshot, template box or template version, for a box still being created, and once the old time has passed."},
 		"delete": {
 			summary: "Delete a box",
 			query:   []apiParam{deleteDryRunParam, deleteForceParam},

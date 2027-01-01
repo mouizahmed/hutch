@@ -95,7 +95,7 @@ The Boxes page lists every box with what its terminals are doing, its environmen
 
 **Run once** runs one command in a new box, from the `base` image unless you name another, and shows its output, errors and exit code when it ends. The box is deleted then, or when you close the dialog. To copy files in, or set the box's size or network, use [`hutch run`](boxes.md) or `POST /v1/run`.
 
-A box's page has its state and work at the top, then three tabs: **Overview** (its terminals and listening ports), **Network** and **Settings** (its profile, size, machine and API keys). From it you use:
+A box's page has its state and work at the top, then three tabs: **Overview** (its terminals and listening ports), **Network** and **Settings** (its profile, size, machine, [when it will be deleted](boxes.md#change-when-a-box-is-deleted) and API keys). From it you use:
 
 - **Terminals.** **New thread** starts an agent or a shell. Each terminal opens in the console drawer, attached to the same terminal as `hutch attach`. Typing wakes a sleeping box. A terminal keeps running when you close the tab.
 - **Prompt.** Gives an agent a task and shows each step: what it says, the commands it runs with their output, and the tokens used. It goes on when you close the panel or the page: open the panel again to see it. **History** has the box's earlier conversations, however they were started; open one to read it or reply. **Stop** ends the agent and the commands it was running. **Options** has the provider, model, reasoning effort, autonomy and folder.

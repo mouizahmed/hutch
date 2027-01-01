@@ -216,6 +216,12 @@ func RouteTools() []RouteTool {
 			properties:  map[string]any{"box": str, "to": prop("string", "Machine name; omit to let Hutch choose.")},
 		},
 		{
+			Name:        "hutch_update_box",
+			Description: "Change when a box will be deleted, with its backups and any work not pushed, without waking it.",
+			Routes:      map[string]string{"": "PATCH /v1/boxes/{box}"},
+			properties:  map[string]any{"box": str, "ttl": prop("string", "How long from now, like 8h or 2d; empty removes the deletion time.")},
+		},
+		{
 			Name:        "hutch_box_network",
 			Description: "Read a box's network limits, or change those passed. Loosening them needs admin scope.",
 			Routes:      map[string]string{"get": "GET /v1/boxes/{box}/network", "set": "PATCH /v1/boxes/{box}/network"},
