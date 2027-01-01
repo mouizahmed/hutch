@@ -573,3 +573,50 @@ func TestSharesOfTwoBoxesInOneBrowser(t *testing.T) {
 	}
 	openA.ended(t, "a locked box's shared WebSocket")
 }
+
+// An app that takes a WebSocket only from its own origin takes one from the
+// address Hutch serves it at, and still sees any other origin.
+func TestAppChecksWebSocketOrigin(t *testing.T) {
+	lo, hi := freePorts(t, 1)
+	r := newPreviewRig(t, t.TempDir(), lo, hi)
+	b := tabs(t)
+	preview := r.open(t, b, r.admin, "box-a", 3000, lead)
+	previewCookieName := previewCookiePrefix + "box-a_3000"
+	share := openShare(t, b, r.share(t, "box-a", 3000, "").URL)
+	const v1 = "/v1/boxes/box-a/ports/3000/"
+	// {own} is the origin the request is sent to.
+	for _, way := range []struct {
+		name, origin, path string
+		hdr                []string
+		foreign            string
+	}{
+		{"preview", preview, "/box-a/3000/", []string{"Cookie", previewCookieName + "=" + cookieValue(t, b, preview, "/", previewCookieName)}, "refused as a request from another page"},
+		{"share", r.preview.URL, share, []string{"Cookie", shareCookieName + "=" + cookieValue(t, b, r.preview.URL, share, shareCookieName)}, "refused as a request from another page"},
+		{"v1 token", r.api.URL, v1, []string{"Authorization", "Bearer " + r.admin}, "app refused Origin "},
+		{"v1 cookie", r.api.URL, v1, []string{"Cookie", sessionCookieName + "=" + r.admin}, "origin_forbidden"},
+	} {
+		u, _ := url.Parse(way.origin)
+		own := "http://127.0.0.1:" + u.Port()
+		dial := func(path, origin string) error {
+			hdr := http.Header{"Origin": {origin}}
+			hdr.Set(way.hdr[0], way.hdr[1])
+			c, err := ws.Dial(t.Context(), "ws://127.0.0.1:"+u.Port()+way.path+path, hdr)
+			if err == nil {
+				_ = c.Close()
+			}
+			return err
+		}
+		if err := dial("ws", own); err != nil {
+			t.Errorf("%s, own origin: %v", way.name, err)
+		}
+		for _, origin := range []string{"http://evil.example", "null"} {
+			if err := dial("ws", origin); err == nil || !strings.Contains(err.Error(), way.foreign) {
+				t.Errorf("%s, Origin %s: %v, want %q", way.name, origin, err, way.foreign)
+			}
+		}
+		// Next's dev server gets the origin the browser sent.
+		if err := dial("_next/webpack-hmr", own); err == nil || !strings.Contains(err.Error(), "app refused Origin "+own) {
+			t.Errorf("%s, Next's socket: %v, want the browser's origin", way.name, err)
+		}
+	}
+}

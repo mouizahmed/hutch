@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -42,6 +43,11 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 			t.Errorf("a shared request leaked its cookies to the box: %q", r.Header.Get("Cookie"))
 		}
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			// As Selkies does with Host, and code-server with X-Forwarded-Host first.
+			if o := r.Header.Get("Origin"); o != "" && (o != "http://"+r.Host || o != "http://"+cmp.Or(r.Header.Get("X-Forwarded-Host"), r.Host)) {
+				http.Error(w, "app refused Origin "+o, http.StatusForbidden)
+				return
+			}
 			c, err := ws.Upgrade(w, r)
 			if err != nil {
 				return

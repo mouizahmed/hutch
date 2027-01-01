@@ -377,6 +377,16 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
+
+			// Only an origin that is this address's own: an app's check of it is
+			// what keeps other pages out. Next's dev server, under /_next/, takes
+			// a preview's *.localhost origin but refuses 127.0.0.1.
+			if strings.EqualFold(pr.Out.Header.Get("Upgrade"), "websocket") &&
+				sameOrigin(pr.In, pr.In.Header.Get("Origin")) && !strings.Contains(targetPath, "/_next/") {
+				pr.Out.Header.Set("Origin", "http://"+pr.Out.Host)
+				// An app that reads this before Host would still see them differ.
+				pr.Out.Header.Del("X-Forwarded-Host")
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			// The box never gets the browser's cookies. These three reach every

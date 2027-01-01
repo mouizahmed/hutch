@@ -30,7 +30,7 @@ Each box's previews have an address of their own, so a page from one box can't r
 
 A box keeps its port across a `hutchd` restart and a lead handover, so open tabs and bookmarks last, until the box is removed. If its port can't be listened on any more, the next preview link moves the box to another and says so, and `hutch doctor` reports it. With no port free in the range, making a link fails.
 
-Opening a link gives that browser a grant to that box port, for 12 hours. It ends sooner, closing what it holds open, when the box is removed, its inbound is locked, or the sign-in that made the link ends: the token or console session is revoked or expires, or `api.tailscale_allow` stops letting the caller in. A link made by the CLI stands by itself. Previews and shared links refuse requests whose `Origin` is another page's, and don't run service workers.
+Opening a link gives that browser a grant to that box port, for 12 hours. It ends sooner, closing what it holds open, when the box is removed, its inbound is locked, or the sign-in that made the link ends: the token or console session is revoked or expires, or `api.tailscale_allow` stops letting the caller in. A link made by the CLI stands by itself. Previews and shared links refuse requests whose `Origin` is another page's, and don't run service workers. The app gets `Host: 127.0.0.1:<port>`, and a WebSocket from the preview's or link's own page gets an `Origin` that matches it, so an app that checks one against the other accepts it. Paths under `/_next/` keep the browser's `Origin`, which Next.js's dev server needs.
 
 ### Sleeping boxes
 
