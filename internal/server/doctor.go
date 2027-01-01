@@ -67,8 +67,8 @@ func (s *Server) doctor(ctx context.Context, defaultAgent string) (api.DoctorRes
 	s.tailnetMu.Lock()
 	node := s.tailnetNode
 	s.tailnetMu.Unlock()
-	for box, err := range s.restoreBoxPorts(node) {
-		warn("machine", "preview ports", fmt.Sprintf("%s's preview %v", box, err), "free the port; or preview "+box+" again, which moves it to another")
+	for at, err := range s.restoreBoxPorts(node) {
+		warn("machine", "preview ports", fmt.Sprintf("the preview of %s's port %d: %v", at.box, at.port, err), fmt.Sprintf("free the port; or run hutch preview %s %d, which moves it to another", at.box, at.port))
 	}
 	r.Checks = append(r.Checks, s.doctorTailnet(ctx))
 	// The last build of each machine's, for a day after it ended.

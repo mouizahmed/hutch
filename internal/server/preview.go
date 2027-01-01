@@ -25,8 +25,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// Each box's preview has an address of its own, so one box's page can't read
-// another's.
+// Each box port's preview has an address of its own: its app is at the root, and
+// one box's page can't read another's.
 
 const (
 	previewCookiePrefix = "hutch_preview_"
@@ -41,20 +41,27 @@ type previewBy struct {
 	tags         []string
 }
 
+type boxPort struct {
+	box  string
+	port int
+}
+
 type previewCodeEntry struct {
-	box     string
-	port    int
+	boxPort
 	by      previewBy
 	expires time.Time
 }
 
-// previewLabel is box's name under .localhost. A few box names aren't host
-// names; "_" is in no box name, so theirs can't be another box's.
-func previewLabel(box string) string {
-	if strings.HasSuffix(box, "-") || strings.HasPrefix(box, "xn--") {
-		return "box_" + hashSecret(box)[:20]
+// A few box names aren't host names. "_" is in none, so it stands for the "-" that stops them.
+func previewName(at boxPort) string {
+	label := at.box
+	if strings.HasPrefix(label, "xn--") {
+		label = "xn__" + label[4:]
 	}
-	return box
+	if strings.HasSuffix(label, "-") {
+		label = label[:len(label)-1] + "_"
+	}
+	return fmt.Sprintf("%d.%s.localhost", at.port, label)
 }
 
 func hostName(hostport string) string {
@@ -78,16 +85,16 @@ func cookieName(base string, r *http.Request) string {
 	return base
 }
 
-// Cookies ignore ports, so the box is in the name.
-func previewCookie(r *http.Request, box, port string) string {
-	return cookieName(previewCookiePrefix+box+"_"+port, r)
+// Cookies ignore ports, so the box and its port are in the name.
+func previewCookie(r *http.Request, at boxPort) string {
+	return cookieName(fmt.Sprintf("%s%s_%d", previewCookiePrefix, at.box, at.port), r)
 }
 
 type previewLinkHTTPResponse struct {
 	URL            string `json:"url"`
 	PreviewOrigin  string `json:"preview_origin,omitempty"`
 	SeparateOrigin bool   `json:"separate_origin"`
-	Note           string `json:"note,omitempty" doc:"Something to tell the user, such as that the box's preview has moved to another port"`
+	Note           string `json:"note,omitempty" doc:"Something to tell the user, such as that the preview has moved to another port"`
 }
 
 func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -116,7 +123,7 @@ func (s *Server) httpDesktopLink(w http.ResponseWriter, r *http.Request, tok *ap
 	s.writePreviewLink(w, r, tok, guestproto.DesktopPort, s.desktopOrigin)
 }
 
-func (s *Server) writePreviewLink(w http.ResponseWriter, r *http.Request, tok *api.APIToken, port int, originOf func(*http.Request, string) (origin, note string, err error)) {
+func (s *Server) writePreviewLink(w http.ResponseWriter, r *http.Request, tok *api.APIToken, port int, originOf func(*http.Request, boxPort) (origin, note string, err error)) {
 	id := r.PathValue("id")
 	if _, _, inbound := s.store.boxNetwork(id); inbound == api.InboundLocked {
 		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
@@ -125,7 +132,7 @@ func (s *Server) writePreviewLink(w http.ResponseWriter, r *http.Request, tok *a
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	origin, note, err := originOf(r, id)
+	origin, note, err := originOf(r, boxPort{id, port})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -153,14 +160,14 @@ func (s *Server) writePreviewLink(w http.ResponseWriter, r *http.Request, tok *a
 			delete(s.previewCodes, k)
 		}
 	}
-	s.previewCodes[code] = previewCodeEntry{box: id, port: port, by: by, expires: now.Add(previewCodeTTL)}
+	s.previewCodes[code] = previewCodeEntry{boxPort: boxPort{id, port}, by: by, expires: now.Add(previewCodeTTL)}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: origin + "/_hutch_preview?code=" + code, PreviewOrigin: origin, SeparateOrigin: true, Note: note})
 }
 
-// previewOrigin is box's, as r's caller reaches this machine; "" when previews
+// previewOrigin is at's, as r's caller reaches this machine; "" when previews
 // have no origin of their own.
-func (s *Server) previewOrigin(r *http.Request, box string) (origin, note string, err error) {
+func (s *Server) previewOrigin(r *http.Request, at boxPort) (origin, note string, err error) {
 	listen := s.resolvePreviewListen()
 	lhost, lport, _ := net.SplitHostPort(listen)
 	s.tailnetMu.Lock()
@@ -195,11 +202,11 @@ func (s *Server) previewOrigin(r *http.Request, box string) (origin, note string
 	if loopbackHost(host) && listen != "" {
 		ip := net.ParseIP(lhost)
 		if lhost == "" || loopbackHost(lhost) || ip != nil && ip.IsUnspecified() {
-			return "http://" + net.JoinHostPort(previewLabel(box)+".localhost", lport), "", nil
+			return "http://" + net.JoinHostPort(previewName(at), lport), "", nil
 		}
 		host = lhost
 	}
-	port, note, err := s.boxPreviewPort(box, node)
+	port, note, err := s.previewPort(at, node)
 	if err != nil {
 		return "", "", err
 	}
@@ -208,8 +215,8 @@ func (s *Server) previewOrigin(r *http.Request, box string) (origin, note string
 
 // desktopOrigin is previewOrigin where a browser runs the desktop's page: on
 // HTTPS or localhost only.
-func (s *Server) desktopOrigin(r *http.Request, box string) (origin, note string, err error) {
-	origin, note, err = s.previewOrigin(r, box)
+func (s *Server) desktopOrigin(r *http.Request, at boxPort) (origin, note string, err error) {
+	origin, note, err = s.previewOrigin(r, at)
 	if err != nil {
 		return "", "", err
 	}
@@ -220,7 +227,7 @@ func (s *Server) desktopOrigin(r *http.Request, box string) (origin, note string
 		return origin, note, nil
 	}
 	if node, name := s.tailnetHTTPS(r.Context()); name != "" {
-		port, moved, err := s.boxPreviewPort(box, node)
+		port, moved, err := s.previewPort(at, node)
 		return "https://" + net.JoinHostPort(name, strconv.Itoa(port)), cmp.Or(note, moved), err
 	}
 	if !secure {
@@ -245,9 +252,8 @@ func (s *Server) reservedPorts(node *tailnetNode) []string {
 	return ports
 }
 
-// boxPreviewPort is box's port, listening. A new one is the next in turn, which
-// puts off the reuse of a removed box's.
-func (s *Server) boxPreviewPort(box string, node *tailnetNode) (port int, note string, err error) {
+// A new port is the next in turn, which puts off the reuse of a removed box's.
+func (s *Server) previewPort(at boxPort, node *tailnetNode) (port int, note string, err error) {
 	cfg, err := s.settings()
 	if err != nil {
 		return 0, "", err
@@ -266,7 +272,7 @@ func (s *Server) boxPreviewPort(box string, node *tailnetNode) (port int, note s
 	if err != nil {
 		return 0, "", err
 	}
-	had := taken[box]
+	had := taken[at]
 	if had != 0 {
 		err := errors.New("it isn't in api.preview_ports now, or Hutch uses it")
 		if usable(had) {
@@ -275,7 +281,7 @@ func (s *Server) boxPreviewPort(box string, node *tailnetNode) (port int, note s
 		if err == nil {
 			return had, "", nil
 		}
-		note = fmt.Sprintf("%s's preview has moved off port %d, which can't be listened on (%v): tabs and bookmarks on it won't work", box, had, err)
+		note = fmt.Sprintf("the preview of %s's port %d has moved off port %d, which can't be listened on (%v): tabs and bookmarks on it won't work", at.box, at.port, had, err)
 		log.Print(note)
 	}
 	if last < lo || last > hi {
@@ -290,9 +296,9 @@ func (s *Server) boxPreviewPort(box string, node *tailnetNode) (port int, note s
 		if used[p] || !usable(p) || s.openBoxPort(p, node) != nil {
 			continue
 		}
-		return p, note, s.store.setPreviewPort(box, p)
+		return p, note, s.store.setPreviewPort(at, p)
 	}
-	return 0, "", rpc.Errorf(rpc.Unavailable, "no preview port is free: every port of api.preview_ports (%s) is another box's or in use; widen it, or remove a box that has one", setting)
+	return 0, "", rpc.Errorf(rpc.Unavailable, "no preview port is free: every port of api.preview_ports (%s) has a preview or is in use; widen it, or remove a box that has one", setting)
 }
 
 // openBoxPort needs previewMu.
@@ -329,19 +335,19 @@ func (s *Server) openBoxPort(port int, node *tailnetNode) error {
 	return nil
 }
 
-// restoreBoxPorts opens the ports boxes have and returns why any can't be.
-func (s *Server) restoreBoxPorts(node *tailnetNode) map[string]error {
+// restoreBoxPorts opens the ports previews have and returns why any can't be.
+func (s *Server) restoreBoxPorts(node *tailnetNode) map[boxPort]error {
 	ports, _, err := s.store.previewPorts()
 	if err != nil {
-		return map[string]error{"": err}
+		return map[boxPort]error{{}: err}
 	}
-	failed := map[string]error{}
+	failed := map[boxPort]error{}
 	s.previewMu.Lock()
 	defer s.previewMu.Unlock()
-	for box, port := range ports {
+	for at, port := range ports {
 		if err := s.openBoxPort(port, node); err != nil {
-			failed[box] = fmt.Errorf("port %d: %w", port, err)
-			log.Printf("preview of %s: %v", box, failed[box])
+			failed[at] = fmt.Errorf("port %d: %w", port, err)
+			log.Printf("preview of %s's port %d: %v", at.box, at.port, failed[at])
 		}
 	}
 	return failed
@@ -390,26 +396,26 @@ func (s *Server) closeGoneBoxPorts(ctx context.Context) {
 // PreviewHandler is apart from the console's, so a previewed app can't read the
 // console's cookie or call /v1.
 func (s *Server) PreviewHandler() http.Handler {
-	mux := s.previewMux(0)
-	mux.HandleFunc("GET /_hutch_share", s.httpShareExchange)
-	mux.HandleFunc("/_s/{key}/{id}/{port}", s.httpSharedPort)
-	mux.HandleFunc("/_s/{key}/{id}/{port}/{rest...}", s.httpSharedPort)
-	return s.previewGuard(mux)
+	shares := http.NewServeMux()
+	shares.HandleFunc("GET /_hutch_share", s.httpShareExchange)
+	shares.HandleFunc("/_s/{key}/{id}/{port}", s.httpSharedPort)
+	shares.HandleFunc("/_s/{key}/{id}/{port}/{rest...}", s.httpSharedPort)
+	shares.HandleFunc("/", previewNowhere)
+	return s.previewGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(hostName(r.Host), ".localhost") {
+			s.httpPreview(w, r, 0)
+			return
+		}
+		shares.ServeHTTP(w, r)
+	}))
 }
 
-func (s *Server) boxPortHandler(port int) http.Handler { return s.previewGuard(s.previewMux(port)) }
+func (s *Server) boxPortHandler(port int) http.Handler {
+	return s.previewGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.httpPreview(w, r, port) }))
+}
 
-// Port 0 is the shared listener.
-func (s *Server) previewMux(port int) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /_hutch_preview", func(w http.ResponseWriter, r *http.Request) { s.httpPreviewExchange(w, r, port) })
-	serve := func(w http.ResponseWriter, r *http.Request) { s.httpIsolatedPreviewPort(w, r, port) }
-	mux.HandleFunc("/{id}/{port}", serve)
-	mux.HandleFunc("/{id}/{port}/{rest...}", serve)
-	// "_" is in no box name, so no box's app has these paths.
-	mux.HandleFunc(previewWakePrefix+"/{id}/{port}", serve)
-	mux.HandleFunc(previewWakePrefix+"/{id}/{port}/{rest...}", serve)
-	return mux
+func previewNowhere(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, "no preview is at this address; open it again from the Hutch Console", http.StatusUnauthorized)
 }
 
 // previewGuard refuses another page's requests: cookies ignore ports, so the
@@ -429,17 +435,37 @@ func (s *Server) previewGuard(next http.Handler) http.Handler {
 	}))
 }
 
-// addressOf says whether r's address is box's own, and whether it is any box's.
-func (s *Server) addressOf(r *http.Request, port int, box string) (own, one bool) {
+// Port 0 is the shared listener, where the host name says which box port it is.
+func (s *Server) previewAt(r *http.Request, port int) (at boxPort, ok bool, err error) {
 	if port != 0 {
-		ports, _, err := s.store.previewPorts()
-		return err == nil && ports[box] == port, true
+		return s.store.previewOn(port)
 	}
-	label, ok := strings.CutSuffix(hostName(r.Host), ".localhost")
-	return ok && label == previewLabel(box), ok
+	host := hostName(r.Host)
+	number, rest, _ := strings.Cut(host, ".")
+	at.port, _ = strconv.Atoi(number)
+	at.box = strings.ReplaceAll(strings.TrimSuffix(rest, ".localhost"), "_", "-")
+	return at, previewName(at) == host, nil
 }
 
-func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request, port int) {
+// httpPreview isn't behind a ServeMux, which would redirect an app's own paths
+// that have "//" or "..".
+func (s *Server) httpPreview(w http.ResponseWriter, r *http.Request, port int) {
+	// Watched from before the check, so a change during it is seen.
+	changed := s.store.accessWatch()
+	at, ok, err := s.previewAt(r, port)
+	switch {
+	case err != nil:
+		writeErr(w, err)
+	case !ok:
+		previewNowhere(w, r)
+	case r.URL.Path == "/_hutch_preview":
+		s.httpPreviewExchange(w, r, at)
+	default:
+		s.httpPreviewPort(w, r, at, changed)
+	}
+}
+
+func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request, at boxPort) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	code := r.URL.Query().Get("code")
@@ -448,15 +474,14 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request, por
 	entry, ok := s.previewCodes[code]
 	delete(s.previewCodes, code)
 	s.mu.Unlock()
-	own, _ := s.addressOf(r, port, entry.box)
 	grant := "pg_" + randomHex(16)
-	if ok = ok && own && !now.After(entry.expires); ok {
-		if err := s.store.addPreviewGrant(hashSecret(grant), entry.box, entry.port, entry.by, now); err != nil {
+	if ok = ok && entry.boxPort == at && !now.After(entry.expires); ok {
+		if err := s.store.addPreviewGrant(hashSecret(grant), at, entry.by, now); err != nil {
 			writeErr(w, err)
 			return
 		}
 		// The sign-in that made the code may have ended since.
-		_, err := s.previewGrantLive(hashSecret(grant), entry.box, strconv.Itoa(entry.port))
+		_, err := s.previewGrantLive(hashSecret(grant), at)
 		ok = err == nil
 	}
 	if !ok {
@@ -464,7 +489,7 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request, por
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     previewCookie(r, entry.box, strconv.Itoa(entry.port)),
+		Name:     previewCookie(r, at),
 		Value:    grant,
 		Path:     "/",
 		HttpOnly: true,
@@ -472,13 +497,12 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request, por
 		Secure:   secureRequest(r),
 		MaxAge:   int(previewGrantTTL.Seconds()),
 	})
-	path := fmt.Sprintf("/%s/%d/", url.PathEscape(entry.box), entry.port)
 	// A new link is someone asking for the box.
-	if err := s.wakeForPreview(r.Context(), entry.box); err != nil {
-		s.previewAsleep(w, entry.box, path, err)
+	if err := s.wakeForPreview(r.Context(), at.box); err != nil {
+		s.previewAsleep(w, at.box, "/", err)
 		return
 	}
-	http.Redirect(w, r, path, http.StatusFound)
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (s *Server) wakeForPreview(ctx context.Context, box string) error {
@@ -539,16 +563,16 @@ func pageLoad(r *http.Request) bool {
 }
 
 // final is a definite no.
-func (s *Server) previewGrantLive(hash, box, port string) (final bool, err error) {
+func (s *Server) previewGrantLive(hash string, at boxPort) (final bool, err error) {
 	gone := errors.New("preview session expired; open preview again from Hutch Console")
-	by, err := s.store.previewGrant(hash, box, port, time.Now().UTC())
+	by, err := s.store.previewGrant(hash, at, time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, gone
 		}
 		return false, err
 	}
-	if _, _, inbound := s.store.boxNetwork(box); inbound == api.InboundLocked {
+	if _, _, inbound := s.store.boxNetwork(at.box); inbound == api.InboundLocked {
 		return true, errors.New("inbound port previews are locked for this box")
 	}
 	if by.token != "" {
@@ -578,51 +602,37 @@ func (s *Server) proxyWhile(w http.ResponseWriter, r *http.Request, prefix strin
 	s.proxyBoxPortRequest(w, r.WithContext(ctx), prefix, false, true)
 }
 
-func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request, port int) {
-	box := r.PathValue("id")
-	// Watched from before the check, so a change during it is seen.
-	changed := s.store.accessWatch()
-	own, one := s.addressOf(r, port, box)
-	if one && !own {
-		http.Error(w, "this address is another box's preview", http.StatusForbidden)
-		return
-	}
-	var refused error
-	if own {
-		port := r.PathValue("port")
-		name := previewCookie(r, box, port)
-		for _, c := range r.Cookies() {
-			if c.Name != name {
-				continue
-			}
-			hash := hashSecret(c.Value)
-			if _, refused = s.previewGrantLive(hash, box, port); refused != nil {
-				continue
-			}
-			if path, ok := strings.CutPrefix(r.URL.RequestURI(), previewWakePrefix); ok {
-				s.previewWake(w, r, box, path)
-				return
-			}
-			if s.asleep(box) {
-				if pageLoad(r) {
-					s.previewAsleep(w, box, r.URL.RequestURI(), nil)
-				} else {
-					status := http.StatusConflict
-					if port == strconv.Itoa(guestproto.DesktopPort) {
-						// Selkies reloads its page on a 401, which gets the one above.
-						status = http.StatusUnauthorized
-					}
-					writeAsleep(w, status, box, api.BoxAsleep)
-				}
-				return
-			}
-			r = r.WithContext(context.WithValue(r.Context(), noWakeKey{}, true))
-			s.proxyWhile(w, r, fmt.Sprintf("/%s/%s", box, port), changed, func() (bool, error) { return s.previewGrantLive(hash, box, port) })
+func (s *Server) httpPreviewPort(w http.ResponseWriter, r *http.Request, at boxPort, changed <-chan struct{}) {
+	refused := errors.New("unauthorized preview session; open preview from Hutch Console")
+	for _, c := range r.CookiesNamed(previewCookie(r, at)) {
+		hash := hashSecret(c.Value)
+		if _, err := s.previewGrantLive(hash, at); err != nil {
+			refused = err
+			continue
+		}
+		uri := r.URL.RequestURI()
+		if path, ok := strings.CutPrefix(uri, previewWakePrefix); ok && strings.HasPrefix(path, "/") {
+			s.previewWake(w, r, at.box, path)
 			return
 		}
-	}
-	if refused == nil {
-		refused = errors.New("unauthorized preview session; open preview from Hutch Console")
+		if s.asleep(at.box) {
+			if pageLoad(r) {
+				s.previewAsleep(w, at.box, uri, nil)
+			} else {
+				status := http.StatusConflict
+				if at.port == guestproto.DesktopPort {
+					// Selkies reloads its page on a 401, which gets the one above.
+					status = http.StatusUnauthorized
+				}
+				writeAsleep(w, status, at.box, api.BoxAsleep)
+			}
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), noWakeKey{}, true))
+		r.SetPathValue("id", at.box)
+		r.SetPathValue("port", strconv.Itoa(at.port))
+		s.proxyWhile(w, r, "", changed, func() (bool, error) { return s.previewGrantLive(hash, at) })
+		return
 	}
 	http.Error(w, refused.Error(), http.StatusUnauthorized)
 }
@@ -636,23 +646,24 @@ func (s *Server) previewWake(w http.ResponseWriter, r *http.Request, box, path s
 			return
 		}
 	}
-	http.Redirect(w, r, path, http.StatusSeeOther)
+	// "//host" is another site's address.
+	http.Redirect(w, r, "/"+strings.TrimLeft(path, "/"), http.StatusSeeOther)
 }
 
-func (s *store) previewPorts() (ports map[string]int, last int, err error) {
-	ports = map[string]int{}
-	rows, err := s.readDB.Query(`SELECT box_id, port FROM preview_ports`)
+func (s *store) previewPorts() (ports map[boxPort]int, last int, err error) {
+	ports = map[boxPort]int{}
+	rows, err := s.readDB.Query(`SELECT box_id, box_port, port FROM preview_ports`)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var box string
+		var at boxPort
 		var port int
-		if err := rows.Scan(&box, &port); err != nil {
+		if err := rows.Scan(&at.box, &at.port, &port); err != nil {
 			return nil, 0, err
 		}
-		ports[box] = port
+		ports[at] = port
 	}
 	if err := s.readDB.QueryRow(`SELECT port FROM preview_turn`).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, err
@@ -660,15 +671,23 @@ func (s *store) previewPorts() (ports map[string]int, last int, err error) {
 	return ports, last, rows.Err()
 }
 
-func (s *store) setPreviewPort(box string, port int) error {
-	if _, err := s.exec(`INSERT OR REPLACE INTO preview_ports (box_id, port) VALUES (?, ?)`, box, port); err != nil {
+func (s *store) previewOn(port int) (at boxPort, ok bool, err error) {
+	err = s.readDB.QueryRow(`SELECT box_id, box_port FROM preview_ports WHERE port = ?`, port).Scan(&at.box, &at.port)
+	if errors.Is(err, sql.ErrNoRows) {
+		return at, false, nil
+	}
+	return at, err == nil, err
+}
+
+func (s *store) setPreviewPort(at boxPort, port int) error {
+	if _, err := s.exec(`INSERT OR REPLACE INTO preview_ports (box_id, box_port, port) VALUES (?, ?, ?)`, at.box, at.port, port); err != nil {
 		return err
 	}
 	_, err := s.exec(`INSERT OR REPLACE INTO preview_turn (id, port) VALUES (1, ?)`, port)
 	return err
 }
 
-func (s *store) addPreviewGrant(hash, box string, port int, by previewBy, now time.Time) error {
+func (s *store) addPreviewGrant(hash string, at boxPort, by previewBy, now time.Time) error {
 	if _, err := s.exec(`DELETE FROM preview_grants WHERE expires <= ?`, now); err != nil {
 		return err
 	}
@@ -677,14 +696,14 @@ func (s *store) addPreviewGrant(hash, box string, port int, by previewBy, now ti
 		return err
 	}
 	_, err = s.exec(`INSERT INTO preview_grants (hash, box_id, port, token, login, tags, expires) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		hash, box, port, by.token, by.login, string(tags), now.Add(previewGrantTTL))
+		hash, at.box, at.port, by.token, by.login, string(tags), now.Add(previewGrantTTL))
 	return err
 }
 
-func (s *store) previewGrant(hash, box, port string, now time.Time) (by previewBy, err error) {
+func (s *store) previewGrant(hash string, at boxPort, now time.Time) (by previewBy, err error) {
 	var tags string
 	err = s.readDB.QueryRow(`SELECT token, login, tags FROM preview_grants WHERE hash = ? AND box_id = ? AND port = ? AND expires > ?`,
-		hash, box, port, now).Scan(&by.token, &by.login, &tags)
+		hash, at.box, at.port, now).Scan(&by.token, &by.login, &tags)
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &by.tags)
 	}

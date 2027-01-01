@@ -227,10 +227,6 @@ func (s *Server) httpSharedPort(w http.ResponseWriter, r *http.Request) {
 	box, port, key := r.PathValue("id"), r.PathValue("port"), r.PathValue("key")
 	// Watched from before the check, so a change during it is seen.
 	changed := s.store.accessWatch()
-	if own, one := s.addressOf(r, 0, box); one && !own {
-		http.Error(w, "this address is another box's preview", http.StatusForbidden)
-		return
-	}
 	for _, c := range r.Cookies() {
 		if c.Name != shareCookie(r) || sharePathKey(c.Value) != key {
 			continue

@@ -312,7 +312,8 @@ func (s *Server) dialBoxPortHTTP(ctx context.Context, id string, port int) (net.
 // proxyBoxPortRequest proxies to a box port. consoleOrigin: the response is
 // served on the console's own origin, so it's sandboxed into an opaque origin,
 // where it can't call /v1 with the console's session. wake: checkNoWake isn't
-// asked, so the dial wakes an asleep box unless the context has noWakeKey.
+// asked, so the dial wakes an asleep box unless the context has noWakeKey. With
+// no prefix the app is at the root, and its path goes on as it came.
 func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string, consoleOrigin, wake bool) {
 	id := r.PathValue("id")
 	portStr := r.PathValue("port")
@@ -354,9 +355,11 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 		ErrorLog:      log.New(io.Discard, "", 0),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"
-			pr.Out.URL.Host = fmt.Sprintf("127.0.0.1:%d", port)
-			pr.Out.URL.Path = targetPath
-			pr.Out.URL.RawPath = ""
+			pr.Out.URL.Host = fmt.Sprintf("localhost:%d", port)
+			if prefix != "" {
+				pr.Out.URL.Path = targetPath
+				pr.Out.URL.RawPath = ""
+			}
 			pr.Out.Host = pr.Out.URL.Host
 
 			// Only /v1 takes a token in the query. A preview's is the app's own, as
@@ -378,13 +381,15 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 			}
 
 			pr.SetXForwarded()
-			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
+			if prefix != "" {
+				pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
+			}
 
 			// Only an origin that is this address's own: an app's check of it is
-			// what keeps other pages out. Next's dev server, under /_next/, takes
-			// a preview's *.localhost origin but refuses 127.0.0.1.
+			// what keeps other pages out. Next's dev server takes localhost's but not
+			// 127.0.0.1's.
 			if strings.EqualFold(pr.Out.Header.Get("Upgrade"), "websocket") &&
-				sameOrigin(pr.In, pr.In.Header.Get("Origin")) && !strings.Contains(targetPath, "/_next/") {
+				sameOrigin(pr.In, pr.In.Header.Get("Origin")) {
 				pr.Out.Header.Set("Origin", "http://"+pr.Out.Host)
 				// An app that reads this before Host would still see them differ.
 				pr.Out.Header.Del("X-Forwarded-Host")
