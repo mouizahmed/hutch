@@ -226,7 +226,7 @@ With `desktop = true` in `hutch.toml`, or the **Desktop** switch in the environm
 - **Chrome** is also the desktop's own browser, for the dock and for links. Its logins are kept apart from agent-browser's, but not out of an agent's reach: both run as `dev`.
 - **The screen** is 1280x800 until a viewer opens, then takes the size of the viewer's window, up to 3840x2160. It never blanks.
 
-It works on the default image and on any image with `apt-get`; the build fails on another. It adds about 200 MB to the template's disk and about 170 MB to an idle box's memory, before any program is opened. Selkies is served on port 6080 of the box's loopback, without a password, so anything in the box can see and control the desktop.
+It works on the default image and on any image with `apt-get`; the build fails on another. It adds about 200 MB to the template's disk, and as much to an idle box's memory before any program is opened. Selkies is served on port 6080 of the box's loopback, without a password, so anything in the box can see and control the desktop.
 
 ## Change the environment
 
