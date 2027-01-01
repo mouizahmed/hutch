@@ -297,6 +297,12 @@ const RecipeDir = "/var/lib/hutch/recipe"
 // proxy and its CA. hutchd writes it.
 const EnvPath = "/etc/hutch/env"
 
+// DesktopEnvPath holds more of them in a box with a desktop, and says it has one.
+const DesktopEnvPath = "/etc/hutch/desktop"
+
+// DesktopPort is where the desktop is served, on the box's loopback.
+const DesktopPort = 6080
+
 // InitStatusPath is where a box's init keeps what it runs: a list of ServiceStatus.
 const InitStatusPath = "/run/hutch/init.json"
 

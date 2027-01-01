@@ -20,6 +20,7 @@ MAX_CHROME_MAJORS = 1  # behind stable, which gets one about every four weeks
 
 INSTALL = "cmd/hutch/install.go"
 TOOLS = "internal/agents/tools.sh"
+DESKTOP = "internal/agents/desktop.sh"
 DOCKERFILE = "internal/image/default.Dockerfile"
 
 
@@ -135,6 +136,7 @@ CHECKS = {
     "agent-browser": lambda: released("vercel-labs/agent-browser", TOOLS, r" agent-browser@([\d.]+)"),
     "tuistory": lambda: released("remorses/tuistory", TOOLS, r" tuistory@([\d.]+)", "tuistory@{}"),
     "Chrome for Testing": chrome,
+    "Selkies": lambda: released("selkies-project/selkies", DESKTOP, r"selkies/releases/download/([\d.]+)/", "{}"),
     "Node.js": node,
     "uv": lambda: released("astral-sh/uv", DOCKERFILE, r"astral-sh/uv/releases/download/([\d.]+)/", "{}"),
 }

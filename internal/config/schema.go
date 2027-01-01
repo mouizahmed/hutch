@@ -125,6 +125,8 @@ var Keys = []*Key{
 		Doc: "how long publishing a template waits for the environment's services to be up"},
 	{Path: "image", Kind: String, Layers: environment,
 		Doc: "a published image (like node:22) the template is built from, instead of the recipe's Dockerfile"},
+	{Path: "desktop", Kind: Bool, Default: false, Layers: environment,
+		Doc: "gives the template and its boxes a Linux desktop, which the agents' browser opens on; needs an image with apt-get"},
 
 	{Path: "retention.template_versions", Kind: Int, Default: int64(3), Min: "1", Max: "100", Layers: machine,
 		Doc: "template versions kept per environment, besides those boxes were forked from"},
@@ -268,7 +270,7 @@ var Sections = []struct {
 	{"Access", "What boxes may use. An environment can only request these: see [grants](../configuration.md#grants).", []string{"autonomy", "credentials", "network", "mcp_hosts", "mcp_headers", "keys"}},
 	{"Verification", "What happens when an agent finishes a turn: the recipe's `verify.sh`, then the checks of its branch's pull request.", []string{"verify"}},
 	{"Scheduled tasks", "Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#scheduled-tasks).", []string{"schedules"}},
-	{"Templates", "", []string{"template", "image", "retention.template_versions"}},
+	{"Templates", "", []string{"template", "image", "desktop", "retention.template_versions"}},
 	{"The machine", "Memory, disk, and placement on each machine.", []string{"machine", "placement"}},
 	{"HTTP API", "Control plane HTTP/JSON API and MCP server.", []string{"api"}},
 	{"Several machines", "", []string{"machines"}},

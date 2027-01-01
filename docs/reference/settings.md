@@ -74,6 +74,7 @@ Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#s
 | `template.build_timeout` | `1h` | environment | A template build that runs longer fails. *duration, 1m to 24h.* |
 | `template.quiet_timeout` | `2m` | environment | How long publishing a template waits for the environment's services to be up. *duration, 1s to 1h.* |
 | `image` | none | environment | A published image (like node:22) the template is built from, instead of the recipe's Dockerfile. *text.* |
+| `desktop` | `false` | environment | Gives the template and its boxes a Linux desktop, which the agents' browser opens on; needs an image with apt-get. *true or false.* |
 | `retention.template_versions` | `3` | machine | Template versions kept per environment, besides those boxes were forked from. *whole number, 1 to 100.* |
 
 ## The machine

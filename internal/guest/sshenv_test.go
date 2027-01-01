@@ -23,8 +23,10 @@ func TestSSHEnvPAM(t *testing.T) {
 	}
 	b, _ := os.ReadFile(p)
 	got := string(b)
-	if n := strings.Count(got, "envfile=/etc/hutch/env"); n != 1 {
-		t.Fatalf("want one envfile line, got %d:\n%s", n, got)
+	for _, file := range []string{"/etc/hutch/env", "/etc/hutch/desktop"} {
+		if n := strings.Count(got, "envfile="+file); n != 1 {
+			t.Fatalf("want one line for %s, got %d:\n%s", file, n, got)
+		}
 	}
 	if !strings.Contains(got, "@include common-session\n# Hutch") || !strings.Contains(got, "session optional pam_env.so envfile=/etc/hutch/env conffile="+conf+"\n") {
 		t.Fatalf("unexpected file:\n%s", got)

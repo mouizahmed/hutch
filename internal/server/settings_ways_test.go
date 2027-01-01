@@ -27,6 +27,7 @@ import (
 var settingsElsewhere = map[string]string{
 	"agents":                  "a build's: the integration suite's TestBuildSettings",
 	"image":                   "a build's: TestBuildSettings",
+	"desktop":                 "a build's: TestDesktopSetting, and the integration suite's TestDesktop",
 	"template.build_timeout":  "a build's: TestBuildSettings",
 	"template.quiet_timeout":  "a publish's wait for services",
 	"verify.attempts":         "acts on an agent's finished turn (verify_test.go)",

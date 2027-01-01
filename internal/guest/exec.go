@@ -43,16 +43,15 @@ func userPath(home string) string {
 }
 
 // machineEnv is what the machine asks every process in the box to have, from
-// guestproto.EnvPath: its keys proxy and the CA it signs with.
+// guestproto.EnvPath (its keys proxy and CA), and where its desktop is.
 func machineEnv() []string {
-	b, err := os.ReadFile(guestproto.EnvPath)
-	if err != nil {
-		return nil
-	}
 	var env []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if strings.Contains(l, "=") {
-			env = append(env, l)
+	for _, path := range []string{guestproto.EnvPath, guestproto.DesktopEnvPath} {
+		b, _ := os.ReadFile(path)
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "=") {
+				env = append(env, l)
+			}
 		}
 	}
 	return env

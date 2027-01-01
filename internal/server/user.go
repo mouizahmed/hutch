@@ -456,8 +456,8 @@ func (s *Server) agentsToInstall(set agents.Set, toml ...[]byte) (install, skipp
 	return install, skipped
 }
 
-// installAgents runs each active agent adapter's install command, the tools
-// agents use (agents.Tools), and the user's user-setup.sh in a template box, as dev.
+// installAgents installs each active agent, the tools agents use (agents.Tools)
+// and the desktop toml asks for, then runs the user's user-setup.sh.
 func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, toml []byte, stdout, stderr io.Writer) error {
 	l, _, err := s.userLayer()
 	if err != nil {
@@ -495,6 +495,17 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 	for _, user := range []string{"root", "dev"} {
 		if err := s.runStep(ctx, w, box, api.ExecParams{User: user, Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install gh, agent-browser and tuistory: %w", err)
+		}
+	}
+	if doc, err := config.Parse(config.Environment, "hutch.toml", toml); err != nil {
+		return err
+	} else if config.New(doc).Bool("desktop") {
+		if !s.hasCommand(ctx, w, box, "apt-get") {
+			return errors.New("desktop = true needs an image with apt-get, like the default image, Debian or Ubuntu, and this one has none")
+		}
+		step(stdout, "install the desktop")
+		if err := s.runStep(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-ec", string(agents.Desktop)}}, stdout, stderr); err != nil {
+			return fmt.Errorf("install the desktop: %w", err)
 		}
 	}
 	if l.UserSetup != "" {

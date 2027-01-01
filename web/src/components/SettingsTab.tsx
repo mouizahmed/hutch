@@ -12,7 +12,7 @@ import { FoldedRows, FoldingCard, SettingRow } from "./Sections";
 /** A wrong value in these can cut off the page that changes it. */
 const CUTS_OFF = ["api.listen", "api.hosts", "api.tailscale_allow", "api.web"];
 
-function Toggle({ label, on, disabled, onChange, children }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void; children?: string }) {
+export function Toggle({ label, on, disabled, onChange, children }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void; children?: string }) {
   return (
     <SwitchField aria-label={label} isSelected={on} isDisabled={disabled ?? false} onChange={onChange}>
       <SwitchButton className="group flex h-11 cursor-pointer items-center gap-2.5 text-ui-meta text-ink-2 data-disabled:opacity-45">

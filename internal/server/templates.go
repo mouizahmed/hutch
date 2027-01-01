@@ -479,9 +479,14 @@ func limitNote(egress keys.EgressMode) string {
 	return fmt.Sprintf("\n  it ran with network.egress = %s, which refuses a download from any host that isn't allowed (curl and git report 403): add the host to network.domains in hutch.toml, or download it in the Dockerfile", egress)
 }
 
-const servicePIDs = `sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | grep -vx 0`
+const (
+	devServices = `sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000'`
+	onlyPIDs    = ` | sed 's/.*"pid":\([0-9]*\).*/\1/' | grep -vx 0`
+	// servicePIDs are the recipe's own, without the desktop's.
+	servicePIDs = devServices + ` | grep '"name":"service: '` + onlyPIDs
+)
 
-const stopLeftovers = `keep=" $(` + servicePIDs + ` | tr '\n' ' ') "
+const stopLeftovers = `keep=" $(` + devServices + onlyPIDs + ` | tr '\n' ' ') "
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
 
 func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {

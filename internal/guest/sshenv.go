@@ -20,13 +20,10 @@ const (
 	sshPathLine = "PATH DEFAULT=@{HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
 )
 
-// sshEnvPAM makes sshd sessions read guestproto.EnvPath itself, as login and
-// non-interactive sessions both run the PAM session stack and pam_env exports what
-// it reads to the session's process. Reading the one file at each session start
-// means the keys proxy's changes reach new sessions without a second copy. The
-// line is optional so a missing file never blocks a login. A box without sshd's PAM
-// config is left alone. The same line sets PATH from pathConf. pam_env drops a value from its first '#' on; the values
-// the machine writes (placeholders, proxy and base URLs) have none.
+// sshEnvPAM makes sshd sessions, login or not, read guestproto.EnvPath and
+// DesktopEnvPath themselves, so changes reach new ones without a second copy. The
+// lines are optional, so a missing file never blocks a login. pam_env drops a
+// value from its first '#' on; the values there have none.
 func sshEnvPAM(path, pathConf string) error {
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -38,17 +35,15 @@ func sshEnvPAM(path, pathConf string) error {
 	if err := os.WriteFile(pathConf, []byte(sshPathLine), 0o644); err != nil {
 		return fmt.Errorf("%s: %w", pathConf, err)
 	}
-	line := "session optional pam_env.so envfile=" + guestproto.EnvPath + " conffile=" + pathConf
 	var keep []string
 	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
-		if t := strings.TrimSpace(l); t == line {
-			return nil
-		} else if strings.Contains(t, "envfile="+guestproto.EnvPath) || strings.HasPrefix(t, "# Hutch: the keys proxy") {
-			continue
+		if !strings.Contains(l, "envfile=/etc/hutch/") && !strings.HasPrefix(l, "# Hutch: ") {
+			keep = append(keep, l)
 		}
-		keep = append(keep, l)
 	}
-	keep = append(keep, "# Hutch: the keys proxy's environment and PATH for ssh sessions.", line)
+	keep = append(keep, "# Hutch: the keys proxy's environment, PATH and the desktop's for ssh sessions.",
+		"session optional pam_env.so envfile="+guestproto.EnvPath+" conffile="+pathConf,
+		"session optional pam_env.so envfile="+guestproto.DesktopEnvPath)
 	if err := os.WriteFile(path, []byte(strings.Join(keep, "\n")+"\n"), 0o644); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

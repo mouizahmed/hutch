@@ -4,6 +4,16 @@ import type { CreateEnvironment, Environment, EnvironmentRepo, GitRepo } from ".
 
 export const RECIPE_FILES = ["on-create.sh", "Dockerfile", "hutch.toml", "verify.sh", "services"] as const;
 
+/** hutch.toml with desktop on or off: a top-level key, so before the first table. */
+export function withDesktop(toml: string, on: boolean): string {
+  const line = `desktop = ${on}`;
+  const table = toml.search(/^\s*\[/m);
+  const top = table < 0 ? toml : toml.slice(0, table);
+  const rest = toml.slice(top.length);
+  if (/^\s*desktop\s*=/m.test(top)) return top.replace(/^(\s*)desktop\s*=\s*\w+/m, `$1${line}`) + rest;
+  return `${(top.trim() ? top : "version = 1\n").trimEnd()}\n${line}\n${rest}`;
+}
+
 /** A repository as hutchd names it (host/owner/repo) from a URL or name as typed. */
 export function normalizeRepo(raw: string): string {
   let s = raw.trim();
