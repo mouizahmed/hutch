@@ -13,6 +13,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 func previewCommand() *cobra.Command {
@@ -37,21 +38,40 @@ func previewCommand() *cobra.Command {
 }
 
 func desktopCommand() *cobra.Command {
-	var asJSON bool
+	var add, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "desktop <box>",
 		Short: "Print a one-time link that opens a box's desktop",
 		Long: "Print a one-time link that opens a box's desktop in your own browser, to watch\n" +
 			"it or take over. The link expires in two minutes, and opening it wakes the box.\n" +
 			"A box has a desktop when its environment's hutch.toml had desktop = true as its\n" +
-			"template was built. Browsers show one only over HTTPS or on localhost: the link\n" +
-			"is on the machine's tailnet name when that has HTTPS.",
+			"template was built, or once --add has installed one in it: that leaves what runs\n" +
+			"in the box alone, and takes about a minute and 200 MB of its disk. Browsers show\n" +
+			"a desktop only over HTTPS or on localhost: the link is on the machine's tailnet\n" +
+			"name when that has HTTPS.",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if !add {
+				b, err := findBox(ctx, sess, args[0])
+				if err != nil {
+					return err
+				}
+				add = !b.Desktop && term.IsTerminal(int(os.Stdin.Fd())) &&
+					confirm(b.ID+" has no desktop. Add one? It takes about a minute, and what runs in the box goes on.")
+				if !b.Desktop && !add {
+					return fmt.Errorf("%[1]s has no desktop: add one with hutch desktop %[1]s --add", b.ID)
+				}
+			}
+			if add {
+				if err := v1Operation(ctx, sess, v1Path("boxes", args[0], "desktop", "install"), nil, nil, os.Stderr); err != nil {
+					return err
+				}
+			}
 			return printPreviewLink(ctx, sess, v1Path("boxes", args[0], "desktop", "link"), asJSON)
 		}),
 	}
+	cmd.Flags().BoolVar(&add, "add", false, "install a desktop first, in a box without one")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
 }

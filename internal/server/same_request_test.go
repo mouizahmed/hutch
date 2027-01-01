@@ -125,6 +125,7 @@ var operations = func() []opRow {
 		{op: "a box's status", v1: get(box + "/status"), cli: byID(api.BoxStatus), mcp: onBox("hutch_box_ports"), given: "box", wrong: noBox},
 		{op: "a port's preview link", v1: get(box + "/ports/{port}/link"), cli: overTunnel, mcp: call{"hutch_box_ports", args{"box": "{box}", "port": "{port}"}}, given: "box", vars: map[string]string{"port": "#80"}, wrong: noBox},
 		{op: "a desktop's link", v1: get(box + "/desktop/link"), cli: overTunnel, mcp: call{"hutch_box_ports", args{"box": "{box}", "desktop": true}}, given: "box", wrong: noBox, fails: "has no desktop"},
+		{op: "add a desktop", v1: post(box+"/desktop/install", nil), cli: overTunnel, mcp: call{"hutch_box_ports", args{"box": "{box}", "add_desktop": true}}, given: "box", wrong: noBox},
 		{op: "list terminals", v1: get(box + "/threads"), mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "list"}}, why: "hutch ls reads them out of the list of boxes", given: "terminal", wrong: noBox},
 		{op: "start a terminal", v1: post(box+"/threads", args{"agent": "{agent}"}), cli: overTunnel, mcp: call{"hutch_terminal", args{"box": "{box}", "operation": "start", "agent": "{agent}"}},
 			given: "box", vars: map[string]string{"agent": "claude"}, wrong: []map[string]string{{"agent": "no-such"}, {"box": "no-such"}}},

@@ -531,6 +531,14 @@ var apiOps = map[string]map[string]apiOp{
 			resp:        ty[previewLinkHTTPResponse](),
 		},
 	},
+	"/v1/boxes/{id}/desktop/install": {
+		"post": {
+			async:       true,
+			summary:     "Add a desktop to a running box that has none (exec)",
+			description: "Installs what a template with desktop = true has, leaving what runs in the box alone; a box that has a desktop is left as it is. It needs an image with apt-get, 2 GB of memory, 500 MB of free disk, and a network that reaches github.com and the image's package mirrors. One that failed or was cut off can be sent again.",
+			query:       withWake(streamParam), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
+		},
+	},
 	"/v1/boxes/{id}/ports/{port}/shares": {
 		"post": {
 			summary:     "Share a box port: a revocable link on an address of its own that opens only this port, for anyone who has it, until it expires",
@@ -634,7 +642,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/operations": {
 		"get": {
 			summary:     "List long box operations: running ones, or with all, the ended ones still kept too",
-			description: "A move, resize, template build or publish, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished). Ended ones are kept for 24 hours, and the newest 20 of each environment's template work (setup, template box, build, publish, doctor) however old.",
+			description: "A move, resize, desktop install, template build or publish, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished). Ended ones are kept for 24 hours, and the newest 20 of each environment's template work (setup, template box, build, publish, doctor) however old.",
 			query:       []apiParam{qBool("all", "Include the ended ones still kept"), q("environment", "Only this environment's template work: its ID, slug or root repository")},
 			resp:        ty[[]api.Operation](),
 		},

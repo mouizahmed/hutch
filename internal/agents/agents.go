@@ -373,7 +373,7 @@ var builtinFS embed.FS
 //go:embed tools.sh
 var Tools []byte
 
-// Desktop installs the desktop of an environment with desktop = true.
+// Desktop installs a desktop, in a template as it's built or in a running box.
 //
 //go:embed desktop.sh
 var Desktop []byte

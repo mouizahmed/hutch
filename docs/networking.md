@@ -36,13 +36,13 @@ Two ports of one box are two origins, and neither's page can call the other. For
 
 ### Open a desktop
 
-A box whose template has [a desktop](templates.md#a-desktop) opens it from the **Desktop** button on its page in the console, or with a link for your own browser:
+A box with [a desktop](templates.md#a-desktop) opens it from the **Desktop** button on its page in the console, or with a link for your own browser:
 
 ```sh
 hutch desktop <box>
 ```
 
-The link is a preview link, and works like one: open it within two minutes, for a grant of 12 hours. Opening it wakes the box. Browsers run a desktop's page only over HTTPS or on localhost, so the link is always at one of these:
+For a box without one, `--add` [installs it first](boxes.md#add-a-desktop). The link is a preview link, and works like one: open it within two minutes, for a grant of 12 hours. Opening it wakes the box. Browsers run a desktop's page only over HTTPS or on localhost, so the link is always at one of these:
 
 - **The lead's [tailnet](#reach-the-lead-over-your-tailnet) name**, when the tailnet gives it an HTTPS certificate. `hutch desktop` prefers it, as it needs no tunnel, and the console offers it when you opened the console over plain HTTP.
 - **An HTTPS reverse proxy**, for a console opened through one that passes [the preview ports](#preview-addresses) on. `hutch desktop` doesn't know of the proxy, so use the console's button.

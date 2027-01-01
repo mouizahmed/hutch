@@ -26,6 +26,7 @@ func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/move", s.withBoxAuth("boxes:write", s.httpMoveBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.withCheckout(s.httpBoxPR)))
 	mux.HandleFunc("POST /v1/boxes/{id}/repos", s.withBoxAuth("exec", s.withRunningBox(s.httpBoxRepoAdd)))
+	mux.HandleFunc("POST /v1/boxes/{id}/desktop/install", s.withBoxAuth("exec", s.withRunningBox(s.httpDesktopInstall)))
 	// The serial console is a root shell beside the guest agent, so it needs admin.
 	mux.HandleFunc("GET /v1/boxes/{id}/serial", s.withBoxAuthQuery("admin", s.httpSerialBox))
 }

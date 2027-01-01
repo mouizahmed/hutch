@@ -136,6 +136,82 @@ named `+fork)
 	t.Log("it's back after its X server dies, and after a cold boot")
 }
 
+func TestAddDesktop(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", noAgents)
+	add := func(id string) error { return s.v1("POST", "/v1/boxes/"+id+"/desktop/install", nil, nil) }
+	cut := func(id string, by func()) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- add(id) }()
+		inBox(t, id, `for i in $(seq 250); do ! pgrep -af '[d]pkg .*--unpack' >/dev/null || exit 0; sleep 0.1; done; exit 1`)
+		by()
+		if err := <-done; err == nil {
+			t.Errorf("%s: it was cut off, and says it's done", id)
+		}
+		var b api.Box
+		s.must("GET", "/v1/boxes/"+id, nil, &b)
+		if b.Desktop {
+			t.Errorf("%s has a desktop, halfway", id)
+		}
+	}
+	for name, by := range map[string]func(id string){
+		"restart": func(string) {
+			remote(t, "systemctl", "kill", "--kill-who=main", "--signal=KILL", "hutchd")
+			daemonReady(t)
+		},
+		"cold": func(id string) {
+			mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+			remote(t, "hutchd", "box", "archive", id)
+			mustCall(t, api.BoxWake, api.IDParams{ID: id}, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer s.under(t)()
+			id := "add-" + name + "-" + s.nonce
+			cleanupBox(t, id)
+			s.must("POST", "/v1/boxes", map[string]any{"id": id, "image": "base", "vcpus": 2, "mem_mib": 2048}, nil)
+			const run, running = `setsid sleep 7654321 >/dev/null 2>&1 & sleep 0.5; `, `pgrep -nf '[s]leep 7654321'`
+			pid := inBox(t, id, run+running)
+			cut(id, func() { by(id) })
+			if name == "restart" {
+				inBox(t, id, "sudo flock -w 25 /run/hutch/desktop-install.lock apt-get check")
+			} else {
+				pid = inBox(t, id, `test -z "${DISPLAY:-}"; `+run+running)
+			}
+			if err := add(id); err != nil {
+				t.Fatal(err)
+			}
+			works := waitWindow + `for i in $(seq 75); do pgrep xfce4-panel >/dev/null && break; sleep 0.2; done
+pgrep xfce4-panel >/dev/null
+xset q >/dev/null
+test "$DISPLAY" = :1
+sudo apt-get check
+named `
+			inBox(t, id, works+id)
+			s.must("POST", "/v1/boxes/"+id+"/sleep", nil, nil)
+			s.must("POST", "/v1/boxes/"+id+"/wake", nil, nil)
+			if got := inBox(t, id, works+id+"\n"+running); !strings.HasSuffix(got, "\n"+pid) {
+				t.Errorf("what ran before the install was %s, and now:\n%s", pid, got)
+			}
+			fork := id + "-fork"
+			cleanupBox(t, fork)
+			s.must("POST", "/v1/boxes", map[string]any{"id": fork, "from": id}, nil)
+			inBox(t, fork, works+fork)
+			mustCall(t, api.BoxSleep, api.IDParams{ID: fork}, nil)
+			remote(t, "hutchd", "box", "archive", fork)
+			mustCall(t, api.BoxWake, api.IDParams{ID: fork}, nil)
+			inBox(t, fork, works+fork)
+			for _, b := range []string{id, fork} {
+				var box api.Box
+				if s.must("GET", "/v1/boxes/"+b, nil, &box); !box.Desktop {
+					t.Errorf("%s has no desktop to open", b)
+				}
+			}
+		})
+	}
+}
+
 // An image without apt-get can't have a desktop, and the build says so.
 func TestDesktopNeedsApt(t *testing.T) {
 	s := newSuite(t)

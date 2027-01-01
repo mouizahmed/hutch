@@ -128,6 +128,7 @@ const (
 const (
 	OpMove              = "move"
 	OpResize            = "resize"
+	OpDesktop           = "desktop"
 	OpFork              = "fork"
 	OpSnapshot          = "snapshot"
 	OpCreateBoxes       = "create_boxes"
@@ -147,7 +148,7 @@ const (
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID          string         `json:"id"`
-	Kind        string         `json:"kind" doc:"move, resize, fork, snapshot, boot, create_boxes, template_box, template_build, template_publish, template_doctor, environment_create, add_repo, upgrade or default_template"`
+	Kind        string         `json:"kind" doc:"move, resize, desktop, fork, snapshot, boot, create_boxes, template_box, template_build, template_publish, template_doctor, environment_create, add_repo, upgrade or default_template"`
 	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
 	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
@@ -610,7 +611,7 @@ type Box struct {
 	// Warnings are what failed or was skipped when it was set up. They stay
 	// with its disk: a copy or a template version of it has them too.
 	Warnings []string `json:"warnings,omitempty" doc:"What failed or was skipped when the box was set up, like a failed on-create.sh. The box is usable. They stay until the box is removed, and a copy of it has them too"`
-	Desktop  bool     `json:"desktop,omitempty" doc:"Whether it has a desktop to open, from its template's desktop = true"`
+	Desktop  bool     `json:"desktop,omitempty" doc:"Whether it has a desktop to open, from its template's desktop = true or added to it"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`

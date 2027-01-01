@@ -11,6 +11,7 @@ import {
   PixelFolder as Folder,
   PixelCamera as Camera,
   PixelGitFork as GitFork,
+  PixelMonitor as Monitor,
   PixelMoon as Moon,
   PixelMore as More,
   PixelPlay as Play,
@@ -54,6 +55,7 @@ interface BoxDetailPageProps {
   onOpenFiles: () => void;
   onOpenExec: () => void;
   onOpenResize: () => void;
+  onOpenAddDesktop: () => void;
   onOpenMove: () => void;
   onWake: () => Promise<void>;
   onSleep: () => Promise<void>;
@@ -102,6 +104,7 @@ export function BoxDetailPage({
   onOpenFiles,
   onOpenExec,
   onOpenResize,
+  onOpenAddDesktop,
   onOpenMove,
   onWake,
   onSleep,
@@ -346,6 +349,7 @@ export function BoxDetailPage({
               <ActionItem icon={<Terminal />} label="Run command" disabled={settingUp} onAction={onOpenExec} />
               <ActionItem icon={<GitFork />} label="Fork" disabled={creating} onAction={onOpenFork} />
               {!box.kind && <ActionItem icon={<Camera />} label="Save snapshot" disabled={creating} onAction={onOpenSaveSnapshot} />}
+              {!box.kind && !box.desktop && <ActionItem icon={<Monitor />} label="Add a desktop" disabled={creating} onAction={onOpenAddDesktop} />}
               <Separator className="my-1.5 h-px bg-line-2" />
               <ActionItem icon={<Trash2 />} label="Delete permanently..." danger onAction={onOpenDelete} />
             </ActionMenu>

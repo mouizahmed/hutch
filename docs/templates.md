@@ -227,6 +227,8 @@ With `desktop = true` in `hutch.toml`, or the **Desktop** switch in the environm
 - **The screen** is 1280x800 until a viewer opens, then takes the size of the viewer's window, a phone held upright included. It never blanks.
 - **To open it**, use the **Desktop** button on the box's page or `hutch desktop <box>`; see [Open a desktop](networking.md#open-a-desktop).
 
+A box made without a desktop can [be given one](boxes.md#add-a-desktop) as it runs. That changes only the box: for every new one, set `desktop = true`.
+
 It works on the default image and on any image with `apt-get`; the build fails on another. It adds about 200 MB to the template's disk, and as much to an idle box's memory before any program is opened. Selkies is served on port 6080 of the box's loopback, without a password, so anything in the box can see and control the desktop.
 
 ## Change the environment

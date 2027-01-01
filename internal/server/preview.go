@@ -120,7 +120,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, tok
 func (s *Server) httpDesktopLink(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	b, err := s.store.box(r.PathValue("id"))
 	if err == nil && !b.Desktop {
-		err = rpc.Errorf(rpc.NoDesktop, "%s has no desktop: set desktop = true in its environment's hutch.toml, publish its template, and make a new box", b.ID)
+		err = rpc.Errorf(rpc.NoDesktop, "%s has no desktop: add one to it, or for every new box of its environment, set desktop = true in its hutch.toml and publish its template", b.ID)
 	}
 	if err != nil {
 		writeErr(w, err)

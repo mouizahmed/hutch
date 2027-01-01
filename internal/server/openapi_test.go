@@ -91,6 +91,7 @@ var postsWithoutBody = map[string]bool{
 	"/v1/github/oauth":                       true,
 	"/v1/boxes/{id}/wake":                    true,
 	"/v1/boxes/{id}/sleep":                   true,
+	"/v1/boxes/{id}/desktop/install":         true,
 	"/v1/boxes/{id}/threads/{n}/resume":      true,
 	"/v1/workers/{id}/drain":                 true,
 	"/v1/workers/{id}/undrain":               true,
