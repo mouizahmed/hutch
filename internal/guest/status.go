@@ -5,6 +5,7 @@ package guest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/user"
@@ -30,6 +31,7 @@ func status(p guestproto.StatusParams) guestproto.Status {
 	if p.Git {
 		st.Git = gitStatus()
 	}
+	st.DesktopCPU = desktopCPU()
 	return st
 }
 
@@ -110,6 +112,32 @@ func inputIdle() *time.Duration {
 	}
 	idle := time.Duration(ms) * time.Millisecond
 	return &idle
+}
+
+func desktopCPU() (total time.Duration) {
+	data, _ := os.ReadFile(guestproto.InitStatusPath)
+	var services []guestproto.ServiceStatus
+	_ = json.Unmarshal(data, &services)
+	for _, s := range services {
+		if s.Name == "desktop: x" || s.Name == "desktop: selkies" {
+			total += processCPU(s.PID)
+		}
+	}
+	return total
+}
+
+func processCPU(pid int) time.Duration {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0
+	}
+	f := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(f) < 13 {
+		return 0
+	}
+	utime, _ := strconv.ParseInt(f[11], 10, 64)
+	stime, _ := strconv.ParseInt(f[12], 10, 64)
+	return time.Duration(utime+stime) * 10 * time.Millisecond
 }
 
 func listeningPorts() []guestproto.ListenPort {

@@ -73,6 +73,11 @@ agent-browser close`)
 		}
 		return *st.InputIdle
 	}
+	var st guestproto.Status
+	mustCall(t, api.BoxStatus, api.IDParams{ID: id}, &st)
+	if st.DesktopCPU <= 0 {
+		t.Error("the box doesn't say what CPU its desktop has used")
+	}
 	time.Sleep(3 * time.Second)
 	if d := input(); d < 2*time.Second {
 		t.Errorf("an untouched desktop was used %s ago", d)

@@ -27,6 +27,7 @@ import (
 type boxActivity struct {
 	lastActive time.Time
 	cpu        time.Duration
+	desktopCPU time.Duration
 	sampled    time.Time
 	// For memory pressure: recent memory samples and the latest, whether a
 	// thread is working or a terminal attached, and whether its balloon is inflated.
@@ -470,16 +471,6 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	a.memMiB, r.PeakMiB = m.measure(b, a)
 	r.MemMiB = a.memMiB
 
-	if cpu, err := m.w.CPUTime(b); err == nil {
-		if !a.sampled.IsZero() {
-			capacity := now.Sub(a.sampled) * time.Duration(max(b.VCPUs, 1))
-			if pct := 100 * float64(cpu-a.cpu) / float64(capacity); pct >= policy.CPUThreshold {
-				a.lastActive = now
-			}
-		}
-		a.cpu, a.sampled = cpu, now
-	}
-
 	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	st, err := m.w.GuestStatus(sctx, b.ID)
 	cancel()
@@ -490,6 +481,18 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 		return r, false
 	}
 	r.Git = st.Git
+	if cpu, err := m.w.CPUTime(b); err == nil {
+		at := time.Now()
+		if !a.sampled.IsZero() {
+			capacity := at.Sub(a.sampled) * time.Duration(max(b.VCPUs, 1))
+			// A restarted desktop starts counting again.
+			used := cpu - a.cpu - max(st.DesktopCPU-a.desktopCPU, 0)
+			if 100*float64(used)/float64(capacity) >= policy.CPUThreshold {
+				a.lastActive = now
+			}
+		}
+		a.cpu, a.desktopCPU, a.sampled = cpu, st.DesktopCPU, at
+	}
 	open, dialed := m.dialing(b.ID)
 	viewers, viewed := m.dialing(b.ID + desktopDials)
 	if st.InputIdle == nil {

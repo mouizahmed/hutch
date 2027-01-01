@@ -232,8 +232,10 @@ type Status struct {
 	Sessions int            `json:"sessions"` // open exec and terminal sessions
 	// InputIdle is the time since the desktop's last input; nil without one to ask.
 	InputIdle *time.Duration `json:"input_idle,omitempty"`
-	Ports     []ListenPort   `json:"ports,omitempty"`
-	Git       *GitStatus     `json:"git,omitempty"`
+	// DesktopCPU is what showing the desktop has cost, which isn't activity.
+	DesktopCPU time.Duration `json:"desktop_cpu,omitempty"`
+	Ports      []ListenPort  `json:"ports,omitempty"`
+	Git        *GitStatus    `json:"git,omitempty"`
 }
 
 // GitStatus is /workspace's repository as it is now: the branch checked out (empty
