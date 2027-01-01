@@ -224,7 +224,7 @@ With `desktop = true` in `hutch.toml`, or the **Desktop** switch in the environm
 - **Programs** started in a terminal, by an agent or with `hutch exec` open on the desktop.
 - **agent-browser** opens its Chrome there instead of hiding it, so you can watch it, or sign in to a site for the agent to carry on from. An agent can use whatever you sign in to in its browser.
 - **Chrome** is also the desktop's own browser, for the dock and for links. Its logins are kept apart from agent-browser's, but not out of an agent's reach: both run as `dev`.
-- **The screen** is 1280x800 until a viewer opens, then takes the size of the viewer's window, up to 3840x2160. It never blanks.
+- **The screen** is 1280x800 until a viewer opens, then takes the size of the viewer's window, a phone held upright included. It never blanks.
 - **To open it**, use the **Desktop** button on the box's page or `hutch desktop <box>`; see [Open a desktop](networking.md#open-a-desktop).
 
 It works on the default image and on any image with `apt-get`; the build fails on another. It adds about 200 MB to the template's disk, and as much to an idle box's memory before any program is opened. Selkies is served on port 6080 of the box's loopback, without a password, so anything in the box can see and control the desktop.

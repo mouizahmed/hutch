@@ -13,8 +13,8 @@ curl -fsSL --speed-limit 1000 --speed-time 60 --retry 5 --retry-all-errors -o /t
 echo "$sum  /tmp/selkies.deb" | sha256sum -c --quiet
 apt-get -o Acquire::Retries=3 update
 env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  xvfb xfce4 xfce4-terminal mousepad dbus x11-xserver-utils xdg-utils adwaita-icon-theme \
-  fonts-dejavu-core libgl1-mesa-dri /tmp/selkies.deb
+  xfce4 xfce4-terminal mousepad dbus x11-xserver-utils xdg-utils adwaita-icon-theme \
+  xprintidle fonts-dejavu-core libgl1-mesa-dri /tmp/selkies.deb
 rm -rf /tmp/selkies.deb /var/lib/apt/lists/*
 
 # The box's Chrome is the browser of the dock and of links.

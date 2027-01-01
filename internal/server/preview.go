@@ -607,7 +607,12 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request,
 				if pageLoad(r) {
 					s.previewAsleep(w, box, r.URL.RequestURI(), nil)
 				} else {
-					writeAsleep(w, box, api.BoxAsleep)
+					status := http.StatusConflict
+					if port == strconv.Itoa(guestproto.DesktopPort) {
+						// Selkies reloads its page on a 401, which gets the one above.
+						status = http.StatusUnauthorized
+					}
+					writeAsleep(w, status, box, api.BoxAsleep)
 				}
 				return
 			}

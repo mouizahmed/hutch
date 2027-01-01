@@ -125,6 +125,8 @@ hutch wake <box>
 
 Waking a box that's already awake succeeds and says so.
 
+A box with [a desktop](templates.md#a-desktop) can sleep with its viewer still open: the open tab isn't activity, but a key press, a click or a pointer move on the desktop is, whether yours or an agent's. So are a busy CPU and an attached terminal, as in any box. The tab then turns into a page with a **Wake box** button, and waking brings back the same windows. This goes for the desktop opened from the console or with `hutch desktop`; one reached over `hutch forward` or a share link wakes the box again when the viewer reconnects.
+
 A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
 
 ## Setup problems

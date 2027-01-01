@@ -41,7 +41,7 @@ func TestTypingIsNotWorking(t *testing.T) {
 	}
 }
 
-func runningBox(t *testing.T, pid int, active time.Duration) (*worker.Worker, *worker.Box) {
+func runningBox(t *testing.T, pid int, active time.Duration, status ...guestproto.Status) (*worker.Worker, *worker.Box) {
 	t.Helper()
 	// Short: a socket's path has a limit.
 	root, err := os.MkdirTemp("", "hi")
@@ -82,9 +82,11 @@ func runningBox(t *testing.T, pid int, active time.Duration) (*worker.Worker, *w
 					return
 				}
 				io.WriteString(c, "OK 1\n")
-				if wire.Read(c, &req) == nil {
-					wire.Write(c, guestproto.Response{Type: guestproto.RespStatus, Status: &guestproto.Status{}})
+				if wire.Read(c, &req) != nil {
+					return
 				}
+				st := append(status, guestproto.Status{})[0]
+				wire.Write(c, guestproto.Response{Type: guestproto.RespStatus, Status: &st})
 			}()
 		}
 	}()
@@ -100,6 +102,35 @@ func TestIdleTimeSurvivesARestart(t *testing.T) {
 	m.seen[b.ID].sleepAfter = time.Now()
 	if _, idle := m.checkBox(t.Context(), b); !idle {
 		t.Fatal("a box idle for an hour is awake after its first checks")
+	}
+}
+
+func TestAnOpenDesktopIsActivityOnlyWhenUsed(t *testing.T) {
+	untouched, used := time.Hour, time.Second
+	for _, c := range []struct {
+		name             string
+		port             int            // forwarded, 0 for none
+		input            *time.Duration // since the last, nil without a desktop
+		sleeps, attached bool
+	}{
+		{"an untouched desktop", guestproto.DesktopPort, &untouched, true, false},
+		{"a desktop in use", guestproto.DesktopPort, &used, false, true},
+		{"input with no viewer, an agent's", 0, &used, false, false},
+		{"another port of a box with a desktop", 3000, &untouched, false, true},
+		{"port 6080 of a box without one", guestproto.DesktopPort, nil, false, true},
+	} {
+		w, b := runningBox(t, 0, time.Hour, guestproto.Status{InputIdle: c.input})
+		m := newMonitor(w, &uploader{})
+		m.activity(b, time.Now()).sleepAfter = time.Time{}
+		if c.port != 0 {
+			m.dial(dialKey(b.ID, c.port), 1)
+		}
+		if _, idle := m.checkBox(t.Context(), b); idle != c.sleeps {
+			t.Errorf("%s: sleeps %t, want %t", c.name, idle, c.sleeps)
+		}
+		if got := m.seen[b.ID].attached; got != c.attached {
+			t.Errorf("%s: attached %t, want %t", c.name, got, c.attached)
+		}
 	}
 }
 

@@ -230,8 +230,10 @@ type Status struct {
 	Threads  []ThreadStatus `json:"threads"`
 	Clients  int            `json:"clients"`  // attached terminal clients, which keep the box awake
 	Sessions int            `json:"sessions"` // open exec and terminal sessions
-	Ports    []ListenPort   `json:"ports,omitempty"`
-	Git      *GitStatus     `json:"git,omitempty"`
+	// InputIdle is the time since the desktop's last input; nil without one to ask.
+	InputIdle *time.Duration `json:"input_idle,omitempty"`
+	Ports     []ListenPort   `json:"ports,omitempty"`
+	Git       *GitStatus     `json:"git,omitempty"`
 }
 
 // GitStatus is /workspace's repository as it is now: the branch checked out (empty
