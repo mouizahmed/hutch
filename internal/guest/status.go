@@ -114,11 +114,14 @@ func inputIdle() *time.Duration {
 	return &idle
 }
 
-func desktopCPU() (total time.Duration) {
+func initServices() (services []guestproto.ServiceStatus) {
 	data, _ := os.ReadFile(guestproto.InitStatusPath)
-	var services []guestproto.ServiceStatus
 	_ = json.Unmarshal(data, &services)
-	for _, s := range services {
+	return services
+}
+
+func desktopCPU() (total time.Duration) {
+	for _, s := range initServices() {
 		if s.Name == "desktop: x" || s.Name == "desktop: selkies" {
 			total += processCPU(s.PID)
 		}

@@ -17,6 +17,12 @@ func init() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
+// Icon is Hutch's, as a PNG.
+func Icon() []byte {
+	b, _ := distFS.ReadFile("dist/icon-512.png")
+	return b
+}
+
 // Handler serves the embedded Hutch Web Console SPA with strict CSP headers
 // and immutable caching on content-hashed /assets/* files. Unknown /v1/ and
 // /mcp routes return 404 rather than falling back to index.html.

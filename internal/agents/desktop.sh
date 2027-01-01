@@ -1,7 +1,8 @@
 # The desktop of an environment with desktop = true, run as root in its template:
 # XFCE on Xvfb, streamed by Selkies. Hutch's init starts them (guest/desktop.go)
-# once the last file here is there. Selkies' release includes x264 and x265, which
-# are GPL: it's only ever downloaded here, never part of an image Hutch publishes.
+# once the last file here is there. $1 is their page's icon, in base64. Selkies'
+# release includes x264 and x265, which are GPL: it's only ever downloaded here,
+# never part of an image Hutch publishes.
 env=/etc/hutch/desktop
 [ ! -e $env ] || exit 0
 case "$(uname -m)" in
@@ -65,6 +66,7 @@ cat >/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml <<'END'
 END
 
 mkdir -p /etc/hutch
+echo "$1" | base64 -d >/etc/hutch/icon.png
 cat >$env <<'END'
 DISPLAY=:1
 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
