@@ -64,7 +64,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **A box stays `queued`.** The machines are full, or `limits.awake_boxes` boxes are already awake. `hutch ls` says which. Sleep or remove a box, raise the limit, add a machine, or make boxes smaller.
 
-**A box was put to sleep while an agent was working.** Either it was awake for `limits.box_max_awake` (8 hours) without a break, or the machine ran short of memory, which happens on gVisor machines, and on Firecracker machines with `machine.overcommit` above 1. You're notified either way. Attach to wake it; a warm wake carries on where it was.
+**A box was put to sleep while an agent was working.** Either it was awake for `limits.box_max_awake` (8 hours) without a break, or the machine ran short of memory, which happens on gVisor machines, and on Firecracker machines with `machine.overcommit` above 1. You're notified either way. A box [kept awake](boxes.md#keep-a-box-awake) is only put to sleep for memory, after the others. Attach to wake it; a warm wake carries on where it was.
 
 **After a wake, an agent's terminal shows its session picker.** The box booted cold, after a resize, a long sleep, or a move to a different kind of machine, so its programs started again. Pick the conversation to carry on.
 

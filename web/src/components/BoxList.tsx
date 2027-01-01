@@ -5,7 +5,7 @@ import { useEnvironments } from "../lib/environmentNames";
 import { useDialog } from "../lib/dialogs";
 import { olderConfig } from "../lib/environments";
 import type { BoxToCome } from "../lib/fleet";
-import { boxStateDot, count } from "../lib/states";
+import { boxStateDot, count, keptAwake } from "../lib/states";
 import { ActionButton } from "./Buttons";
 import { DataRow, DataTable } from "./DataTable";
 import { SearchInput, useFilter } from "./Filter";
@@ -154,6 +154,7 @@ export function BoxesPage({
                 <span className="max-w-[260px] truncate font-medium text-ink max-sm:max-w-[150px]">{b.id}</span>
               </div>
               <div className="mt-0.5 max-w-[320px] truncate pl-4.5 text-ui-meta text-ink-3 max-sm:max-w-[150px]">{b.branch || "no branch"}</div>
+              {b.keep_awake && <div className="pl-4.5 text-ui-meta text-ink-2">{keptAwake(b.keep_awake)}</div>}
             </Cell>
             <Cell>
               <Activity box={b} />

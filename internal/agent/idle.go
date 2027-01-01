@@ -519,5 +519,10 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	a.reported = r.Threads
 	r.LastActive = a.lastActive
 	m.saveActivity(b, a)
-	return r, !b.Creating && !now.Before(a.sleepAfter) && now.Sub(a.lastActive) >= policy.Timeout
+	// The idle time of a box that was kept awake counts from the end of that.
+	from := a.lastActive
+	if b.AwakeUntil.After(from) {
+		from = b.AwakeUntil
+	}
+	return r, !b.Creating && !now.Before(a.sleepAfter) && now.Sub(from) >= policy.Timeout
 }

@@ -400,7 +400,7 @@ func (s *Server) archiveIdle(ctx context.Context) {
 }
 
 // sleepOverdue puts boxes to sleep that have been awake for limits.box_max_awake,
-// even mid-task: a checkpoint loses nothing, and waking gives a fresh allowance.
+// counted anew from the end of a keep-awake, even mid-task: a checkpoint loses nothing, and waking gives a fresh allowance.
 func (s *Server) sleepOverdue(ctx context.Context) {
 	v, err := s.limits("limits.box_max_awake")
 	if err != nil {
@@ -416,10 +416,15 @@ func (s *Server) sleepOverdue(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	awake, err := s.store.awake()
+	if err != nil {
+		log.Printf("max awake: %v", err)
+		return
+	}
 	for _, b := range boxes {
 		// Only plain boxes: a template or the default template mid-build
 		// must not be put to sleep (as the archive sweep also skips them).
-		if b.State != api.BoxRunning || b.Kind != api.BoxWork || b.Creating != "" || time.Since(since[b.ID]) < max {
+		if b.State != api.BoxRunning || b.Kind != api.BoxWork || b.Creating != "" || time.Since(since[b.ID]) < max || time.Since(awake[b.ID]) < max {
 			continue
 		}
 		w, err := s.worker(b.Worker)

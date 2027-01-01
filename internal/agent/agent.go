@@ -178,7 +178,8 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 	}
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
 		Generation: b.Generation, Uploaded: b.Uploaded, Bucket: b.Bucket, Rev: b.Rev, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest,
-		Egress: b.Egress, Domains: b.Domains, Allow: b.Allow}
+		Egress: b.Egress, Domains: b.Domains, Allow: b.Allow,
+		AwakeUntil: b.AwakeUntil, KeepAwake: api.KeepAwake(b.AwakeUntil)}
 	if b.Creating {
 		ab.Creating = api.CreatingSetup
 	}
@@ -349,6 +350,13 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			b, err := w.SetCreating(p.ID, false)
 			if err == nil && w.Pending(b) {
 				u.kick()
+			}
+			return nil, err
+		}),
+		api.BoxKeepAwake: rpc.Typed(func(_ context.Context, p api.KeepAwakeParams, _ *rpc.Out) (any, error) {
+			err := w.SetAwakeUntil(p.ID, p.Until)
+			if err == nil {
+				m.kick()
 			}
 			return nil, err
 		}),

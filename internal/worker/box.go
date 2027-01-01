@@ -559,6 +559,20 @@ func (w *Worker) SetCreating(id string, creating bool) (*Box, error) {
 	return b, w.save(b)
 }
 
+func (w *Worker) SetAwakeUntil(id string, until time.Time) error {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	b, err := w.load(id)
+	if err != nil {
+		return err
+	}
+	b.AwakeUntil = until
+	return w.save(b)
+}
+
 func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	ctx, unlock, err := w.lockVM(ctx, id)
 	if err != nil {

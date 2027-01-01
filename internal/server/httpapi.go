@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1012,7 +1013,8 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 }
 
 type boxPatchHTTPRequest struct {
-	TTL *string `json:"ttl,omitempty" doc:"How long from now until the box is deleted, like 1h or 2d, as at creation; empty removes the time, so that it stays."`
+	TTL       *string `json:"ttl,omitempty" doc:"How long from now until the box is deleted, like 1h or 2d, as at creation; empty removes the time, so that it stays."`
+	KeepAwake *string `json:"keep_awake,omitempty" doc:"How long from now to keep the box awake, like 4h, or on for until it's turned off; empty turns it off. Setting it wakes a sleeping box under the usual wake rule."`
 }
 
 func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -1021,8 +1023,35 @@ func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.A
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
+	id := r.PathValue("id")
+	// Before anything is changed, so that a refusal changes nothing.
+	if req.KeepAwake != nil {
+		if _, err := keepAwakeUntil(*req.KeepAwake); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if _, err := s.settable(id, "keep-awake setting"); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if *req.KeepAwake != "" {
+			if !s.checkNoWake(w, r, id) {
+				return
+			}
+			if _, err := s.awake(r.Context(), id); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+	}
 	if req.TTL != nil {
-		if err := s.setBoxTTL(r.PathValue("id"), *req.TTL); err != nil {
+		if err := s.setBoxTTL(id, *req.TTL); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if req.KeepAwake != nil {
+		if err := s.setKeepAwake(r.Context(), id, *req.KeepAwake); err != nil {
 			writeErr(w, err)
 			return
 		}
@@ -1030,21 +1059,75 @@ func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.A
 	s.httpGetBox(w, r, tok)
 }
 
+// settable is a box whose settings a PATCH may change.
+func (s *Server) settable(id, setting string) (api.Box, error) {
+	b, err := s.store.box(id)
+	if err != nil {
+		return b, err
+	}
+	if b.Kind != api.BoxWork {
+		return b, rpc.Errorf(rpc.Conflict, "%s is a %s box, which has no %s", id, b.Kind, setting)
+	}
+	// Its create still sets the expiry it was asked for (createWithExpiry).
+	if _, making := s.creatingNames.Load(id); making || b.Creating != "" {
+		return b, stillCreating(id)
+	}
+	return b, nil
+}
+
+func keepAwakeUntil(value string) (time.Time, error) {
+	// Whole seconds, as it's shown.
+	now := time.Now().UTC().Truncate(time.Second)
+	switch value {
+	case "on":
+		return api.KeptUntilOff, nil
+	case "":
+		return now, nil
+	}
+	d, err := parseTokenTTL(value)
+	if err != nil {
+		return now, rpc.Errorf(rpc.Invalid, "keep_awake is a time like 4h, on, or empty, not %q", value)
+	}
+	return now.Add(max(d, time.Second)), nil
+}
+
+func (s *Server) setKeepAwake(ctx context.Context, id, value string) error {
+	until, err := keepAwakeUntil(value)
+	if err != nil {
+		return err
+	}
+	b, err := s.settable(id, "keep-awake setting")
+	if err != nil || value == "" && b.KeepAwake == "" {
+		return err
+	}
+	if err := s.store.setBoxAwake(id, until); err != nil {
+		return err
+	}
+	s.tellAwake(ctx, id, until)
+	return nil
+}
+
+// tellAwake gives a box's machine its keep-awake time. One that misses it says
+// so in its next report.
+func (s *Server) tellAwake(ctx context.Context, id string, until time.Time) {
+	w, err := s.workerFor(id)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := rpc.Call(ctx, w.sess, api.BoxKeepAwake, api.KeepAwakeParams{ID: id, Until: until}, nil); err != nil {
+		log.Printf("%s: tell its machine to keep it awake: %v", id, err)
+	}
+}
+
 func (s *Server) setBoxTTL(id, ttl string) error {
 	d, err := parseTokenTTL(ttl)
 	if err != nil {
 		return err
 	}
-	b, err := s.store.box(id)
-	if err != nil {
+	if _, err := s.settable(id, "deletion time"); err != nil {
 		return err
-	}
-	if b.Kind != api.BoxWork {
-		return rpc.Errorf(rpc.Conflict, "%s is a %s box, which has no deletion time", id, b.Kind)
-	}
-	// Its create still sets the expiry it was asked for (createWithExpiry).
-	if _, making := s.creatingNames.Load(id); making || b.Creating != "" {
-		return stillCreating(id)
 	}
 	var expires time.Time
 	if d > 0 {

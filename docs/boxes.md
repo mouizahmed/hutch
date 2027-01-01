@@ -131,7 +131,7 @@ Waking a box that's already awake succeeds and says so.
 
 A box with [a desktop](templates.md#a-desktop) can sleep with its viewer still open: the open tab isn't activity, but a key press, a click or a pointer move on the desktop is, whether yours or an agent's. So are a busy CPU and an attached terminal, as in any box, but not the CPU the desktop spends drawing and streaming itself. The tab then turns into a page with a **Wake box** button, and waking brings back the same windows. This goes for the desktop opened from the console or with `hutch desktop`; one reached over `hutch forward` or a share link wakes the box again when the viewer reconnects.
 
-A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
+A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task. To stop a box sleeping for a while, [keep it awake](#keep-a-box-awake).
 
 ## Setup problems
 
@@ -229,6 +229,19 @@ hutch ttl <box> off   # keep it until you delete it
 ```
 
 Set, extend, shorten or remove the time of any box, made with `--ttl` or not, running or asleep; a sleeping box isn't woken. A time counts from now. The console has it under **Deletion** in the box's **Settings** tab. `PATCH /v1/boxes/{id}` with `{"ttl": "2d"}` (`""` removes it) and the MCP `hutch_update_box` tool do the same. Once the old time has passed the box is being deleted and the change is refused. Template boxes, versions and snapshots have no deletion time, and a box still being created can't be changed.
+
+## Keep a box awake
+
+```sh
+hutch awake <box>        # whether it's kept awake, and until when
+hutch awake <box> 4h     # don't let it sleep for four hours
+hutch awake <box> on     # until you turn it off
+hutch awake <box> off
+```
+
+Quiet work pauses when a box sleeps: a dev server nobody is using, a scheduled job, a script waiting on something outside. A box kept awake doesn't sleep for being idle, nor at `limits.box_max_awake`. When the time ends, or you turn it off, it sleeps after its usual idle time, counted from then. A sleeping box is woken. `hutch ls` and `hutch status` show it, and the console has it under **Keep awake** in the box's **Settings** tab. `PATCH /v1/boxes/{id}` with `{"keep_awake": "4h"}` (`"on"`, or `""` to turn it off) and the MCP `hutch_update_box` tool do the same.
+
+It costs memory: a box kept awake holds its memory the whole time, and counts against `limits.awake_boxes`. If its machine runs short of memory, it is the last to be put to sleep; `hutch status` then says why, and it stays kept awake when it next wakes. Sleeping it by hand turns it off. A copy of the box (a fork or a snapshot) isn't kept awake. The setting survives a restart of Hutch and a move; after a machine reboots, it doesn't start the box again. Template boxes, versions and snapshots can't be kept awake.
 
 ## Name, branch, and base
 

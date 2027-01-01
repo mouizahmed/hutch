@@ -44,7 +44,7 @@ func (m *monitor) measure(b *worker.Box, a *boxActivity) (now, peak int) {
 // relieve handles memory pressure under overcommit, mildest step first: take back
 // memory guests aren't using, sleep idle boxes (they lose nothing), ask the server
 // to move a working box, and past the critical mark, sleep the least recently
-// active working box. It runs on the worker, so it works while the server is down.
+// active working box, one kept awake only when there's no other. It runs on the worker, so it works while the server is down.
 func (m *monitor) relieve(ctx context.Context, boxes []*worker.Box, report *api.Report) {
 	m.killOrder(boxes)
 	total, avail := worker.HostMemory()
@@ -105,9 +105,13 @@ func (m *monitor) relieve(ctx context.Context, boxes []*worker.Box, report *api.
 		m.uploads.kick()
 		return true
 	}
-	var working []*worker.Box
+	var working, kept []*worker.Box
 	for _, b := range running {
 		a := m.seen[b.ID]
+		if b.AwakeUntil.After(time.Now()) {
+			kept = append(kept, b)
+			continue
+		}
 		// Recent CPU use counts too: a silent build is working.
 		if b.Creating || a.working || a.attached || time.Since(a.lastActive) < s.WorkingWindow {
 			working = append(working, b)
@@ -120,6 +124,9 @@ func (m *monitor) relieve(ctx context.Context, boxes []*worker.Box, report *api.
 		}
 	}
 	report.Pressure = "high"
+	if len(working) == 0 {
+		working = kept
+	}
 	if pct < s.MemoryCritical || len(working) == 0 {
 		return
 	}
@@ -144,7 +151,7 @@ func (m *monitor) killOrder(boxes []*worker.Box) {
 		switch {
 		case b.Generation == 0:
 			adj = "0"
-		case a.working || a.attached || time.Since(a.lastActive) < window:
+		case a.working || a.attached || time.Since(a.lastActive) < window || b.AwakeUntil.After(time.Now()):
 			adj = "300"
 		}
 		os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", b.PID), []byte(adj), 0)

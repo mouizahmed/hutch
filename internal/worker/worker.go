@@ -114,6 +114,8 @@ type Box struct {
 	// it wrote since it booted is all of its memory.
 	Fresh bool `json:"fresh,omitempty"`
 	Idle  Idle `json:"idle"`
+	// AwakeUntil keeps the box from sleeping for being idle until then.
+	AwakeUntil time.Time `json:"awake_until,omitzero"`
 	// Allow lists private targets (host:port) the box may reach despite the blocked ranges.
 	Allow []string `json:"allow,omitempty"`
 	// Domains are the DNS names Egress allowlist mode lets through.

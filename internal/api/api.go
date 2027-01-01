@@ -35,6 +35,7 @@ const (
 	BoxSleep        = "box.sleep"
 	BoxWake         = "box.wake"
 	BoxCreated      = "box.created" // hutchd only: a box's create has ended
+	BoxKeepAwake    = "box.keep_awake"
 	BoxRm           = "box.rm"
 	BoxExec         = "box.exec"
 	BoxExecIn       = "box.exec_in" // a stream: exec with the caller's input
@@ -642,7 +643,11 @@ type Box struct {
 	Allow []string `json:"allow,omitempty"`
 	// Expires is when the lead removes the box, running or asleep, with its
 	// backups (set by a ttl at creation).
-	Expires *time.Time `json:"expires,omitempty"`
+	Expires   *time.Time `json:"expires,omitempty"`
+	KeepAwake string     `json:"keep_awake,omitempty" doc:"on while it's kept awake until turned off, else the time until which it is"`
+	AsleepWhy string     `json:"asleep_why,omitempty" doc:"Why a box that's kept awake was put to sleep all the same"`
+	// AwakeUntil, from a worker, is the keep-awake time it has, also a passed one.
+	AwakeUntil time.Time `json:"awake_until,omitzero"`
 	// ConfigVersion is the environment's config_version the box is set up with.
 	ConfigVersion int `json:"config_version,omitempty"`
 	// Creating is set until the box's setup, and then its on-create.sh, have
@@ -658,6 +663,25 @@ type Box struct {
 	// Rev, from a worker, rises with every change of its record of the box. The
 	// lead ignores a lower one than it has from that machine, and never shows it.
 	Rev int64 `json:"rev,omitempty"`
+}
+
+// KeptUntilOff is the keep-awake time of a box kept awake until it's turned off.
+var KeptUntilOff = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// KeepAwake is Box.KeepAwake for a box kept awake until then.
+func KeepAwake(until time.Time) string {
+	switch {
+	case !until.After(time.Now()):
+		return ""
+	case until.Equal(KeptUntilOff):
+		return "on"
+	}
+	return until.UTC().Format(time.RFC3339)
+}
+
+type KeepAwakeParams struct {
+	ID    string    `json:"id"`
+	Until time.Time `json:"until"`
 }
 
 // Snapshot is a copy of a box, kept under a name until it's deleted. Boxes start

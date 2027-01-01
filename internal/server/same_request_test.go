@@ -117,6 +117,8 @@ var operations = func() []opRow {
 			why: "hutch cp copies with tar over exec", given: "box", wrong: noBox},
 		{op: "change when a box is deleted", v1: call{"PATCH " + box, args{"ttl": "{ttl}"}}, cli: overTunnel, mcp: call{"hutch_update_box", args{"box": "{box}", "ttl": "{ttl}"}},
 			given: "box", vars: map[string]string{"ttl": "2d"}, wrong: []map[string]string{{"ttl": "soon"}, {"box": "no-such"}}},
+		{op: "keep a box awake", v1: call{"PATCH " + box, args{"keep_awake": "{for}"}}, cli: overTunnel, mcp: call{"hutch_update_box", args{"box": "{box}", "keep_awake": "{for}"}},
+			given: "box", vars: map[string]string{"for": "on"}, wrong: []map[string]string{{"for": "soon"}, {"box": "no-such"}}, holds: `"keep_awake"`},
 		{op: "read a box's network", v1: get(box + "/network"), cli: overTunnel, mcp: onBox("hutch_box_network"), given: "box", reads: []string{"egress", "domains", "inbound"}, wrong: noBox},
 		{op: "change a box's network", v1: call{"PATCH " + box + "/network", args{"egress": "{egress}"}}, cli: overTunnel, mcp: call{"hutch_box_network", args{"box": "{box}", "egress": "{egress}"}},
 			given: "box", vars: map[string]string{"egress": "deny"}, wrong: []map[string]string{{"egress": "sometimes"}, {"box": "no-such"}}, holds: `"deny"`},

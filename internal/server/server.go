@@ -789,12 +789,19 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					go s.relieve(w)
 				}
 			}
+			awake, err := s.store.awake()
+			if err != nil {
+				return nil, err
+			}
 			for _, id := range r.ForceSlept {
 				machine := workerID
 				if w != nil {
 					machine = w.info.Name
 				}
 				msg := fmt.Sprintf("%s was put to sleep: %s's memory passed machine.memory_critical; it wakes when you use it", id, machine)
+				if api.KeepAwake(awake[id]) != "" {
+					msg = fmt.Sprintf("%s was put to sleep although it's kept awake: %s's memory passed machine.memory_critical; it stays kept awake when it wakes", id, machine)
+				}
 				s.store.event(id, "force-slept", msg)
 				s.notify("force-slept", id, "Box put to sleep", msg)
 			}
@@ -815,6 +822,10 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				// Its create ended while the machine couldn't be told.
 				if w != nil && known && br.Box.Creating != "" && prev.Creating == "" {
 					go s.tellCreated(context.WithoutCancel(ctx), br.Box.ID)
+				}
+				// A machine it moved to, or one that missed the change, is told.
+				if !br.Box.AwakeUntil.Equal(awake[br.Box.ID]) {
+					go s.tellAwake(context.WithoutCancel(ctx), br.Box.ID, awake[br.Box.ID])
 				}
 				if br.NoAnswer {
 					continue
