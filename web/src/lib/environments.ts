@@ -1,6 +1,6 @@
 // Pure helpers and request builders for environments. Only type imports, so
 // node can test it.
-import type { CreateEnvironment, Environment, EnvironmentRepo, GitRepo } from "./api.ts";
+import type { CreateEnvironment, Environment, EnvironmentGitHubAccount, EnvironmentRepo, GitHubRepo, GitRepo } from "./api.ts";
 
 export const RECIPE_FILES = ["on-create.sh", "Dockerfile", "hutch.toml", "verify.sh", "services"] as const;
 
@@ -44,6 +44,39 @@ export const isGitHubRepo = (repo: string) => /^github\.com\/[^/]+\/[^/]+$/.test
 
 /** "owner/repo" for a github.com repository; others keep their host. */
 export const shortRepo = (repo: string) => repo.replace(/^github\.com\//, "");
+
+/**
+ * What a list of repositories says about whose it is. account is the one it
+ * lists, empty for every account's; from is where that one comes from. Without
+ * from, nothing is said about which boxes use it.
+ */
+export function accountNote(account: string, accounts: number, from?: "environment" | "box" | "main"): string[] {
+  if (accounts === 0) return [];
+  if (!account) return accounts > 1 ? ["Repositories every signed-in account can see. No account is set here, so boxes can't push to them."] : [];
+  const whose = `Repositories ${account} can see.`;
+  if (accounts === 1 || !from) return [whose];
+  const used = {
+    environment: "All the environment's boxes use that account.",
+    box: "It's the account of this box's environment.",
+    main: "It's the main account: this box has no environment.",
+  }[from];
+  return [`${whose} ${used}`, `To use another account's, make a separate environment or invite ${account} on GitHub.`];
+}
+
+const listed = (repo: string, repos: GitHubRepo[], account: string) =>
+  repos.find((r) => r.account === account && r.id.toLowerCase() === normalizeRepo(repo).toLowerCase());
+
+/** Whether account is known to read a repository and not push to it. */
+export const readOnly = (repo: string, repos: GitHubRepo[], account: string) => listed(repo, repos, account)?.can_push === false;
+
+/** Whether a repository was picked from account's list: a pasted URL isn't the list's id. */
+export const pickedFrom = (repo: string, repos: GitHubRepo[], account: string) => listed(repo, repos, account)?.id === repo;
+
+/** What an account can't do with an environment's repositories, undefined for nothing. */
+export function accessNote(a: EnvironmentGitHubAccount | undefined, who = ""): string | undefined {
+  if (a?.access !== "none" && a?.access !== "read") return undefined;
+  return `${who ? `${who} can't` : "Can't"} ${a.access === "none" ? "see" : "push to"} ${a.repos?.join(", ")}`;
+}
 
 /** The folder a repository is mounted in by default: its name. */
 export const repoName = (repo: string) => normalizeRepo(repo).split("/").at(-1) ?? "";

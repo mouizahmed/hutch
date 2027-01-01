@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import type { GitHubRepo } from "./api.ts";
 import { test } from "node:test";
-import { cleanPath, createEnvironmentBody, buildRefs, freeSlug, normalizeRepo, remoteRepo, reposProblem, slugify, withDesktop } from "./environments.ts";
+import { accessNote, accountNote, pickedFrom, readOnly, cleanPath, createEnvironmentBody, buildRefs, freeSlug, normalizeRepo, remoteRepo, reposProblem, slugify, withDesktop } from "./environments.ts";
 
 test("repository names are normalized", () => {
   assert.equal(normalizeRepo("git@GitHub.com:Acme/App.git"), "github.com/Acme/App");
@@ -55,4 +56,40 @@ test("create body tidies repositories and drops empty recipe files", () => {
   );
   assert.deepEqual(createEnvironmentBody({ recipe: {} }), { repos: [] });
   assert.deepEqual(buildRefs({ ".": "", private: " dev " }), { ".": "remote", private: "dev" });
+});
+
+const repo = (account: string, name: string, can_push = true) => ({ account, id: `github.com/${name}`, full_name: name, can_push }) as GitHubRepo;
+
+test("a list of repositories says whose it is, and how to use another account's", () => {
+  assert.deepEqual(accountNote("ann", 2, "environment"), [
+    "Repositories ann can see. All the environment's boxes use that account.",
+    "To use another account's, make a separate environment or invite ann on GitHub.",
+  ]);
+  assert.match(accountNote("ann", 2, "box")[0] ?? "", /the account of this box's environment/);
+  assert.match(accountNote("ann", 2, "main")[0] ?? "", /the main account: this box has no environment/);
+  for (const from of ["environment", "box", "main"] as const) assert.deepEqual(accountNote("ann", 1, from), ["Repositories ann can see."]);
+  assert.deepEqual(accountNote("ann", 2), ["Repositories ann can see."]);
+  assert.match(accountNote("", 2, "environment")[0] ?? "", /No account is set here/);
+  assert.deepEqual(accountNote("", 0, "environment"), []);
+});
+
+test("another account takes only what was picked from the first one's list", () => {
+  const repos = [repo("ann", "ann/App")];
+  assert.equal(pickedFrom("github.com/ann/App", repos, "ann"), true);
+  assert.equal(pickedFrom("https://github.com/ann/App", repos, "ann"), false);
+  assert.equal(pickedFrom("github.com/ann/App", repos, "bob"), false);
+});
+
+test("read only is said of what the account is known not to push to", () => {
+  const repos = [repo("ann", "lib/Code", false), repo("ann", "ann/app"), repo("bob", "bob/own", false)];
+  assert.equal(readOnly("https://github.com/LIB/code.git", repos, "ann"), true);
+  for (const r of ["github.com/ann/app", "github.com/bob/own", "github.com/elsewhere/repo", ""]) assert.equal(readOnly(r, repos, "ann"), false, r);
+});
+
+test("an account that can't do everything says with which repositories", () => {
+  const account = (access: "push" | "read" | "none" | "unknown") => ({ login: "bob", access, repos: ["ann/app", "ann/web"] });
+  assert.equal(accessNote(account("none")), "Can't see ann/app, ann/web");
+  assert.equal(accessNote(account("read"), "bob"), "bob can't push to ann/app, ann/web");
+  assert.equal(accessNote(account("push")), undefined);
+  assert.equal(accessNote(account("unknown")), undefined);
 });

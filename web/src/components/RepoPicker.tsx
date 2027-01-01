@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, ComboBox, ListBox, ListBoxItem, Popover } from "react-aria-components";
 import { api, errText, type EnvironmentRepo, type GitHubRepo } from "../lib/api";
-import { normalizeRepo, remoteRepo } from "../lib/environments";
+import { accountNote, normalizeRepo, readOnly, remoteRepo } from "../lib/environments";
 import { ComboInput } from "./ComboInput";
 import { SkeletonText } from "./Loading";
 import {
@@ -43,6 +43,19 @@ export function useGitHubRepos() {
 export type GitHubRepoList = ReturnType<typeof useGitHubRepos>;
 
 const keyOf = (r: GitHubRepo) => `${r.account} ${r.id}`;
+
+/** Whose repositories the dialog's list shows. */
+export function AccountNote({ github, account = "", from }: { github: GitHubRepoList; account?: string | undefined; from?: Parameters<typeof accountNote>[2] }) {
+  const lines = accountNote(account, github.accounts.length, from);
+  if (lines.length === 0) return null;
+  return (
+    <div className="text-ui-meta text-ink-3">
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
+  );
+}
 
 /** A repository: one an account can see, found by searching, or any Git URL. */
 export function RepoInput({
@@ -87,6 +100,7 @@ export function RepoInput({
       {typed === null && value.trim() && !remoteRepo(value) && (
         <p className="mt-1 text-ui-meta text-err">{github.connected ? "Pick a repository from the list, or paste its Git URL." : "That isn't a Git URL."}</p>
       )}
+      {readOnly(value, github.repos, account) && <p className="mt-1 text-ui-meta text-warn">Read only: {account} can&apos;t push to it</p>}
     </div>
   );
 }

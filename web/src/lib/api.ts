@@ -382,6 +382,8 @@ export interface EnvironmentGitHubAccount {
   main?: boolean;
   /** none: it can't see the repository; unknown: GitHub couldn't be asked. */
   access: "push" | "read" | "none" | "unknown";
+  /** For none, those it can't see; for read, those it can't push to. */
+  repos?: string[];
 }
 
 interface GitHubSignIn extends GitHubAccount {
