@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/webui"
 )
 
 // waitWindow waits for a window whose title or class holds $1.
@@ -20,6 +22,10 @@ const waitWindow = `window() {
 screen() {
   for i in $(seq 75); do xrandr | grep -qF "current $1" && return; sleep 0.2; done
   echo "the screen isn't $1:" >&2; xrandr >&2; return 1
+}
+named() {
+  for i in $(seq 75); do curl -fsS localhost:6080/manifest.json 2>/dev/null | grep -qF "\"name\":\"$1 · Hutch\"" && return; sleep 0.2; done
+  echo "the page isn't named $1:" >&2; curl -sS localhost:6080/manifest.json >&2; return 1
 }
 `
 
@@ -41,6 +47,8 @@ func TestDesktop(t *testing.T) {
 	id := "desktop-" + s.nonce
 	cleanupBox(t, id)
 	s.must("POST", "/v1/boxes", map[string]any{"id": id, "environment": e.ID}, nil)
+	inBox(t, id, waitWindow+"named "+id+fmt.Sprintf(`
+for f in favicon.ico icon-512.png; do curl -fsS localhost:6080/$f | sha256sum | grep -q %x; done`, sha256.Sum256(webui.Icon())))
 
 	inBox(t, id, waitWindow+`window xfce4-panel
 screen '1280 x 800'
@@ -61,6 +69,7 @@ agent-browser set viewport 1024 768
 screen '1024 x 768'
 agent-browser set viewport 800 2400
 screen '800 x 2400'
+test "$(agent-browser get title)" = "`+id+` · Hutch"
 agent-browser close`)
 	t.Log("the screen follows the viewer")
 
@@ -113,6 +122,7 @@ pkill chrome`)
 	if got := inBox(t, fork, opened); got != pid {
 		t.Errorf("in a fork the window's process is %s, was %s", got, pid)
 	}
+	inBox(t, fork, waitWindow+"named "+fork)
 	t.Log("a window is there after a wake, and in a fork")
 
 	inBox(t, fork, waitWindow+`pkill Xvfb; sleep 1
@@ -121,7 +131,8 @@ window xfce4-panel`)
 	remote(t, "hutchd", "box", "archive", fork)
 	mustCall(t, api.BoxWake, api.IDParams{ID: fork}, nil)
 	inBox(t, fork, waitWindow+`window xfce4-panel
-screen '1280 x 800'`)
+screen '1280 x 800'
+named `+fork)
 	t.Log("it's back after its X server dies, and after a cold boot")
 }
 

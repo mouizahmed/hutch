@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/webui"
 )
 
 const credentialsPrefix = "credentials/"
@@ -504,7 +506,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 			return errors.New("desktop = true needs an image with apt-get, like the default image, Debian or Ubuntu, and this one has none")
 		}
 		step(stdout, "install the desktop")
-		if err := s.runStep(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-ec", string(agents.Desktop)}}, stdout, stderr); err != nil {
+		if err := s.runStep(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-ec", string(agents.Desktop), "sh", base64.StdEncoding.EncodeToString(webui.Icon())}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install the desktop: %w", err)
 		}
 		if err := s.store.setDesktop(box); err != nil {

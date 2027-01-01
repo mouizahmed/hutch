@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"syscall"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
@@ -42,10 +43,20 @@ func desktopServices() []*service {
 		{"bus", desktopBus},
 		{"xfce", desktopXFCE},
 		{"selkies", desktopWait + fmt.Sprintf(`exec selkies --addr=127.0.0.1 --port=%d --enable-https=false --enable-basic-auth=false \
-  --audio-enabled=false --wayland=false --video-bitrate=20000`, guestproto.DesktopPort)},
+  --audio-enabled=false --wayland=false --video-bitrate=20000 --ui-title="$(hostname) · Hutch" \
+  --ui-icon=/etc/hutch/icon.png --ui-unfocused-image=/etc/hutch/icon.png --ui-show-logo=false`, guestproto.DesktopPort)},
 	} {
 		out = append(out, &service{name: "desktop: " + s.name, argv: []string{"/bin/sh", "-c", s.script}, uid: 1000,
 			env: []string{"XDG_RUNTIME_DIR=" + desktopRuntimeDir}, log: "/var/log/hutch/desktop-" + s.name + ".log"})
 	}
 	return out
+}
+
+// Selkies reads the box's name only as it starts, and init starts it again.
+func restartSelkies() {
+	for _, s := range initServices() {
+		if s.Name == "desktop: selkies" && s.PID > 0 {
+			syscall.Kill(-s.PID, syscall.SIGTERM)
+		}
+	}
 }

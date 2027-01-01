@@ -44,8 +44,12 @@ func identify(r guestproto.Restore, prev []byte) error {
 		}
 	}
 	if r.Hostname != "" {
+		was, _ := os.Hostname()
 		if err := setHostname(r.Hostname); err != nil {
 			return fmt.Errorf("set hostname: %w", err)
+		}
+		if was != r.Hostname {
+			restartSelkies()
 		}
 	}
 
