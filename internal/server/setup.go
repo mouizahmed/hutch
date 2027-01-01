@@ -656,11 +656,6 @@ func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Bo
 	}
 	// A version that has never run can start with this machine's guest.
 	p.FreshGuest = n.row.disk == diskVersion
-	from, err := s.store.meta(n.disk())
-	if err != nil {
-		return api.Box{}, err
-	}
-	n.meta.desktop = from.desktop
 	if n.row.own {
 		p.Store = s.boxStore(n.env.ID, n.meta.uid, "")
 		s.hostEnvironment(ctx, w, p.Store.Environment)

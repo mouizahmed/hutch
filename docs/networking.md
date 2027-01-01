@@ -44,7 +44,7 @@ The link is a preview link, and works like one: open it within two minutes, for 
 
 - **The lead's [tailnet](#reach-the-lead-over-your-tailnet) name**, when the tailnet gives it an HTTPS certificate. `hutch desktop` prefers it, as it needs no tunnel, and the console offers it when you opened the console over plain HTTP.
 - **An HTTPS reverse proxy**, for a console opened through one that passes [the preview ports](#preview-addresses) on. `hutch desktop` doesn't know of the proxy, so use the console's button.
-- **`http://<box>.localhost:<preview port>`**, through an SSH tunnel to a preview listener on the lead's loopback. `hutch desktop` prints the tunnel's command. Use Chrome, Edge or Firefox: Safari doesn't treat `localhost` over HTTP as secure.
+- **`http://<box>.localhost:<preview port>`**, through an SSH tunnel to a preview listener on the lead's loopback. `hutch desktop` prints the tunnel's command. Use Chrome, Edge or Firefox: whether Safari accepts such a name over HTTP depends on its version.
 
 With none of them, making the link fails with the code `needs_https`. The quickest fix is `hutch machine tailnet up`, on a tailnet with MagicDNS and HTTPS certificates on.
 
