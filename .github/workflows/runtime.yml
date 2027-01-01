@@ -223,7 +223,7 @@ jobs:
             settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestSetupNeverOpens|TestRefusals|TestGit)$' ;;
             builds-and-crashes) run='^(TestBuildSettings|TestCrashPoints)$' ;;
             environment-deletes) run='^TestEnvironmentDeletes$' ;;
-            ports) run='^TestPorts$' ;;
+            ports) run='^(TestPorts|TestDesktop|TestDesktopNeedsApt)$' ;;
             overlaps-*) run='^TestOverlaps$'; export HUTCH_TEST_SHARD="${PART#overlaps-}/3" ;;
             inputs) run='^TestInputs$' ;;
             snapshots) run='^(TestSnapshots|TestSnapshotBatchQueuesAndCancels|TestBadTemplateCanBeReplaced|TestReinstallSameBuild)$' ;;
