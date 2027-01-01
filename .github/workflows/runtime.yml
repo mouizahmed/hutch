@@ -220,7 +220,7 @@ jobs:
         run: |
           case $PART in
             ways-*) run='^TestContract$'; export HUTCH_TEST_SHARD="${PART#ways-}/4" ;;
-            settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestSetupNeverOpens|TestRefusals|TestGit)$' ;;
+            settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestSetupNeverOpens|TestRefusals|TestGit|TestAddRepository)$' ;;
             builds-and-crashes) run='^(TestBuildSettings|TestCrashPoints)$' ;;
             environment-deletes) run='^TestEnvironmentDeletes$' ;;
             ports) run='^(TestPorts|TestDesktop|TestDesktopNeedsApt)$' ;;

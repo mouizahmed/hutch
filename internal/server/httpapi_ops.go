@@ -24,7 +24,8 @@ func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/resume", s.withBoxAuth("exec", s.httpThreadResume))
 	mux.HandleFunc("POST /v1/boxes/{id}/resize", s.withBoxAuth("boxes:write", s.httpResizeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/move", s.withBoxAuth("boxes:write", s.httpMoveBox))
-	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.withRunningBox(s.httpBoxPR)))
+	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.withCheckout(s.httpBoxPR)))
+	mux.HandleFunc("POST /v1/boxes/{id}/repos", s.withBoxAuth("exec", s.withRunningBox(s.httpBoxRepoAdd)))
 	// The serial console is a root shell beside the guest agent, so it needs admin.
 	mux.HandleFunc("GET /v1/boxes/{id}/serial", s.withBoxAuthQuery("admin", s.httpSerialBox))
 }
@@ -223,7 +224,7 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		base = s.gitBase(r.Context(), id)
 	}
 	if base == "" {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s has no repository: only boxes created in an environment have one", id))
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s has no repository with a base branch to open a pull request against", id))
 		return
 	}
 	if strings.HasPrefix(base, "-") {

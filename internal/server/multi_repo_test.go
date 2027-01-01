@@ -476,7 +476,11 @@ func (v *repoVM) execIn(_ context.Context, raw json.RawMessage, conn net.Conn) e
 	if handed != nil {
 		handed(p)
 	}
-	c := exec.Command(p.Argv[0], p.Argv[1:]...)
+	args := make([]string, len(p.Argv))
+	for i, a := range p.Argv {
+		args[i] = strings.ReplaceAll(a, workspace, v.ws(p.ID))
+	}
+	c := exec.Command(args[0], args[1:]...)
 	c.Dir = strings.Replace(p.Dir, workspace, v.ws(p.ID), 1)
 	var stdout, stderr bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = &in, &stdout, &stderr

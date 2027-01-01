@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -413,9 +414,16 @@ func TestPRInAnotherRepository(t *testing.T) {
 	old := openCommandServer
 	t.Cleanup(func() { openCommandServer = old })
 	streams := v1Stream(t, answers{"GET /v1/environments/": map[string]any{"environment": api.Environment{ID: "env_000000000001", Slug: "app", Repos: []api.EnvironmentRepo{
-		{Repo: "github.com/acme/app", Path: "."}, {Repo: "github.com/acme/private", Path: "private"}}}}})
+		{Repo: "github.com/acme/app", Path: "."}, {Repo: "github.com/acme/private", Path: "private"}}}},
+		"GET /v1/boxes/work/git/status": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("repo") != "private" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = io.WriteString(w, `{"base":"dev","repos":[".","private"]}`)
+		}})
 	openCommandServer = func(context.Context) (*yamux.Session, error) { return testPeer(t, mux, streams), nil }
-	for _, args := range [][]string{{"pr", "work"}, {"pr", "work", "--repo", "private"}} {
+	for _, args := range [][]string{{"pr", "work"}, {"pr", "work", "--repo", "private"}, {"diff", "work", "--repo", "private"}} {
 		if _, err := runHutch(t, args...); err != nil {
 			t.Fatal(err)
 		}
@@ -425,7 +433,7 @@ func TestPRInAnotherRepository(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(ran) != 2 || ran[0].Dir != "/workspace" || ran[0].Argv[4] != "main" || ran[1].Dir != "/workspace/private" || ran[1].Argv[4] != "" {
+	if len(ran) != 3 || ran[0].Dir != "/workspace" || ran[0].Argv[4] != "main" || ran[1].Dir != "/workspace/private" || ran[1].Argv[4] != "dev" || ran[2].Dir != "/workspace/private" || ran[2].Argv[4] != "dev" {
 		t.Fatalf("ran %+v", ran)
 	}
 }

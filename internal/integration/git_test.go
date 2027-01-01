@@ -6,6 +6,7 @@ package integration
 // in its checkout (HUTCH-310). Each case is what one build leaves.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,58 @@ git merge -q theirs || true
 		})
 	}
 	j.finish(t)
+}
+
+// A repository added to a box, by itself or handed in by the lead, is still its
+// own after a sleep, a cold boot and a fork, and one cut off leaves nothing.
+func TestAddRepository(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", noAgents)
+	e := s.environment("add-repo", map[string]string{"hutch.toml": oneRepoSize + "\n[network]\negress = \"deny\"\n"})
+	e.mustPublish("")
+	for name, body := range map[string]map[string]any{"open": {}, "limited": {"environment": e.ID}} {
+		t.Run(name, func(t *testing.T) {
+			defer s.under(t)()
+			box := "repo-" + name + "-" + s.nonce
+			cleanupBox(t, box)
+			body["id"] = box
+			s.must("POST", "/v1/boxes", body, nil)
+			inBox(t, box, "touch /workspace/mine && cat /workspace/mine")
+			if _, err := s.cli("repo", "add", box, "github.com/octocat/Spoon-Knife:spoon"); err != nil {
+				t.Fatal(err)
+			}
+			inBox(t, box, "echo work > /workspace/spoon/work")
+			check := func(box, when string) {
+				t.Helper()
+				var st struct {
+					Branch, Base string
+					Repos        []string
+					Files        []struct{ Path string }
+				}
+				s.must("GET", "/v1/boxes/"+box+"/git/status?repo=spoon", nil, &st)
+				if st.Branch != "hutch/"+box || st.Base != "main" || !slices.Contains(st.Repos, "spoon") || len(st.Files) != 1 || st.Files[0].Path != "work" {
+					t.Errorf("%s: %+v", when, st)
+				}
+				if got := inBox(t, box, "ls -A /workspace | grep hutch-adding || true"); got != "" {
+					t.Errorf("%s: left %s", when, got)
+				}
+			}
+			check(box, "added")
+			if err := s.v1("POST", "/v1/boxes/"+box+"/repos", map[string]any{"repo": "github.com/octocat/no-such-repository"}, nil); err == nil {
+				t.Error("added a repository that isn't there")
+			}
+			check(box, "after one that failed")
+			s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil)
+			check(box, "after a sleep")
+			s.must("POST", "/v1/boxes/"+box+"/resize", map[string]any{"mem_mib": 1536}, nil)
+			check(box, "after a cold boot")
+			copied := box + "-copy"
+			cleanupBox(t, copied)
+			s.must("POST", "/v1/boxes/"+box+"/fork", map[string]any{"name": copied}, nil)
+			check(copied, "in a copy")
+			check(box, "beside its copy")
+		})
+	}
 }
 
 func TestBadTemplateCanBeReplaced(t *testing.T) {

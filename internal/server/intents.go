@@ -651,6 +651,7 @@ func (s *Server) settleConnected(ctx context.Context, w *workerConn, boxes []api
 }
 
 func (s *Server) settleLater(ctx context.Context, w *workerConn) {
+	s.clearCutOff(ctx, w)
 	moves, err := s.store.intents(intentMove)
 	if err != nil {
 		log.Printf("intents: %v", err)

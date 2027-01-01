@@ -426,8 +426,15 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/boxes/{id}/move": {
 		"post": {async: true, summary: "Move a box to another machine, warm or cold", query: []apiParam{streamParam}, body: ty[moveHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
+	"/v1/boxes/{id}/repos": {
+		"post": {
+			async: true, summary: "Clone a repository into a running box, on the box's branch",
+			description: "It is cloned as a new box's repositories are: with the box's GitHub account, and by the lead where the box's network doesn't reach the host. Nothing in the box is overwritten, and one that fails leaves nothing behind. GET /v1/boxes/{id}/git/status then lists it in repos.",
+			query:       withWake(streamParam), body: ty[boxRepoHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
+		},
+	},
 	"/v1/boxes/{id}/pr": {
-		"post": {summary: "Push the box's branch and open a pull request with gh (hutch pr)", query: withWake(), body: ty[prHTTPRequest](), resp: ty[prHTTPResponse](), other: map[int]string{http.StatusUnprocessableEntity: "Refused or gh failed: Error with exit_code, stdout and stderr"}},
+		"post": {summary: "Push the box's branch and open a pull request with gh (hutch pr)", query: gitQuery(), body: ty[prHTTPRequest](), resp: ty[prHTTPResponse](), other: map[int]string{http.StatusUnprocessableEntity: "Refused or gh failed: Error with exit_code, stdout and stderr"}},
 	},
 
 	"/v1/boxes/{id}/exec": {

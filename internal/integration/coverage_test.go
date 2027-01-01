@@ -49,7 +49,7 @@ var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers
 /v1/environments /v1/environments/{id}/repos /v1/environments/{id}/recipe/restore /v1/environments/{id}/recipe/import /v1/environments/{id}/template-box /v1/environments/{id}/templates/{version}/use
 /v1/environments/{id}/template-build /v1/environments/{id}/template-publish /v1/environments/{id}/doctor /v1/environments/{id}/apply-config
 /v1/environments/{id}/secrets/file /v1/providers /v1/providers/{provider}/oauth /v1/mcp/found/promote /v1/mcp/oauth/start /v1/mcp/oauth/{id}/complete
-/v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/exec
+/v1/boxes/{id}/wake /v1/boxes/{id}/sleep /v1/boxes/{id}/resize /v1/boxes/{id}/move /v1/boxes/{id}/pr /v1/boxes/{id}/repos /v1/boxes/{id}/exec
 /v1/boxes/{id}/run /v1/boxes/{id}/runs/{run}/stop /v1/boxes/{id}/threads /v1/boxes/{id}/threads/{n}/send /v1/boxes/{id}/threads/{n}/resume /v1/boxes/{id}/ports/{port}/shares
 /v1/boxes/{id}/workspace/mkdir /v1/boxes/{id}/workspace/rename /v1/boxes/{id}/git/apply /v1/boxes/{id}/git/worktrees /v1/boxes/{id}/git/worktrees/remove
 /v1/boxes/{id}/git/{op} /v1/operations/{id}/cancel /v1/operations/{id}/give-up /v1/gc /v1/config/validate /v1/github/oauth /v1/github/accounts /v1/github/accounts/{login}/main
@@ -63,10 +63,10 @@ hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box h
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back
 hutch_save_snapshot hutch_list_snapshots hutch_remove_snapshot
 hutch_update_environment hutch_remove_environment hutch_environment_secrets hutch_recipe_files hutch_template hutch_resize_box hutch_move_box
-hutch_box_network hutch_box_ports hutch_terminal hutch_git hutch_cancel_operation`)
+hutch_box_network hutch_box_ports hutch_terminal hutch_git hutch_add_repo hutch_cancel_operation`)
 
 var otherCommands = strings.Fields(`api attach auth command completion config console cp desktop diff doctor env events exec forward github help init local login ls
-machine mcp models move network notify operations pr preview profile resize rm runs send setup share shell sizes sleep snapshot ssh-config status template terminal user wake web webhook`)
+machine mcp models move network notify operations pr preview profile repo resize rm runs send setup share shell sizes sleep snapshot ssh-config status template terminal user wake web webhook`)
 
 func TestEveryWayIsCovered(t *testing.T) {
 	s := newSuite(t)

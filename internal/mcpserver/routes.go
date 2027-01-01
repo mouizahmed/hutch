@@ -254,6 +254,15 @@ func RouteTools() []RouteTool {
 				"model": str, "reasoning_effort": str, "provider": str, "autonomy": str, "dir": str, "message": str, "title": str},
 		},
 		{
+			Name: "hutch_add_repo",
+			Description: "Clone a repository into a running box, on the box's hutch/ branch, where hutch_git then finds it. Nothing in the box is overwritten. " +
+				"Returns an operation; follow it with hutch_get_operation. Requires exec scope; add_to_environment requires admin.",
+			Routes: map[string]string{"": "POST /v1/boxes/{box}/repos"},
+			properties: map[string]any{"box": str, "repo": prop("string", "Git URL, or host/owner/name."),
+				"path": prop("string", "Folder under /workspace, . for /workspace itself. Default: /workspace when that is empty, else a folder named after the repository."),
+				"ref":  prop("string", "Branch, tag or commit to start from; default: the default branch."), "add_to_environment": prop("boolean", "Add it to the box's environment too.")},
+		},
+		{
 			Name: "hutch_git",
 			Description: "Git in a box, and its pull request. Reads: status, diff, log, show, branches, stashes, stash-show, worktrees, pr. " +
 				"The rest change the checkout or push, and require exec scope; push is never forced. open-pr pushes the branch and opens a pull request.",

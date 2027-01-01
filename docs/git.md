@@ -10,9 +10,26 @@ An agent's work stays in its box until you decide where it goes: a pull request,
 
 Every box of an environment works on its own branch, `hutch/<box>`, checked out at `/workspace`. It starts from the environment's **base**: the repository's default branch, or `base` in `hutch.toml`. Agents commit as they go, with the name and email of the environment's [GitHub account](agents.md#github-accounts), or without one, yours from `hutch user sync` (an [isolated environment](templates.md#isolated-environments) gets neither).
 
-With [several repositories](templates.md#repositories), each is on `hutch/<box>` at its own path. The console's Git view and the [Git API](api-and-mcp.md#environments) pick one by that path, and `hutch pr <box> --repo <path>` opens that repository's pull request.
+With [several repositories](templates.md#repositories), each is on `hutch/<box>` at its own path. The console's Git view and the [Git API](api-and-mcp.md#repositories-of-a-box) pick one by that path, and `hutch diff`, `hutch pr` and `hutch local` take it as `--repo <path>`.
 
 Nothing leaves the box on its own. Pushing, fetching, and opening pull requests are each something you do; looking at the work never contacts a remote.
+
+## Add a repository to a box
+
+```sh
+hutch repo add <box> github.com/owner/repo
+hutch repo add <box> github.com/owner/repo:lib@dev   # at /workspace/lib, from the branch dev
+```
+
+This clones a repository into a running box, on the box's branch `hutch/<box>`, or use **Add repository** on the box's Git page. Without a path it goes to `/workspace` if that is empty, or to a directory named after it. It works in a box with no environment too.
+
+It's cloned as the box's other repositories were: with the box's GitHub account, and where the box's [network](networking.md) doesn't reach the host, by the machine's lead, which can only read public repositories. The box gets no login or network access it didn't have.
+
+Nothing in the box is overwritten. A path that isn't empty, is outside `/workspace`, or is inside another repository than the one at `/workspace` is refused, and a clone that fails or is canceled leaves nothing behind. A path deeper than one directory, like `libs/a`, has to be in the environment too.
+
+Only this box gets it, and copies made of this box. To have it in the environment's new boxes as well, pass `--add-to-environment`, then [rebuild the template](templates.md#repositories).
+
+A repository you or an agent clones by hand one directory below `/workspace` shows up in the same places.
 
 ## Review
 

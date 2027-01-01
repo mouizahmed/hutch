@@ -40,7 +40,7 @@ func TestGitReadsOnlyRead(t *testing.T) {
 			return sh(dir, "sh", "-c", diffScript(" --stat"), "sh", "main")
 		},
 		"hutch diff --json": func(t *testing.T, dir string) (string, error) {
-			d, err := boxDiff(t.Context(), execSession(t, dir), api.Box{ID: "b1", Base: "main"}, true)
+			d, err := boxDiff(t.Context(), execSession(t, dir), "b1", "/workspace", "main", true)
 			if err != nil {
 				return "", err
 			}

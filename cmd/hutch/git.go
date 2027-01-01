@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,28 +35,51 @@ func findBox(ctx context.Context, sess *yamux.Session, id string) (api.Box, erro
 	return api.Box{}, rpc.Errorf(rpc.NotFound, "no box %q", id)
 }
 
-func boxBranch(ctx context.Context, sess *yamux.Session, id string) (api.Box, error) {
-	b, err := findBox(ctx, sess, id)
-	if err == nil && b.Base == "" {
-		err = fmt.Errorf("%s has no repository: only boxes created in an environment have one", id)
+// boxRepository is the checkout at path in a box, where "" is the one at
+// /workspace or else its first, and the branch its changes are counted against.
+func boxRepository(ctx context.Context, sess *yamux.Session, id, path string) (b api.Box, dir, base string, err error) {
+	if b, err = findBox(ctx, sess, id); err != nil {
+		return b, "", "", err
 	}
-	return b, err
+	if path != "" {
+		path = filepath.ToSlash(filepath.Clean(path))
+	}
+	if b.Base != "" && (path == "" || path == api.RootPath) {
+		return b, boxRepoDir(api.RootPath), b.Base, nil
+	}
+	var st struct {
+		Base  string   `json:"base"`
+		Repos []string `json:"repos"`
+	}
+	if err := v1Do(ctx, sess, http.MethodGet, v1Path("boxes", id, "git", "status")+"?repo="+url.QueryEscape(path), nil, &st); err != nil {
+		return b, "", "", fmt.Errorf("%s has no repository at %q: %w", id, cmp.Or(path, api.RootPath), err)
+	}
+	if path == "" && len(st.Repos) > 0 {
+		path = st.Repos[0]
+	}
+	return b, boxRepoDir(path), st.Base, nil
 }
+
+const repoFlagHelp = "path of the repository under /workspace, in a box with several (default: the one at /workspace, else the first)"
 
 func gitCommands() []*cobra.Command {
 	var stat, asJSON bool
+	var diffRepo string
 	diff := &cobra.Command{
 		Use:     "diff <box>",
 		Short:   "Show a box's changes against its base, committed or not",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			b, err := boxBranch(ctx, sess, args[0])
+			b, dir, base, err := boxRepository(ctx, sess, args[0], diffRepo)
 			if err != nil {
 				return err
 			}
+			if base == "" {
+				return fmt.Errorf("the repository at %s in %s has no base branch on origin to compare with", dir, b.ID)
+			}
 			if asJSON {
-				d, err := boxDiff(ctx, sess, b, !stat)
+				d, err := boxDiff(ctx, sess, b.ID, dir, base, !stat)
 				if err != nil {
 					return err
 				}
@@ -69,7 +94,7 @@ func gitCommands() []*cobra.Command {
 			if term.IsTerminal(int(os.Stdout.Fd())) {
 				flags += " --color=always"
 			}
-			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace", Argv: []string{"sh", "-c", diffScript(flags), "sh", b.Base}}, os.Stdout, os.Stderr)
+			code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: dir, Argv: []string{"sh", "-c", diffScript(flags), "sh", base}}, os.Stdout, os.Stderr)
 			if err == nil && code != 0 {
 				err = exitError(code)
 			}
@@ -79,6 +104,8 @@ func gitCommands() []*cobra.Command {
 	diff.Flags().BoolVar(&stat, "stat", false, "only a summary per file")
 	diff.Flags().BoolVar(&asJSON, "json", false, "print as JSON: files with lines added and removed, untracked files, and the patch (not with --stat)")
 
+	diff.Flags().StringVar(&diffRepo, "repo", "", repoFlagHelp)
+
 	var prRepo string
 	pr := &cobra.Command{
 		Use:     "pr <box> [-- <gh pr create flags>]",
@@ -86,7 +113,7 @@ func gitCommands() []*cobra.Command {
 		GroupID: "boxes",
 		Args:    cobra.MinimumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			b, dir, base, err := prRepository(ctx, sess, args[0], prRepo)
+			b, dir, base, err := boxRepository(ctx, sess, args[0], prRepo)
 			if err != nil {
 				return err
 			}
@@ -100,7 +127,7 @@ func gitCommands() []*cobra.Command {
 			return err
 		}),
 	}
-	pr.Flags().StringVar(&prRepo, "repo", api.RootPath, "path of the repository under /workspace, in an environment with several")
+	pr.Flags().StringVar(&prRepo, "repo", "", repoFlagHelp)
 	return []*cobra.Command{diff, pr}
 }
 
@@ -119,32 +146,6 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" --fill "${@:2}"`
 
-// The branch a pull request goes to; "" for its default one.
-func prRepository(ctx context.Context, sess *yamux.Session, id, path string) (b api.Box, dir, base string, err error) {
-	if path = filepath.ToSlash(filepath.Clean(path)); path == api.RootPath {
-		b, err = boxBranch(ctx, sess, id)
-		return b, boxRepoDir(path), b.Base, err
-	}
-	if b, err = findBox(ctx, sess, id); err != nil {
-		return b, "", "", err
-	}
-	if b.Environment == "" {
-		return b, "", "", fmt.Errorf("%s was not created in an environment", id)
-	}
-	e, err := environmentFor(ctx, sess, b.Environment)
-	if err != nil {
-		return b, "", "", err
-	}
-	paths := make([]string, len(e.Repos))
-	for i, r := range e.Repos {
-		if r.Path == path {
-			return b, boxRepoDir(path), r.Ref, nil
-		}
-		paths[i] = r.Path
-	}
-	return b, "", "", fmt.Errorf("%s has no repository at %q: it has %s", e.Slug, path, cmp.Or(strings.Join(paths, ", "), "none"))
-}
-
 // Binary files count no lines.
 type diffFile struct {
 	Path    string `json:"path"`
@@ -161,14 +162,14 @@ type diffJSON struct {
 	Patch     string     `json:"patch,omitempty"`
 }
 
-func boxDiff(ctx context.Context, sess *yamux.Session, b api.Box, patch bool) (diffJSON, error) {
-	d := diffJSON{Box: b.ID, Base: b.Base, Files: []diffFile{}, Untracked: []string{}}
+func boxDiff(ctx context.Context, sess *yamux.Session, box, dir, baseBranch string, patch bool) (diffJSON, error) {
+	d := diffJSON{Box: box, Base: baseBranch, Files: []diffFile{}, Untracked: []string{}}
 	run := func(script string) (string, error) {
 		var out, errOut bytes.Buffer
-		code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace",
-			Argv: []string{"sh", "-c", boxgit.ReadOnlyShell + `base=$(git merge-base HEAD "origin/$1") && ` + script, "sh", b.Base}}, &out, &errOut)
+		code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir,
+			Argv: []string{"sh", "-c", boxgit.ReadOnlyShell + `base=$(git merge-base HEAD "origin/$1") && ` + script, "sh", baseBranch}}, &out, &errOut)
 		if err == nil && code != 0 {
-			err = fmt.Errorf("git in %s: exit %d: %s", b.ID, code, strings.TrimSpace(errOut.String()))
+			err = fmt.Errorf("git in %s: exit %d: %s", box, code, strings.TrimSpace(errOut.String()))
 		}
 		return out.String(), err
 	}

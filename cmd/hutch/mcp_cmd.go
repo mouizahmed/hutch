@@ -221,16 +221,18 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"box": str("Sandbox ID."),
-					"dir": str("Directory in the checkout (default: where hutch mcp runs)."),
+					"box":  str("Sandbox ID."),
+					"dir":  str("Directory in the checkout (default: where hutch mcp runs)."),
+					"repo": str("Repository folder under /workspace (default: the one at /workspace, else the first)."),
 				},
 				"required":             []string{"box"},
 				"additionalProperties": false,
 			},
 			Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
 				var args struct {
-					Box string `json:"box"`
-					Dir string `json:"dir"`
+					Box  string `json:"box"`
+					Dir  string `json:"dir"`
+					Repo string `json:"repo"`
 				}
 				if err := decode(raw, &args); err != nil {
 					return nil, err
@@ -248,7 +250,7 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 					return nil, err
 				}
 				var log bytes.Buffer
-				res, err := bringBack(ctx, sess, args.Box, args.Dir, &log)
+				res, err := bringBack(ctx, sess, args.Box, args.Repo, args.Dir, &log)
 				if err != nil {
 					return nil, fmt.Errorf("%w\n%s", err, log.String())
 				}

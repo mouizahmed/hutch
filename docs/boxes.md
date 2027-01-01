@@ -100,6 +100,10 @@ hutch console <box>               # its serial console, even when the box is bro
 
 Model requests from a box go through the keys proxy, which counts them per box and per login. `hutch status <box>` shows the counts, and `hutch status <box> --json` has them as `usage`: one entry per login with `requests`, `errors`, `input_tokens`, `output_tokens` and `last_used`. They count from when the machine started. `hutch auth usage` lists every box's.
 
+## Add a repository
+
+`hutch repo add <box> <repo>` clones another repository into a running box. See [add a repository to a box](git.md#add-a-repository-to-a-box).
+
 ## What a save or a sleep does to a command
 
 A command belongs to its box, not to the connection that started it. It ends when it finishes, its time limit passes, or whoever ran it cancels it or goes away, and the processes it was running end with it. This covers `hutch exec` and `hutch run`, `/v1` and MCP, detached commands, agent runs, `on-create.sh` and template builds.
