@@ -646,7 +646,7 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(linkBody), &linkRes)
 	_, previewPort, _ := net.SplitHostPort(previewServer.Listener.Addr().String())
-	previewHost := "fox-1.localhost:" + previewPort
+	previewHost := "5173.fox-1.localhost:" + previewPort
 	if !linkRes.SeparateOrigin || !strings.HasPrefix(linkRes.URL, "http://"+previewHost+"/_hutch_preview?code=pv_") {
 		t.Fatalf("expected separate preview origin URL, got %+v", linkRes)
 	}
@@ -673,7 +673,7 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	}
 
 	// Preview cookie works on preview origin...
-	pvReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+"/fox-1/5173/", nil)
+	pvReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+"/", nil)
 	pvReq.Host = previewHost
 	pvReq.AddCookie(pvCookie)
 	rPv, err := http.DefaultClient.Do(pvReq)
@@ -692,17 +692,17 @@ func TestHTTPWebConsoleSessionPreviewNetworkFork(t *testing.T) {
 	}
 	// The grant opens only the port it was issued for: not another port, not
 	// another box (audit 2026-12-09 S2).
-	for path, want := range map[string]int{"/fox-1/8080/": http.StatusUnauthorized, "/other-box/5173/": http.StatusForbidden} {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+path, nil)
-		req.Host = previewHost
+	for _, name := range []string{"8080.fox-1", "5173.other-box"} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+"/", nil)
+		req.Host = name + ".localhost:" + previewPort
 		req.AddCookie(pvCookie)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Fatalf("preview grant for fox-1/5173 opened %s: %d", path, resp.StatusCode)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("preview grant for fox-1/5173 opened %s: %d", name, resp.StatusCode)
 		}
 	}
 	// On the console origin, a preview is sandboxed into an opaque origin (S3).

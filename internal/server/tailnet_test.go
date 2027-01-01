@@ -256,7 +256,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	expect(do(http.MethodGet, tsHost, "/", nil), http.StatusOK, "console by MagicDNS name")
 	// Previews have their own origin on the node too.
 	expect(do(http.MethodGet, net.JoinHostPort(st.DNSName, "7421"), "/_hutch_preview?code=pv_bad", nil), http.StatusUnauthorized, "preview exchange by MagicDNS name")
-	// And a box's preview has a port of its own there.
+	// And a box port's preview has a port of its own there.
 	if err := s.store.ensureWorker("w1", "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			s.HTTPHandler().ServeHTTP(w, req.WithContext(rctx))
-			want := `"preview_origin":"https://` + boxURL.Host + `"`
+			want := `"preview_origin":"https://` + boxURL.Hostname() + `:7501"`
 			if certErr != nil {
 				want = `"needs_https"`
 			}

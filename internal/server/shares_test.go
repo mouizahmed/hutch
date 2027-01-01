@@ -44,7 +44,8 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 		}
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			// As Selkies does with Host, and code-server with X-Forwarded-Host first.
-			if o := r.Header.Get("Origin"); o != "" && (o != "http://"+r.Host || o != "http://"+cmp.Or(r.Header.Get("X-Forwarded-Host"), r.Host)) {
+			// Next takes localhost and not 127.0.0.1.
+			if o := r.Header.Get("Origin"); o != "" && (!strings.HasPrefix(o, "http://localhost:") || o != "http://"+r.Host || o != "http://"+cmp.Or(r.Header.Get("X-Forwarded-Host"), r.Host)) {
 				http.Error(w, "app refused Origin "+o, http.StatusForbidden)
 				return
 			}
@@ -63,6 +64,7 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 		}
 		http.SetCookie(w, &http.Cookie{Name: shareCookieName, Value: "evil", Path: "/"})
 		w.Header().Set("X-Seen-Query", r.URL.RawQuery)
+		w.Header().Set("X-Seen-URI", r.RequestURI)
 		_, _ = io.WriteString(w, "served "+r.Header.Get("X-Forwarded-Prefix")+" "+r.URL.Path)
 	}))
 	t.Cleanup(guestApp.Close)

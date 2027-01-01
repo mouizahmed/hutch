@@ -127,12 +127,11 @@ func tabs(t *testing.T) *http.Client {
 	}}}
 }
 
-// open follows a preview link and returns the box's origin.
+// open follows a preview link and returns the preview's origin.
 func (r *previewRig) open(t *testing.T, b *http.Client, token, box string, port int, host string) string {
 	t.Helper()
 	res := r.link(t, token, box, port, host)
-	want := fmt.Sprintf("served /%s/%d /", box, port)
-	if code, body := get(t, b, res.URL); code != http.StatusOK || body != want {
+	if code, body := get(t, b, res.URL); code != http.StatusOK || body != "served  /" {
 		t.Fatalf("open %s:%d = %d %q", box, port, code, body)
 	}
 	return res.PreviewOrigin
@@ -167,61 +166,97 @@ func portOf(t *testing.T, origin string) int {
 	return p
 }
 
-// Each box has a port of its own, which serves only it and takes only its
-// grant; two boxes, and two ports of one, work in one browser at once.
-func TestPreviewPortPerBox(t *testing.T) {
+// Each box port has an address of its own, which serves only it, at the root, and
+// takes only its grant; all of them work in one browser at once.
+func TestPreviewPortPerBoxPort(t *testing.T) {
 	lo, hi := freePorts(t, 6)
 	r := newPreviewRig(t, t.TempDir(), lo, hi)
 	b := tabs(t)
 	a := r.open(t, b, r.admin, "box-a", 3000, lead)
+	a4 := r.open(t, b, r.admin, "box-a", 4000, lead)
 	bb := r.open(t, b, r.admin, "box-b", 3000, lead)
-	if a == bb || !strings.HasPrefix(a, "http://"+lead+":") || portOf(t, a) < lo || portOf(t, a) > hi {
-		t.Fatalf("origins %s and %s, want one each in %d-%d", a, bb, lo, hi)
+	if a == a4 || a == bb || a4 == bb || !strings.HasPrefix(a, "http://"+lead+":") || portOf(t, a) < lo || portOf(t, a) > hi {
+		t.Fatalf("origins %s, %s and %s, want one each in %d-%d", a, a4, bb, lo, hi)
 	}
-	if again := r.open(t, b, r.admin, "box-a", 4000, lead); again != a {
-		t.Fatalf("box-a's ports are on %s and %s", a, again)
+	if again := r.open(t, b, r.admin, "box-a", 3000, lead); again != a {
+		t.Fatalf("box-a's port 3000 is on %s and %s", a, again)
 	}
-	for _, u := range []string{a + "/box-a/3000/", a + "/box-a/4000/", bb + "/box-b/3000/"} {
-		expectStatus(t, b, u, http.StatusOK)
+	for _, u := range []string{a, a4, bb} {
+		expectStatus(t, b, u+"/src/main.js", http.StatusOK)
 	}
-	expectStatus(t, b, a+"/box-b/3000/", http.StatusForbidden)
-	expectStatus(t, b, bb+"/box-a/3000/", http.StatusForbidden)
-	expectStatus(t, b, a+"/box-a/5000/", http.StatusUnauthorized)
-	// The shared listener takes no preview grant under a plain address.
+	// The shared listener has no preview under a plain address.
 	_, shared, _ := net.SplitHostPort(r.s.previewListen)
-	expectStatus(t, b, "http://"+lead+":"+shared+"/box-a/3000/", http.StatusUnauthorized)
+	expectStatus(t, b, "http://"+lead+":"+shared+"/", http.StatusUnauthorized)
 
-	// box-a's grant under box-b's cookie name opens nothing.
-	other := tabs(t)
-	u, _ := url.Parse(bb)
-	other.Jar.SetCookies(u, []*http.Cookie{{Name: previewCookiePrefix + "box-b_3000", Value: cookieValue(t, b, a, "/", previewCookiePrefix+"box-a_3000")}})
-	expectStatus(t, other, bb+"/box-b/3000/", http.StatusUnauthorized)
-	// A code is for its own box's address.
-	res := r.link(t, r.admin, "box-a", 3000, lead)
-	expectStatus(t, tabs(t), strings.Replace(res.URL, a, bb, 1), http.StatusUnauthorized)
+	// Another address's grant opens nothing, as it is or under the right name.
+	for from, name := range map[string]string{a4: "box-a_4000", bb: "box-b_3000"} {
+		grant := cookieValue(t, b, from, "/", previewCookiePrefix+name)
+		for _, as := range []string{name, "box-a_3000"} {
+			other := tabs(t)
+			u, _ := url.Parse(a)
+			other.Jar.SetCookies(u, []*http.Cookie{{Name: previewCookiePrefix + as, Value: grant}})
+			expectStatus(t, other, a+"/", http.StatusUnauthorized)
+		}
+		// A code is for its own address.
+		res := r.link(t, r.admin, "box-a", 3000, lead)
+		expectStatus(t, tabs(t), strings.Replace(res.URL, a, from, 1), http.StatusUnauthorized)
+	}
 }
 
-// Through a tunnel a box has a name of its own on the one preview port.
+// Through a tunnel a box port has a name of its own on the one preview port.
 func TestPreviewNamesOnLoopback(t *testing.T) {
 	lo, hi := freePorts(t, 2)
 	r := newPreviewRig(t, t.TempDir(), lo, hi)
 	b := tabs(t)
 	_, shared, _ := net.SplitHostPort(r.s.previewListen)
 	a := r.open(t, b, r.admin, "box-a", 3000, "localhost")
+	a4 := r.open(t, b, r.admin, "box-a", 4000, "localhost")
 	bb := r.open(t, b, r.admin, "box-b", 3000, "127.0.0.1")
-	if a != "http://box-a.localhost:"+shared || bb != "http://box-b.localhost:"+shared {
-		t.Fatalf("origins %s and %s", a, bb)
+	if a != "http://3000.box-a.localhost:"+shared || a4 != "http://4000.box-a.localhost:"+shared || bb != "http://3000.box-b.localhost:"+shared {
+		t.Fatalf("origins %s, %s and %s", a, a4, bb)
 	}
-	expectStatus(t, b, a+"/box-a/3000/", http.StatusOK)
-	expectStatus(t, b, bb+"/box-b/3000/", http.StatusOK)
-	expectStatus(t, b, a+"/box-b/3000/", http.StatusForbidden)
-	expectStatus(t, b, "http://127.0.0.1:"+shared+"/box-a/3000/", http.StatusUnauthorized)
+	for _, u := range []string{a, a4, bb} {
+		expectStatus(t, b, u+"/src/main.js", http.StatusOK)
+	}
+	cookie := &http.Cookie{Name: previewCookiePrefix + "box-a_3000", Value: cookieValue(t, b, a, "/", previewCookiePrefix+"box-a_3000")}
+	for _, host := range []string{"4000.box-a.localhost", "3000.box-b.localhost", "box-a.localhost", "3000.localhost", "03000.box-a.localhost", "x.3000.box-a.localhost", "127.0.0.1"} {
+		other := tabs(t)
+		u, _ := url.Parse("http://" + host + ":" + shared + "/")
+		other.Jar.SetCookies(u, []*http.Cookie{cookie})
+		expectStatus(t, other, u.String(), http.StatusUnauthorized)
+	}
 	if n := len(r.s.boxPorts); n != 0 {
 		t.Errorf("%d box ports opened for names", n)
 	}
-	for _, box := range []string{"a-", "xn--a"} {
-		if l := previewLabel(box); !strings.HasPrefix(l, "box_") {
-			t.Errorf("%q has the label %q", box, l)
+	for box, want := range map[string]string{"a-": "80.a_.localhost", "xn--a": "80.xn__a.localhost", "xn--": "80.xn__.localhost", "a--b": "80.a--b.localhost"} {
+		at := boxPort{box, 80}
+		name := previewName(at)
+		got, ok, err := r.s.previewAt(&http.Request{Host: name}, 0)
+		if name != want || got != at || !ok || err != nil {
+			t.Errorf("%q has the name %q, which is %+v, %v, %v", box, name, got, ok, err)
+		}
+	}
+}
+
+// An app gets its paths as the browser sent them, and its own WebSocket at any.
+func TestPreviewPathsAreTheApps(t *testing.T) {
+	lo, hi := freePorts(t, 1)
+	r := newPreviewRig(t, t.TempDir(), lo, hi)
+	b := tabs(t)
+	b.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res := r.link(t, r.admin, "box-a", 3000, lead)
+	expectStatus(t, b, res.URL, http.StatusFound)
+	for _, path := range []string{"/", "/a//b", "//a", "/a/../b", "/@scope%2Fpkg", "/_s/a/box-b/3000/", "/_hutch_share", "/_hutch_waker"} {
+		u, _ := url.Parse(res.PreviewOrigin)
+		u.Path, _ = url.PathUnescape(path)
+		u.RawPath = path
+		resp, err := b.Do(&http.Request{Method: http.MethodGet, URL: u, Header: http.Header{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("X-Seen-URI"); resp.StatusCode != http.StatusOK || got != path {
+			t.Errorf("%s = %d, and the app got %q", path, resp.StatusCode, got)
 		}
 	}
 }
@@ -251,7 +286,7 @@ func TestPreviewPortKept(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	expectStatus(t, b, a+"/box-a/3000/", http.StatusOK)
+	expectStatus(t, b, a+"/", http.StatusOK)
 
 	r.closePorts()
 	r.api.Close()
@@ -271,7 +306,7 @@ func TestPreviewPortKept(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	expectStatus(t, b, a+"/box-a/3000/", http.StatusOK)
+	expectStatus(t, b, a+"/", http.StatusOK)
 	next := r.link(t, r.admin, "box-b", 3000, lead)
 	if portOf(t, next.PreviewOrigin) == portOf(t, bb) || next.Note != "" {
 		t.Fatalf("the new box-b got %s (%q); the removed one had %s", next.PreviewOrigin, next.Note, bb)
@@ -286,7 +321,7 @@ func TestPreviewPortKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	if failed := r.s.restoreBoxPorts(nil); failed["box-a"] == nil {
+	if failed := r.s.restoreBoxPorts(nil); failed[boxPort{"box-a", 3000}] == nil {
 		t.Fatalf("restore with box-a's port taken: %v", failed)
 	}
 	moved := r.link(t, r.admin, "box-a", 3000, lead)
@@ -380,14 +415,14 @@ func TestPreviewGrantEnds(t *testing.T) {
 			b := tabs(t)
 			a := r.open(t, b, tok.Secret, "box-a", 3000, lead)
 			cookie := previewCookiePrefix + "box-a_3000"
-			open, err := socket(t, a, "/box-a/3000/ws", cookie+"="+cookieValue(t, b, a, "/", cookie))
+			open, err := socket(t, a, "/ws", cookie+"="+cookieValue(t, b, a, "/", cookie))
 			if err != nil {
 				t.Fatal(err)
 			}
 			end(t, r, tok.Token.ID)
 			open.ended(t, "the preview's WebSocket")
 			// A removed box's port closes, so there may be nothing to answer.
-			if resp, err := b.Get(a + "/box-a/3000/"); err == nil {
+			if resp, err := b.Get(a + "/"); err == nil {
 				resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
 					t.Error("a new request still gets the box")
@@ -424,13 +459,13 @@ func TestPreviewGrantEndsWithTailscaleAccess(t *testing.T) {
 		t.Fatalf("open = %d %s", code, body)
 	}
 	cookie := previewCookiePrefix + "box-a_3000"
-	open, err := socket(t, res.PreviewOrigin, "/box-a/3000/ws", cookie+"="+cookieValue(t, b, res.PreviewOrigin, "/", cookie))
+	open, err := socket(t, res.PreviewOrigin, "/ws", cookie+"="+cookieValue(t, b, res.PreviewOrigin, "/", cookie))
 	if err != nil {
 		t.Fatal(err)
 	}
 	config(`["bob@example.com"]`)
 	open.ended(t, "the preview's WebSocket")
-	expectStatus(t, b, res.PreviewOrigin+"/box-a/3000/", http.StatusUnauthorized)
+	expectStatus(t, b, res.PreviewOrigin+"/", http.StatusUnauthorized)
 }
 
 // What another page sends is refused, and a preview goes only where its link
@@ -446,7 +481,7 @@ func TestPreviewRefusesOtherPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/box-a/3000/" ||
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" ||
 		resp.Header.Get("Referrer-Policy") != "no-referrer" || resp.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("exchange = %d %v", resp.StatusCode, resp.Header)
 	}
@@ -455,7 +490,7 @@ func TestPreviewRefusesOtherPages(t *testing.T) {
 	cookie := name + "=" + cookieValue(t, b, a, "/", name)
 	do := func(hdr, value string) *http.Response {
 		t.Helper()
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, a+"/box-a/3000/", nil)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, a+"/", nil)
 		req.Header.Set(hdr, value)
 		resp, err := b.Do(req)
 		if err != nil {
@@ -475,7 +510,7 @@ func TestPreviewRefusesOtherPages(t *testing.T) {
 	if got := do("Service-Worker", "script"); got.StatusCode != http.StatusForbidden {
 		t.Errorf("a service worker's script = %d, want 403", got.StatusCode)
 	}
-	if _, err := socket(t, a, "/box-a/3000/ws", cookie, "Origin", "http://"+lead+":1"); err == nil {
+	if _, err := socket(t, a, "/ws", cookie, "Origin", "http://"+lead+":1"); err == nil {
 		t.Error("another page's WebSocket was let in")
 	}
 }
@@ -518,9 +553,9 @@ func TestPreviewHTTPAndTLSOnOnePort(t *testing.T) {
 	if c := resp.Cookies(); len(c) != 1 || c[0].Name != "__Host-"+previewCookiePrefix+"box-a_3000" || !c[0].Secure {
 		t.Fatalf("cookies over HTTPS: %v", c)
 	}
-	expectStatus(t, b, at("https")+"/box-a/3000/", http.StatusOK)
-	expectStatus(t, plain, at("http")+"/box-a/3000/", http.StatusUnauthorized)
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, at("http")+"/box-a/3000/", nil)
+	expectStatus(t, b, at("https")+"/", http.StatusOK)
+	expectStatus(t, plain, at("http")+"/", http.StatusUnauthorized)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, at("http")+"/", nil)
 	req.AddCookie(resp.Cookies()[0])
 	got, err := plain.Do(req)
 	if err != nil {
@@ -558,9 +593,9 @@ func TestSharesOfTwoBoxesInOneBrowser(t *testing.T) {
 		expectStatus(t, b, origin+p, http.StatusUnauthorized)
 	}
 	expectStatus(t, tabs(t), origin+bb, http.StatusUnauthorized)
-	// A box's .localhost name serves no other box's share.
+	// A preview's name serves no share.
 	_, port, _ := net.SplitHostPort(r.s.previewListen)
-	expectStatus(t, tabs(t), strings.Replace(sa.URL, origin, "http://box-b.localhost:"+port, 1), http.StatusForbidden)
+	expectStatus(t, tabs(t), strings.Replace(sa.URL, origin, "http://3000.box-a.localhost:"+port, 1), http.StatusUnauthorized)
 
 	openA, openB := connect(a), connect(bb)
 	if code, body := r.call(t, r.admin, http.MethodDelete, "/v1/boxes/box-b/shares/"+sb.Share.ID, ""); code != http.StatusOK {
@@ -590,7 +625,7 @@ func TestAppChecksWebSocketOrigin(t *testing.T) {
 		hdr                []string
 		foreign            string
 	}{
-		{"preview", preview, "/box-a/3000/", []string{"Cookie", previewCookieName + "=" + cookieValue(t, b, preview, "/", previewCookieName)}, "refused as a request from another page"},
+		{"preview", preview, "/", []string{"Cookie", previewCookieName + "=" + cookieValue(t, b, preview, "/", previewCookieName)}, "refused as a request from another page"},
 		{"share", r.preview.URL, share, []string{"Cookie", shareCookieName + "=" + cookieValue(t, b, r.preview.URL, share, shareCookieName)}, "refused as a request from another page"},
 		{"v1 token", r.api.URL, v1, []string{"Authorization", "Bearer " + r.admin}, "app refused Origin "},
 		{"v1 cookie", r.api.URL, v1, []string{"Cookie", sessionCookieName + "=" + r.admin}, "origin_forbidden"},
@@ -614,10 +649,6 @@ func TestAppChecksWebSocketOrigin(t *testing.T) {
 				t.Errorf("%s, Origin %s: %v, want %q", way.name, origin, err, way.foreign)
 			}
 		}
-		// Next's dev server gets the origin the browser sent.
-		if err := dial("_next/webpack-hmr", own); err == nil || !strings.Contains(err.Error(), "app refused Origin "+own) {
-			t.Errorf("%s, Next's socket: %v, want the browser's origin", way.name, err)
-		}
 	}
 }
 
@@ -630,7 +661,7 @@ func TestTokenInQueryIsTheAppsOnPreviews(t *testing.T) {
 	preview := r.open(t, b, r.admin, "box-a", 3000, lead)
 	share := openShare(t, b, r.share(t, "box-a", 3000, "").URL)
 	for u, want := range map[string]string{
-		preview + "/box-a/3000/?token=apps":                        "token=apps",
+		preview + "/?token=apps":                                   "token=apps",
 		r.preview.URL + share + "?token=apps":                      "token=apps",
 		r.api.URL + "/v1/boxes/box-a/ports/3000/?token=" + r.admin: "",
 	} {
@@ -652,7 +683,7 @@ func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
 	r := newPreviewRig(t, t.TempDir(), lo, hi)
 	b := tabs(t)
 	a := r.open(t, b, r.admin, "box-a", 3000, lead)
-	r.open(t, b, r.admin, "box-a", 6080, lead)
+	desktop := r.open(t, b, r.admin, "box-a", 6080, lead)
 	name := previewCookiePrefix + "box-a_3000"
 	cookie := name + "=" + cookieValue(t, b, a, "/", name)
 	b.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -687,11 +718,11 @@ func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
 			t.Fatalf("wakes = %d, want %d", got, want)
 		}
 	}
-	page := a + "/box-a/3000/app?q=1&wake=1"
+	page := a + "/app?q=1&wake=1"
 	sleep()
 
 	for _, req := range [][]string{
-		{http.MethodGet, a + "/box-a/3000/"},
+		{http.MethodGet, a + "/"},
 		{http.MethodGet, page},
 		{http.MethodGet, page, "X-Hutch-Wake", "1"},
 		{http.MethodGet, page, "Accept", "text/html", "Sec-Fetch-Mode", "cors"},
@@ -702,31 +733,35 @@ func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
 			t.Errorf("%v = %d %q, want the box_asleep refusal", req, resp.StatusCode, body)
 		}
 	}
-	if _, err := socket(t, a, "/box-a/3000/ws", cookie); err == nil {
+	if _, err := socket(t, a, "/ws", cookie); err == nil {
 		t.Error("a WebSocket reached the sleeping box")
 	}
 	resp, body := do(http.MethodGet, page, "Accept", "text/html,*/*", "Sec-Fetch-Mode", "navigate")
-	action := `action="/_hutch_wake/box-a/3000/app?q=1&amp;wake=1"`
+	action := `action="/_hutch_wake/app?q=1&amp;wake=1"`
 	if resp.StatusCode != http.StatusConflict || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
 		resp.Header.Get("Referrer-Policy") != "same-origin" || !strings.Contains(body, "box-a is asleep") || !strings.Contains(body, action) {
 		t.Fatalf("page load = %d %v %q", resp.StatusCode, resp.Header, body)
 	}
 	// A desktop's open viewer reloads on a 401, and so gets the asleep page.
-	if resp, body := do(http.MethodGet, a+"/box-a/6080/api/status"); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"box_asleep"`) {
+	if resp, body := do(http.MethodGet, desktop+"/api/status"); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"box_asleep"`) {
 		t.Errorf("the desktop's background request = %d %q", resp.StatusCode, body)
 	}
-	if resp, _ := do(http.MethodHead, a+"/box-a/6080/"); resp.StatusCode != http.StatusUnauthorized {
+	if resp, _ := do(http.MethodHead, desktop+"/"); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("the viewer's probe = %d", resp.StatusCode)
 	}
-	if resp, body := do(http.MethodGet, a+"/box-a/6080/", "Accept", "text/html", "Sec-Fetch-Mode", "navigate"); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "box-a is asleep") {
+	if resp, body := do(http.MethodGet, desktop+"/", "Accept", "text/html", "Sec-Fetch-Mode", "navigate"); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "box-a is asleep") {
 		t.Errorf("the desktop's page load = %d %q", resp.StatusCode, body)
 	}
-	button := a + "/_hutch_wake/box-a/3000/app?q=1&wake=1"
+	button := a + "/_hutch_wake/app?q=1&wake=1"
 	if resp, _ := do(http.MethodPost, button, "Origin", "http://"+lead+":1"); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("another page's wake = %d, want 403", resp.StatusCode)
 	}
 	if resp, _ := do(http.MethodGet, button); resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("reopening the button's address = %d", resp.StatusCode)
+	}
+	// The way back from it is never to another site.
+	if resp, _ := do(http.MethodGet, a+"/_hutch_wake//evil.example/x"); resp.StatusCode != http.StatusSeeOther || strings.HasPrefix(resp.Header.Get("Location"), "//") {
+		t.Errorf("waking at //evil.example = %d %v", resp.StatusCode, resp.Header)
 	}
 	// A dial for a request let through just before the box slept.
 	if c, err := r.s.dialBoxPort(context.WithValue(t.Context(), noWakeKey{}, true), "box-a", 3000); err == nil {
@@ -745,7 +780,7 @@ func TestPreviewLeavesASleepingBoxAsleep(t *testing.T) {
 	setMachine(t, r.s, fmt.Sprintf("api.preview_ports = \"%d-%d\"\n", lo, hi))
 
 	resp, _ = do(http.MethodPost, button, "Origin", a)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/box-a/3000/app?q=1&wake=1" {
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/app?q=1&wake=1" {
 		t.Fatalf("button = %d %v", resp.StatusCode, resp.Header)
 	}
 	wakes(1)

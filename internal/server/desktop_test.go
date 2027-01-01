@@ -132,8 +132,8 @@ func TestDesktopLink(t *testing.T) {
 	}{
 		{"plain HTTP", "http://" + lead + ":7420", "127.0.0.1", false, ""},
 		{"an HTTPS proxy", "https://" + lead, "127.0.0.1", false, fmt.Sprintf("https://%s:%d", lead, lo)},
-		{"a tunnel", "http://localhost:7420", "127.0.0.1", false, "http://box-a.localhost:" + loopback},
-		{"the CLI, with previews on loopback", "http://localhost", "127.0.0.1", true, "http://box-a.localhost:" + loopback},
+		{"a tunnel", "http://localhost:7420", "127.0.0.1", false, "http://6080.box-a.localhost:" + loopback},
+		{"the CLI, with previews on loopback", "http://localhost", "127.0.0.1", true, "http://6080.box-a.localhost:" + loopback},
 		{"the CLI, with previews on an address", "http://localhost", lead, true, ""},
 	} {
 		// The box's port is open already, on an address this machine has.
@@ -144,7 +144,7 @@ func TestDesktopLink(t *testing.T) {
 	}
 
 	link, _, _ := over("http://localhost:7420", "127.0.0.1", false)
-	if code, body := get(t, tabs(t), link.URL); code != http.StatusOK || body != "served /box-a/6080 /" {
+	if code, body := get(t, tabs(t), link.URL); code != http.StatusOK || body != "served  /" {
 		t.Errorf("opened, it's %d %s", code, body)
 	}
 	ask := func(box string) (int, string) {
@@ -156,7 +156,7 @@ func TestDesktopLink(t *testing.T) {
 	if code, body := ask("box-b"); code != http.StatusConflict || !strings.Contains(body, `"no_desktop"`) {
 		t.Errorf("a box without one: %d %s", code, body)
 	}
-	if got, err := mcpTool(t, r.s, &api.APIToken{Scopes: []string{"admin"}}, "hutch_box_ports", map[string]any{"box": "box-a", "desktop": true}); err != nil || !strings.Contains(got, "http://box-a.localhost:"+loopback) {
+	if got, err := mcpTool(t, r.s, &api.APIToken{Scopes: []string{"admin"}}, "hutch_box_ports", map[string]any{"box": "box-a", "desktop": true}); err != nil || !strings.Contains(got, "http://6080.box-a.localhost:"+loopback) {
 		t.Errorf("MCP: %s, %v", got, err)
 	}
 	if err := r.s.store.setBoxNetwork("box-a", keys.EgressOpen, nil, api.InboundLocked); err != nil {

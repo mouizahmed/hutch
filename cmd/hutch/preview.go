@@ -77,7 +77,7 @@ func printPreviewLink(ctx context.Context, sess *yamux.Session, path string, asJ
 	host := link.Hostname()
 	loopback := host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback()
 	if target := machineTarget(); target != "" && loopback {
-		// The other machine needn't resolve <box>.localhost.
+		// The other machine needn't resolve <port>.<box>.localhost.
 		if strings.HasSuffix(host, ".localhost") {
 			host = "localhost"
 		}
