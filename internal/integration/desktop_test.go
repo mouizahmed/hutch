@@ -512,6 +512,10 @@ sudo apt-get check
 named `
 			inBox(t, id, works+id)
 			driveDesktop(t, id)
+			// This box has only what the install brought for it to start again.
+			inBox(t, id, `old=$(pgrep -x xfwm4); kill -KILL $old
+for i in $(seq 75); do sleep 0.2; now=$(pgrep -x xfwm4) && [ "$now" != "$old" ] && break; done
+sleep 2; pgrep -x xfwm4 >/dev/null || { echo "no window manager after a crash" >&2; exit 1; }`)
 			s.must("POST", "/v1/boxes/"+id+"/sleep", nil, nil)
 			s.must("POST", "/v1/boxes/"+id+"/wake", nil, nil)
 			if got := inBox(t, id, works+id+"\n"+running); !strings.HasSuffix(got, "\n"+pid) {

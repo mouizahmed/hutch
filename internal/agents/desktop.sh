@@ -46,7 +46,7 @@ get cua.tar.gz "trycua/cua/releases/download/cua-driver-rs-v0.91.1/cua-driver-rs
 tar -xzf $dir/cua.tar.gz --no-same-owner -C /usr/local/bin cua-driver
 apt="env DEBIAN_FRONTEND=noninteractive apt-get -y -o Acquire::Retries=3 -o DPkg::Lock::Timeout=240 -o Dir::State::lists=$dir/lists -o Dir::Cache=$dir"
 install="$apt install -f --no-install-recommends xfce4 xfce4-terminal mousepad dbus at-spi2-core x11-xserver-utils \
-xdg-utils adwaita-icon-theme xprintidle fonts-dejavu-core libgl1-mesa-dri $dir/selkies.deb"
+xdg-utils adwaita-icon-theme xprintidle fonts-dejavu-core libgl1 libgl1-mesa-dri $dir/selkies.deb"
 # What a power cut left half done, here or in someone else's install.
 dpkg --configure -a || true
 $apt update
