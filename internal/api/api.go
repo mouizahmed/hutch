@@ -610,8 +610,9 @@ type Box struct {
 	Withheld []ConfigSetting `json:"withheld,omitempty"`
 	// Warnings are what failed or was skipped when it was set up. They stay
 	// with its disk: a copy or a template version of it has them too.
-	Warnings []string `json:"warnings,omitempty" doc:"What failed or was skipped when the box was set up, like a failed on-create.sh. The box is usable. They stay until the box is removed, and a copy of it has them too"`
-	Desktop  bool     `json:"desktop,omitempty" doc:"Whether it has a desktop to open, from its template's desktop = true or added to it"`
+	Warnings     []string `json:"warnings,omitempty" doc:"What failed or was skipped when the box was set up, like a failed on-create.sh. The box is usable. They stay until the box is removed, and a copy of it has them too"`
+	Desktop      bool     `json:"desktop,omitempty" doc:"Whether it has a desktop to open, from its template's desktop = true or added to it"`
+	DesktopInUse bool     `json:"desktop_in_use,omitempty" doc:"Whether someone has its desktop open, or it had input, from a person or an agent, within idle.check_interval. Always false for a box that isn't running or whose machine is away"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`
@@ -1519,10 +1520,11 @@ type BoxReport struct {
 	Box Box `json:"box"`
 	// NoAnswer is a box that runs but didn't say what's in it, as one being put
 	// to sleep: that Threads and Git are empty means nothing.
-	NoAnswer   bool                  `json:"no_answer,omitempty"`
-	Threads    []ThreadState         `json:"threads,omitempty"`
-	LastActive time.Time             `json:"last_active"`
-	Git        *guestproto.GitStatus `json:"git,omitempty"`
+	NoAnswer     bool                  `json:"no_answer,omitempty"`
+	Threads      []ThreadState         `json:"threads,omitempty"`
+	LastActive   time.Time             `json:"last_active"`
+	Git          *guestproto.GitStatus `json:"git,omitempty"`
+	DesktopInUse bool                  `json:"desktop_in_use,omitempty"`
 	// MemMiB is the host memory the box's VM holds now; PeakMiB its highest
 	// over the peak window.
 	MemMiB  int `json:"mem_mib,omitempty"`

@@ -110,6 +110,9 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 			}
 		}
 		s.showVerifying(&boxes[i])
+		// Never the record's: only a connected machine's latest report says it.
+		w := s.workers[boxes[i].Worker]
+		boxes[i].DesktopInUse = boxes[i].State == api.BoxRunning && w != nil && w.desktops[boxes[i].ID]
 		g := s.gitStates[boxes[i].ID]
 		boxes[i].Changes, boxes[i].Unpushed, boxes[i].Added, boxes[i].Removed = g.Changes, g.Unpushed, g.Added, g.Removed
 	}

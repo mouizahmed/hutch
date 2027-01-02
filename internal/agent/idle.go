@@ -514,6 +514,7 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 			a.lastActive = used
 		}
 		a.attached = a.attached || viewers > 0 && idle < policy.Timeout
+		r.DesktopInUse = viewers > 0 || idle < m.settings.Load().IdleInterval
 	}
 	r.Threads = m.threadStates(a, st, now)
 	a.reported = r.Threads
