@@ -106,11 +106,10 @@ func inputIdle() *time.Duration {
 	if err != nil {
 		return nil
 	}
-	ms, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	idle, err := parseIdle(out)
 	if err != nil {
 		return nil
 	}
-	idle := time.Duration(ms) * time.Millisecond
 	return &idle
 }
 

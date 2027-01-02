@@ -5,10 +5,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 
@@ -21,7 +23,7 @@ import (
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: hutch-guest [--version] init|serve|fingerprint|mcp-check")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: hutch-guest [--version] init|serve|fingerprint|mcp-check|desktop-mcp")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -76,6 +78,15 @@ func main() {
 			log.Fatal(err)
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(results); err != nil {
+			log.Fatal(err)
+		}
+	case "desktop-mcp":
+		err := guest.DesktopMCP(guest.DesktopRuntimeDir, flag.Args()[1:], os.Stdin, os.Stdout)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(max(exit.ExitCode(), 1))
+		}
+		if err != nil {
 			log.Fatal(err)
 		}
 	case "init":

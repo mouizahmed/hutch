@@ -240,6 +240,7 @@ In a box with [a desktop](templates.md#a-desktop), Antigravity, Claude Code, Cod
 - **It has no login** and sends nothing out of the box: CUA's telemetry is off. Boxes of an [isolated environment](templates.md#isolated-environments) have it too.
 - **An agent that was already running** when the box [was given its desktop](boxes.md#add-a-desktop) has it from its next session.
 - **A server of yours named `desktop`**, synced or shared with `hutch mcp add`, is kept instead.
+- **It waits for you.** While you use the pointer or keyboard in [the desktop's page](networking.md#open-a-desktop), and for 5 seconds after, its clicks, typing and opening of programs are refused, with a text that says so. Nothing refused is done later: the agent looks again and goes on. What an agent does to the pointer another way, such as with `xdotool`, counts as you.
 - **Some windows are refused**: those that don't say which process they belong to (`_NET_WM_PID`), such as a Tk program's.
 - **An agent outside the box**, such as one on your laptop with `hutch mcp`, uses the same driver through [`hutch_desktop`](api-and-mcp.md#use-a-desktop).
 - **What's on the screen reaches the agent's model**, and can [try to instruct it](security.md#the-desktop).

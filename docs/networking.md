@@ -50,6 +50,8 @@ For a box without one, `--add` [installs it first](boxes.md#add-a-desktop). The 
 
 With none of them, making the link fails with the code `needs_https`. The quickest fix is `hutch machine tailnet up`, on a tailnet with MagicDNS and HTTPS certificates on.
 
+You and the agents share the desktop's one pointer and keyboard. **To take over**, move the pointer, click or type: until 5 seconds after you last did, an agent's clicks and typing are refused, and it's told that someone is using the desktop. It can still look, and a call it had already begun goes on to its end. **To hand back**, stop. Watching with the page open doesn't hold an agent up.
+
 ### Sleeping boxes
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.

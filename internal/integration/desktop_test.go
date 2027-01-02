@@ -217,6 +217,27 @@ func (s *suite) driveOutside(id string) {
 	}
 }
 
+// personFirst has xdotool as the person: to X, it types as the viewer does.
+func (s *suite) personFirst(id string) {
+	s.t.Helper()
+	const file = "/tmp/person.txt"
+	s.openOutside(id, file)
+	session, view := s.look(id)
+	inBox(s.t, id, `xdotool mousemove 20 20`)
+	last := time.Now()
+	if status, l, body := s.desktop(id, "computer", typing(view, "two"), session); status != 200 || !l.IsError || !strings.Contains(l.text(), "someone is using this desktop") {
+		s.t.Errorf("typing while a person does: %d %.1000s", status, body)
+	}
+	session, view = s.look(id)
+	s.holds(id, file, "one")
+	time.Sleep(time.Until(last.Add(5 * time.Second)))
+	if status, l, body := s.desktop(id, "computer", typing(view, "three"), session); status != 200 || l.IsError {
+		s.t.Errorf("typing once they stopped: %d %.1000s", status, body)
+	}
+	s.holds(id, file, "one\nthree")
+	inBox(s.t, id, "pkill -f '[p]erson.txt'")
+}
+
 // A box of an environment with desktop = true has the desktop running, with what
 // people and agents start in it on it, and it goes where the box goes.
 func TestDesktop(t *testing.T) {
@@ -287,6 +308,9 @@ agent-browser close`)
 	if d := input(); d >= 2*time.Second {
 		t.Errorf("the pointer just moved, and the desktop was used %s ago", d)
 	}
+
+	s.personFirst(id)
+	t.Log("an agent waits for a person")
 
 	time.Sleep(2 * time.Second)
 	inBox(t, id, `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"apps","arguments":{}}}' | hutch-desktop-mcp`)
