@@ -13,8 +13,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A box has one holder at a time: whatever changes it, or needs it to stay as it is, holds it first.
-// to stay as it is, holds it first. Copies share it. Reads never take it.
+// A box has one holder at a time: whatever changes it, or needs it to stay as it is, holds it first. Copies share it. Reads never take it.
 // Lock order: environmentEdit and templateRemoval, then a box's hold, then
 // networks and templateNumber for it, then s.mu, s.movesMu and s.holdsMu, which
 // are held for no I/O. An environment's delete waits for the work in it before it

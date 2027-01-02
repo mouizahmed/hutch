@@ -237,14 +237,19 @@ func RouteTools() []RouteTool {
 		},
 		{
 			Name:        "hutch_box_ports",
-			Description: "A box's status, with its listening ports; with port, a preview link to it; with desktop, a link that opens its desktop in a person's browser.",
-			Routes:      map[string]string{"status": "GET /v1/boxes/{box}/status", "link": "GET /v1/boxes/{box}/ports/{port}/link", "desktop": "GET /v1/boxes/{box}/desktop/link"},
-			properties:  map[string]any{"box": str, "port": integer, "desktop": boolean},
+			Description: "A box's status, with its listening ports; with port, a preview link to it; with desktop, a link that opens its desktop in a person's browser; with add_desktop, a desktop for a box without one, which returns an operation and needs exec scope.",
+			Routes:      map[string]string{"status": "GET /v1/boxes/{box}/status", "link": "GET /v1/boxes/{box}/ports/{port}/link", "desktop": "GET /v1/boxes/{box}/desktop/link", "add_desktop": "POST /v1/boxes/{box}/desktop/install"},
+			properties:  map[string]any{"box": str, "port": integer, "desktop": boolean, "add_desktop": boolean},
 			pick: func(args map[string]any) string {
-				desktop := args["desktop"] == true
-				delete(args, "desktop")
-				if desktop {
-					return "desktop"
+				asked := ""
+				for _, name := range []string{"desktop", "add_desktop"} {
+					if args[name] == true {
+						asked = name
+					}
+					delete(args, name)
+				}
+				if asked != "" {
+					return asked
 				}
 				if args["port"] != nil {
 					return "link"

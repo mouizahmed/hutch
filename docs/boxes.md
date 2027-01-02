@@ -133,6 +133,23 @@ A box with [a desktop](templates.md#a-desktop) can sleep with its viewer still o
 
 A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task. To stop a box sleeping for a while, [keep it awake](#keep-a-box-awake).
 
+## Add a desktop
+
+A box whose template has no [desktop](templates.md#a-desktop) can be given one while it runs, with **⋯** → **Add a desktop** on its page in the console, or:
+
+```sh
+hutch desktop <box> --add
+```
+
+This usually takes less than a minute, then prints the link that [opens it](networking.md#open-a-desktop). Without `--add`, `hutch desktop` asks first in a terminal, and fails in a script. What runs in the box goes on, and from then on sleep, wake, a copy and a cold boot treat it as a desktop that came with the template.
+
+- **Terminals that were open already** don't know of the desktop, nor do the agents in them. Open a new terminal, or run `export $(cat /etc/hutch/desktop)` in the old one.
+- **The box needs** an image with `apt-get`, 2 GB of memory and 500 MB of free disk, of which the desktop keeps about 200 MB, and nothing on port 6080 or display `:1`.
+- **Its network** must reach `github.com`, `release-assets.githubusercontent.com` and the image's package mirrors. Hutch never lifts a box's limit for this: when `network.egress` keeps it from one of them, as in most [isolated environments](templates.md#isolated-environments), adding one fails and says which. Open the box with `hutch network <box> --egress open`, add the desktop, and set the limit again the same way; everything in the box can get out meanwhile.
+- **If it's cut off** by a sleep, a delete, `hutch operations cancel` or a `hutchd` restart, the box works as before, and you can add the desktop again. Package changes already begun are finished in the background. An `apt-get` of your own that is running is waited for, up to 4 minutes.
+
+A template box is refused: set `desktop = true` and build the template.
+
 ## Setup problems
 
 A box can be made without everything asked of it: its `on-create.sh` failed, an agent couldn't be installed (in an image of your own that lacks what it needs, say), or a repository was added after the template was built. The box is usable, and keeps a list of what went wrong:

@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +24,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
-	"github.com/mouizahmed/hutch/internal/webui"
 )
 
 const credentialsPrefix = "credentials/"
@@ -458,8 +456,6 @@ func (s *Server) agentsToInstall(set agents.Set, toml ...[]byte) (install, skipp
 	return install, skipped
 }
 
-// installAgents installs each active agent, the tools agents use (agents.Tools)
-// and the desktop toml asks for, then runs the user's user-setup.sh.
 func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, toml []byte, stdout, stderr io.Writer) error {
 	l, _, err := s.userLayer()
 	if err != nil {
@@ -479,7 +475,6 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 	}
 	var missing []*agents.Adapter
 	for _, a := range toInstall {
-		// An image that has the agent's command keeps its own.
 		if s.hasCommand(ctx, w, box, a.Start) {
 			fmt.Fprintf(stdout, "%s: the image has it\n", a.Name)
 			continue
@@ -502,14 +497,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, t
 	if doc, err := config.Parse(config.Environment, "hutch.toml", toml); err != nil {
 		return err
 	} else if config.New(doc).Bool("desktop") {
-		if !s.hasCommand(ctx, w, box, "apt-get") {
-			return errors.New("desktop = true needs an image with apt-get, like the default image, Debian or Ubuntu, and this one has none")
-		}
-		step(stdout, "install the desktop")
-		if err := s.runStep(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-ec", string(agents.Desktop), "sh", base64.StdEncoding.EncodeToString(webui.Icon())}}, stdout, stderr); err != nil {
-			return fmt.Errorf("install the desktop: %w", err)
-		}
-		if err := s.store.setDesktop(box); err != nil {
+		if err := s.installDesktop(ctx, w, box, stdout, stderr); err != nil {
 			return err
 		}
 	}
@@ -558,6 +546,14 @@ func (s *Server) installAll(ctx context.Context, w *workerConn, box string, all 
 	return g.Wait()
 }
 
+func lastLine(out *tailBuffer) string {
+	lines := strings.FieldsFunc(out.String(), func(r rune) bool { return r == '\n' || r == '\r' })
+	if len(lines) == 0 {
+		return ""
+	}
+	return lines[len(lines)-1]
+}
+
 // installWaits are the waits before an agent's install is tried again: its
 // maker's site may answer with an error once.
 var installWaits = []time.Duration{5 * time.Second, 20 * time.Second}
@@ -576,8 +572,8 @@ func (s *Server) runInstall(ctx context.Context, w *workerConn, box string, a *a
 				return err
 			}
 			why := fmt.Sprintf("exit %d", code)
-			if lines := strings.FieldsFunc(tail.String(), func(r rune) bool { return r == '\n' || r == '\r' }); len(lines) > 0 {
-				why += ": " + lines[len(lines)-1]
+			if last := lastLine(tail); last != "" {
+				why += ": " + last
 			}
 			if try == len(installWaits) {
 				return errors.New(why)
@@ -711,7 +707,6 @@ func (s *Server) boxSays(ctx context.Context, w *workerConn, box, test string) b
 	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", test}}, io.Discard, io.Discard) == nil
 }
 
-// imageNeeds tests for what an agent's install needs (agents.Adapter.Needs).
 var imageNeeds = map[string]string{"npm": "command -v npm", "glibc": "getconf GNU_LIBC_VERSION"}
 
 // agentTools are what Hutch, agents and their installers expect in a template's

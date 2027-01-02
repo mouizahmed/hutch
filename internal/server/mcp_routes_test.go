@@ -146,8 +146,8 @@ func TestMCPRouteToolsAreRefusedAsTheirRoutes(t *testing.T) {
 				}
 			case tool.Name == "hutch_box_network" && name == "set":
 				args["egress"], body["egress"] = "deny", "deny"
-			case tool.Name == "hutch_box_ports" && name == "desktop":
-				args["desktop"] = true
+			case tool.Name == "hutch_box_ports" && name != "status" && name != "link":
+				args[name] = true
 			case tool.Name == "hutch_cancel_operation":
 				args["give_up"] = name == "give_up"
 			case len(tool.Routes) > 1 && tool.Name != "hutch_box_ports" && tool.Name != "hutch_box_network":

@@ -717,6 +717,12 @@ func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.
 	if err := s.store.copyWarnings(n.disk(), b.ID); err != nil {
 		return err
 	}
+	// Read now: the source may have got its desktop while this waited for it.
+	if from, err := s.store.box(n.disk()); err == nil && from.Desktop {
+		if err := s.store.setDesktop(b.ID); err != nil {
+			return err
+		}
+	}
 	if from, err := s.store.box(b.ID); err == nil {
 		for _, w := range from.Warnings {
 			fmt.Fprintf(stderr, "warning: %s\n", w)

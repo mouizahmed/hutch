@@ -118,7 +118,7 @@ func Init(listen, backend string) error {
 				reap(running)
 				writeStatus(all)
 			case syscall.SIGHUP:
-				// A template's build installs it in a running box.
+				// It's installed in a running box.
 				if desktop == nil {
 					desktop = desktopServices()
 				}

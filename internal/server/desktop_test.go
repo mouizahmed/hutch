@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,6 +54,149 @@ func TestDesktopSetting(t *testing.T) {
 			t.Errorf("%s: the desktop was installed with egress %q", name, ran)
 		}
 	}
+}
+
+// Whatever keeps a box from a desktop leaves it without one, to be asked again.
+func TestAddDesktop(t *testing.T) {
+	s := newTestServer(t)
+	const mirrors, blocked = "'http://archive.ubuntu.com/a/InRelease' a 0 \n'http://archive.ubuntu.com/a/Packages.gz' b 0 \n'https://deb.example.com/InRelease' c 0 \n", "blocks archive.ubuntu.com, "
+	var mu sync.Mutex
+	installs := map[string]int{}
+	fail, installing := map[string]bool{"fails": true}, make(chan string)
+	stays := map[string]bool{"slept": true, "deleted": true}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 64, MemMiB: 65536}, rpc.Mux{
+		api.BoxRm: rpc.Typed(func(context.Context, api.IDParams, *rpc.Out) (any, error) { return nil, nil }),
+		api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: 2, MemMiB: 2048, Created: time.Now()}, nil
+		}),
+		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+			switch {
+			case p.Argv[0] == "apt-get":
+				return rpc.ExitCode(0), out.Stdout([]byte(mirrors))
+			case p.ID == "noapt" && p.Argv[len(p.Argv)-1] == "command -v apt-get":
+				return rpc.ExitCode(1), nil
+			case !slices.Contains(p.Argv, string(agents.Desktop)):
+				return rpc.ExitCode(0), nil
+			}
+			mu.Lock()
+			installs[p.ID]++
+			failing, staying := fail[p.ID], stays[p.ID]
+			fail[p.ID], stays[p.ID] = false, false
+			mu.Unlock()
+			if staying {
+				installing <- p.ID
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			if failing {
+				return rpc.ExitCode(1), out.Stderr([]byte("Reading package lists...\nE: no space left\n"))
+			}
+			return rpc.ExitCode(0), nil
+		}),
+	}, nil)
+	if _, err := s.store.addTestEnvironment("github.com/acme/app", "app"); err != nil {
+		t.Fatal(err)
+	}
+	const isolated = "github.com/acme/app"
+	if _, err := s.store.exec(`UPDATE environments SET isolated = 1 WHERE id = ?`, isolated); err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"github.com", "release-assets.githubusercontent.com", "deb.example.com"}
+	if _, _, err := s.store.putConfig("machine", 0, "version = 1\nlimits.awake_boxes = 20\n"); err != nil {
+		t.Fatal(err)
+	}
+	box := func(id string, mem int, kind api.BoxKind, environment string, egress keys.EgressMode, domains []string, allow ...string) {
+		t.Helper()
+		b := api.Box{ID: id, Worker: "w1", State: api.BoxRunning, Kind: kind, Environment: environment, VCPUs: 2, MemMiB: mem, Created: time.Now()}
+		if err := errors.Join(s.store.putBox(b), s.store.putMeta(id, boxMeta{environment: environment, kind: kind, isolated: environment != ""}),
+			s.store.recordBoxNetwork(id, egress, domains, allow, api.InboundProxy)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box("open", 2048, api.BoxWork, "", keys.EgressOpen, nil)
+	box("small", 1024, api.BoxWork, "", keys.EgressOpen, nil)
+	box("noapt", 2048, api.BoxWork, "", keys.EgressOpen, nil)
+	box("fails", 2048, api.BoxWork, "", keys.EgressOpen, nil)
+	box("app-template", 2048, api.BoxTemplate, isolated, keys.EgressOpen, nil)
+	box("isolated", 2048, api.BoxWork, isolated, keys.EgressDeny, nil)
+	box("listed", 2048, api.BoxWork, "", keys.EgressAllowlist, append(all, "archive.ubuntu.com"))
+	box("allowed", 2048, api.BoxWork, "", keys.EgressAllowlist, all, "archive.ubuntu.com:80")
+	box("slept", 2048, api.BoxWork, "", keys.EgressOpen, nil)
+	box("deleted", 2048, api.BoxWork, "", keys.EgressOpen, nil)
+
+	ts := httptest.NewServer(s.HTTPHandler())
+	t.Cleanup(ts.Close)
+	token := func(p api.TokenCreateParams) string {
+		t.Helper()
+		p.Name = fmt.Sprint(p.Scopes, p.Boxes)
+		res, err := s.createToken(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Secret
+	}
+	admin := token(api.TokenCreateParams{Scopes: []string{"admin"}})
+	add := func(id, token string) (int, string) {
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes/"+id+"/desktop/install", token, nil)
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	check := func(what, id, token, want string, has bool, ran int) {
+		t.Helper()
+		code, body := add(id, token)
+		b, err := s.store.box(id)
+		mu.Lock()
+		defer mu.Unlock()
+		if (code == http.StatusOK) != (want == "") || !strings.Contains(body, want) || err != nil || b.Desktop != has || installs[id] != ran {
+			t.Errorf("%s: %d %s; desktop %v, installed %d times, %v", what, code, body, b.Desktop, installs[id], err)
+		}
+	}
+
+	check("a token that can't run commands", "open", token(api.TokenCreateParams{Scopes: []string{"boxes:read", "boxes:write"}}), "forbidden", false, 0)
+	check("a token for another box", "open", token(api.TokenCreateParams{Scopes: []string{"exec"}, Boxes: []string{"small"}}), "forbidden", false, 0)
+	check("a token that runs commands", "open", token(api.TokenCreateParams{Scopes: []string{"exec"}, Boxes: []string{"open"}}), "", true, 1)
+	check("a box that has one", "open", admin, "", true, 1)
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", admin, map[string]any{"id": "copy", "from": "open"}), http.StatusCreated, "copy it")
+	check("its copy, which has it", "copy", admin, "", true, 0)
+	check("too little memory", "small", admin, "needs 2 GB of memory", false, 0)
+	check("no apt-get", "noapt", admin, "needs an image with apt-get", false, 0)
+	check("an install that fails", "fails", admin, "E: no space left", false, 1)
+	check("the same again", "fails", admin, "", true, 2)
+	check("a template box", "app-template", admin, "set desktop = true", false, 0)
+	check("an isolated box", "isolated", admin, blocked+"deb.example.com, github.com, release-assets", false, 0)
+	check("an HTTP mirror listed, which the proxy doesn't carry", "listed", admin, blocked[:len(blocked)-2]+", where", false, 0)
+	check("a limit that lets it through", "allowed", admin, "", true, 1)
+	if egress, _, _ := s.store.boxNetwork("isolated"); egress != keys.EgressDeny {
+		t.Errorf("the isolated box's network is %s now", egress)
+	}
+	if err := s.store.setBoxNetwork("isolated", keys.EgressOpen, nil, api.InboundProxy); err != nil {
+		t.Fatal(err)
+	}
+	check("an isolated box let out", "isolated", admin, "", true, 1)
+
+	for id, stop := range map[string]func() error{
+		"slept":   func() error { _, err := s.sleepBoxByID(t.Context(), "slept"); return err },
+		"deleted": func() error { _, err := s.boxRm(t.Context(), api.RmParams{ID: "deleted", Force: true}); return err },
+	} {
+		done := background(func() error {
+			if code, body := add(id, admin); code == http.StatusOK || !strings.Contains(body, "got no desktop") {
+				return fmt.Errorf("answered %d %s", code, body)
+			}
+			return nil
+		})
+		select {
+		case <-installing:
+		case err := <-done:
+			t.Errorf("%s wasn't being installed: %v", id, err)
+			continue
+		}
+		if err := errors.Join(ends(t, background(stop)), ends(t, done)); err != nil {
+			t.Errorf("%s while it's installed: %v", id, err)
+		}
+	}
+	check("one that was put to sleep meanwhile", "slept", admin, "", true, 2)
+	holdsNothing(t, s)
 }
 
 func TestDesktopNeedsApt(t *testing.T) {
@@ -153,7 +298,7 @@ func TestDesktopLink(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	if code, body := ask("box-b"); code != http.StatusConflict || !strings.Contains(body, `"no_desktop"`) {
+	if code, body := ask("box-b"); code != http.StatusConflict || !strings.Contains(body, `"no_desktop"`) || !strings.Contains(body, "add one to it") {
 		t.Errorf("a box without one: %d %s", code, body)
 	}
 	if got, err := mcpTool(t, r.s, &api.APIToken{Scopes: []string{"admin"}}, "hutch_box_ports", map[string]any{"box": "box-a", "desktop": true}); err != nil || !strings.Contains(got, "http://6080.box-a.localhost:"+loopback) {

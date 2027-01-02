@@ -94,6 +94,7 @@ The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, `hutch_remove_templat
 - `POST /v1/boxes/{id}/pr` — push the box's branch and open a pull request (`base`, `title`, `body`, `draft`, `repo`)
 - `GET/PATCH /v1/boxes/{id}/network`, `GET /v1/boxes/{id}/ports/{port}/link`, `PATCH/DELETE /v1/boxes/{id}/threads/{n}`, `POST /v1/boxes/{id}/threads/{n}/resume`, `GET /v1/boxes/{id}/workspace/stat` — egress and inbound settings, preview links (on [the box's own address](networking.md#preview-addresses); `note` says when a box's preview moved ports), thread rename/delete/resume, and a file's size and revision. A network change to a sleeping box, or to one whose machine is offline, answers `applied: "on_wake"` and is in force before the box next runs
 - `GET /v1/boxes/{id}/desktop/link` — a preview link that opens the box's desktop in a browser, for a box whose `desktop` is `true`. It's always HTTPS or `<port>.<box>.localhost`, as browsers run a desktop nowhere else; with no such address it fails with `409` and the code `needs_https`, and for a box without a desktop with `no_desktop`. See [Open a desktop](networking.md#open-a-desktop)
+- `POST /v1/boxes/{id}/desktop/install` — [add a desktop](boxes.md#add-a-desktop) to a box without one, as an [operation](#long-operations). It runs commands as root in the box, so it needs the `exec` scope. A box that has a desktop is left as it is
 - `POST /v1/boxes/{id}/ports/{port}/shares`, `GET /v1/boxes/{id}/shares`, `DELETE /v1/boxes/{id}/shares/{share}` — revocable, expiring links that open one box port for anyone who has them; see [Share a port](networking.md#share-a-port)
 - `/v1/environments/*` — create, change, delete, repositories, recipe, template build/publish/doctor (SSE), apply config and secret files; see [Environments](#environments). A template box that gets logins needs the `logins` scope
 - `DELETE /v1/environments/{id}/templates/{version}` — remove a template version (`2` or `v2`). Requires `boxes:write` and a token without a box allowlist. The version in use is protected. Use `force=true` to remove a base version that boxes still use.
@@ -150,7 +151,7 @@ Saving needs what forking the box needs: `boxes:write`, and for a box with login
 
 ### Long operations
 
-A move, a resize, adding a repository to a box, a template build or publish, an environment's setup, creating or forking a box and saving a snapshot run on `hutchd`'s own lifetime, not their caller's: a closed tab, a dropped connection or Ctrl-C stops following the operation, and it carries on. Each is recorded with an `id`, its `kind`, its `box` if it has one, its `state` (`running`, `done`, `failed`, `canceled`, or `interrupted` when `hutchd` stopped before it finished), `started`, `ended`, `error`, and its `result` once done. A batch of boxes (`create_boxes`) has `progress` while it runs, and a `result` when canceled too.
+A move, a resize, adding a repository or a desktop to a box, a template build or publish, an environment's setup, creating or forking a box and saving a snapshot run on `hutchd`'s own lifetime, not their caller's: a closed tab, a dropped connection or Ctrl-C stops following the operation, and it carries on. Each is recorded with an `id`, its `kind`, its `box` if it has one, its `state` (`running`, `done`, `failed`, `canceled`, or `interrupted` when `hutchd` stopped before it finished), `started`, `ended`, `error`, and its `result` once done. A batch of boxes (`create_boxes`) has `progress` while it runs, and a `result` when canceled too.
 
 - A streamed operation's first event is `{"type":"operation","id":"op-..."}`, then `log` events, then `done` or `error`. A JSON response has the same `id` in its `operation` field.
 - A call waits for its operation unless it asks not to; see [Starting without waiting](#starting-without-waiting).
@@ -352,7 +353,7 @@ Every tool but `hutch_wait`, `hutch_git_diff` and `hutch_list_profiles` is a `/v
   - `hutch_template` (`box`, `build`, `publish`, `doctor`) starts the template box, builds, publishes and checks a template.
   - `hutch_resize_box` and `hutch_move_box` resize and move a box.
   - `hutch_box_network` reads a box's network limits, or changes the ones passed.
-  - `hutch_box_ports` gives a box's status with its listening ports, or with `port` a preview link, or with `desktop` a link that opens its desktop.
+  - `hutch_box_ports` gives a box's status with its listening ports, or with `port` a preview link, or with `desktop` a link that opens its desktop. With `add_desktop` it adds one to a box without, and returns the operation.
   - `hutch_terminal` (`list`, `start`, `send`, `resume`, `rename`, `close`) works with a box's terminals.
   - `hutch_git` does the `git/*` routes and `pr`: `status`, `diff`, `log`, `show`, `branches`, `stashes`, `stash-show`, `worktrees`, `pr` (the pull request now), `open-pr`, `worktree-add`, `worktree-remove`, and each `git/{op}` (`commit`, `push`, `pull`, `stash` and the rest). `repo` and `worktree` pick the checkout.
   - `hutch_add_repo` (`box`, `repo`, `path`, `ref`, `add_to_environment`) clones a repository into a running box.

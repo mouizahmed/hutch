@@ -46,7 +46,8 @@ import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { IconButton } from "./components/Buttons";
 import { FleetMenu } from "./components/FleetMenu";
 import { Loading, SkeletonLine, Spinner } from "./components/Loading";
-import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
+import { AddDesktopModal, ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
+import { useOpenDesktop } from "./components/DesktopButton";
 import { FileBrowser, FilesSkeleton } from "./components/FileBrowser";
 import { GitSkeleton, GitView } from "./components/GitView";
 import {
@@ -89,6 +90,7 @@ type Overlay =
   | { kind: "shortcuts" }
   | { kind: "exec"; box: Box }
   | { kind: "resize"; box: Box }
+  | { kind: "addDesktop"; box: Box }
   | { kind: "move"; box: Box };
 
 const SHELL_HINT_KEY = "hutch.shell";
@@ -219,6 +221,7 @@ export function App() {
   const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box | undefined; thread?: number | undefined }>({ open: false });
   const [promptOpen, setPromptOpen] = useState(false);
   const [activeOp, setActiveOp] = useState<ActiveOperation | null>(null);
+  const [openDesktop, desktopDialog] = useOpenDesktop(notify);
   // What is running on hutchd, whoever started it and whether or not its log is open.
   const [operations, setOperations] = useState<OperationInfo[]>([]);
   // The one dialog or drawer open over the page, if any.
@@ -1195,6 +1198,7 @@ export function App() {
                 onOpenFiles={() => navigate({ page: "files", id: activeBox.id })}
                 onOpenExec={() => setOverlay({ kind: "exec", box: activeBox })}
                 onOpenResize={() => setOverlay({ kind: "resize", box: activeBox })}
+                onOpenAddDesktop={() => setOverlay({ kind: "addDesktop", box: activeBox })}
                 onOpenMove={() => setOverlay({ kind: "move", box: activeBox })}
                 onWake={() => handleWake(activeBox)}
                 onSleep={() => handleSleep(activeBox)}
@@ -1571,6 +1575,22 @@ export function App() {
           }
         />
       )}
+      {overlay?.kind === "addDesktop" && (
+        <AddDesktopModal
+          box={overlay.box}
+          onClose={close}
+          onSubmit={() =>
+            void runInBackground(
+              `Adding a desktop to ${overlay.box.id}`,
+              `POST /v1/boxes/${overlay.box.id}/desktop/install`,
+              `/v1/boxes/${encodeURIComponent(overlay.box.id)}/desktop/install?wake=1`,
+              {},
+              ({ box }) => box && { label: "Open desktop", onPress: () => void openDesktop(box) },
+            )
+          }
+        />
+      )}
+      {desktopDialog}
       {overlay?.kind === "move" && (
         <MoveModal
           box={withMachine(overlay.box)}
