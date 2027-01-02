@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"os"
 	"path"
@@ -78,7 +77,7 @@ func TestRunAttachesFiles(t *testing.T) {
 		return p
 	}
 	one, two := file("a/shot.png", "\x89PNG\x00\xff", 0), file("b/shot.png", "two", 0)
-	if _, err := runHutch(t, "run", "b1", "fix this", "--attach", one, "--attach", two); err != nil && err != io.EOF {
+	if _, err := runHutch(t, "run", "b1", "fix this", "--attach", one, "--attach", two); err != nil {
 		t.Fatal(err)
 	}
 	if ran == nil || ran.Prompt != "fix this" || len(ran.Attachments) != 2 || len(copied) != 2 {
