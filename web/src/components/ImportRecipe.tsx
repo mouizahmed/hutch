@@ -4,7 +4,7 @@ import { isGitHubRepo, remoteRepo } from "../lib/environments";
 import { SkeletonText } from "./Loading";
 import { ModalFrame } from "./Modals";
 import { RefPicker } from "./RefPicker";
-import { RepoInput, useGitHubRepos } from "./RepoPicker";
+import { AccountNote, RepoInput, useGitHubRepos } from "./RepoPicker";
 
 type Found = { from: RecipeImportSource; files: RecipeImport["files"]; error: string };
 
@@ -66,6 +66,7 @@ export function ImportRecipeModal({
         {!fromBox && (
           <>
             <p className="text-ui-meta text-ink-3">Copies files from the .hutch/ folder of a repository. Nothing stays linked to it.</p>
+            <AccountNote github={github} account={environment.github} from="environment" />
             <RepoInput
               label="Repository"
               github={github}

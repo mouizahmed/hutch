@@ -5,7 +5,7 @@ import { RemoveButton } from "./Buttons";
 import { ModalFrame } from "./Modals";
 import { PixelPlus as Plus } from "./PixelIcons";
 import { RefPicker } from "./RefPicker";
-import { FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
+import { AccountNote, FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
 
 export function ReposCard({
   environment,
@@ -76,6 +76,7 @@ export function ReposCard({
         <AddRepoModal
           repos={repos}
           account={environment.github}
+          from="environment"
           onClose={() => setAdding(false)}
           onAdd={async (r) => {
             await api.addEnvironmentRepo(environment.id, r);
@@ -93,6 +94,7 @@ export function ReposCard({
 export function AddRepoModal({
   repos,
   account,
+  from,
   onClose,
   onAdd,
   children,
@@ -100,6 +102,8 @@ export function AddRepoModal({
   /** Those there already. */
   repos: EnvironmentRepo[];
   account: string | undefined;
+  /** Where the account comes from. */
+  from: "environment" | "box" | "main";
   onClose: () => void;
   /** Adds it and closes the dialog; chosen says the folder was typed rather than proposed. */
   onAdd: (repo: EnvironmentRepo, chosen: boolean) => Promise<void>;
@@ -131,6 +135,7 @@ export function AddRepoModal({
   return (
     <ModalFrame title="Add repository" onClose={onClose}>
       <form onSubmit={(e) => void submit(e)} className="ui-form">
+        <AccountNote github={github} account={account} from={from} />
         <RepoInput
           label="Repository"
           github={github}

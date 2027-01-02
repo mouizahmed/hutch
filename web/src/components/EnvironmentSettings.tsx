@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errText, type Environment, type EnvironmentGitHubAccount } from "../lib/api";
-import { withDesktop } from "../lib/environments";
+import { accessNote, withDesktop } from "../lib/environments";
 import { useAction, useLoad, useProfiles } from "../lib/hooks";
 import { PixelSelect } from "./PixelSelect";
 import { SettingRow } from "./Sections";
@@ -116,7 +116,7 @@ export function SettingsCard({
   };
 
   const { slug, github = "", profile = "" } = environment;
-  const access = accounts?.find((a) => a.login === github)?.access;
+  const short = accessNote(accounts?.find((a) => a.login === github), github);
 
   const rename = async (change: { name: string } | { slug: string }) => {
     const res = await api.updateEnvironment(environment.id, change);
@@ -140,11 +140,7 @@ export function SettingsCard({
             warning={
               !github
                 ? "Without one, boxes can't push or clone private repositories."
-                : access === "none"
-                  ? `${github} can't see every repository here.`
-                  : access === "read"
-                    ? `${github} can't push to every repository here.`
-                    : undefined
+                : short && `${short}.`
             }
           >
             <PixelSelect
@@ -160,7 +156,7 @@ export function SettingsCard({
                 ...(accounts ?? []).map((a) => ({
                   value: a.login,
                   label: `${a.login}${a.main ? " ★" : ""}`,
-                  desc: a.access === "none" ? "Can't see every repository here" : a.access === "read" ? "Can't push to every repository here" : undefined,
+                  desc: accessNote(a),
                   disabled: a.access === "none" && a.login !== github,
                 })),
               ]}

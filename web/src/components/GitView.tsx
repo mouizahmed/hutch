@@ -205,6 +205,7 @@ function AddBoxRepo({ box, paths, onClose, onAdded }: { box: Box; paths: string[
       // Only their folders are known here, so each stands for its repository.
       repos={paths.map((path) => ({ repo: path, path }))}
       account={box.github}
+      from={box.environment ? "box" : "main"}
       onClose={onClose}
       onAdd={async ({ repo, path, ref }, chosen) => {
         const added = await api.addBoxRepo(box.id, {

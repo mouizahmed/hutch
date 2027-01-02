@@ -923,6 +923,24 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 	}
 }
 
+func TestAccountAccessNames(t *testing.T) {
+	g := newFakeGitHub(t)
+	g.allow("acme/app", aliceToken, "push")
+	g.allow("acme/lib", aliceToken, "pull")
+	g.allow("acme/docs", aliceToken, "pull")
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"acme/lib", "acme/app", "acme/docs"}, "read [acme/lib acme/docs]"},
+		{[]string{"acme/lib", "acme/gone", "acme/app", "acme/lost"}, "none [acme/gone acme/lost]"},
+	} {
+		if access, at := accountAccess(t.Context(), aliceToken, c.names); fmt.Sprint(access, " ", at) != c.want {
+			t.Errorf("%v = %s %v, want %s", c.names, access, at, c.want)
+		}
+	}
+}
+
 // An environment is offered, and takes, only an account that can see its repository.
 // One GitHub can't be asked about is let through.
 func TestEnvironmentGitHubAccess(t *testing.T) {
@@ -950,7 +968,7 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 		}
 		var got []string
 		for _, a := range out.Accounts {
-			got = append(got, fmt.Sprintf("%s %s %v", a.Login, a.Access, a.Main))
+			got = append(got, fmt.Sprintf("%s %s %v %v", a.Login, a.Access, a.Main, a.Repos))
 		}
 		return strings.Join(got, ", ")
 	}
@@ -962,7 +980,7 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 		return resp.StatusCode, string(body)
 	}
 
-	if got := accounts(); got != "alice push true, Bob-Work none false" {
+	if got := accounts(); got != "alice push true [], Bob-Work none false [acme/app]" {
 		t.Fatalf("accounts = %s", got)
 	}
 	if code, body := set("bob-work"); code != http.StatusBadRequest || !strings.Contains(body, "Bob-Work can't see github.com/acme/app") {
@@ -980,7 +998,7 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 	}
 	// Reading is enough, as for a public repository.
 	g.allow("acme/app", bobToken, "pull")
-	if got := accounts(); got != "alice push true, Bob-Work read false" {
+	if got := accounts(); got != "alice push true [], Bob-Work read false [acme/app]" {
 		t.Fatalf("accounts = %s", got)
 	}
 	if code, body := set("Bob-Work"); code != http.StatusOK {
@@ -993,7 +1011,7 @@ func TestEnvironmentGitHubAccess(t *testing.T) {
 	old := githubAPIBase
 	githubAPIBase = "http://127.0.0.1:1"
 	defer func() { githubAPIBase = old }()
-	if got := accounts(); got != "alice unknown true, Bob-Work unknown false" {
+	if got := accounts(); got != "alice unknown true [], Bob-Work unknown false []" {
 		t.Fatalf("with GitHub away, accounts = %s", got)
 	}
 	if code, body := set("Bob-Work"); code != http.StatusOK {

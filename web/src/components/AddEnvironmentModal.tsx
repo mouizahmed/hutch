@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Key } from "react-aria-components";
 import { errText, type CreateEnvironment, type Environment } from "../lib/api";
-import { cleanPath, freeSlug, remoteRepo, repoName, reposProblem, setupExample, slugify } from "../lib/environments";
+import { cleanPath, freeSlug, pickedFrom, remoteRepo, repoName, reposProblem, setupExample, slugify } from "../lib/environments";
 import { useProfiles } from "../lib/hooks";
 import { IsolatedSecretWarning } from "./EnvironmentSecrets";
 import { ModalFrame } from "./Modals";
@@ -9,7 +9,7 @@ import { AgentIcon, PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { asFile, SETUP_SCRIPT } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
-import { FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
+import { AccountNote, FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
 import { Section, Sections } from "./Sections";
 
 export interface NewEnvironment extends CreateEnvironment {
@@ -81,6 +81,14 @@ export function AddEnvironmentModal({
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
     if (key === rows[0]?.key && change.repo !== undefined) setRefName("");
   };
+  const switchAccount = (next: string) => {
+    if (next === account) return;
+    setChosen(next);
+    const kept = rows.filter((r) => !pickedFrom(r.repo, github.repos, account));
+    if (kept.length === rows.length) return;
+    if (kept[0]?.key !== rows[0]?.key) setRefName("");
+    setRows(kept.length ? kept : [{ key: (rows.at(-1)?.key ?? 0) + 1, repo: "", path: null }]);
+  };
   const submit = async () => {
     setBusy(true);
     setErr(null);
@@ -130,13 +138,14 @@ export function AddEnvironmentModal({
             ariaLabel="GitHub account"
             icon={<AgentIcon agent="gh" />}
             value={account}
-            onChange={setChosen}
+            onChange={switchAccount}
             options={github.accounts.map((login) => ({ value: login, label: login }))}
           />
         )}
 
         {withRepos && (
           <div className="space-y-2">
+            <AccountNote github={github} account={account} from={isolated ? undefined : "environment"} />
             {rows.map((row, i) => (
               <div key={row.key} className="flex gap-2">
                 <div className="min-w-0 flex-1">

@@ -404,9 +404,9 @@ func githubReposOf(repos []api.EnvironmentRepo) (names []string) {
 	return names
 }
 
-// accountAccess is the least token can do with any of names, and one that has it:
-// accessUnknown for none, or when GitHub can't be asked about one.
-func accountAccess(ctx context.Context, token string, names []string) (least repoAccess, name string) {
+// accountAccess is the least token can do with any of names, and the ones that's
+// so of: accessUnknown for no names, or when GitHub can't be asked about one.
+func accountAccess(ctx context.Context, token string, names []string) (least repoAccess, at []string) {
 	rank := map[repoAccess]int{accessPush: 0, accessUnknown: 1, accessRead: 2, accessNone: 3}
 	for i, n := range names {
 		access, err := githubRepoAccess(ctx, token, n)
@@ -414,10 +414,13 @@ func accountAccess(ctx context.Context, token string, names []string) (least rep
 			access = accessUnknown
 		}
 		if i == 0 || rank[access] > rank[least] {
-			least, name = access, n
+			least, at = access, nil
+		}
+		if access == least {
+			at = append(at, n)
 		}
 	}
-	return cmp.Or(least, accessUnknown), name
+	return cmp.Or(least, accessUnknown), at
 }
 
 // accountSees refuses an account ("" for none) that can't see every one of an
@@ -436,7 +439,7 @@ func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, l
 	if err != nil {
 		return "", err
 	}
-	access, name := accountAccess(ctx, a.Secret.Real, names)
+	access, at := accountAccess(ctx, a.Secret.Real, names)
 	if access != accessNone && access != accessRead {
 		return "", nil
 	}
@@ -448,7 +451,7 @@ func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, l
 	}
 	others := strings.Join(better, " and ")
 	if access == accessRead {
-		note = fmt.Sprintf("%s can read github.com/%s but not push to it", a.Login, name)
+		note = fmt.Sprintf("%s can read github.com/%s but not push to it", a.Login, at[0])
 		if others != "" {
 			note += "; " + others + " can"
 		}
@@ -463,7 +466,7 @@ func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, l
 	default:
 		invite = "and no other signed-in account can: check its name, or " + invite
 	}
-	return "", rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see github.com/%s, %s", a.Login, name, invite)
+	return "", rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see github.com/%s, %s", a.Login, at[0], invite)
 }
 
 // The first one takes the environments made without an account.
@@ -777,6 +780,7 @@ type environmentGitHubAccount struct {
 	Login  string     `json:"login"`
 	Main   bool       `json:"main,omitempty"`
 	Access repoAccess `json:"access" doc:"The least it can do with any of the environment's repositories: push, read, none (it can't see one), or unknown (GitHub couldn't be asked)"`
+	Repos  []string   `json:"repos,omitempty" doc:"With read, the repositories it can't push to; with none, those it can't see. Each as owner/name"`
 }
 
 type environmentGitHubHTTPResponse struct {
@@ -804,7 +808,11 @@ func (s *Server) httpEnvironmentGitHubList(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		wg.Go(func() {
-			out.Accounts[i].Access, _ = accountAccess(r.Context(), a.Secret.Real, names)
+			access, at := accountAccess(r.Context(), a.Secret.Real, names)
+			out.Accounts[i].Access = access
+			if access == accessRead || access == accessNone {
+				out.Accounts[i].Repos = at
+			}
 		})
 	}
 	wg.Wait()
