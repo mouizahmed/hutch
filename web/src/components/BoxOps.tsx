@@ -132,7 +132,7 @@ export function AddDesktopModal({ box, onClose, onSubmit }: { box: Box; onClose:
       >
         <WakeNote box={box} />
         <p className="text-ui-body text-ink-2">
-          Installs a Linux desktop that you and its agents share. It takes about a minute and 200 MB of the box's disk, and as
+          Installs a Linux desktop that you and its agents share. It takes about a minute and 230 MB of the box's disk, and as
           much of its memory from then on. What runs in the box goes on; only new terminals open their programs on the desktop.
         </p>
         <div className="flex justify-end gap-2">

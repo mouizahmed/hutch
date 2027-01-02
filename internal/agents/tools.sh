@@ -64,7 +64,7 @@ exit 0
 fi
 # The skills for Claude Code (whose skills OpenCode reads too) and Codex, unless
 # one of that name is there already, as synced from your computer.
-for s in agent-browser tuistory; do
+for s in agent-browser tuistory desktop; do
   [ -e "$skills/$s/SKILL.md" ] || continue
   for d in ~/.claude/skills ~/.codex/skills; do
     [ -e "$d/$s/SKILL.md" ] && continue

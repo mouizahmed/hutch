@@ -233,6 +233,16 @@ MCP servers configured in your agent's user config come with sync, and run insid
 
 Claude's project-local servers in `~/.claude.json` aren't copied. Use user-scoped servers, or a `.mcp.json` committed to the repository.
 
+### The desktop server
+
+In a box with [a desktop](templates.md#a-desktop), Antigravity, Claude Code, Codex, OpenCode and pi each have an MCP server named `desktop`, with nothing to set up. It's [CUA's driver](https://github.com/trycua/cua) 0.91.1, and it runs in the box. Its two tools, `apps` and `computer`, let an agent choose a window, read its controls, see it, click and type: enough to open the program it just built and try it. A `desktop` skill for Claude Code, OpenCode and Codex tells them to use the command line first, agent-browser for web pages, and this for other windows.
+
+- **It has no login** and sends nothing out of the box: CUA's telemetry is off. Boxes of an [isolated environment](templates.md#isolated-environments) have it too.
+- **An agent that was already running** when the box [was given its desktop](boxes.md#add-a-desktop) has it from its next session.
+- **A server of yours named `desktop`**, synced or shared with `hutch mcp add`, is kept instead.
+- **Some windows are refused**: those that don't say which process they belong to (`_NET_WM_PID`), such as a Tk program's.
+- **What's on the screen reaches the agent's model**, and can [try to instruct it](security.md#the-desktop).
+
 ### Keys for MCP servers
 
 Hutch seals MCP environment values and headers with the logins. This includes OpenCode's `environment` and `headers` fields in either config file and Pi's `env` and `headers` in `mcp.json`. Boxes get placeholders for credentials the proxy can swap. For a local server, tell Hutch which HTTPS hosts it sends its key to, so the proxy swaps the placeholder there:

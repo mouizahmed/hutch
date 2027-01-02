@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -197,6 +199,123 @@ func TestAddDesktop(t *testing.T) {
 	}
 	check("one that was put to sleep meanwhile", "slept", admin, "", true, 2)
 	holdsNothing(t, s)
+}
+
+// The agents in a box with a desktop have the server that drives it, but for one
+// of yours by its name, which is kept whole.
+func TestDesktopMCP(t *testing.T) {
+	s := newTestServer(t)
+	var mu sync.Mutex
+	boxes := map[string]map[string]map[string]any{} // by box and agent, the fields of its desktop server
+	skills := map[string]bool{}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxGuestVersion: rpc.Typed(func(context.Context, api.IDParams, *rpc.Out) (any, error) { return guestproto.Version, nil }),
+		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, _ *rpc.Out) (any, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if p.Argv[len(p.Argv)-1] == string(agents.Tools) && p.User != "root" {
+				skills[p.ID] = true
+			}
+			return rpc.ExitCode(0), nil
+		}),
+		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if boxes[p.ID] == nil {
+				boxes[p.ID] = map[string]map[string]any{}
+			}
+			for _, f := range p.Files.Files {
+				for _, a := range agents.Builtin() {
+					if a.MCP == nil || a.MCP.File != f.Path {
+						continue
+					}
+					if !f.Merge || slices.ContainsFunc(f.Delete, func(d []string) bool { return slices.Equal(d, []string{a.MCP.Key, "desktop"}) }) {
+						delete(boxes[p.ID], a.Name)
+					}
+					if server := agents.MCPServers(f.Path, f.Data, a.MCP.Key)["desktop"]; server != nil {
+						if boxes[p.ID][a.Name] == nil {
+							boxes[p.ID][a.Name] = map[string]any{}
+						}
+						maps.Copy(boxes[p.ID][a.Name], server)
+					}
+				}
+			}
+			return nil, nil
+		}),
+	}, nil)
+	claude := agents.Builtin()["claude"]
+	putLayer(t, s.store, api.UserLayer{Files: map[string][]guestproto.File{
+		"claude": {{Path: claude.MCP.File, Merge: true, Data: []byte(`{"mcpServers":{"desktop":{"command":"synced"}}}`)}}}})
+	if _, err := s.store.addTestEnvironment("github.com/acme/app", "app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.exec(`UPDATE environments SET isolated = 1`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what, box, synced, others string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, a := range agents.Builtin() {
+			if a.MCP == nil {
+				continue
+			}
+			want, server := others, boxes[box][a.Name]
+			if a.Name == "claude" {
+				want = synced
+			}
+			got := fmt.Sprint(cmp.Or(server["command"], server["url"], server["serverUrl"], any("")))
+			if got = strings.Trim(got, "[]"); got != want || server["command"] != nil && a.MCP.URL(server) != "" {
+				t.Errorf("%s: %s in %s has %v, want %q", what, a.Name, box, server, want)
+			}
+		}
+	}
+	w, err := s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ours, yours = "hutch-desktop-mcp", "https://yours.example/mcp"
+	for id, environment := range map[string]string{"plain": "", "desk": "", "isolated": "github.com/acme/app"} {
+		creds := []string{"default:claude"}
+		if environment != "" {
+			creds = nil
+		}
+		b := api.Box{ID: id, Worker: "w1", State: api.BoxRunning, Environment: environment, VCPUs: 2, MemMiB: 2048}
+		if err := errors.Join(s.store.putBox(b), s.store.putMeta(id, boxMeta{environment: environment, kind: api.BoxWork, isolated: environment != ""}),
+			s.applyUserLayer(t.Context(), w, id, creds)); err != nil {
+			t.Fatal(err)
+		}
+		if id == "plain" {
+			continue
+		}
+		if err := s.installDesktop(t.Context(), w, id, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("without a desktop", "plain", "synced", "")
+	check("given a desktop", "desk", "synced", ours)
+	check("given a desktop", "isolated", ours, ours)
+	if skills["plain"] || !skills["desk"] || !skills["isolated"] {
+		t.Errorf("the boxes given the desktop's skill are %v", skills)
+	}
+	clear(boxes)
+	if err := s.applyUserLayer(t.Context(), w, "desk", []string{"default:claude"}); err != nil {
+		t.Fatal(err)
+	}
+	check("made with a desktop", "desk", "synced", ours)
+
+	if _, err := s.mcpSharedPut(t.Context(), api.MCPPutParams{Name: "desktop", URL: yours}); err != nil {
+		t.Fatal(err)
+	}
+	check("with one in its profile", "desk", yours, yours)
+	if err := s.applyUserLayer(t.Context(), w, "desk", []string{"default:claude"}); err != nil {
+		t.Fatal(err)
+	}
+	check("set up again", "desk", yours, yours)
+	if err := s.mcpSharedRm(t.Context(), "default", "desktop"); err != nil {
+		t.Fatal(err)
+	}
+	check("with that one gone", "desk", "synced", ours)
 }
 
 func TestDesktopNeedsApt(t *testing.T) {

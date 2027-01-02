@@ -58,6 +58,10 @@ Credential grants and a host restriction are not authorization for arbitrary dow
 
 For third-party code you'll work in repeatedly, make its [environment isolated](templates.md#isolated-environments) instead of repeating those flags. Its boxes and template builds get no logins, GitHub account, credential profile or synced user config and MCP servers, and egress is `deny` unless the recipe's `hutch.toml` or an `admin` request for the box says otherwise. Read that file before you build: it can open the network. Otherwise a build is online only for its image, whose Dockerfile steps reach the internet but not your private network and hold none of your files, and for Hutch's own setup of the box, before its secret files are written or any of the recipe's scripts run. A box made from its template is never online for setup: Hutch [fetches its repositories outside it](networking.md#git-in-a-limited-box). Its code can read the secret files you add to it, so add none you wouldn't give that code. A box or template from before the environment was isolated may hold your files, so Hutch refuses to make boxes from it.
 
+### The desktop
+
+What's on a box's [desktop](templates.md#a-desktop) is untrusted input to an agent that [uses it](agents.md#the-desktop-server): a web page, a document or a program's window can hold text written to instruct the agent, as a file or a command's output can. The agent can also use whatever you signed in to there. Limit what it could do with that through the box's logins and network, as above.
+
 ## Box identity
 
 A box can prove to your own services which box and environment a request comes from. For each exact HTTPS host you name, Hutch adds an `X-Hutch-Identity` header outside the box: a JWT signed by the machine, lasting five minutes.

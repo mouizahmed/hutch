@@ -46,7 +46,7 @@ func desktopCommand() *cobra.Command {
 			"it or take over. The link expires in two minutes, and opening it wakes the box.\n" +
 			"A box has a desktop when its environment's hutch.toml had desktop = true as its\n" +
 			"template was built, or once --add has installed one in it: that leaves what runs\n" +
-			"in the box alone, and takes about a minute and 200 MB of its disk. Browsers show\n" +
+			"in the box alone, and takes about a minute and 230 MB of its disk. Browsers show\n" +
 			"a desktop only over HTTPS or on localhost: the link is on the machine's tailnet\n" +
 			"name when that has HTTPS.",
 		GroupID: "boxes",
