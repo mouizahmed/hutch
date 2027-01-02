@@ -619,12 +619,17 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 		}
 		fmt.Println("  ✓ Hutch's image layer" + map[bool]string{true: " and the guest kernel"}[p.get("kvm") == "yes"])
 		if p.get("base") != "yes" || guestChanged {
-			fmt.Println("  … the default image, built on the machine (several minutes the first time)")
+			fmt.Println("  … the default image (several minutes if the machine has to build it)")
 			var out bytes.Buffer
 			c := r.cmd("sudo hutchd image build base")
 			c.Stdout, c.Stderr = &out, &out
 			if err := c.Run(); err != nil {
 				return fmt.Errorf("default image: %w\n%s", err, lastLines(out.String(), 30))
+			}
+			for line := range strings.Lines(out.String()) {
+				if strings.HasPrefix(line, api.DefaultImageNotPulled) {
+					fmt.Print("  · " + line)
+				}
 			}
 			fmt.Println("  ✓ default image")
 		}

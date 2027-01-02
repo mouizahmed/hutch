@@ -52,6 +52,10 @@ const DefaultRef = api.DefaultImageRef
 //go:embed default.Dockerfile
 var defaultDockerfile []byte
 
+// DefaultDigest is the default image published with this release, set as
+// version.Version is. Other builds have none, and build the image on the machine.
+var DefaultDigest = ""
+
 type Info struct {
 	Name    string    `json:"name"`
 	Sources []Source  `json:"sources"`
@@ -172,9 +176,33 @@ func (b *Builder) BuildDefaultDiagnostic(ctx context.Context, name string, out i
 }
 
 func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error) {
+	return pullOrBuild(ctx, DefaultDigest, b.buildDefault, out)
+}
+
+// pullOrBuild uses the published image at digest, to which tools.sh adds the Chrome
+// it lacks, and builds the whole image when there's no digest or that fails.
+func pullOrBuild(ctx context.Context, digest string, build func(context.Context, []byte, io.Writer) (Info, error), out io.Writer) (Info, error) {
+	if digest != "" {
+		var log bytes.Buffer
+		info, err := build(ctx, []byte("FROM "+DefaultRef+"@"+digest+"\nCOPY tools.sh /tmp/\nRUN sh -e /tmp/tools.sh && rm -rf /tmp/* /root/.npm\n"), io.MultiWriter(out, &log))
+		if err == nil || ctx.Err() != nil {
+			return info, err
+		}
+		reason := err.Error()
+		for line := range strings.Lines(log.String()) {
+			if said, ok := strings.CutPrefix(line, "error: "); ok {
+				reason = strings.TrimSpace(said)
+			}
+		}
+		fmt.Fprintf(out, "%s: %s\n", api.DefaultImageNotPulled, reason)
+	}
+	return build(ctx, defaultDockerfile, out)
+}
+
+func (b *Builder) buildDefault(ctx context.Context, dockerfile []byte, out io.Writer) (Info, error) {
 	layout := filepath.Join(b.Dir(Default), "oci")
 	staged := layout + ".tmp"
-	files := map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}
+	files := map[string][]byte{"Dockerfile": dockerfile, "tools.sh": agents.Tools}
 	build := func(out io.Writer) (Info, error) {
 		if err := os.RemoveAll(staged); err != nil {
 			return Info{}, err

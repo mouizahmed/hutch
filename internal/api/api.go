@@ -1785,6 +1785,10 @@ const DefaultImage = "base"
 // Builds on the machine take it from the machine's own copy, never a registry.
 const DefaultImageRef = "ghcr.io/mouizahmed/hutch-default"
 
+// DefaultImageNotPulled starts the line hutchd image build prints, with the reason,
+// when it builds the default image because the published one can't be used.
+const DefaultImageNotPulled = "the published default image can't be used, so the machine builds its own"
+
 // ImageBuildParams builds image Name: from a Dockerfile in Files (the build
 // context), from a published image Ref, or with neither, Hutch's default image.
 type ImageBuildParams struct {

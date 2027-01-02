@@ -49,6 +49,8 @@ printf '\n$ hutch setup hutch-ci (explicit no-backup, blank-machine storage plan
 # This prepares SSH and invokes the installed CLI with --yes --no-bucket
 # --disk none --image-size 32 and the exact rehearsal machine bundle.
 bash "$first_box_source/scripts/runtime-machine.sh"
+# Setup builds the image itself when it can't pull the published one.
+sudo grep -q ghcr.io/mouizahmed/hutch-default /var/lib/hutch/images/base/image.json
 printf '\n$ hutch doctor\n'
 hutch doctor
 printf '\n$ hutch new --image base --cpu 1 --memory 1G --cmd bash --name first-box\n'

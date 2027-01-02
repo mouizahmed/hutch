@@ -13,7 +13,7 @@ RUN n=0; until apt-get -o Acquire::Retries=3 update; do \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl git tmux ncurses-term sudo openssh-server less xz-utils unzip \
       build-essential pkg-config iproute2 iputils-ping procps \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_*
 
 # Downloads that stall are retried rather than waited on (nodejs.org does, at times).
 RUN set -e; fetch() { curl -fsSL --retry 5 --retry-all-errors --speed-limit 50000 --speed-time 20 -o "$3" "$1"; echo "$2  $3" | sha256sum -c --quiet; }; \
@@ -24,11 +24,15 @@ RUN set -e; fetch() { curl -fsSL --retry 5 --retry-all-errors --speed-limit 5000
              uv=aarch64 uvsum=3dbbf7b37a9d0af4522ac710a56b76217ee99679f4aded4b1ceb6f72ee37d825 ;; \
     esac; \
     fetch https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-$node.tar.xz $nodesum /tmp/node.tar.xz; \
-    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE'; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --exclude='*/CHANGELOG.md' --exclude='*/README.md'; \
+    install -Dm644 /usr/local/LICENSE /usr/local/share/doc/node/LICENSE; rm /usr/local/LICENSE; \
     fetch https://github.com/astral-sh/uv/releases/download/0.13.17/uv-$uv-unknown-linux-musl.tar.gz $uvsum /tmp/uv.tar.gz; \
     tar -xzf /tmp/uv.tar.gz -C /tmp && install -m755 /tmp/uv-$uv-unknown-linux-musl/uv /tmp/uv-$uv-unknown-linux-musl/uvx /usr/local/bin/; \
     rm -rf /tmp/*
 
 # gh, agent-browser with Chrome for Testing, and tuistory: see tools.sh.
+# The published image is built with SKIP_CHROME=1: Chrome's terms don't clearly let
+# others pass it on, so each machine downloads its own.
+ARG SKIP_CHROME
 COPY tools.sh /tmp/
-RUN sh -e /tmp/tools.sh && rm -rf /tmp/* /root/.npm
+RUN sh -e /tmp/tools.sh && rm -rf /tmp/* /root/.npm /var/lib/dbus/machine-id && : >/etc/machine-id
