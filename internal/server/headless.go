@@ -69,8 +69,46 @@ func (s *Server) prepareRun(ctx context.Context, p api.RunParams) (api.RunParams
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
 		return p, rpc.Errorf(rpc.Invalid, "%w", err)
 	}
-	p.ReasoningEffort, err = s.threadEffort(ctx, s.boxProfile(p.ID), p.Agent, p.Provider, p.Model, p.ReasoningEffort, p.SessionID != "")
+	if p.ReasoningEffort, err = s.threadEffort(ctx, s.boxProfile(p.ID), p.Agent, p.Provider, p.Model, p.ReasoningEffort, p.SessionID != ""); err != nil {
+		return p, err
+	}
+	p.Attachments, err = s.attachedFiles(ctx, p.ID, p.Attachments)
 	return p, err
+}
+
+const attachedScript = `for p; do
+  [ -e "$p" ] || { echo "$p is not in the box"; exit 1; }
+  [ -f "$p" ] && [ -r "$p" ] || { echo "$p is not a file the agent can read"; exit 1; }
+done`
+
+// attachedFiles is paths in full, or why an agent can't be given one.
+func (s *Server) attachedFiles(ctx context.Context, box string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if len(paths) > api.MaxAttachments {
+		return nil, rpc.Errorf(rpc.Invalid, "%d attachments: a prompt takes at most %d", len(paths), api.MaxAttachments)
+	}
+	full := make([]string, len(paths))
+	for i, p := range paths {
+		full[i] = resolveBoxPath(p)
+	}
+	res, err := s.execInBox(ctx, box, execHTTPRequest{Argv: append([]string{"sh", "-c", attachedScript, "_"}, full...), User: "dev"})
+	if err != nil {
+		return nil, err
+	}
+	if res.ExitCode != 0 {
+		return nil, rpc.Errorf(rpc.Invalid, "attachment %s", strings.TrimSpace(res.Stdout+res.Stderr))
+	}
+	return full, nil
+}
+
+// agentPrompt is a run's prompt as its agent gets it.
+func agentPrompt(p api.RunParams) string {
+	if len(p.Attachments) == 0 {
+		return p.Prompt
+	}
+	return p.Prompt + "\n\nRead these attached files:\n- " + strings.Join(p.Attachments, "\n- ")
 }
 
 func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(headless.Event) error) error {
@@ -180,7 +218,7 @@ func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLa
 		model, flags = a.Effort(model, p.ReasoningEffort)
 		args = append(slices.Clone(args), flags...)
 	}
-	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, model, p.SessionID, args...)
+	argv, err := set.HeadlessArgv(p.Agent, agentPrompt(p), p.Autonomy, model, p.SessionID, args...)
 	if err != nil {
 		return nil, err
 	}

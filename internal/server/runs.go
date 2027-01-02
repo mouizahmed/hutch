@@ -153,7 +153,7 @@ func (s *Server) beginRun(ctx context.Context, p api.RunParams, detached bool) (
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	r := &agentRun{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}), info: api.Run{ID: id, Box: p.ID, Conversation: conversation,
-		Agent: p.Agent, SessionID: p.SessionID, Prompt: p.Prompt, State: api.RunRunning, Started: time.Now().UTC(), Events: []headless.Event{}}}
+		Agent: p.Agent, SessionID: p.SessionID, Prompt: p.Prompt, Attachments: p.Attachments, State: api.RunRunning, Started: time.Now().UTC(), Events: []headless.Event{}}}
 	if err := s.store.addRun(r.info); err != nil {
 		cancel()
 		return nil, nil, fmt.Errorf("record the run: %w", err)
@@ -354,11 +354,16 @@ func headlessSSE(w http.ResponseWriter) func(headless.Event) error {
 
 // addRun records a run that starts, and forgets the box's oldest over runsKept.
 func (s *store) addRun(r api.Run) error {
-	if _, err := s.writeDB.Exec(`INSERT INTO runs (id, box_id, conversation, agent, session_id, state, started, prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.Box, r.Conversation, r.Agent, r.SessionID, r.State, r.Started, s.userKey.Seal("run-prompt/"+r.ID, []byte(r.Prompt))); err != nil {
+	attached, err := json.Marshal(r.Attachments)
+	if err != nil {
 		return err
 	}
-	_, err := s.writeDB.Exec(`DELETE FROM runs WHERE box_id = ? AND state <> ? AND id NOT IN (SELECT id FROM runs WHERE box_id = ? ORDER BY started DESC LIMIT ?)`,
+	if _, err := s.writeDB.Exec(`INSERT INTO runs (id, box_id, conversation, agent, session_id, state, started, prompt, attachments) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.Box, r.Conversation, r.Agent, r.SessionID, r.State, r.Started, s.userKey.Seal("run-prompt/"+r.ID, []byte(r.Prompt)),
+		s.userKey.Seal("run-attachments/"+r.ID, attached)); err != nil {
+		return err
+	}
+	_, err = s.writeDB.Exec(`DELETE FROM runs WHERE box_id = ? AND state <> ? AND id NOT IN (SELECT id FROM runs WHERE box_id = ? ORDER BY started DESC LIMIT ?)`,
 		r.Box, api.RunRunning, r.Box, runsKept)
 	return err
 }
@@ -375,17 +380,23 @@ func (s *store) updateRun(r api.Run) error {
 	return err
 }
 
-const runColumns = `id, box_id, conversation, agent, session_id, state, exit_code, error, truncated, started, ended, prompt`
+const runColumns = `id, box_id, conversation, agent, session_id, state, exit_code, error, truncated, started, ended, prompt, attachments`
 
 func (s *store) scanRun(row interface{ Scan(...any) error }, more ...any) (api.Run, error) {
 	var r api.Run
-	var prompt []byte
-	if err := row.Scan(append([]any{&r.ID, &r.Box, &r.Conversation, &r.Agent, &r.SessionID, &r.State, &r.ExitCode, &r.Error, &r.Truncated, &r.Started, &r.Ended, &prompt}, more...)...); err != nil {
+	var prompt, attached []byte
+	if err := row.Scan(append([]any{&r.ID, &r.Box, &r.Conversation, &r.Agent, &r.SessionID, &r.State, &r.ExitCode, &r.Error, &r.Truncated, &r.Started, &r.Ended, &prompt, &attached}, more...)...); err != nil {
 		return r, err
 	}
 	b, err := s.userKey.Open("run-prompt/"+r.ID, prompt)
+	if err != nil {
+		return r, err
+	}
 	r.Prompt = string(b)
-	return r, err
+	if b, err = s.userKey.Open("run-attachments/"+r.ID, attached); err != nil {
+		return r, err
+	}
+	return r, json.Unmarshal(b, &r.Attachments)
 }
 
 // boxRuns is a box's runs, newest first, without their events.

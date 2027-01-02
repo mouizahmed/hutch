@@ -83,8 +83,9 @@ merge = { skipDangerousModePermissionPrompt = true }
 # drawn its last frame), and at a permission prompt. Hooks run in their own
 # session, so the bell goes to Claude Code's own terminal; a headless run, whose
 # output is a pipe, gets none. Managed settings, because hooks there run beside
-# the user's own, which a seed in settings.json would replace.
+# the user's own, which a seed in settings.json would replace. Without the rule, a
+# headless run that may ask is refused the files attached to its prompt.
 [[seed]]
 file      = "/etc/claude-code/managed-settings.json"
 min_guest = 5
-merge     = { hooks = { Stop = [{ hooks = [{ type = "command", command = '''t=$(readlink /proc/$PPID/fd/1); case "$t" in /dev/pts/*) (sleep 1; printf '\a' >"$t") </dev/null >/dev/null 2>&1 & ;; esac''' }] }], Notification = [{ matcher = "permission_prompt", hooks = [{ type = "command", command = '''t=$(readlink /proc/$PPID/fd/1); case "$t" in /dev/pts/*) (sleep 1; printf '\a' >"$t") </dev/null >/dev/null 2>&1 & ;; esac''' }] }] } }
+merge     = { permissions = { allow = ["Read(//home/dev/.hutch/attachments/**)"] }, hooks = { Stop = [{ hooks = [{ type = "command", command = '''t=$(readlink /proc/$PPID/fd/1); case "$t" in /dev/pts/*) (sleep 1; printf '\a' >"$t") </dev/null >/dev/null 2>&1 & ;; esac''' }] }], Notification = [{ matcher = "permission_prompt", hooks = [{ type = "command", command = '''t=$(readlink /proc/$PPID/fd/1); case "$t" in /dev/pts/*) (sleep 1; printf '\a' >"$t") </dev/null >/dev/null 2>&1 & ;; esac''' }] }] } }

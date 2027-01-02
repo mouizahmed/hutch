@@ -32,7 +32,7 @@ const (
 )
 
 // maxUploadBytes caps a raw upload, as maxDownloadBytes caps a download.
-const maxUploadBytes = maxDownloadBytes
+const maxUploadBytes = api.MaxUploadBytes
 
 func isRawUpload(r *http.Request) bool {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))

@@ -1240,6 +1240,8 @@ export interface HeadlessEvent {
   type: string;
   session_id?: string;
   text?: string;
+  /** Only a prompt's. */
+  attachments?: string[] | undefined;
   tool_name?: string;
   tool_id?: string;
   tool_input?: unknown;
@@ -1264,6 +1266,8 @@ export interface Run {
   agent: string;
   session_id?: string;
   prompt: string;
+  /** Paths in the box. */
+  attachments?: string[];
   state: "running" | "done" | "failed" | "stopped";
   exit_code?: number;
   error?: string;
@@ -2154,10 +2158,20 @@ class HutchAPI {
     return `${proto}//${window.location.host}/v1/boxes/${encodeURIComponent(boxId)}/serial?${q.toString()}`;
   }
 
+  /** Writes a file's bytes at any path in a box (up to 32 MiB). */
+  uploadFile(boxId: string, path: string, file: Blob, wake = false) {
+    const q = new URLSearchParams({ path, ...(wake && { wake: "1" }) });
+    return this.request<{ path: string; bytes: number }>(`/v1/boxes/${encodeURIComponent(boxId)}/files?${q}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+  }
+
   /** Starts a run that goes on by itself: follow it with followRun. */
   startRun(
     boxId: string,
-    body: { prompt: string; agent?: string | undefined; model?: string | undefined; reasoning_effort?: string | undefined; provider?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
+    body: { prompt: string; agent?: string | undefined; model?: string | undefined; reasoning_effort?: string | undefined; provider?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined; attachments?: string[] | undefined },
     wake = false,
   ) {
     return this.request<Run>(`${runsURL(boxId, "run")}${wake ? "?wake=1" : ""}`, { method: "POST", body: JSON.stringify({ ...body, detach: true }) });

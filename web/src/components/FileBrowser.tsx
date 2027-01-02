@@ -16,6 +16,7 @@ import {
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile, errText } from "../lib/api";
+import { maxUploadBytes } from "../lib/attachments";
 import { SkeletonField, SkeletonLine, SkeletonText } from "./Loading";
 import { ActionItem, ActionMenu } from "./Menus";
 import { OpenTab, OpenTabs } from "./OpenTabs";
@@ -45,8 +46,6 @@ interface OpenFile {
 // Dirty buffers survive leaving the page (and coming back) for the life of the tab.
 const openFilesCache = new Map<string, { files: OpenFile[]; active: string | null }>();
 
-// What the server accepts in one raw upload.
-const maxUploadBytes = 32 * 1024 * 1024;
 
 function parentOf(p: string): string {
   const i = p.lastIndexOf("/");

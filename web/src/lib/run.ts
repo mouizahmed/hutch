@@ -1,8 +1,10 @@
 import type { HeadlessEvent, Run } from "./api";
+import { fileName } from "./attachments.ts";
 
 /** One thing to show of a box's agent runs. */
 export type RunStep =
-  | { kind: "prompt" | "text" | "thinking" | "error" | "note"; text: string }
+  | { kind: "prompt"; text: string; files?: string[] }
+  | { kind: "text" | "thinking" | "error" | "note"; text: string }
   | { kind: "tool"; id?: string | undefined; label: string; input?: string | undefined; output?: string | undefined; state: "running" | "done" | "failed" | "stopped" }
   | { kind: "end"; tokensIn: number; tokensOut: number; cost: number };
 
@@ -60,7 +62,7 @@ export function runSteps(events: HeadlessEvent[]): RunStep[] {
       case "prompt":
         from = steps.length;
         stderr = "";
-        steps.push({ kind: "prompt", text });
+        steps.push({ kind: "prompt", text, ...(ev.attachments && { files: ev.attachments.map(fileName) }) });
         break;
       case "text":
       case "thinking":
@@ -122,7 +124,7 @@ export function conversations(runs: Run[]): Run[][] {
 export function conversationSteps(runs: Run[], events: Partial<Record<string, HeadlessEvent[]>>): RunStep[] {
   return runSteps(
     runs.flatMap((r) => {
-      const all: HeadlessEvent[] = [{ type: "prompt", text: r.prompt }, ...(events[r.id] ?? [])];
+      const all: HeadlessEvent[] = [{ type: "prompt", text: r.prompt, attachments: r.attachments }, ...(events[r.id] ?? [])];
       // One cut off never said it ended.
       if (r.state !== "running") all.push({ type: "exit" });
       if (r.state === "stopped") all.push({ type: "stopped", text: r.error ? `Stopped: ${r.error}.` : "Stopped." });

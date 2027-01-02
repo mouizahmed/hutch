@@ -483,6 +483,12 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional working directory inside the sandbox.",
 					},
+					"attachments": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"maxItems":    api.MaxAttachments,
+						"description": "Paths of files already in the sandbox, like a screenshot, for the agent to read with the prompt. Write them there with hutch_write_file.",
+					},
 					"detach": map[string]any{
 						"type":        "boolean",
 						"description": "Return the run at once instead of waiting; read it with hutch_get_run.",

@@ -535,19 +535,7 @@ A relative box path is under /workspace. A destination that is a folder, or ends
 				return errors.New("one side must be <box>:<path>, the other a local path")
 			}
 			if dstRemote {
-				f, err := os.Open(args[0])
-				if err != nil {
-					return err
-				}
-				defer f.Close()
-				if st, err := f.Stat(); err != nil || st.IsDir() {
-					return fmt.Errorf("%s is not a file", args[0])
-				}
-				// $2 is the name a folder destination gets.
-				script := `p=$1; case $p in /*) ;; *) p=/workspace/$p;; esac
-if [ -d "$p" ] || [ "${p%/}" != "$p" ]; then p=${p%/}/$2; fi
-mkdir -p -- "$(dirname -- "$p")" && cat > "$p"`
-				return runCopy(ctx, sess, api.ExecParams{ID: dstBox, User: "dev", Argv: []string{"sh", "-c", script, "sh", dstPath, filepath.Base(args[0])}}, f, io.Discard)
+				return copyIn(ctx, sess, args[0], dstBox, dstPath)
 			}
 			if st, err := os.Stat(args[1]); err == nil && st.IsDir() {
 				args[1] = filepath.Join(args[1], path.Base(srcPath))
@@ -1144,6 +1132,22 @@ func splitBoxPath(arg string) (box, path string, ok bool) {
 		return "", arg, false
 	}
 	return arg[:i], arg[i+1:], true
+}
+
+func copyIn(ctx context.Context, sess *yamux.Session, local, box, dst string) error {
+	f, err := os.Open(local)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || st.IsDir() {
+		return fmt.Errorf("%s is not a file", local)
+	}
+	// $2 is the name a folder destination gets.
+	script := `p=$1; case $p in /*) ;; *) p=/workspace/$p;; esac
+if [ -d "$p" ] || [ "${p%/}" != "$p" ]; then p=${p%/}/$2; fi
+mkdir -p -- "$(dirname -- "$p")" && cat > "$p"`
+	return runCopy(ctx, sess, api.ExecParams{ID: box, User: "dev", Argv: []string{"sh", "-c", script, "sh", dst, filepath.Base(local)}}, f, io.Discard)
 }
 
 func runCopy(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.Reader, stdout io.Writer) error {

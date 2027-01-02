@@ -83,7 +83,7 @@ The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, `hutch_remove_templat
 - `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr, timed_out}`; see [Running commands](#running-commands)
 - `GET /v1/boxes/{id}/commands/{cid}` — a detached command's status and output
 - `POST /v1/run` — run a command in a new box with files copied in, then remove the box; see [Running in a throwaway box](#running-in-a-throwaway-box)
-- `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"model"` and `"reasoning_effort"` are as `hutch run`'s; `"provider"` names a custom provider, as `hutch run --provider`; one the box isn't granted yet needs the `logins` scope)
+- `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"model"` and `"reasoning_effort"` are as `hutch run`'s; `"provider"` names a custom provider, as `hutch run --provider`; one the box isn't granted yet needs the `logins` scope; `"attachments"` [names files](#attach-files) for the agent to read)
 - `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`; see [Uploading files](#uploading-files)
 - `GET /v1/boxes/{id}/workspace/download?path=...` — download a `/workspace` file as `application/octet-stream` (up to 32 MiB)
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
@@ -305,6 +305,9 @@ hutch run misty-owl "summarize git diff" --json
 
 # Resume a previous session headlessly (or interactively later via hutch attach)
 hutch run misty-owl "now open a PR" --resume <session-id>
+
+# Attach a screenshot and a log
+hutch run misty-owl "fix this" --attach shot.png --attach app.log
 ```
 
 Every run is kept with its events, however it was started, until its box is removed: the newest 100 of each box, up to 1 MiB of events each, with a tool's input and output cut at 16 KiB. `truncated` says when something was dropped. The prompts and events are encrypted in the lead's database. A run that continues another's session has the same `conversation`.
@@ -312,6 +315,12 @@ Every run is kept with its events, however it was started, until its box is remo
 - `GET /v1/boxes/{id}/runs` lists them, newest first; the box may be asleep. `GET /v1/boxes/{id}/runs/{run}` has one with its events, or follows it with `Accept: text/event-stream`. `POST /v1/boxes/{id}/runs/{run}/stop` ends one and the commands it is running. All three need the `run` scope.
 - A run ends when its caller goes away. With `"detach": true`, `POST /v1/boxes/{id}/run` returns `202` and the run at once, and it goes on by itself. A hutchd restart ends the runs under way; they are kept as `failed`.
 - The CLI has `hutch run --detach`, `hutch runs <box>`, `hutch runs <box> <run>` to read or follow one, and `--stop`. MCP has `detach` on `hutch_run_agent`, `hutch_list_runs`, `hutch_get_run` and `hutch_stop_run`.
+
+### Attach files
+
+`attachments` on `POST /v1/boxes/{id}/run` and on `hutch_run_agent` is a list of up to 10 paths of files in the box. Write them there first, with [`PUT /v1/boxes/{id}/files`](#uploading-files) or `hutch_write_file`. The agent's prompt then ends with the paths and asks it to read them; the run keeps the prompt as you sent it, and its `attachments`. A path that isn't in the box, or isn't a file, is refused with `400` before the agent starts. Checking them wakes a sleeping box.
+
+`hutch run --attach` and the console upload the files themselves, up to 32 MiB each, to a folder of their own under `/home/dev/.hutch/attachments`, outside your repository. They stay until the box is deleted, so that a resumed session can read them again. You can delete them sooner.
 
 Built-in adapters declare `headless`, `headless_resume`, and `headless_format`:
 - **Antigravity CLI:** `agy --output-format json --print=<prompt>` (`agy-json`)
