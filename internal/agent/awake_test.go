@@ -83,6 +83,10 @@ func TestKeptAwakeBoxSleepsLast(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(w.Root, "boxes", id, "box.json"), record, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			// Linux shows a program's arguments a moment after it has started.
+			for !w.Alive(b) {
+				time.Sleep(time.Millisecond)
+			}
 			m.seen[id] = &boxActivity{lastActive: time.Now().Add(-time.Hour), working: id == "busy"}
 			boxes = append(boxes, b)
 		}
