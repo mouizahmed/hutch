@@ -224,6 +224,7 @@ With `desktop = true` in `hutch.toml`, or the **Desktop** switch in the environm
 - **Programs** started in a terminal, by an agent or with `hutch exec` open on the desktop.
 - **agent-browser** opens its Chrome there instead of hiding it, so you can watch it, or sign in to a site for the agent to carry on from. An agent can use whatever you sign in to in its browser.
 - **Chrome** is also the desktop's own browser, for the dock and for links. Its logins are kept apart from agent-browser's, but not out of an agent's reach: both run as `dev`.
+- **Agents** can use any other program on it, through [an MCP server they all have](agents.md#the-desktop-server). A few programs' windows, such as Tk's, are refused.
 - **The screen** is 1280x800 until a viewer opens, then takes the size of the viewer's window, a phone held upright included. It never blanks.
 - **To open it**, use the **Desktop** button on the box's page or `hutch desktop <box>`; see [Open a desktop](networking.md#open-a-desktop).
 

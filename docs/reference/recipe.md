@@ -85,7 +85,7 @@ idle_timeout = "10m"
 
 ### desktop
 
-`desktop = true` installs XFCE and Selkies in the template, at the versions of the image's distribution for XFCE and at a pinned version, checked by SHA-256, for Selkies. It needs `apt-get` in the image. Init runs them as `dev` beside your `services`, restarts them if they exit, and logs to `/var/log/hutch/desktop-<name>.log`; publishing waits for them too. Every process in the box gets `DISPLAY=:1`, `DBUS_SESSION_BUS_ADDRESS` and `AGENT_BROWSER_HEADED=true`. Your services start beside the desktop, not after it: one that draws on it should wait until `xset q` succeeds. See [a desktop](../templates.md#a-desktop), and [adding one to a running box](../boxes.md#add-a-desktop).
+`desktop = true` installs XFCE, Selkies and CUA's driver in the template, at the versions of the image's distribution for XFCE and at pinned versions, checked by SHA-256, for the other two. It needs `apt-get` in the image. Init runs them as `dev` beside your `services`, restarts them if they exit, and logs to `/var/log/hutch/desktop-<name>.log`; publishing waits for them too. Every process in the box gets `DISPLAY=:1`, `DBUS_SESSION_BUS_ADDRESS` and `AGENT_BROWSER_HEADED=true`. Your services start beside the desktop, not after it: one that draws on it should wait until `xset q` succeeds. See [a desktop](../templates.md#a-desktop), and [adding one to a running box](../boxes.md#add-a-desktop).
 
 ## fingerprint.sh
 

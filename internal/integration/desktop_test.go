@@ -29,6 +29,50 @@ named() {
 }
 `
 
+// driveDesktop types a line into Mousepad and saves it, as an agent would, through
+// the server each agent's config names, started with as little as Codex gives one.
+func driveDesktop(t *testing.T, id string) {
+	t.Helper()
+	inBox(t, id, `grep -qs hutch-desktop-mcp ~/.claude.json
+for f in .codex/config.toml .config/opencode/opencode.json .pi/agent/mcp.json .gemini/config/mcp_config.json; do grep -q hutch-desktop-mcp ~/$f; done
+for a in claude codex; do test -s ~/.$a/skills/desktop/SKILL.md; done
+export $(cat /etc/hutch/desktop)
+node -e "$1"
+! pgrep -x cua-driver`, `
+const { spawn } = require("child_process"), fs = require("fs")
+const file = "/tmp/drive-" + process.pid + ".txt", sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
+const until = async (what, f) => {
+  for (let i = 0; i < 100; i++) { const got = await f(); if (got) return got; await sleep(100) }
+  throw new Error("no " + what)
+}
+const main = async () => {
+  fs.writeFileSync(file, "one\n")
+  const app = spawn("mousepad", ["--disable-server", file], { stdio: "ignore" })
+  const server = spawn("hutch-desktop-mcp", { stdio: ["pipe", "pipe", "inherit"], env: { HOME: process.env.HOME, PATH: process.env.PATH } })
+  const gone = new Promise((ok) => server.on("exit", ok)), waiting = {}
+  require("readline").createInterface({ input: server.stdout }).on("line", (l) => { const r = JSON.parse(l); waiting[r.id]?.(r) })
+  let n = 0
+  const call = (method, params) => new Promise((ok, fail) => {
+    waiting[++n] = (r) => r.error || r.result.isError ? fail(new Error(JSON.stringify(r))) : ok(r.result)
+    server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n")
+  })
+  const tool = async (name, args) => (await call("tools/call", { name, arguments: args })).content.map((c) => c.text ?? c.type).join("\n")
+  await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "suite", version: "0" } })
+  server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+  const tools = (await call("tools/list", {})).tools.map((t) => t.name).sort().join()
+  if (tools !== "apps,computer") throw new Error("its tools are " + tools)
+  await until("window", async () => (await tool("apps", {})).includes(file))
+  await tool("apps", { select: app.pid })
+  const seen = await until("text in the window", async () => { const s = await tool("computer", {}); return /text "one/.test(s) && /\nimage/.test(s) && s })
+  await tool("computer", { view: +seen.match(/view (\d+)/)[1], actions: [{ click: { point: [300, 200] } }, { insert: "two" }, { shortcut: "save" }] })
+  await until("saved line", () => /^one\ntwo\n?$/.test(fs.readFileSync(file, "utf8")))
+  server.stdin.end()
+  await gone
+  app.kill()
+}
+main().then(() => process.exit(0), (e) => { console.error(e, fs.readFileSync(file, "utf8")); process.exit(1) })`)
+}
+
 // A box of an environment with desktop = true has the desktop running, with what
 // people and agents start in it on it, and it goes where the box goes.
 func TestDesktop(t *testing.T) {
@@ -72,6 +116,8 @@ screen '800 x 2400'
 test "$(agent-browser get title)" = "`+id+` · Hutch"
 agent-browser close`)
 	t.Log("the screen follows the viewer")
+	driveDesktop(t, id)
+	t.Log("an agent can use it, at the viewer's size")
 
 	input := func() time.Duration {
 		t.Helper()
@@ -96,6 +142,12 @@ agent-browser close`)
 		t.Errorf("the pointer just moved, and the desktop was used %s ago", d)
 	}
 
+	time.Sleep(2 * time.Second)
+	inBox(t, id, `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"apps","arguments":{}}}' | hutch-desktop-mcp`)
+	if d := input(); d >= 2*time.Second {
+		t.Errorf("an agent just used the desktop, and it was used %s ago", d)
+	}
+
 	inBox(t, id, waitWindow+`printf '<title>%s</title>' suite-agent >/tmp/agent.html
 printf '<title>%s</title>' suite-link >/tmp/link.html
 agent-browser open file:///tmp/agent.html
@@ -116,6 +168,7 @@ pkill chrome`)
 	if got := inBox(t, id, opened); got != pid {
 		t.Errorf("after a wake the window's process is %s, was %s", got, pid)
 	}
+	driveDesktop(t, id)
 	fork := id + "-fork"
 	cleanupBox(t, fork)
 	s.must("POST", "/v1/boxes", map[string]any{"id": fork, "from": id}, nil)
@@ -123,6 +176,7 @@ pkill chrome`)
 		t.Errorf("in a fork the window's process is %s, was %s", got, pid)
 	}
 	inBox(t, fork, waitWindow+"named "+fork)
+	driveDesktop(t, fork)
 	t.Log("a window is there after a wake, and in a fork")
 
 	inBox(t, fork, waitWindow+`pkill Xvfb; sleep 1
@@ -133,6 +187,7 @@ window xfce4-panel`)
 	inBox(t, fork, waitWindow+`window xfce4-panel
 screen '1280 x 800'
 named `+fork)
+	driveDesktop(t, fork)
 	t.Log("it's back after its X server dies, and after a cold boot")
 }
 
@@ -189,6 +244,7 @@ test "$DISPLAY" = :1
 sudo apt-get check
 named `
 			inBox(t, id, works+id)
+			driveDesktop(t, id)
 			s.must("POST", "/v1/boxes/"+id+"/sleep", nil, nil)
 			s.must("POST", "/v1/boxes/"+id+"/wake", nil, nil)
 			if got := inBox(t, id, works+id+"\n"+running); !strings.HasSuffix(got, "\n"+pid) {

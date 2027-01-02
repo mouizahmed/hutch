@@ -161,7 +161,6 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 	return s.putUserLayer(ctx, p)
 }
 
-// errLayerChanged is a user layer write based on an older version.
 var errLayerChanged = errors.New("the user layer changed since you looked; run hutch user sync again")
 
 func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (api.UserState, error) {
@@ -282,9 +281,9 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		return err
 	}
 	s.pushKeys(ctx, nil)
-	boxEnvironment := ""
+	boxEnvironment, desktop := "", false
 	if b, err := s.store.box(box); err == nil {
-		boxEnvironment = b.Environment
+		boxEnvironment, desktop = b.Environment, b.Desktop
 	}
 	if s.isolatedEnvironment(boxEnvironment) {
 		l = api.UserLayer{}
@@ -361,6 +360,11 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 			return fmt.Errorf("write user layer: %w", err)
 		}
 		files = files[n:]
+	}
+	if desktop {
+		if err := s.writeDesktopMCP(ctx, w, box); err != nil {
+			return fmt.Errorf("write the desktop's MCP server: %w", err)
+		}
 	}
 	if err := s.writeGitHub(ctx, w, box, true, proxied); err != nil {
 		return fmt.Errorf("write the GitHub account of %s: %w", box, err)

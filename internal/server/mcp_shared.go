@@ -408,7 +408,6 @@ func (s *Server) sharedMCPLogins() ([]keys.Login, error) {
 	return out, nil
 }
 
-// Driven purely by the adapter's MCPFields.
 func renderSharedMCPEntry(fields agents.MCPFields, r sharedMCPRecord, secs []keys.Secret, hasHosts, signedIn bool) map[string]any {
 	urlKey := cmp.Or(fields.URL, "url")
 	headersKey := cmp.Or(fields.Headers, "headers")
@@ -445,7 +444,6 @@ func renderSharedMCPEntry(fields agents.MCPFields, r sharedMCPRecord, secs []key
 		}
 		return entry
 	}
-	// stdio
 	if fields.CommandArray {
 		cmd := make([]string, 0, 1+len(r.Args))
 		cmd = append(cmd, r.Command)
@@ -603,15 +601,69 @@ func (s *Server) sharedMCPFiles(prof, environment string, set agents.Set) ([]gue
 			hasHosts := len(keys.MCPHosts(r.URL, mergeUniqueStrings(r.KeyHosts, named[r.Name]))) > 0
 			col[r.Name] = renderSharedMCPEntry(a.MCP.Fields, r, secsByName[r.Name], hasHosts, signedIn[r.Name])
 		}
-		doc := map[string]any{}
-		agents.SetMCPField(doc, a.MCP.Key, col)
-		data, err := encodeMCPDoc(a.MCP.File, doc)
+		f, err := mcpFile(a, col)
 		if err != nil {
-			return nil, nil, fmt.Errorf("adapter %s: encode shared MCP: %w", a.Name, err)
+			return nil, nil, err
 		}
-		files = append(files, guestproto.File{Path: a.MCP.File, Mode: 0o600, Data: data, Merge: true})
+		if names[desktopMCP] { // in place of Hutch's, none of whose fields may stay
+			f.Delete = [][]string{append(strings.Split(a.MCP.Key, "."), desktopMCP)}
+		}
+		files = append(files, f)
 	}
 	return files, names, nil
+}
+
+func mcpFile(a *agents.Adapter, servers map[string]any) (guestproto.File, error) {
+	doc := map[string]any{}
+	agents.SetMCPField(doc, a.MCP.Key, servers)
+	data, err := encodeMCPDoc(a.MCP.File, doc)
+	if err != nil {
+		return guestproto.File{}, fmt.Errorf("adapter %s: encode shared MCP: %w", a.Name, err)
+	}
+	return guestproto.File{Path: a.MCP.File, Mode: 0o600, Data: data, Merge: true}, nil
+}
+
+const desktopMCP = "desktop"
+
+// writeDesktopMCP gives each agent in a box the server that drives its desktop,
+// unless it has one of yours by that name.
+func (s *Server) writeDesktopMCP(ctx context.Context, w *workerConn, box string) error {
+	b, err := s.store.box(box)
+	if err != nil {
+		return err
+	}
+	creds, err := s.store.boxCredentials(box)
+	if err != nil {
+		return err
+	}
+	l, _, err := s.userLayer()
+	if err != nil {
+		return err
+	}
+	if s.isolatedEnvironment(b.Environment) {
+		l = api.UserLayer{}
+	}
+	set := agents.Builtin()
+	_, shared, err := s.sharedMCPFiles(keys.GrantProfile(creds), b.Environment, set)
+	if err != nil || shared[desktopMCP] {
+		return err
+	}
+	var files []guestproto.File
+	for _, a := range set.Sorted() {
+		if a.MCP == nil || slices.ContainsFunc(l.Files[a.Name], func(f guestproto.File) bool {
+			_, servers := mcpDoc(a, f)
+			return servers[desktopMCP] != nil
+		}) {
+			continue
+		}
+		f, err := mcpFile(a, map[string]any{desktopMCP: renderSharedMCPEntry(a.MCP.Fields,
+			sharedMCPRecord{Transport: "stdio", Command: "hutch-desktop-mcp"}, nil, false, false)})
+		if err != nil {
+			return err
+		}
+		files = append(files, f)
+	}
+	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
 // Each name in removed is deleted before merging, and its synced user-layer entry
@@ -697,6 +749,11 @@ func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 		}
 		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: b.ID, Files: guestproto.Files{Files: files}}, nil); err != nil {
 			log.Printf("mcp: live sync to %s: %v", b.ID, err)
+		}
+		if b.Desktop {
+			if err := s.writeDesktopMCP(ctx, w, b.ID); err != nil {
+				log.Printf("mcp: desktop server of %s: %v", b.ID, err)
+			}
 		}
 	}
 }

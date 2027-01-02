@@ -145,7 +145,7 @@ hutch desktop <box> --add
 This usually takes less than a minute, then prints the link that [opens it](networking.md#open-a-desktop). Without `--add`, `hutch desktop` asks first in a terminal, and fails in a script. What runs in the box goes on, and from then on sleep, wake, a copy and a cold boot treat it as a desktop that came with the template.
 
 - **Terminals that were open already** don't know of the desktop, nor do the agents in them. Open a new terminal, or run `export $(cat /etc/hutch/desktop)` in the old one.
-- **The box needs** an image with `apt-get`, 2 GB of memory and 500 MB of free disk, of which the desktop keeps about 200 MB, and nothing on port 6080 or display `:1`.
+- **The box needs** an image with `apt-get`, 2 GB of memory and 500 MB of free disk, of which the desktop keeps about 230 MB, and nothing on port 6080 or display `:1`.
 - **Its network** must reach `github.com`, `release-assets.githubusercontent.com` and the image's package mirrors. Hutch never lifts a box's limit for this: when `network.egress` keeps it from one of them, as in most [isolated environments](templates.md#isolated-environments), adding one fails and says which. Open the box with `hutch network <box> --egress open`, add the desktop, and set the limit again the same way; everything in the box can get out meanwhile.
 - **If it's cut off** by a sleep, a delete, `hutch operations cancel` or a `hutchd` restart, the box works as before, and you can add the desktop again. Package changes already begun are finished in the background. An `apt-get` of your own that is running is waited for, up to 4 minutes.
 

@@ -81,7 +81,7 @@ hutch cp <local> <box>:<path>
 
 ### hutch desktop
 
-Print a one-time link that opens a box's desktop in your own browser, to watch it or take over. The link expires in two minutes, and opening it wakes the box. A box has a desktop when its environment's hutch.toml had desktop = true as its template was built, or once `--add` has installed one in it: that leaves what runs in the box alone, and takes about a minute and 200 MB of its disk. Browsers show a desktop only over HTTPS or on localhost: the link is on the machine's tailnet name when that has HTTPS.
+Print a one-time link that opens a box's desktop in your own browser, to watch it or take over. The link expires in two minutes, and opening it wakes the box. A box has a desktop when its environment's hutch.toml had desktop = true as its template was built, or once `--add` has installed one in it: that leaves what runs in the box alone, and takes about a minute and 230 MB of its disk. Browsers show a desktop only over HTTPS or on localhost: the link is on the machine's tailnet name when that has HTTPS.
 
 ```text
 hutch desktop <box> [flags]

@@ -90,6 +90,12 @@ func (s *Server) installDesktop(ctx context.Context, w *workerConn, box string, 
 		io.MultiWriter(stdout, tail), io.MultiWriter(stderr, tail)); err != nil {
 		return fmt.Errorf("the desktop wasn't installed: %s (%w)", cmp.Or(lastLine(tail), "it said nothing"), err)
 	}
+	if err := s.runStep(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
+		return fmt.Errorf("give the agents the desktop's skill: %w", err)
+	}
+	if err := s.writeDesktopMCP(ctx, w, box); err != nil {
+		return err
+	}
 	return s.store.setDesktop(box)
 }
 

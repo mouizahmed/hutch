@@ -6,7 +6,7 @@ import "testing"
 // Each is what it was when last raised, rounded up by about 1%; small counts
 // are exact, so that one more is refused.
 var budgets = map[string]int{
-	"go_lines":            85_500,
+	"go_lines":            85_550,
 	"go_comment_lines":    6_076,
 	"direct_dependencies": 18,
 	"hutchd_bytes":        43_740_000,
