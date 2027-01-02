@@ -116,12 +116,13 @@ func TestAnOpenDesktopIsActivityOnlyWhenUsed(t *testing.T) {
 		port             int            // forwarded, 0 for none
 		input            *time.Duration // since the last, nil without a desktop
 		sleeps, attached bool
+		inUse            bool
 	}{
-		{"an untouched desktop", guestproto.DesktopPort, &untouched, true, false},
-		{"a desktop in use", guestproto.DesktopPort, &used, false, true},
-		{"input with no viewer, an agent's", 0, &used, false, false},
-		{"another port of a box with a desktop", 3000, &untouched, false, true},
-		{"port 6080 of a box without one", guestproto.DesktopPort, nil, false, true},
+		{"an untouched desktop", guestproto.DesktopPort, &untouched, true, false, true},
+		{"a desktop in use", guestproto.DesktopPort, &used, false, true, true},
+		{"input with no viewer, an agent's", 0, &used, false, false, true},
+		{"another port of a box with a desktop", 3000, &untouched, false, true, false},
+		{"port 6080 of a box without one", guestproto.DesktopPort, nil, false, true, false},
 	} {
 		w, b := runningBox(t, 0, time.Hour, guestproto.Status{InputIdle: c.input})
 		m := newMonitor(w, &uploader{})
@@ -129,8 +130,12 @@ func TestAnOpenDesktopIsActivityOnlyWhenUsed(t *testing.T) {
 		if c.port != 0 {
 			m.dial(dialKey(b.ID, c.port), 1)
 		}
-		if _, idle := m.checkBox(t.Context(), b); idle != c.sleeps {
+		r, idle := m.checkBox(t.Context(), b)
+		if idle != c.sleeps {
 			t.Errorf("%s: sleeps %t, want %t", c.name, idle, c.sleeps)
+		}
+		if r.DesktopInUse != c.inUse {
+			t.Errorf("%s: desktop in use %t, want %t", c.name, r.DesktopInUse, c.inUse)
 		}
 		if got := m.seen[b.ID].attached; got != c.attached {
 			t.Errorf("%s: attached %t, want %t", c.name, got, c.attached)

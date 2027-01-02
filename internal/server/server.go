@@ -246,6 +246,8 @@ type workerConn struct {
 	uploading    int
 	// usage is the latest of what this worker's keys proxy counted.
 	usage []keys.Usage
+	// desktops is the boxes whose desktop was in use at the latest report.
+	desktops map[string]bool
 	// Its memory and how much is available, in MiB, as last reported, plus live CPU load and PSI.
 	memTotal, memAvailable int
 	load                   *api.LoadAvg
@@ -776,8 +778,12 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			if w != nil {
 				w.uploading = r.Uploading
 				w.usage = r.Usage
+				w.desktops = map[string]bool{}
 			}
 			for _, br := range r.Boxes {
+				if w != nil && br.DesktopInUse {
+					w.desktops[br.Box.ID] = true
+				}
 				if br.PeakMiB > 0 && br.Box.State == api.BoxRunning {
 					s.peaks[br.Box.ID] = br.PeakMiB
 				} else {

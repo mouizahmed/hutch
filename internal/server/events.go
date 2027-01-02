@@ -294,6 +294,7 @@ func boxEqual(a, b api.Box) bool {
 		a.Creating == b.Creating &&
 		slices.Equal(a.Warnings, b.Warnings) &&
 		a.Desktop == b.Desktop &&
+		a.DesktopInUse == b.DesktopInUse &&
 		a.GitHub == b.GitHub &&
 		a.Image == b.Image &&
 		a.VCPUs == b.VCPUs &&

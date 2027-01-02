@@ -1185,7 +1185,6 @@ export function App() {
                 tab={route.tab}
                 onTab={(tab) => navigate({ page: "box", id: route.id, tab })}
                 previewListen={session?.preview_listen}
-                canWrite={session?.token?.scopes.some((s) => s === "admin" || s === "boxes:write") ?? true}
                 onBack={() => navigate({ page: "boxes" })}
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
                 onOpenPrompt={() => setPromptOpen(true)}

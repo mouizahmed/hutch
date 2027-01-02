@@ -50,10 +50,17 @@ export function DesktopButton({ box, onNotify }: { box: Box; onNotify: (msg: str
       <Button
         isDisabled={box.creating === "setup" || box.inbound === "locked"}
         onPress={() => void open(box)}
-        className="inline-flex ui-button-secondary items-center gap-2 px-4 leading-none disabled:opacity-40"
+        render={(props) => <button {...props} title={box.desktop_in_use ? "Desktop in use" : undefined} />}
+        className="relative inline-flex ui-button-secondary items-center gap-2 px-4 leading-none disabled:opacity-40"
       >
         <Monitor className="h-5 w-5 shrink-0" />
         Desktop
+        {box.desktop_in_use && (
+          <>
+            <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-ok-dot" aria-hidden />
+            <span className="sr-only">in use</span>
+          </>
+        )}
       </Button>
       {dialog}
     </>
