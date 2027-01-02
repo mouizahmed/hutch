@@ -176,7 +176,8 @@ CREATE TABLE IF NOT EXISTS box_meta (
 	owner          TEXT NOT NULL DEFAULT '',
 	isolated       INTEGER NOT NULL DEFAULT 0,
 	shared         TEXT NOT NULL DEFAULT '',
-	desktop        INTEGER NOT NULL DEFAULT 0
+	desktop        INTEGER NOT NULL DEFAULT 0,
+	github         TEXT NOT NULL DEFAULT '' -- what was chosen for a box outside an environment (githubAccounts.choose)
 );
 -- The user layer: "config" and one "credentials/<adapter>[/mcp]" part per login.
 CREATE TABLE IF NOT EXISTS user_layer (
@@ -1235,7 +1236,7 @@ const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, gen
 	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
 	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0),
 	CASE c.stage WHEN '` + intentCreate + `' THEN '` + api.CreatingSetup + `' WHEN '` + intentOnCreate + `' THEN '` + api.CreatingOnCreate + `' ELSE '' END,
-	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid)), COALESCE(m.desktop, 0),
+	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid)), COALESCE(m.desktop, 0), COALESCE(m.github, ''),
 	k.until, CASE WHEN k.until IS NOT NULL AND state IN ('` + string(api.BoxAsleep) + `', '` + string(api.BoxArchived) + `') THEN
 		COALESCE((SELECT message FROM events WHERE box_id = boxes.id AND kind = 'force-slept' AND ts >= boxes.state_since ORDER BY id DESC LIMIT 1), '') ELSE '' END
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
@@ -1250,7 +1251,7 @@ type rowScanner interface {
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
 	var expires, awake sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings}, &b.Desktop, &awake, &b.AsleepWhy)
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings}, &b.Desktop, &b.GitHub, &awake, &b.AsleepWhy)
 	if b.KeepAwake = api.KeepAwake(awake.Time); b.KeepAwake == "" {
 		b.AsleepWhy = ""
 	}
@@ -1471,6 +1472,7 @@ type boxMeta struct {
 	agents        string // a template box's agent set key: what it was installed with
 	desktop       bool   // its disk has one (agents.Desktop)
 	shared        string // the default template a box outside an environment shares chunks with
+	github        string // what was chosen for a box outside an environment (githubAccounts.choose); setBoxGitHub changes it
 }
 
 // errEnvironmentGone refuses a box in an environment that was deleted. Its delete
@@ -1497,15 +1499,15 @@ func putMetaIn(x execer, box string, m boxMeta) error {
 	case m.secrets == nil:
 		secrets = secretState{Known: secretRecord{}, Files: secretRecord{}}
 	}
-	res, err := x.Exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared, desktop)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13 WHERE NOT EXISTS (`+environmentGone+`?2)
+	res, err := x.Exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated, shared, desktop, github)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14 WHERE NOT EXISTS (`+environmentGone+`?2)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
 			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
 			verified = excluded.verified, version = excluded.version,
 			isolated = excluded.isolated, desktop = MAX(box_meta.desktop, excluded.desktop),
 			shared = CASE WHEN excluded.shared = '' THEN box_meta.shared ELSE excluded.shared END,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, secrets.encode(), m.version, m.uid, m.isolated, m.shared, m.desktop)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, secrets.encode(), m.version, m.uid, m.isolated, m.shared, m.desktop, m.github)
 	if err != nil {
 		return err
 	}
@@ -1567,11 +1569,16 @@ func (s *store) setDesktop(box string) error {
 	return err
 }
 
+func (s *store) setBoxGitHub(box, choice string) error {
+	_, err := s.execOnDisk(`UPDATE box_meta SET github = ? WHERE box_id = ?`, choice, box)
+	return err
+}
+
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
 	var commits, secrets string
-	err := s.readDB.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared, desktop FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated, &m.shared, &m.desktop)
+	err := s.readDB.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated, shared, desktop, github FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated, &m.shared, &m.desktop, &m.github)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}

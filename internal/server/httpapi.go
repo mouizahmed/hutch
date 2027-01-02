@@ -623,6 +623,7 @@ type createBoxHTTPRequest struct {
 	// Credentials are the logins the box is granted; defaults depend on the token.
 	Credentials []string          `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
 	Profile     string            `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the environment's, else the default profile. A box takes one profile's logins, never a mix."`
+	GitHub      string            `json:"github,omitempty" doc:"GitHub account of a box without an environment, by username, or none; the main account without it, also when another becomes the main one. An account needs the logins scope, and credentials that include gh. Refused with environment and work_from, whose boxes use the environment's account, and with from, which keeps its source's."`
 	TTL         string            `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its backups, when that passes; the box's expires field says when."`
 	Thread      *createThreadOpts `json:"thread,omitempty"`
 	DryRun      bool              `json:"dry_run,omitempty"`
@@ -717,6 +718,9 @@ func (s *Server) createLogins(tok *api.APIToken, req createBoxHTTPRequest) ([]st
 // checkFields refuses a field that doesn't apply to what's being made, which
 // would otherwise be ignored.
 func (req createBoxHTTPRequest) checkFields() error {
+	if err := refuseGitHub(req.GitHub, cmp.Or(req.Environment, req.WorkFrom), req.From); err != nil {
+		return err
+	}
 	switch {
 	case req.VCPUs < 0 || req.MemMiB < 0 || req.DiskBytes < 0:
 		return errors.New("vcpus, mem_mib and disk_bytes can't be negative")
@@ -911,6 +915,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		Domains:     domains,
 		Credentials: logins,
 		Profile:     req.Profile,
+		GitHub:      req.GitHub,
 		Agents:      true,
 		TTL:         req.TTL,
 	})
@@ -1015,6 +1020,7 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 type boxPatchHTTPRequest struct {
 	TTL       *string `json:"ttl,omitempty" doc:"How long from now until the box is deleted, like 1h or 2d, as at creation; empty removes the time, so that it stays."`
 	KeepAwake *string `json:"keep_awake,omitempty" doc:"How long from now to keep the box awake, like 4h, or on for until it's turned off; empty turns it off. Setting it wakes a sleeping box under the usual wake rule."`
+	GitHub    *string `json:"github,omitempty" doc:"The GitHub account of a box without an environment, by username, or none; empty goes back to the main account, whichever that is. A running box switches at once, and a sleeping one when it wakes. Needs the logins scope. Refused for a box of an environment, which uses the environment's account, and for an account that can't see a repository in the running box."`
 }
 
 func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -1050,6 +1056,12 @@ func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.A
 			}
 		}
 	}
+	if req.GitHub != nil {
+		if err := s.checkBoxGitHub(r.Context(), tok, id, *req.GitHub); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	if req.TTL != nil {
 		if err := s.setBoxTTL(id, *req.TTL); err != nil {
 			writeErr(w, err)
@@ -1058,6 +1070,12 @@ func (s *Server) httpPatchBox(w http.ResponseWriter, r *http.Request, tok *api.A
 	}
 	if req.KeepAwake != nil {
 		if err := s.setKeepAwake(r.Context(), id, *req.KeepAwake); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if req.GitHub != nil {
+		if err := s.useBoxGitHub(r.Context(), id, *req.GitHub); err != nil {
 			writeErr(w, err)
 			return
 		}

@@ -117,6 +117,7 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 	b = s.withNetwork(b)
 	b.Allow = s.store.boxAllow(b.ID)
 	b.Profile = s.boxProfile(b.ID)
+	b.GitHub = ""
 	if a, login, err := s.boxGitHub(b.ID); err == nil && a != nil && login {
 		b.GitHub = a.Login
 	}

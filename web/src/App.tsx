@@ -1189,6 +1189,7 @@ export function App() {
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
                 onOpenPrompt={() => setPromptOpen(true)}
                 onOpenGit={() => navigate({ page: "git", id: activeBox.id })}
+                onOpenEnvironment={(id) => navigate({ page: "environment", id, tab: "settings" })}
                 onOpenFork={() => setOverlay({ kind: "fork", box: activeBox })}
                 onOpenDelete={() => setOverlay({ kind: "delete", box: activeBox })}
                 onOpenSaveSnapshot={() => setOverlay({ kind: "saveSnapshot", box: activeBox })}

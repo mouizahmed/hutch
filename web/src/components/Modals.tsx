@@ -11,6 +11,7 @@ import { EffortSelect, ModelPicker, ProviderSelect } from "./ModelFields";
 import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
 import { Section, Sections } from "./Sections";
+import { AccountSelect } from "./RepoPicker";
 import { copyText } from "../lib/clipboard";
 import {
   api,
@@ -35,7 +36,7 @@ import {
 } from "../lib/api";
 import { useBackground } from "../lib/dialogs";
 import type { Message } from "../lib/toasts";
-import { useAction, useLoad, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
+import { useAction, useGitHubLogins, useLoad, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
 import { withheldSummary } from "../lib/configEffective";
 import { askedLogins, offeredLogins, ownLogins } from "../lib/logins";
 import { consoleAfterHandover } from "../lib/fleet";
@@ -153,6 +154,9 @@ export function CreateBoxModal({
   const [workerPicked, setWorker] = useState("");
   // null until a login is ticked or unticked.
   const [ticked, setTicked] = useState<string[] | null>(null);
+  const accounts = useGitHubLogins();
+  // null is the main one; "" is none.
+  const [account, setAccount] = useState<string | null>(null);
   const [countRaw, setCount] = useState("");
   const count = Number.parseInt(countRaw, 10) || 1;
   const [branch, setBranch] = useState("");
@@ -205,6 +209,8 @@ export function CreateBoxModal({
   const worker = placed && workers.length > 1 ? workerPicked : "";
   const logins = useLogins(listProfile, sourceType === "image");
   const tickedLogins = ticked ?? logins.own;
+  // Without the gh login a box can't have an account.
+  const github = tickedLogins.includes("gh") ? (account ?? accounts[0] ?? "") : "";
   const credentials = sourceType === "image" ? askedLogins(ticked, logins.own) : undefined;
 
   useEffect(() => {
@@ -294,6 +300,8 @@ export function CreateBoxModal({
       profile: profile || undefined,
       worker: worker || undefined,
       credentials,
+      // The main one isn't named, so that the box follows it.
+      github: sourceType === "image" && tickedLogins.includes("gh") && github !== accounts[0] ? github || "none" : undefined,
       thread,
     };
   };
@@ -471,6 +479,20 @@ export function CreateBoxModal({
                   <label className={label}>Memory (MiB)</label>
                   <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} placeholder={imageSize ? String(Number.parseInt(imageSize.memory, 10) * (imageSize.memory.endsWith("GB") ? 1024 : 1)) : "default"} className={field} />
                 </div>
+                {logins.offered.includes("gh") && (
+                  <div className="col-span-3">
+                    <span className={label}>GitHub account</span>
+                    <AccountSelect
+                      accounts={accounts}
+                      none
+                      value={github}
+                      onChange={(next) => {
+                        setAccount(next);
+                        if (next && !tickedLogins.includes("gh")) setTicked([...tickedLogins, "gh"]);
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -633,7 +655,7 @@ export function CreateBoxModal({
                               : sourceType === "box" || sourceType === "live"
                               ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
                               : environmentProfile
-                                ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
+                                ? `The environment's (${environmentProfile})`
                                 : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
                         },
                         ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),

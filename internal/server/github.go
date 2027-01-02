@@ -22,14 +22,16 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A box's account is looked up from its environment each time, the main one without an environment,
-// never kept on the box: the keys proxy's table grants a box that account's
-// login and no other's.
+// A box's account is looked up each time: its environment's, or without an
+// environment the one chosen for it, else the main one. The keys proxy's table
+// grants a box that account's login and no other's.
 const (
 	// githubPart holds every account, so a change to them is one write.
 	githubPart = "github/accounts"
 	// In the credentials setting, which decides whether a box gets GitHub at all.
 	githubAdapter = "gh"
+	// What's chosen for a box that has no account; no account may have the name.
+	noGitHub = "none"
 )
 
 // githubAPIBase is GitHub's REST API; tests point it at a fake.
@@ -66,12 +68,27 @@ func (c *githubAccounts) named(login string) (*githubAccount, error) {
 	return nil, rpc.Errorf(rpc.NotFound, "no GitHub account %q is signed in", login)
 }
 
-// nil is none.
-func (c *githubAccounts) forBox(environment string, links map[string]string) *githubAccount {
-	if environment == "" {
-		return c.find(c.Main)
+// nil is none. b is as the store has it, with what was chosen for it.
+func (c *githubAccounts) forBox(b api.Box, links map[string]string) *githubAccount {
+	if b.Environment == "" {
+		return c.find(cmp.Or(b.GitHub, c.Main))
 	}
-	return c.find(links[environment])
+	return c.find(links[b.Environment])
+}
+
+// choose is what's recorded for a box given login, and the account that is, nil for
+// none: "" follows the main account, and noGitHub is none.
+func (c *githubAccounts) choose(login string) (choice string, a *githubAccount, err error) {
+	switch login = strings.TrimSpace(login); {
+	case login == "":
+		return "", c.find(c.Main), nil
+	case strings.EqualFold(login, noGitHub):
+		return noGitHub, nil, nil
+	}
+	if a, err = c.named(login); err != nil {
+		return "", nil, err
+	}
+	return a.Login, a, nil
 }
 
 func (c *githubAccounts) encode() []byte {
@@ -107,8 +124,7 @@ func grantsGitHub(creds []string) bool {
 	return prof != "" && granted(creds, profLogin(prof, githubAdapter))
 }
 
-// environmentAccount is the account an environment's boxes use, nil for none.
-func (s *Server) environmentAccount(environment string) (*githubAccount, error) {
+func (s *Server) accountOf(b api.Box) (*githubAccount, error) {
 	c, err := s.githubAccounts()
 	if err != nil {
 		return nil, err
@@ -117,12 +133,12 @@ func (s *Server) environmentAccount(environment string) (*githubAccount, error) 
 	if err != nil {
 		return nil, err
 	}
-	return c.forBox(environment, links), nil
+	return c.forBox(b, links), nil
 }
 
 // "" for none.
 func (s *Server) environmentLogin(environment string, creds []string) (string, error) {
-	a, err := s.environmentAccount(environment)
+	a, err := s.accountOf(api.Box{Environment: environment})
 	if a == nil || !grantsGitHub(creds) {
 		return "", err
 	}
@@ -138,7 +154,7 @@ func (s *Server) boxGitHub(box string) (*githubAccount, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	a, err := s.environmentAccount(b.Environment)
+	a, err := s.accountOf(b)
 	return a, grantsGitHub(creds), err
 }
 
@@ -157,7 +173,7 @@ func (s *Server) githubLogins(t *keys.Table, boxes []api.Box) error {
 		t.Logins = append(t.Logins, keys.Login{Name: a.loginName(), Adapter: a.grant(), Hosts: set[githubAdapter].Hosts, Secrets: []keys.Secret{a.Secret}})
 	}
 	for _, b := range boxes {
-		if a := c.forBox(b.Environment, links); a != nil && grantsGitHub(t.Grants[b.ID]) {
+		if a := c.forBox(b, links); a != nil && grantsGitHub(t.Grants[b.ID]) {
 			t.Grants[b.ID] = append(t.Grants[b.ID], a.grant())
 		}
 	}
@@ -166,10 +182,11 @@ func (s *Server) githubLogins(t *keys.Table, boxes []api.Box) error {
 
 // githubScript gives a box its account's login ($1, gh's hosts.yml holding a
 // placeholder) and commit identity ($2, $3). Without a login it removes one
-// Hutch wrote before, and leaves one made by hand in the box. The identity is
-// written to a new box ($5), and to another when it changed: $4 is the account's,
-// kept in git's config as hutch.github. So a name set by hand in a box lasts
-// until then, and an account that's gone leaves none behind.
+// Hutch wrote before, with git's credential helper, and leaves one made by hand
+// in the box. The identity is written to a new box ($5), and to another when it
+// changed: $4 is the account's, kept in git's config as hutch.github. So a name
+// set by hand in a box lasts until then, and an account that's gone leaves none
+// behind.
 const githubScript = `hosts=~/.config/gh/hosts.yml had= was=
 grep -qs 'oauth_token: .*hutch' "$hosts" && had=1
 if [ -n "$1" ]; then
@@ -190,7 +207,12 @@ if [ -n "$5" ] || [ "$was" != "$4" ] || [ -n "$had" -a -z "$4" ]; then
   ident user.email "$3"
   ident hutch.github "$4"
 fi
-[ -n "$1" ] || exit 0
+if [ -z "$1" ]; then
+  [ -z "$had" ] || for host in github.com gist.github.com; do
+    git config --global --unset-all "credential.https://$host.helper" '^$|gh auth git-credential|oauth_token' || :
+  done
+  exit 0
+fi
 git config --global --get-all credential.https://github.com.helper >/dev/null && exit 0
 ` + gitHubHelper
 
@@ -299,7 +321,7 @@ func (s *Server) usesGitHub(login string) (func(api.Box) bool, error) {
 		return nil, err
 	}
 	return func(b api.Box) bool {
-		a := c.forBox(b.Environment, links)
+		a := c.forBox(b, links)
 		return a != nil && a.Login == login
 	}, nil
 }
@@ -488,6 +510,9 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 	if u.Login == "" || strings.ContainsAny(u.Login, " /:\r\n") {
 		return api.GitHubSignIn{}, errors.New("GitHub didn't say whose login this is")
 	}
+	if strings.EqualFold(u.Login, noGitHub) {
+		return api.GitHubSignIn{}, rpc.Errorf(rpc.Invalid, "the GitHub account %s can't be used here, where that name means no account", u.Login)
+	}
 	l, _, err := s.userLayerMeta()
 	if err != nil {
 		return api.GitHubSignIn{}, err
@@ -574,21 +599,14 @@ func (s *Server) setEnvironmentGitHub(ctx context.Context, environment, login st
 	if _, err := s.accountSees(ctx, e.Repos, login); err != nil {
 		return api.Environment{}, err
 	}
-	return s.useGitHub(ctx, environment, login)
+	return s.useEnvironmentGitHub(ctx, environment, login)
 }
 
-func (s *Server) useGitHub(ctx context.Context, environment, login string) (api.Environment, error) {
-	err := func() error {
-		// So the account can't be removed in between.
-		s.keysMu.Lock()
-		defer s.keysMu.Unlock()
+func (s *Server) useEnvironmentGitHub(ctx context.Context, environment, login string) (api.Environment, error) {
+	if err := s.useGitHub(ctx, func(c *githubAccounts) error {
 		if login = strings.TrimSpace(login); login != "" {
 			if s.isolatedEnvironment(environment) {
 				return errIsolatedAccounts
-			}
-			c, err := s.githubAccounts()
-			if err != nil {
-				return err
 			}
 			a, err := c.named(login)
 			if err != nil {
@@ -597,14 +615,138 @@ func (s *Server) useGitHub(ctx context.Context, environment, login string) (api.
 			login = a.Login
 		}
 		return s.store.setEnvironmentGitHub(environment, login)
+	}, func(b api.Box) bool { return b.Environment == environment }); err != nil {
+		return api.Environment{}, err
+	}
+	return s.environment(environment)
+}
+
+func (s *Server) useBoxGitHub(ctx context.Context, id, login string) error {
+	return s.useGitHub(ctx, func(c *githubAccounts) error {
+		choice, _, err := c.choose(login)
+		if err != nil {
+			return err
+		}
+		return s.store.setBoxGitHub(id, choice)
+	}, func(b api.Box) bool { return b.ID == id })
+}
+
+func (s *Server) useGitHub(ctx context.Context, set func(*githubAccounts) error, which func(api.Box) bool) error {
+	err := func() error {
+		// So the account can't be removed in between.
+		s.keysMu.Lock()
+		defer s.keysMu.Unlock()
+		c, err := s.githubAccounts()
+		if err != nil {
+			return err
+		}
+		return set(c)
 	}()
 	if err != nil {
-		return api.Environment{}, err
+		return err
 	}
 	// The old account's login stops working before the new one is written.
 	s.pushKeys(context.WithoutCancel(ctx), nil)
-	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == environment })
-	return s.environment(environment)
+	s.pushGitHub(ctx, which)
+	return nil
+}
+
+func refuseGitHub(login, environment, source string) error {
+	switch {
+	case strings.TrimSpace(login) == "":
+		return nil
+	case environment != "":
+		return rpc.Errorf(rpc.Invalid, "a box of an environment uses its environment's GitHub account: change it there, or leave github out")
+	case source != "":
+		return rpc.Errorf(rpc.Invalid, "a copy keeps its source's GitHub account: leave github out, and change the copy's once it's made")
+	}
+	return nil
+}
+
+// chooseGitHub is githubAccounts.choose for a box granted creds, by ctx's token.
+func (s *Server) chooseGitHub(ctx context.Context, login string, creds []string) (choice string, a *githubAccount, err error) {
+	c, err := s.githubAccounts()
+	if err != nil {
+		return "", nil, err
+	}
+	if choice, a, err = c.choose(login); err != nil || choice == "" || a == nil {
+		return choice, a, err
+	}
+	if err := needLogins(ctx); err != nil {
+		return "", nil, err
+	}
+	if !grantsGitHub(creds) {
+		return "", nil, rpc.Errorf(rpc.Invalid, "the box isn't granted the gh login, which a GitHub account needs: its credentials, or the credentials setting, leave it out")
+	}
+	return choice, a, nil
+}
+
+// boxGitHubChoice is chooseGitHub for box id, and refuses a token that may not
+// change its account, and a box that has none of its own.
+func (s *Server) boxGitHubChoice(ctx context.Context, tok *api.APIToken, id, login string) (*githubAccount, error) {
+	if len(tok.Boxes) > 0 {
+		return nil, errBoxLimitedLogins
+	}
+	if err := needLogins(ctx); err != nil {
+		return nil, err
+	}
+	b, err := s.store.box(id)
+	if err != nil {
+		return nil, err
+	}
+	if b.Environment != "" {
+		return nil, rpc.Errorf(rpc.Invalid, "%s uses the GitHub account of its environment, %s: change it there", id, s.environmentSlug(b.Environment))
+	}
+	if _, err := s.settable(id, "GitHub account"); err != nil {
+		return nil, err
+	}
+	creds, err := s.store.boxCredentials(id)
+	if err != nil {
+		return nil, err
+	}
+	if prof := keys.GrantProfile(creds); prof != "" {
+		if err := s.allowProfile(ctx, prof); err != nil {
+			return nil, err
+		}
+	}
+	_, a, err := s.chooseGitHub(ctx, login, creds)
+	return a, err
+}
+
+// checkBoxGitHub is boxGitHubChoice, and refuses an account that can't see a
+// repository in the box. One asleep isn't woken to ask it which it has.
+func (s *Server) checkBoxGitHub(ctx context.Context, tok *api.APIToken, id, login string) error {
+	to, err := s.boxGitHubChoice(ctx, tok, id, login)
+	if err != nil {
+		return err
+	}
+	b, err := s.store.box(id)
+	if err != nil || b.State != api.BoxRunning || to == nil {
+		return err
+	}
+	w, err := s.worker(b.Worker)
+	if err != nil {
+		return err
+	}
+	_, err = s.boxAccountSees(ctx, w, id, to)
+	return err
+}
+
+// boxAccountSees is accountSees of more for box id, and when to, nil for none, is
+// another account than it has, of its own repositories too.
+func (s *Server) boxAccountSees(ctx context.Context, w *workerConn, id string, to *githubAccount, more ...api.EnvironmentRepo) (note string, err error) {
+	now, granted, err := s.boxGitHub(id)
+	if err != nil || to == nil || !granted {
+		return "", err
+	}
+	if now == nil || now.Login != to.Login {
+		has, err := s.origins(ctx, w, id)
+		if err != nil {
+			return "", err
+		}
+		more = append(more, has...)
+	}
+	return s.accountSees(ctx, more, to.Login)
 }
 
 func (s *Server) listGitHub() (api.GitHubAccounts, error) {
@@ -658,6 +800,8 @@ func (s *Server) githubUpdate(ctx context.Context, login string, p githubUpdateH
 	return out, nil
 }
 
+func followsMain(b api.Box) bool { return b.Environment == "" && b.GitHub == "" }
+
 func (s *Server) githubMain(ctx context.Context, login string) (api.GitHubAccounts, error) {
 	err := s.changeGitHub(func(c *githubAccounts) error {
 		a, err := c.named(login)
@@ -670,11 +814,11 @@ func (s *Server) githubMain(ctx context.Context, login string) (api.GitHubAccoun
 		return api.GitHubAccounts{}, err
 	}
 	s.pushKeys(context.WithoutCancel(ctx), nil)
-	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == "" })
+	s.pushGitHub(ctx, followsMain)
 	return s.listGitHub()
 }
 
-// An account that environments use stays, and so does the main one while there are others.
+// An account that environments use or boxes were given stays, and so does the main one while there are others.
 func (s *Server) githubRm(ctx context.Context, name string) error {
 	err := s.changeGitHub(func(c *githubAccounts) error {
 		a, err := c.named(name)
@@ -692,9 +836,23 @@ func (s *Server) githubRm(ctx context.Context, name string) error {
 				users = append(users, s.environmentSlug(environment))
 			}
 		}
+		slices.Sort(users)
+		boxes, err := s.store.boxes()
+		if err != nil {
+			return err
+		}
+		for _, b := range boxes {
+			if b.GitHub != login {
+				continue
+			}
+			if b.Kind == api.BoxSnapshot {
+				users = append(users, "snapshot "+b.ID)
+			} else {
+				users = append(users, "box "+b.ID)
+			}
+		}
 		if len(users) > 0 {
-			slices.Sort(users)
-			return rpc.Errorf(rpc.Conflict, "the GitHub account %s is used by %s; give those environments another account first", login, strings.Join(users, ", "))
+			return rpc.Errorf(rpc.Conflict, "the GitHub account %s is used by %s; give those environments and boxes another account, or delete them, first", login, strings.Join(users, ", "))
 		}
 		if login == c.Main && len(c.Accounts) > 1 {
 			return rpc.Errorf(rpc.Conflict, "%s is the main GitHub account; make another the main one first", login)
@@ -709,7 +867,7 @@ func (s *Server) githubRm(ctx context.Context, name string) error {
 		return err
 	}
 	s.pushKeys(context.WithoutCancel(ctx), nil)
-	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == "" })
+	s.pushGitHub(ctx, followsMain)
 	return nil
 }
 

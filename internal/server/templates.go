@@ -65,7 +65,7 @@ func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (a
 		return environment, err
 	}
 	if login != "" {
-		if _, err := s.useGitHub(ctx, environment.ID, login); err != nil {
+		if _, err := s.useEnvironmentGitHub(ctx, environment.ID, login); err != nil {
 			return environment, err
 		}
 	}

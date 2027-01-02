@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { api, errText, type Environment, type EnvironmentRepo } from "../lib/api";
-import { cleanPath, remoteRepo, repoName, reposProblem, shortRepo, workspacePath } from "../lib/environments";
+import { boxAccountNote, cleanPath, pickedFrom, remoteRepo, repoName, reposProblem, shortRepo, workspacePath } from "../lib/environments";
 import { RemoveButton } from "./Buttons";
 import { ModalFrame } from "./Modals";
 import { PixelPlus as Plus } from "./PixelIcons";
 import { RefPicker } from "./RefPicker";
-import { AccountNote, FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
+import { AccountNote, AccountSelect, FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
 
 export function ReposCard({
   environment,
@@ -93,7 +93,7 @@ export function ReposCard({
 
 export function AddRepoModal({
   repos,
-  account,
+  account: given = "",
   from,
   onClose,
   onAdd,
@@ -102,19 +102,22 @@ export function AddRepoModal({
   /** Those there already. */
   repos: EnvironmentRepo[];
   account: string | undefined;
-  /** Where the account comes from. */
-  from: "environment" | "box" | "main";
+  /** Where the account comes from; without it, it's chosen here, for a box that has given. */
+  from?: "environment" | "box" | undefined;
   onClose: () => void;
   /** Adds it and closes the dialog; chosen says the folder was typed rather than proposed. */
-  onAdd: (repo: EnvironmentRepo, chosen: boolean) => Promise<void>;
+  onAdd: (repo: EnvironmentRepo, chosen: boolean, account: string) => Promise<void>;
   children?: React.ReactNode;
 }) {
   const github = useGitHubRepos();
   const [repo, setRepo] = useState("");
   const [path, setPath] = useState<string | null>(null);
   const [ref, setRef] = useState("");
+  const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const choosing = !from && github.accounts.length > 0;
+  const account = (choosing ? picked : null) ?? given;
   const id = remoteRepo(repo);
   // The first repository goes at /workspace.
   const mount = path ?? (repos.length === 0 ? "" : repoName(id));
@@ -125,7 +128,7 @@ export function AddRepoModal({
     setBusy(true);
     setError(null);
     try {
-      await onAdd({ repo: repo.trim(), path: cleanPath(mount), ...(ref.trim() ? { ref: ref.trim() } : {}) }, path !== null);
+      await onAdd({ repo: repo.trim(), path: cleanPath(mount), ...(ref.trim() ? { ref: ref.trim() } : {}) }, path !== null, account);
     } catch (err) {
       setError(errText(err));
       setBusy(false);
@@ -135,7 +138,23 @@ export function AddRepoModal({
   return (
     <ModalFrame title="Add repository" onClose={onClose}>
       <form onSubmit={(e) => void submit(e)} className="ui-form">
-        <AccountNote github={github} account={account} from={from} />
+        {choosing ? (
+          <>
+            <AccountSelect
+              accounts={github.accounts}
+              none
+              value={account}
+              onChange={(next) => {
+                setPicked(next);
+                if (next !== account && pickedFrom(repo, github.repos, account)) setRepo("");
+                setRef("");
+              }}
+            />
+            <p className="text-ui-meta text-ink-3">{boxAccountNote(account, given)}</p>
+          </>
+        ) : (
+          <AccountNote github={github} account={account} from={from} />
+        )}
         <RepoInput
           label="Repository"
           github={github}
@@ -153,7 +172,7 @@ export function AddRepoModal({
         </label>
         <div>
           <span className="ui-label">Branch</span>
-          <RefPicker key={id} ariaLabel="Branch" repo={id} account={account} value={ref} onChange={setRef} />
+          <RefPicker key={`${id} ${account}`} ariaLabel="Branch" repo={id} account={account} value={ref} onChange={setRef} />
         </div>
         {children}
         {(problem || error) && <p role="alert" className="text-ui-meta text-err">{problem || error}</p>}

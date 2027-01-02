@@ -15,7 +15,8 @@ There are five ways to make a box, and what it starts with depends on which you 
 | `on-create.sh` | Runs | Doesn't run | Doesn't run | Runs | None |
 | Network, inbound lock, allowed addresses | The environment's, else your settings' | The stricter of the box's and what the environment allows now | The stricter of the box's when saved and what the environment allows now | The stricter of the box's and a new box of the environment's | Your settings' |
 | Size and idle settings | The template's size, the environment's idle settings | The box's | As saved | The template's size, the environment's idle settings | Your settings' |
-| Logins | The environment's profile | The box's | The box's when saved | No more than the other box has | Your default profile, or the main GitHub account's |
+| Logins | The environment's profile | The box's | The box's when saved | No more than the other box has | Your default profile |
+| GitHub account | The environment's | The box's | The box's when saved, or the environment's now | The environment's | The main one, unless you choose another or none |
 | Lifetime (`--ttl`) | Only if you ask | Only if you ask: never the box's | Only if you ask | Only if you ask: never the box's | Only if you ask |
 
 - **Memory.** A box that starts with memory has its programs already running. That takes a machine of the same [machine class](concepts.md#sleep-and-wake) and the same size; else the box boots from its disk.

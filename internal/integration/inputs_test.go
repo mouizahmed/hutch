@@ -286,6 +286,19 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		}
 		return nil
 	})
+	// An account nobody signed in to, and one for a box that takes its environment's.
+	cell("github/not-to-be-had", func(t *testing.T) error {
+		for name, body := range map[string]map[string]any{
+			"no-such":     {"image": "alpine", "vcpus": 1, "mem_mib": 1024},
+			"environment": {"environment": e.ID},
+		} {
+			body["github"] = "nobody"
+			if made, err := s.create(box(t, "github-"+name+"-"+s.nonce), body, "GitHub account"); err != nil || made {
+				return errorf("%s: made %v: %v", name, made, err)
+			}
+		}
+		return nil
+	})
 	// A branch that is on origin already: a new box starts from it, and a copy
 	// asked to take its name has that name or is refused.
 	cell("git/branch-on-origin", func(t *testing.T) error {

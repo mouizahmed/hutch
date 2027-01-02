@@ -89,10 +89,11 @@ func (s *Server) inFirstCheckout(r *http.Request) *http.Request {
 }
 
 type boxRepoHTTPRequest struct {
-	Repo             string `json:"repo" doc:"Any remote Git URL, or host/owner/name"`
-	Path             string `json:"path,omitempty" doc:"Its directory under /workspace, . for /workspace itself. Without it: /workspace when that is empty, else a directory named after the repository. Deeper than one directory only where the environment has it"`
-	Ref              string `json:"ref,omitempty" doc:"A branch, tag or commit to start from, instead of the default branch"`
-	AddToEnvironment bool   `json:"add_to_environment,omitempty" doc:"Add it to the box's environment too, for boxes made once its template is rebuilt; needs what POST /v1/environments/{id}/repos needs"`
+	Repo             string  `json:"repo" doc:"Any remote Git URL, or host/owner/name"`
+	Path             string  `json:"path,omitempty" doc:"Its directory under /workspace, . for /workspace itself. Without it: /workspace when that is empty, else a directory named after the repository. Deeper than one directory only where the environment has it"`
+	Ref              string  `json:"ref,omitempty" doc:"A branch, tag or commit to start from, instead of the default branch"`
+	GitHub           *string `json:"github,omitempty" doc:"For a box without an environment: the GitHub account to clone it as, by username, or none, which the box uses from then on; empty is the main account, whichever that is. Needs the logins scope. It has to see the box's other repositories too. If the repository can't be added, the box's account is as it was."`
+	AddToEnvironment bool    `json:"add_to_environment,omitempty" doc:"Add it to the box's environment too, for boxes made once its template is rebuilt; needs what POST /v1/environments/{id}/repos needs"`
 }
 
 func (s *Server) httpBoxRepoAdd(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -107,6 +108,9 @@ func (s *Server) httpBoxRepoAdd(w http.ResponseWriter, r *http.Request, tok *api
 		return
 	}
 	b, err := s.store.box(id)
+	if err == nil && req.GitHub != nil {
+		_, err = s.boxGitHubChoice(r.Context(), tok, id, *req.GitHub)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -222,16 +226,37 @@ func (s *Server) addBoxRepo(ctx context.Context, id string, req boxRepoHTTPReque
 		return r, rpc.Errorf(rpc.Invalid, "add %s: %w", r.Repo, err)
 	}
 
-	if acct, login, err := s.boxGitHub(id); err != nil {
+	as, _, err := s.boxGitHub(id)
+	if err != nil {
 		return r, err
-	} else if acct != nil && login {
-		note, err := s.accountSees(ctx, []api.EnvironmentRepo{r}, acct.Login)
+	}
+	choice := b.GitHub
+	if req.GitHub != nil {
+		c, err := s.githubAccounts()
 		if err != nil {
 			return r, err
 		}
-		if note != "" {
-			fmt.Fprintln(stdout, note)
+		if choice, as, err = c.choose(*req.GitHub); err != nil {
+			return r, err
 		}
+	}
+	note, err := s.boxAccountSees(ctx, w, id, as, r)
+	if err != nil {
+		return r, err
+	}
+	if note != "" {
+		fmt.Fprintln(stdout, note)
+	}
+	if choice != b.GitHub {
+		// The clone signs in as the box does, so the box has the account first.
+		if err := s.useBoxGitHub(ctx, id, choice); err != nil {
+			return r, err
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, s.restoreBoxGitHub(ctx, id, choice, b.GitHub))
+			}
+		}()
 	}
 	staged := api.EnvironmentRepo{Repo: r.Repo, Path: stagedRepo}
 	if s.boxReaches(id, r.Repo) {
@@ -259,6 +284,48 @@ func (s *Server) addBoxRepo(ctx context.Context, id string, req boxRepoHTTPReque
 	s.store.event(id, "git", "add "+r.Repo)
 	fmt.Fprintf(stdout, "%s is at %s, on %s\n", r.Repo, repoDir(r.Path), branch)
 	return r, nil
+}
+
+// A box given another account meanwhile keeps that one, and one whose first account
+// was signed out of has none. from and to are what was chosen.
+func (s *Server) restoreBoxGitHub(ctx context.Context, id, from, to string) error {
+	if b, err := s.store.box(id); err != nil || b.GitHub != from {
+		return nil
+	}
+	err := s.useBoxGitHub(ctx, id, to)
+	if rpc.KindOf(err) == rpc.NotFound {
+		err = s.useBoxGitHub(ctx, id, noGitHub)
+	}
+	if err != nil {
+		return fmt.Errorf("%s didn't get its first GitHub account back: %w", id, err)
+	}
+	return nil
+}
+
+// origins are the remotes of the box's checkouts. The box says them, so each is
+// checked as an environment's repository is, and one that couldn't be one is left out.
+func (s *Server) origins(ctx context.Context, w *workerConn, id string) ([]api.EnvironmentRepo, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	at, err := s.checkouts(ctx, w, id)
+	if err != nil || len(at) == 0 {
+		return nil, err
+	}
+	dirs := make([]string, len(at))
+	for i, p := range at {
+		dirs[i] = repoDir(p)
+	}
+	out, err := s.gitSetup(ctx, w, id, "", `for d; do git -C "$d" config --get remote.origin.url || :; done`, nil, io.Discard, dirs...)
+	if err != nil {
+		return nil, fmt.Errorf("read the remotes of %s: %w", id, err)
+	}
+	var repos []api.EnvironmentRepo
+	for line := range strings.Lines(out) {
+		if repo, err := normalizeRepo(line); err == nil {
+			repos = append(repos, api.EnvironmentRepo{Repo: repo})
+		}
+	}
+	return repos, nil
 }
 
 // clearCutOff removes what an add that hutchd stopped during had cloned in w's
@@ -379,7 +446,7 @@ func (s *Server) clone(ctx context.Context, w *workerConn, id, repo, url, dir st
 		case b.Environment == "" && acct != nil:
 			err = fmt.Errorf("%w; the box's GitHub account is %s: check that it can see the repository", err, acct.Login)
 		case b.Environment == "":
-			err = fmt.Errorf("%w; the box has no GitHub account, which a private repository needs: sign in to GitHub", err)
+			err = fmt.Errorf("%w; the box has no GitHub account, which a private repository needs: sign in to GitHub, or choose an account for the box", err)
 		case acct != nil:
 			err = fmt.Errorf("%w; the environment's GitHub account is %s: if that one can't see the repository, give the environment another account", err, acct.Login)
 		default:

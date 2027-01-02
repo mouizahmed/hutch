@@ -18,14 +18,15 @@ import (
 func githubCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "github",
-		Short:   "Manage the GitHub accounts your environments use",
+		Short:   "Manage the GitHub accounts your environments and boxes use",
 		GroupID: "setup",
-		Long: `Manage the GitHub accounts your environments use.
+		Long: `Manage the GitHub accounts your environments and boxes use.
 
 Each account is known by its GitHub username, and holds a login and the name and
 email its commits carry. An environment is linked to one account (hutch env
 github), and its boxes clone, push, run gh and commit as that account. Boxes
-without an environment use the main account, starred in the list.`,
+without an environment use the main account, starred in the list, unless you choose
+another or none (hutch new --github, hutch github box).`,
 	}
 
 	var lsJSON bool
@@ -107,7 +108,7 @@ Environments without an account are linked to this one if it can push to them.`,
 
 	main := &cobra.Command{
 		Use:   "main <account>",
-		Short: "Make an account the main one, which boxes without an environment use",
+		Short: "Make an account the main one, which boxes without an environment use unless you choose another",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.GitHubAccounts
@@ -122,7 +123,7 @@ Environments without an account are linked to this one if it can push to them.`,
 	rm := &cobra.Command{
 		Use:   "rm <account>",
 		Short: "Sign out of a GitHub account",
-		Long:  "Sign out of a GitHub account. One that environments use can't be removed, nor the main one while there are others.",
+		Long:  "Sign out of a GitHub account. One that environments use or boxes were given can't be removed, nor the main one while there are others.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := v1Do(ctx, sess, http.MethodDelete, v1Path("github", "accounts", args[0]), nil, nil); err != nil {
@@ -132,7 +133,7 @@ Environments without an account are linked to this one if it can push to them.`,
 			return nil
 		}),
 	}
-	cmd.AddCommand(ls, login, set, main, rm)
+	cmd.AddCommand(ls, login, set, main, rm, boxGitHubCommand())
 	return cmd
 }
 
@@ -149,6 +150,44 @@ func printGitHubSignIn(login string, linked []string) {
 	fmt.Printf("Signed in to the GitHub account %s; boxes receive a placeholder only.\n", login)
 	if len(linked) > 0 {
 		fmt.Printf("Linked to it: %s\n", strings.Join(linked, ", "))
+	}
+}
+
+func boxGitHubCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "box <box> [<account>|none]",
+		Short: "Show or set the GitHub account of a box without an environment",
+		Long: `Show or set the GitHub account of a box without an environment.
+
+The box clones, pushes, runs gh and commits as that account; none leaves it without
+one. Until you choose, it uses the main account, whichever that is. A running box
+switches at once, and the first account's login stops working in it. A sleeping box
+isn't woken, and switches when it wakes. The account has to see the repositories in
+a running box. A box of an environment uses its environment's account: see hutch env
+github.`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			b, err := findBox(ctx, sess, args[0])
+			if err != nil {
+				return err
+			}
+			if len(args) == 2 {
+				if strings.TrimSpace(args[1]) == "" {
+					return errors.New("the account is empty; pass its username, or none")
+				}
+				var now api.Box
+				if err := v1Do(ctx, sess, http.MethodPatch, v1Path("boxes", b.ID), map[string]string{"github": args[1]}, &now); err != nil {
+					return err
+				}
+				b = now
+			}
+			if b.GitHub == "" {
+				fmt.Println(b.ID, "has no GitHub account")
+			} else {
+				fmt.Println(b.ID, "uses the GitHub account", b.GitHub)
+			}
+			return nil
+		}),
 	}
 }
 

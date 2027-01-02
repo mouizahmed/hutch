@@ -52,7 +52,7 @@ export interface Box {
   id: string;
   uid?: string;
   profile?: string;
-  /** The GitHub account it uses: its environment's, or the main one without an environment. */
+  /** The GitHub account it uses: its environment's, or without an environment the one chosen for it, else the main one. */
   github?: string;
   state: BoxState;
   /** In the answer that made the box: what its environment asks for and it didn't get. */
@@ -485,6 +485,8 @@ export interface CreateBoxRequest {
   domains?: string[] | undefined;
   ttl?: string | undefined;
   profile?: string | undefined;
+  /** For a box without an environment, or "none"; unset is the main account. */
+  github?: string | undefined;
   /** The logins it's granted; unset takes what it gets on its own. */
   credentials?: string[] | undefined;
   thread?: CreateThreadOptions | undefined;
@@ -1471,8 +1473,9 @@ class HutchAPI {
   getNetwork(id: string) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`);
   }
-  patchBox(id: string, body: { ttl?: string | undefined; keep_awake?: string | undefined }) {
-    // wake: keeping a sleeping box awake is asking for it to run.
+  /** github is an account or "none". */
+  patchBox(id: string, body: { ttl?: string | undefined; keep_awake?: string | undefined; github?: string | undefined }) {
+    // wake: keeping a sleeping box awake is asking for it to run. Nothing else here wakes one.
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}?wake=1`, { method: "PATCH", body: JSON.stringify(body) });
   }
 
@@ -1539,7 +1542,7 @@ class HutchAPI {
     return this.request<DetachedCommand>(`/v1/boxes/${encodeURIComponent(boxId)}/commands/${encodeURIComponent(id)}`);
   }
   /** Clones a repository into a running box; path and ref are hutchd's to choose when left out. */
-  async addBoxRepo(box: string, body: { repo: string; path?: string; ref?: string; add_to_environment?: boolean }): Promise<EnvironmentRepo> {
+  async addBoxRepo(box: string, body: { repo: string; path?: string; ref?: string; github?: string; add_to_environment?: boolean }): Promise<EnvironmentRepo> {
     const end = await this.streamOperation(`/v1/boxes/${encodeURIComponent(box)}/repos`, body, { onEvent: () => {} });
     if (!end?.repo) throw new Error(end?.error ?? "Lost the connection to hutchd, which may still be adding it. Reload the page to see.");
     return end.repo;

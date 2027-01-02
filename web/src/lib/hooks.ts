@@ -68,13 +68,17 @@ export function useProfiles(refreshSeq?: number): CredentialProfile[] | null {
   return profiles;
 }
 
-/** useGitHubLogins is the signed-in GitHub accounts' names, or none while loading or when the caller can't list them. */
+/** The signed-in accounts' names, the main one first. */
+export const mainFirst = ({ main, accounts }: { main: string; accounts: { login: string }[] }) =>
+  accounts.map((a) => a.login).sort((a, b) => Number(b === main) - Number(a === main));
+
+/** useGitHubLogins is the signed-in GitHub accounts' names, the main one first, or none while loading or when the caller can't list them. */
 export function useGitHubLogins(): string[] {
   const [logins, setLogins] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
     api.listGitHubAccounts().then(
-      (res) => live && setLogins(res.accounts.map((a) => a.login)),
+      (res) => live && setLogins(mainFirst(res)),
       () => undefined,
     );
     return () => {
