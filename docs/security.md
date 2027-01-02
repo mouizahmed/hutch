@@ -60,7 +60,7 @@ For third-party code you'll work in repeatedly, make its [environment isolated](
 
 ### The desktop
 
-What's on a box's [desktop](templates.md#a-desktop) is untrusted input to an agent that [uses it](agents.md#the-desktop-server): a web page, a document or a program's window can hold text written to instruct the agent, as a file or a command's output can. The agent can also use whatever you signed in to there. Limit what it could do with that through the box's logins and network, as above.
+What's on a box's [desktop](templates.md#a-desktop) is untrusted input to an agent that uses it, [in the box](agents.md#the-desktop-server) or [from outside](api-and-mcp.md#use-a-desktop): a web page, a document or a program's window can hold text written to instruct the agent, as a file or a command's output can. The agent can also use whatever you signed in to there. Limit what it could do with that through the box's logins and network, as above.
 
 ## Box identity
 

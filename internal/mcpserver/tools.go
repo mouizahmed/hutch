@@ -22,13 +22,15 @@ type toolDefinition struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-type toolContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+type ToolContent struct {
+	Type     string `json:"type" doc:"text or image"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty" doc:"The picture, in base64"`
+	MimeType string `json:"mimeType,omitempty" doc:"image/png or image/jpeg"`
 }
 
 type toolCallResult struct {
-	Content           []toolContent `json:"content"`
+	Content           []ToolContent `json:"content"`
 	StructuredContent any           `json:"structuredContent,omitempty"`
 	IsError           bool          `json:"isError"`
 }
@@ -877,7 +879,7 @@ func toolJSONResult(textPayload any, structured any, isError bool) *toolCallResu
 		return toolErrorResult(fmt.Errorf("marshal tool result: %w", err))
 	}
 	return &toolCallResult{
-		Content: []toolContent{
+		Content: []ToolContent{
 			{Type: "text", Text: string(b)},
 		},
 		StructuredContent: structured,
@@ -889,7 +891,7 @@ var deleteDryRun = map[string]any{"type": "boolean", "description": "Preview del
 
 func toolErrorResult(err error) *toolCallResult {
 	return &toolCallResult{
-		Content: []toolContent{
+		Content: []ToolContent{
 			{Type: "text", Text: err.Error()},
 		},
 		IsError: true,

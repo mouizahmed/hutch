@@ -17,8 +17,8 @@ const commandUnreachable = 5 * time.Minute
 
 // Every command the lead runs goes through here.
 func (s *Server) exec(ctx context.Context, w *workerConn, p api.ExecParams, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	e := guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env, Timeout: p.Timeout}
-	return guestproto.RunCommand(ctx, s.commandConn(w, p.ID), e, stdin, held(stdout), held(stderr))
+	e := guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env, Timeout: p.Timeout, Quiet: p.Quiet}
+	return guestproto.RunCommand(ctx, s.commandConn(w, p.ID, p.Quiet), e, stdin, held(stdout), held(stderr))
 }
 
 const heldOutputBytes = 64 << 20
@@ -46,7 +46,7 @@ func (h *heldWriter) Write(p []byte) (int, error) {
 }
 
 // It waits while the box is asleep, without waking it.
-func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (net.Conn, error) {
+func (s *Server) commandConn(w *workerConn, box string, quiet bool) func(context.Context) (net.Conn, error) {
 	// The box the command is for: a later one given its name has another Created,
 	// while a move keeps it.
 	meant, meantErr := s.store.box(box)
@@ -54,7 +54,7 @@ func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (n
 		if meantErr != nil {
 			return nil, meantErr
 		}
-		conn, err := rpc.OpenStream(ctx, w.sess, api.BoxGuest, api.IDParams{ID: box})
+		conn, err := rpc.OpenStream(ctx, w.sess, api.BoxGuest, api.GuestParams{ID: box, Quiet: quiet})
 		if err != nil {
 			return nil, err
 		}

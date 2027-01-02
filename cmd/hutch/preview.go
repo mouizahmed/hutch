@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ func previewCommand() *cobra.Command {
 
 func desktopCommand() *cobra.Command {
 	var add, asJSON bool
+	var screenshot string
 	cmd := &cobra.Command{
 		Use:   "desktop <box>",
 		Short: "Print a one-time link that opens a box's desktop",
@@ -48,10 +50,18 @@ func desktopCommand() *cobra.Command {
 			"template was built, or once --add has installed one in it: that leaves what runs\n" +
 			"in the box alone, and takes about a minute and 230 MB of its disk. Browsers show\n" +
 			"a desktop only over HTTPS or on localhost: the link is on the machine's tailnet\n" +
-			"name when that has HTTPS.",
+			"name when that has HTTPS.\n\n" +
+			"--screenshot saves a picture of the whole screen instead. It doesn't wake the box.",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if screenshot != "" {
+				var png bytes.Buffer
+				if err := v1Do(ctx, sess, http.MethodGet, v1Path("boxes", args[0], "desktop", "screenshot"), nil, &png); err != nil {
+					return err
+				}
+				return os.WriteFile(screenshot, png.Bytes(), 0o600)
+			}
 			if !add {
 				b, err := findBox(ctx, sess, args[0])
 				if err != nil {
@@ -72,7 +82,10 @@ func desktopCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().BoolVar(&add, "add", false, "install a desktop first, in a box without one")
+	cmd.Flags().StringVar(&screenshot, "screenshot", "", "save a PNG of the screen to this file, and print no link")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	cmd.MarkFlagsMutuallyExclusive("screenshot", "add")
+	cmd.MarkFlagsMutuallyExclusive("screenshot", "json")
 	return cmd
 }
 

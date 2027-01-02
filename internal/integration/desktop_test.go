@@ -4,7 +4,13 @@ package integration
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,12 +39,13 @@ named() {
 // the server each agent's config names, started with as little as Codex gives one.
 func driveDesktop(t *testing.T, id string) {
 	t.Helper()
-	inBox(t, id, `grep -qs hutch-desktop-mcp ~/.claude.json
+	inBox(t, id, `before=$(pgrep -x cua-driver || true)
+grep -qs hutch-desktop-mcp ~/.claude.json
 for f in .codex/config.toml .config/opencode/opencode.json .pi/agent/mcp.json .gemini/config/mcp_config.json; do grep -q hutch-desktop-mcp ~/$f; done
 for a in claude codex; do test -s ~/.$a/skills/desktop/SKILL.md; done
 export $(cat /etc/hutch/desktop)
 node -e "$1"
-! pgrep -x cua-driver`, `
+test "$(pgrep -x cua-driver || true)" = "$before"`, `
 const { spawn } = require("child_process"), fs = require("fs")
 const file = "/tmp/drive-" + process.pid + ".txt", sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
 const until = async (what, f) => {
@@ -73,6 +80,143 @@ const main = async () => {
 main().then(() => process.exit(0), (e) => { console.error(e, fs.readFileSync(file, "utf8")); process.exit(1) })`)
 }
 
+type desktopLook struct {
+	Session string `json:"session"`
+	Content []struct {
+		Type, Text, Data, MimeType string
+	} `json:"content"`
+	IsError bool `json:"is_error"`
+}
+
+func (l desktopLook) text() (out string) {
+	for _, c := range l.Content {
+		out += c.Text + "\n"
+	}
+	return out
+}
+
+func (s *suite) desktop(id, tool string, args any, session string) (int, desktopLook, string) {
+	s.t.Helper()
+	status, reply, err := s.request("POST", "/v1/boxes/"+id+"/desktop", map[string]any{"tool": tool, "arguments": args, "session": session})
+	var l desktopLook
+	if err == nil {
+		err = json.Unmarshal(reply, &l)
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return status, l, string(reply)
+}
+
+var viewNumber = regexp.MustCompile(`Current view (\d+)`)
+
+// openOutside starts Mousepad on a new file and selects it, through /v1 alone.
+func (s *suite) openOutside(id, file string) {
+	s.t.Helper()
+	s.must("PUT", "/v1/boxes/"+id+"/files", map[string]any{"path": file, "content": "one\n"}, nil)
+	s.must("POST", "/v1/boxes/"+id+"/exec", map[string]any{"command": "DISPLAY=:1 setsid mousepad --disable-server " + file + " >/dev/null 2>&1 &"}, nil)
+	s.selectOutside(id, file)
+}
+
+func (s *suite) selectOutside(id, file string) {
+	s.t.Helper()
+	pid := regexp.MustCompile(`"pid":(\d+),"title":"[^"]*` + regexp.QuoteMeta(file))
+	for range 50 {
+		_, l, _ := s.desktop(id, "apps", map[string]any{}, "")
+		if m := pid.FindStringSubmatch(l.text()); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if status, l, body := s.desktop(id, "apps", map[string]any{"select": n}, ""); status != 200 || l.IsError {
+				s.t.Fatalf("select %d: %d %s", n, status, body)
+			}
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.t.Fatal("no window for " + file)
+}
+
+func (s *suite) look(id string) (session string, view int) {
+	s.t.Helper()
+	for range 20 {
+		status, l, body := s.desktop(id, "computer", map[string]any{}, "")
+		if status != 200 || l.IsError {
+			s.t.Fatalf("look: %d %.2000s", status, body)
+		}
+		m := viewNumber.FindStringSubmatch(l.text())
+		last := l.Content[len(l.Content)-1]
+		if m != nil && last.MimeType == "image/png" && strings.Contains(l.text(), `text "one`) {
+			n, _ := strconv.Atoi(m[1])
+			return l.Session, n
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.t.Fatal("no text in the window")
+	return "", 0
+}
+
+func typing(view int, text string) map[string]any {
+	return map[string]any{"view": view, "actions": []any{map[string]any{"click": map[string]any{"point": []int{300, 200}}}, map[string]any{"insert": text}, map[string]any{"shortcut": "save"}}}
+}
+
+func (s *suite) holds(id, file, want string) {
+	s.t.Helper()
+	var f struct{ Content string }
+	for range 50 {
+		s.must("GET", "/v1/boxes/"+id+"/files?path="+file, nil, &f)
+		if strings.TrimSuffix(f.Content, "\n") == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	s.t.Errorf("%s holds %q, want %q", file, f.Content, want)
+}
+
+func (s *suite) driveOutside(id string) {
+	s.t.Helper()
+	const file = "/tmp/outside.txt"
+	s.openOutside(id, file)
+	session, view := s.look(id)
+	// An agent in the box uses the desktop meanwhile, over a driver of its own.
+	driveDesktop(s.t, id)
+	if status, l, body := s.desktop(id, "computer", typing(view, "two"), session); status != 200 || l.IsError {
+		s.t.Fatalf("typing: %d %.2000s", status, body)
+	}
+	s.holds(id, file, "one\ntwo")
+	refused := func(why, session string, view int) {
+		s.t.Helper()
+		if status, l, body := s.desktop(id, "computer", typing(view, "stale"), session); status != 409 && status != 503 && !l.IsError {
+			s.t.Errorf("%s: %d %.2000s", why, status, body)
+		}
+		time.Sleep(500 * time.Millisecond)
+		s.holds(id, file, "one\ntwo")
+	}
+	refused("a view acted on already", session, view)
+	for why, lose := range map[string]func(){
+		"the driver died": func() { inBox(s.t, id, "pkill -x cua-driver") },
+		"the box woke": func() {
+			s.must("POST", "/v1/boxes/"+id+"/sleep", nil, nil)
+			s.must("POST", "/v1/boxes/"+id+"/wake", nil, nil)
+		},
+		"hutchd restarted": func() {
+			remote(s.t, "systemctl", "restart", "hutchd")
+			daemonReady(s.t)
+		},
+	} {
+		session, view := s.look(id)
+		lose()
+		refused(why, session, view)
+		s.openOutside(id, "/tmp/other.txt")
+		if now, again := s.look(id); now == session {
+			s.t.Errorf("%s, and the session is still %s", why, now)
+		} else {
+			s.t.Logf("%s: view %d of %s, then view %d of %s", why, view, session, again, now)
+		}
+		refused(why+", and another looked", session, view)
+		inBox(s.t, id, "pkill -f '[o]ther.txt'")
+		s.selectOutside(id, file)
+	}
+}
+
 // A box of an environment with desktop = true has the desktop running, with what
 // people and agents start in it on it, and it goes where the box goes.
 func TestDesktop(t *testing.T) {
@@ -81,7 +225,7 @@ func TestDesktop(t *testing.T) {
 	e := s.environment("desktop", map[string]string{
 		// The default image has the browser the suite's own only has a stub of.
 		"Dockerfile":   "FROM ghcr.io/mouizahmed/hutch-default\nRUN apt-get update && apt-get install -y --no-install-recommends x11-utils xdotool\n",
-		"hutch.toml":   "desktop = true\n[size]\ncpu = 2\nmemory = \"2G\"\n[disk]\nsize = \"12G\"\n",
+		"hutch.toml":   "desktop = true\nidle_timeout = \"1m\"\n[size]\ncpu = 2\nmemory = \"2G\"\n[disk]\nsize = \"12G\"\n",
 		"services":     "exec sleep 987654\n",
 		"on-create.sh": "until xset q >/dev/null 2>&1; do sleep 0.2; done\n",
 		// A window a build leaves open isn't in every box.
@@ -118,6 +262,8 @@ agent-browser close`)
 	t.Log("the screen follows the viewer")
 	driveDesktop(t, id)
 	t.Log("an agent can use it, at the viewer's size")
+	s.driveOutside(id)
+	t.Log("so can a caller outside, over /v1 alone")
 
 	input := func() time.Duration {
 		t.Helper()
@@ -189,6 +335,81 @@ screen '1280 x 800'
 named `+fork)
 	driveDesktop(t, fork)
 	t.Log("it's back after its X server dies, and after a cold boot")
+	s.screenshots(fork)
+	s.stuckDesktop(fork)
+	s.watched(fork)
+}
+
+func (s *suite) screenshots(id string) {
+	s.t.Helper()
+	for _, c := range []struct{ screen, query, size string }{
+		{"1280x800", "", "1280x800"}, {"3840x2160", "", "3840x2160"}, {"3840x2160", "&max_size=1280", "1280x720"}, {"1280x800", "&max_size=640", "640x400"},
+	} {
+		inBox(s.t, id, "xrandr --fb "+c.screen)
+		remote(s.t, "curl", "-fsS", "-o", "/tmp/shot.png", "-H", quoteRemote("Authorization: Bearer "+s.token), quoteRemote("http://127.0.0.1:7420/v1/boxes/"+id+"/desktop/screenshot?x=1"+c.query))
+		if got := remote(s.t, "python3", "-c", quoteRemote(`import struct;d=open("/tmp/shot.png","rb").read();assert d[:8]==b"\x89PNG\r\n\x1a\n";print("%dx%d"%struct.unpack(">II",d[16:24]))`)); strings.TrimSpace(got) != c.size {
+			s.t.Errorf("a screen of %s, asked with %q, is a picture of %s", c.screen, c.query, got)
+		}
+	}
+	file := filepath.Join(s.t.TempDir(), "screen.png")
+	if out, err := s.cli("desktop", id, "--screenshot", file); err != nil {
+		s.t.Error(out, err)
+	}
+	if data, err := os.ReadFile(file); err != nil || http.DetectContentType(data) != "image/png" {
+		s.t.Errorf("hutch desktop --screenshot saved %d bytes, %v", len(data), err)
+	}
+	s.openOutside(id, "/tmp/mcp.txt")
+	for _, args := range []map[string]any{{"box": id, "screenshot": true}, {"box": id, "tool": "computer", "arguments": map[string]any{}}} {
+		raw, err := s.mcp("tools/call", map[string]any{"name": "hutch_desktop", "arguments": args})
+		if err != nil || !strings.Contains(string(raw), `"mimeType":"image/png"`) {
+			s.t.Errorf("hutch mcp, %v: %.500s, %v", args, raw, err)
+		}
+	}
+}
+
+// A program or a driver that stops answering holds a call up no longer than its limit.
+func (s *suite) stuckDesktop(id string) {
+	s.t.Helper()
+	s.openOutside(id, "/tmp/stuck.txt")
+	session, view := s.look(id)
+	inBox(s.t, id, "pkill -STOP -f '[s]tuck.txt'")
+	start := time.Now()
+	if status, l, body := s.desktop(id, "computer", typing(view, "x"), session); status != 200 || !l.IsError || time.Since(start) > 30*time.Second {
+		s.t.Errorf("a frozen program: %d %.1000s after %s", status, body, time.Since(start))
+	}
+	inBox(s.t, id, "pkill -CONT -f '[s]tuck.txt'; pkill -STOP -x cua-driver")
+	start = time.Now()
+	if status, _, body := s.desktop(id, "computer", map[string]any{}, ""); status != 503 || time.Since(start) > 75*time.Second {
+		s.t.Errorf("a stopped driver: %d %.1000s after %s", status, body, time.Since(start))
+	}
+	s.selectOutside(id, "/tmp/stuck.txt")
+	s.look(id)
+}
+
+// A page that asks for the screen every 3 seconds doesn't keep the box awake, nor wake it.
+func (s *suite) watched(id string) {
+	s.t.Helper()
+	start := time.Now()
+	for shots := 0; ; shots++ {
+		status, reply, err := s.request("GET", "/v1/boxes/"+id+"/desktop/screenshot", nil)
+		switch {
+		case err == nil && status == 409 && strings.Contains(string(reply), "box_asleep"):
+			s.t.Logf("asleep after %s and %d screenshots", time.Since(start).Round(time.Second), shots)
+			if shots == 0 {
+				s.t.Error("it slept before it was watched")
+			}
+			time.Sleep(5 * time.Second)
+			if b, err := s.box(id); err != nil || !b.State.Sleeping() {
+				s.t.Errorf("the screenshot woke it: %s, %v", b.State, err)
+			}
+			return
+		case err != nil || status != 200:
+			s.t.Fatalf("screenshot: %d %.300s, %v", status, reply, err)
+		case time.Since(start) > 3*time.Minute:
+			s.t.Fatalf("still awake after %d screenshots in %s, with idle_timeout = 1m", shots, time.Since(start))
+		}
+		time.Sleep(3 * time.Second)
+	}
 }
 
 func TestAddDesktop(t *testing.T) {

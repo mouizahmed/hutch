@@ -83,6 +83,8 @@ hutch cp <local> <box>:<path>
 
 Print a one-time link that opens a box's desktop in your own browser, to watch it or take over. The link expires in two minutes, and opening it wakes the box. A box has a desktop when its environment's hutch.toml had desktop = true as its template was built, or once `--add` has installed one in it: that leaves what runs in the box alone, and takes about a minute and 230 MB of its disk. Browsers show a desktop only over HTTPS or on localhost: the link is on the machine's tailnet name when that has HTTPS.
 
+`--screenshot` saves a picture of the whole screen instead. It doesn't wake the box.
+
 ```text
 hutch desktop <box> [flags]
 ```
@@ -91,6 +93,7 @@ hutch desktop <box> [flags]
 | --- | --- |
 | `--add` | install a desktop first, in a box without one |
 | `--json` | print as JSON |
+| `--screenshot <string>` | save a PNG of the screen to this file, and print no link |
 
 ### hutch diff
 

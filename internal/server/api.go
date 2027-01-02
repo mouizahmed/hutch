@@ -773,6 +773,9 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 		if err := s.syncNetwork(ctx, w, id); err != nil {
 			return nil, fmt.Errorf("wake %s: %w", id, err)
 		}
+		if d, ok := s.desktops.Load(id); ok {
+			d.(*desktopDriver).stop()
+		}
 		if _, err := s.callForBox(ctx, w, api.BoxWake, api.IDParams{ID: id}); err != nil {
 			return nil, fmt.Errorf("wake %s: %w", id, err)
 		}

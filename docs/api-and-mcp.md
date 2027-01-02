@@ -95,6 +95,7 @@ The MCP tools `hutch_remove_box`, `hutch_remove_snapshot`, `hutch_remove_templat
 - `POST /v1/boxes/{id}/pr` — push the box's branch and open a pull request (`base`, `title`, `body`, `draft`, `repo`)
 - `GET/PATCH /v1/boxes/{id}/network`, `GET /v1/boxes/{id}/ports/{port}/link`, `PATCH/DELETE /v1/boxes/{id}/threads/{n}`, `POST /v1/boxes/{id}/threads/{n}/resume`, `GET /v1/boxes/{id}/workspace/stat` — egress and inbound settings, preview links (on [the box's own address](networking.md#preview-addresses); `note` says when a box's preview moved ports), thread rename/delete/resume, and a file's size and revision. A network change to a sleeping box, or to one whose machine is offline, answers `applied: "on_wake"` and is in force before the box next runs
 - `GET /v1/boxes/{id}/desktop/link` — a preview link that opens the box's desktop in a browser, for a box whose `desktop` is `true`. It's always HTTPS or `<port>.<box>.localhost`, as browsers run a desktop nowhere else; with no such address it fails with `409` and the code `needs_https`, and for a box without a desktop with `no_desktop`. See [Open a desktop](networking.md#open-a-desktop)
+- `POST /v1/boxes/{id}/desktop` — [see and use the box's desktop](#use-a-desktop) (`exec`), and `GET /v1/boxes/{id}/desktop/screenshot` — a PNG of its whole screen (`boxes:read`)
 - `POST /v1/boxes/{id}/desktop/install` — [add a desktop](boxes.md#add-a-desktop) to a box without one, as an [operation](#long-operations). It runs commands as root in the box, so it needs the `exec` scope. A box that has a desktop is left as it is
 - `POST /v1/boxes/{id}/ports/{port}/shares`, `GET /v1/boxes/{id}/shares`, `DELETE /v1/boxes/{id}/shares/{share}` — revocable, expiring links that open one box port for anyone who has them; see [Share a port](networking.md#share-a-port)
 - `/v1/environments/*` — create, change, delete, repositories, recipe, template build/publish/doctor (SSE), apply config and secret files; see [Environments](#environments). A template box that gets logins needs the `logins` scope
@@ -323,9 +324,34 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ---
 
+## Use a desktop
+
+An agent or a script outside a box can use its [desktop](templates.md#a-desktop) as [an agent in it does](agents.md#the-desktop-server). `POST /v1/boxes/{id}/desktop` passes a call to [CUA's driver](https://github.com/trycua/cua/tree/main/libs/cua-driver) 0.91.1 in the box, and returns its answer as it is: `tool` is `apps` or `computer`, and `arguments` are the driver's own. MCP's tool is `hutch_desktop`.
+
+```bash
+desktop() { curl -s "$HUTCH_URL/v1/boxes/my-box/desktop" -H "Authorization: Bearer $HUTCH_TOKEN" -d "$1"; }
+desktop '{"tool": "apps"}'                                   # the programs with a window
+desktop '{"tool": "apps", "arguments": {"select": 1981}}'    # choose one, by its pid
+desktop '{"tool": "computer"}'                               # its picture, its controls and a view
+desktop '{"tool": "computer", "session": "897d683b5cd8d293", "arguments":
+  {"view": 1, "actions": [{"click": {"row": 2}}, {"insert": "hello"}, {"shortcut": "save"}]}}'
+```
+
+The answer has `content`, a list of texts (`{"type": "text", "text"}`) and pictures (`{"type": "image", "data", "mimeType"}`, in base64, PNG or JPEG), `is_error` when the driver refused or an action failed, and the `session`.
+
+- **Actions need the last view.** Each answer of `computer` names a view (`Current view 1`). Send its number, and the `session` it came with, along with the actions. On any other view nothing is sent to the desktop: the answer has `is_error`, or is a `409` when the session has ended. Look again then.
+- **A session** is one run of the driver. It ends 10 minutes after its last call, when the box sleeps, when `hutchd` restarts, or when a call fails. The next call starts another, in which you choose the program again.
+- **Callers outside share one session per box** and take turns. Once another has looked or acted, your view is no longer the last. Agents in the box have sessions of their own: they and you don't end each other's views, though you all share one screen, pointer and keyboard.
+- **A call is use of the box**, which wakes it and keeps it awake like any other. One that takes over a minute is stopped and answers `503`, and its actions may be done in part.
+- **It needs the `exec` scope**, since typing on a desktop can open a terminal.
+
+`GET /v1/boxes/{id}/desktop/screenshot` is the whole screen as a PNG, and `max_size` limits its longer side, in pixels. It needs `boxes:read`, never wakes the box (`409` with `box_asleep`), and isn't use of it: a page can ask every few seconds and the box still goes to sleep. From the CLI, `hutch desktop <box> --screenshot <file>`.
+
+What's on the screen is untrusted: a web page or a document can hold text written to [instruct the agent that reads it](security.md#the-desktop). Hutch keeps neither the pictures nor the texts.
+
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 57 tools (`hutch_list_environments`, `hutch_get_environment`, `hutch_create_environment`, `hutch_update_environment_repos`, `hutch_apply_environment_config`, `hutch_list_machines`, `hutch_list_models`, `hutch_list_profiles`, `hutch_list_providers`, `hutch_list_mcp_sign_ins`, `hutch_list_mcp_servers`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_create_boxes`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_save_snapshot`, `hutch_list_snapshots`, `hutch_remove_snapshot`, `hutch_use_template_version`, `hutch_remove_template_version`, `hutch_read_recipe_file`, `hutch_write_recipe_file`, `hutch_import_recipe`, `hutch_restore_recipe`, `hutch_fork_box`, `hutch_wait`, `hutch_update_environment`, `hutch_remove_environment`, `hutch_environment_secrets`, `hutch_recipe_files`, `hutch_template`, `hutch_resize_box`, `hutch_move_box`, `hutch_update_box`, `hutch_box_network`, `hutch_box_ports`, `hutch_terminal`, `hutch_git`, `hutch_add_repo`, `hutch_cancel_operation`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 58 tools (`hutch_list_environments`, `hutch_get_environment`, `hutch_create_environment`, `hutch_update_environment_repos`, `hutch_apply_environment_config`, `hutch_list_machines`, `hutch_list_models`, `hutch_list_profiles`, `hutch_list_providers`, `hutch_list_mcp_sign_ins`, `hutch_list_mcp_servers`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_create_boxes`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_save_snapshot`, `hutch_list_snapshots`, `hutch_remove_snapshot`, `hutch_use_template_version`, `hutch_remove_template_version`, `hutch_read_recipe_file`, `hutch_write_recipe_file`, `hutch_import_recipe`, `hutch_restore_recipe`, `hutch_fork_box`, `hutch_wait`, `hutch_update_environment`, `hutch_remove_environment`, `hutch_environment_secrets`, `hutch_recipe_files`, `hutch_template`, `hutch_resize_box`, `hutch_move_box`, `hutch_update_box`, `hutch_box_network`, `hutch_box_ports`, `hutch_desktop`, `hutch_terminal`, `hutch_git`, `hutch_add_repo`, `hutch_cancel_operation`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
 
 Every tool but `hutch_wait`, `hutch_git_diff` and `hutch_list_profiles` is a `/v1` route: the route answers the call, so a token is refused what the route refuses, with the route's words, and the answer is the route's. Some answers are cut to keep an agent's context small: the box tools give a box's name, state, place, size, branch, unsaved work, expiry, keep-awake setting and warnings, not the route's whole record; `hutch_run_agent` leaves out the run's `events` and `usage`; and `hutch_list_machines` is described below. A list is also in `structuredContent`, under its name. A tool whose route starts long work returns an `operation` to follow with `hutch_get_operation`; `hutch_create_box`, `hutch_create_boxes`, `hutch_fork_box` and `hutch_save_snapshot` wait for the result instead.
 
@@ -354,6 +380,7 @@ Every tool but `hutch_wait`, `hutch_git_diff` and `hutch_list_profiles` is a `/v
   - `hutch_template` (`box`, `build`, `publish`, `doctor`) starts the template box, builds, publishes and checks a template.
   - `hutch_resize_box` and `hutch_move_box` resize and move a box.
   - `hutch_box_network` reads a box's network limits, or changes the ones passed.
+  - `hutch_desktop` [uses a box's desktop](#use-a-desktop): `tool` and `arguments` are the driver's, and the pictures come as MCP images. With `screenshot` it returns the whole screen instead, `max_size` pixels at most.
   - `hutch_box_ports` gives a box's status with its listening ports, or with `port` a preview link, or with `desktop` a link that opens its desktop. With `add_desktop` it adds one to a box without, and returns the operation.
   - `hutch_terminal` (`list`, `start`, `send`, `resume`, `rename`, `close`) works with a box's terminals.
   - `hutch_git` does the `git/*` routes and `pr`: `status`, `diff`, `log`, `show`, `branches`, `stashes`, `stash-show`, `worktrees`, `pr` (the pull request now), `open-pr`, `worktree-add`, `worktree-remove`, and each `git/{op}` (`commit`, `push`, `pull`, `stash` and the rest). `repo` and `worktree` pick the checkout.

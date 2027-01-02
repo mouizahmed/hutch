@@ -56,6 +56,7 @@ type command struct {
 	input           [][]byte
 	received, taken int64
 	eof             bool
+	quiet           bool
 }
 
 type run struct {
@@ -81,7 +82,7 @@ func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto
 			return rpc.Errorf(rpc.NotFound, "the command is gone: the box restarted from its disk, or went back to an earlier save")
 		}
 		ctx, cancel := context.WithCancel(ctx)
-		c = &command{cancel: cancel, left: e.Timeout}
+		c = &command{cancel: cancel, left: e.Timeout, quiet: e.Quiet}
 		c.cond = sync.NewCond(&c.mu)
 		commands.m[e.ID] = c
 		go c.run(ctx, e, run)
@@ -334,7 +335,7 @@ func waitingCommands() (n int) {
 	defer commands.Unlock()
 	for _, c := range commands.m {
 		c.mu.Lock()
-		if c.exit == nil && !c.noCaller {
+		if c.exit == nil && !c.noCaller && !c.quiet {
 			n++
 		}
 		c.mu.Unlock()

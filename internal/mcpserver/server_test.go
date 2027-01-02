@@ -274,6 +274,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_update_box",
 		"hutch_box_network",
 		"hutch_box_ports",
+		"hutch_desktop",
 		"hutch_terminal",
 		"hutch_git",
 		"hutch_add_repo",

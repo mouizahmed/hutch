@@ -62,10 +62,13 @@ type waitLimits struct {
 	ask    time.Duration // a round of questions to the bucket: those left are asked in the next
 	stop   time.Duration // an environment's delete, for what runs in it to stop
 	remove time.Duration // a machine, or the bucket: what isn't done by then is tried again
+
+	desktop, desktopIdle time.Duration // a desktop's driver, to answer a call and to be called again
 }
 
 // defaultWaits is what a new server gets. A test changes it before it makes its server.
-var defaultWaits = waitLimits{room: 10 * time.Second, ask: 30 * time.Second, stop: time.Minute, remove: 20 * time.Second}
+var defaultWaits = waitLimits{room: 10 * time.Second, ask: 30 * time.Second, stop: time.Minute, remove: 20 * time.Second,
+	desktop: time.Minute, desktopIdle: 10 * time.Minute}
 
 func (s *Server) placeWait(ctx context.Context, n need, requested, box string, out io.Writer) (worker *workerConn, reservation func(), err error) {
 	if requested != "" {

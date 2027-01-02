@@ -79,7 +79,7 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body any) 
 }
 
 // Do calls a /v1 route, sending in as JSON unless it is nil, and reads the
-// answer into out unless that is nil.
+// answer into out unless that is nil: as it is if out is an io.Writer.
 func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
 	req, err := c.newRequest(ctx, method, path, in)
 	if err != nil {
@@ -104,6 +104,10 @@ func (c *Client) send(req *http.Request, out any) error {
 	if out == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
+	}
+	if w, ok := out.(io.Writer); ok {
+		_, err := io.Copy(w, resp.Body)
+		return err
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("decode response: %w", err)

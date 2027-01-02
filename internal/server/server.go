@@ -99,6 +99,8 @@ type Server struct {
 	taking    sync.RWMutex // shared while a machine's boxes are taken in, held as a missing one is dropped
 	finishing keyedMutex   // "<box>@<worker>", held while a removal is carried out
 	copying   keyedMutex   // "<version>@<worker>", held while a template copies there
+	desktops  sync.Map     // box ID → the *desktopDriver its callers share
+	driving   keyedMutex   // box ID, held while one of them uses it
 	building  keyedMutex   // box ID of a template build, held while it's made and published (lockBuild)
 
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
