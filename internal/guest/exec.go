@@ -131,6 +131,9 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, stdout, st
 	go stream(&wg, outR, stdout, &exited)
 	go stream(&wg, errR, stderr, &exited)
 	err = cmd.Wait()
+	if s := cmd.ProcessState; e.Quiet && s != nil {
+		quietCPU.Add(int64(s.UserTime() + s.SystemTime()))
+	}
 	// Read what is already written, then stop if background processes keep the pipes open.
 	// The deadlines first: they end a read that waits now, and stream sets its own
 	// once it sees the exit.

@@ -241,6 +241,7 @@ In a box with [a desktop](templates.md#a-desktop), Antigravity, Claude Code, Cod
 - **An agent that was already running** when the box [was given its desktop](boxes.md#add-a-desktop) has it from its next session.
 - **A server of yours named `desktop`**, synced or shared with `hutch mcp add`, is kept instead.
 - **Some windows are refused**: those that don't say which process they belong to (`_NET_WM_PID`), such as a Tk program's.
+- **An agent outside the box**, such as one on your laptop with `hutch mcp`, uses the same driver through [`hutch_desktop`](api-and-mcp.md#use-a-desktop).
 - **What's on the screen reaches the agent's model**, and can [try to instruct it](security.md#the-desktop).
 
 ### Keys for MCP servers

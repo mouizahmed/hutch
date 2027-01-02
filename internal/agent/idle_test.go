@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -242,5 +243,27 @@ func TestSavedActivity(t *testing.T) {
 	}
 	if writes > 11 {
 		t.Errorf("%d writes in ten minutes", writes)
+	}
+}
+
+// A machine carries a quiet connection to a box's guest without taking it for use of the box.
+func TestQuietGuestConnections(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		w, b := runningBox(t, 0, time.Hour)
+		m := newMonitor(w, &uploader{})
+		m.activity(b, time.Now()).sleepAfter = time.Time{}
+		ours, theirs := net.Pipe()
+		go streamHandlers(w, m)[api.BoxGuest](t.Context(), json.RawMessage(fmt.Sprintf(`{"id":"b","quiet":%t}`, quiet)), theirs)
+		if err := wire.Write(ours, guestproto.Request{Type: guestproto.TypeStatus}); err != nil {
+			t.Fatal(err)
+		}
+		var r guestproto.Response
+		if err := wire.Read(ours, &r); err != nil {
+			t.Fatal(err)
+		}
+		if _, idle := m.checkBox(t.Context(), b); idle != quiet {
+			t.Errorf("quiet %t: sleeps %t", quiet, idle)
+		}
+		ours.Close()
 	}
 }

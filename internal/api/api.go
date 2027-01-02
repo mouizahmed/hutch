@@ -1903,6 +1903,11 @@ type IDParams struct {
 	ID string `json:"id"`
 }
 
+type GuestParams struct {
+	ID    string `json:"id"`
+	Quiet bool   `json:"quiet,omitempty"`
+}
+
 // RmParams removes a box. Without Force, a box whose latest report has
 // uncommitted files or unpushed commits is refused.
 type RmParams struct {
@@ -1966,7 +1971,8 @@ type ExecParams struct {
 	Env  []string `json:"env,omitempty"`
 	// Timeout is how many seconds the command may run, 0 for no limit. The
 	// caller's own limit applies too; this one holds in a copy of the box.
-	Timeout int `json:"timeout,omitempty"`
+	Timeout int  `json:"timeout,omitempty"`
+	Quiet   bool `json:"-"`
 }
 
 type DetachParams struct {

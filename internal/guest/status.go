@@ -21,7 +21,7 @@ import (
 
 const gitStatusDir = "/run/hutch-git"
 
-var sessions atomic.Int64
+var sessions, quietCPU atomic.Int64
 
 func status(p guestproto.StatusParams) guestproto.Status {
 	st := guestproto.Status{Sessions: int(sessions.Load()) + waitingCommands()}
@@ -120,7 +120,8 @@ func initServices() (services []guestproto.ServiceStatus) {
 	return services
 }
 
-func desktopCPU() (total time.Duration) {
+func desktopCPU() time.Duration {
+	total := time.Duration(quietCPU.Load())
 	for _, s := range initServices() {
 		if s.Name == "desktop: x" || s.Name == "desktop: selkies" {
 			total += processCPU(s.PID)

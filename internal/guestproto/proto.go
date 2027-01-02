@@ -173,6 +173,9 @@ type Exec struct {
 	Timeout int `json:"timeout,omitempty"`
 	// Cancel kills the command: its caller gave up.
 	Cancel bool `json:"cancel,omitempty"`
+	// Quiet means it isn't use of the box: it doesn't keep it awake, and its CPU
+	// counts as the desktop's.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // PTY starts a command on a pseudo-terminal. After the guest answers "ok", the

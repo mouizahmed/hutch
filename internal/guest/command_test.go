@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -354,3 +355,42 @@ func TestOutputEndsWithTheCommand(t *testing.T) {
 type writer func([]byte) (int, error)
 
 func (w writer) Write(b []byte) (int, error) { return w(b) }
+
+// What only looks at the box isn't use of it, and its CPU isn't either.
+func TestQuietCommands(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		e := guestproto.Exec{Argv: []string{"sh", "-c", "echo on; read x; i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done"}, Quiet: quiet}
+		u, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.User = u.Username
+		dial, _ := guestDial(t, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+			return execute(ctx, e, stdin, stdout, stderr)
+		}, nil, nil)
+		stdin, in := io.Pipe()
+		out, stdout := io.Pipe()
+		waiting, cpu := waitingCommands(), quietCPU.Load()
+		done := make(chan error, 1)
+		go func() {
+			code, err := guestproto.RunCommand(t.Context(), dial, e, stdin, stdout, io.Discard)
+			if err == nil && code != 0 {
+				err = fmt.Errorf("exit %d", code)
+			}
+			done <- err
+		}()
+		if _, err := io.ReadFull(out, make([]byte, 3)); err != nil {
+			t.Fatal(err)
+		}
+		if counted := waitingCommands() > waiting; counted == quiet {
+			t.Errorf("quiet %t: it's counted as use of the box: %t", quiet, counted)
+		}
+		in.Close()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if counted := quietCPU.Load() > cpu; counted != quiet {
+			t.Errorf("quiet %t: its CPU is the desktop's: %t", quiet, counted)
+		}
+	}
+}

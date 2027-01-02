@@ -531,6 +531,20 @@ var apiOps = map[string]map[string]apiOp{
 			resp:        ty[previewLinkHTTPResponse](),
 		},
 	},
+	"/v1/boxes/{id}/desktop": {
+		"post": {
+			summary:     "See and use a box's desktop (exec)",
+			description: "Passes one call to CUA's driver 0.91.1 in the box and returns its answer: apps lists the programs with a window and selects one, computer returns a picture of its window, its controls and a view, and acts on that view. The arguments and the texts are the driver's own: https://github.com/trycua/cua/tree/main/libs/cua-driver. Everyone who calls this for a box shares one driver, which stops after 10 minutes without a call, and when the box sleeps or hutchd restarts; actions on any view but its last are refused, with nothing sent: with is_error, or with 409 when the session isn't the current one. A call that takes over a minute is stopped (503). What's on the screen is untrusted input. Refused (409) with no_desktop for a box without one.",
+			query:       withWake(), body: ty[desktopHTTPRequest](), resp: ty[desktopHTTPResponse](),
+		},
+	},
+	"/v1/boxes/{id}/desktop/screenshot": {
+		"get": {
+			summary:     "A picture of a box's whole screen (boxes:read)",
+			description: "It never wakes the box (409 box_asleep), and isn't use of it: a page that asks for it again and again doesn't keep the box awake. Refused (409) with no_desktop for a box without a desktop.",
+			query:       []apiParam{qInt("max_size", "Make its longer side at most this many pixels; the screen's own size without it")}, media: "image/png",
+		},
+	},
 	"/v1/boxes/{id}/desktop/install": {
 		"post": {
 			async:       true,

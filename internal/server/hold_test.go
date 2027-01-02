@@ -305,7 +305,7 @@ func TestBoxPutToSleepUnderItsHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := func(ctx context.Context) error {
-		dial := f.s.commandConn(w, "x")
+		dial := f.s.commandConn(w, "x", false)
 		for {
 			if conn, err := dial(ctx); err == nil {
 				conn.Close()

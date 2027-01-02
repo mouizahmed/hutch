@@ -41,7 +41,7 @@ func TestCommandKeepsToItsBox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dial := s.commandConn(w, "b")
+		dial := s.commandConn(w, "b", false)
 		return func() error {
 			during()
 			conn, err := dial(t.Context())

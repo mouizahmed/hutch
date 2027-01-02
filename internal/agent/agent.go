@@ -446,7 +446,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 		// command run in the box is use of it, as a forwarded connection is:
 		// polling it (the verification loop's wait for CI) keeps it awake.
 		api.BoxGuest: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
-			var p api.IDParams
+			var p api.GuestParams
 			if err := rpc.Decode(params, &p); err != nil {
 				return err
 			}
@@ -454,8 +454,10 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			if err != nil {
 				return err
 			}
-			m.dial(p.ID, 1)
-			defer m.dial(p.ID, -1)
+			if !p.Quiet {
+				m.dial(p.ID, 1)
+				defer m.dial(p.ID, -1)
+			}
 			rpc.Splice(conn, g)
 			return nil
 		},
