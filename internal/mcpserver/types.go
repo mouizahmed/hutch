@@ -40,7 +40,9 @@ type BoxInfo struct {
 	Changes     int    `json:"changes,omitempty"`
 	Unpushed    int    `json:"unpushed,omitempty"`
 	// Expires is when the box is removed, for one created with a ttl.
-	Expires *time.Time `json:"expires,omitempty"`
+	Expires   *time.Time `json:"expires,omitempty"`
+	KeepAwake string     `json:"keep_awake,omitempty"` // as api.Box.KeepAwake
+	AsleepWhy string     `json:"asleep_why,omitempty"` // as api.Box.AsleepWhy
 	// Warnings are what failed or was skipped when the box was set up.
 	Warnings []string `json:"warnings,omitempty"`
 	Desktop  bool     `json:"desktop,omitempty"`

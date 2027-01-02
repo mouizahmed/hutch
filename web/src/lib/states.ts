@@ -13,6 +13,11 @@ export function boxStateDot(state: BoxState): string {
   }
 }
 
+export const shortDate = (at: string) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Box.keep_awake in words. */
+export const keptAwake = (v: string) => (v === "on" ? "kept awake until turned off" : `kept awake until ${shortDate(v)}`);
+
 /** The dot colour for a thread's state; no state is idle. */
 export function threadStateDot(state: ThreadState | undefined): string {
   switch (state) {

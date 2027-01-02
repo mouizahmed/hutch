@@ -80,7 +80,7 @@ A terminal keeps running when you close your terminal or browser, or your comput
 
 ## Sleep and wake
 
-A box with nothing happening for `idle_timeout` (10 minutes by default) **sleeps**: Hutch saves it, memory included, and stops it, so it stops using memory and CPU. A box counts as active while its CPU use is above `idle.cpu_threshold` (5% by default), as an agent's is while it works, while you're attached to one of its terminals, and while a forwarded connection to it is open ([a desktop's viewer](boxes.md#sleep-and-wake) counts only while the desktop is used). An agent waiting for you at its prompt doesn't keep a box awake.
+A box with nothing happening for `idle_timeout` (10 minutes by default) **sleeps**: Hutch saves it, memory included, and stops it, so it stops using memory and CPU. A box counts as active while its CPU use is above `idle.cpu_threshold` (5% by default), as an agent's is while it works, while you're attached to one of its terminals, and while a forwarded connection to it is open ([a desktop's viewer](boxes.md#sleep-and-wake) counts only while the desktop is used). An agent waiting for you at its prompt doesn't keep a box awake. For quiet work that none of this sees, [keep the box awake](boxes.md#keep-a-box-awake) for a time or until you turn it off; it holds its memory meanwhile.
 
 Waking a box is usually **warm**: its memory comes back, and every program carries on where it was, mid-command. Sometimes a wake is **cold**: the box boots from its disk, so files are kept but processes start again, and agent terminals wait at the agent's session picker. A wake is cold:
 

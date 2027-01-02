@@ -363,6 +363,7 @@ environment's secret files as they are now.`,
 				return ""
 			}
 			expiring := slices.ContainsFunc(boxes, func(b api.Box) bool { return b.Expires != nil })
+			kept := slices.ContainsFunc(boxes, func(b api.Box) bool { return b.KeepAwake != "" })
 			// Which profile each box takes matters once they differ.
 			profiles := map[string]bool{}
 			for _, b := range boxes {
@@ -380,6 +381,9 @@ environment's secret files as they are now.`,
 			if expiring {
 				header += "\tEXPIRES"
 			}
+			if kept {
+				header += "\tKEPT AWAKE"
+			}
 			return writeTable(header, func(tw io.Writer) {
 				for _, b := range boxes {
 					if b.Kind == api.BoxVersion {
@@ -395,6 +399,9 @@ environment's secret files as they are now.`,
 					expires := ""
 					if expiring {
 						expires = "\t" + until(b.Expires)
+					}
+					if kept {
+						expires += "\t" + awakeShort(b.KeepAwake)
 					}
 					fmt.Fprintf(tw, "%s\t\t%s\t%s%s%d vCPU, %s\t%s%s\n", name, boxState(b), col(b.Machine), prof(cmp.Or(b.Profile, "-")), b.VCPUs, mib(b.MemMiB), ago(b.Created), expires)
 					for _, t := range b.Threads {
@@ -802,6 +809,12 @@ box's model requests through the keys proxy came to since the machine started:
 			if b.Expires != nil {
 				fmt.Println("deleted " + deletedWhen(b.Expires))
 			}
+			if b.KeepAwake != "" {
+				fmt.Println("kept awake " + awakeWhen(b.KeepAwake))
+			}
+			if b.AsleepWhy != "" {
+				fmt.Println(b.AsleepWhy)
+			}
 			for _, w := range b.Warnings {
 				fmt.Printf("warning: %s\n", w)
 			}
@@ -867,6 +880,66 @@ passed the box is being deleted, and the change is refused.`,
 				fmt.Printf("%s has no deletion time: it stays until you delete it.\n", b.ID)
 			} else {
 				fmt.Printf("%s is deleted %s.\n", b.ID, deletedWhen(b.Expires))
+			}
+			return nil
+		}),
+	}
+}
+
+func awakeWhen(v string) string {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return "until you turn it off"
+	}
+	return fmt.Sprintf("until %s (%s)", t.Local().Format("2006-01-02 15:04"), until(&t))
+}
+
+func awakeShort(v string) string {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return v
+	}
+	return until(&t)
+}
+
+func awakeCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "awake <box> [<duration>|on|off]",
+		Short: "Show, or change, how long a box is kept awake",
+		Long: `Keep a box awake though nothing uses it, or show until when it is.
+
+A box sleeps once it has been idle for idle_timeout, which pauses quiet work
+like a dev server or a scheduled job. A duration like 4h counts from now and on
+lasts until you turn it off; limits.box_max_awake doesn't apply meanwhile. When
+the time ends, or with off, the box sleeps after its usual idle time. A sleeping
+box is woken.
+
+A box kept awake holds its memory. If its machine runs short, it's the last to
+be put to sleep, and stays kept awake when it wakes. hutch sleep turns it off,
+and a copy of the box isn't kept awake.`,
+		GroupID: "boxes",
+		Args:    cobra.RangeArgs(1, 2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			var b api.Box
+			if len(args) == 1 {
+				found, err := findBox(ctx, sess, args[0])
+				if err != nil {
+					return err
+				}
+				b = found
+			} else {
+				v := args[1]
+				if v == "off" {
+					v = ""
+				}
+				if err := v1Do(ctx, sess, http.MethodPatch, v1Path("boxes", args[0])+"?wake=1", map[string]string{"keep_awake": v}, &b); err != nil {
+					return err
+				}
+			}
+			if b.KeepAwake == "" {
+				fmt.Printf("%s isn't kept awake: it sleeps when idle.\n", b.ID)
+			} else {
+				fmt.Printf("%s is kept awake %s.\n", b.ID, awakeWhen(b.KeepAwake))
 			}
 			return nil
 		}),

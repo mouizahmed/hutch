@@ -81,6 +81,10 @@ export interface Box {
   removed?: number;
   created?: string;
   expires?: string;
+  /** "on" while it's kept awake until turned off, else the time until which it is. */
+  keep_awake?: string;
+  /** Why a box that's kept awake was put to sleep all the same. */
+  asleep_why?: string;
   egress?: EgressMode;
   domains?: string[];
   inbound?: InboundMode;
@@ -1465,8 +1469,9 @@ class HutchAPI {
   getNetwork(id: string) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`);
   }
-  patchBox(id: string, body: { ttl: string }) {
-    return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+  patchBox(id: string, body: { ttl?: string | undefined; keep_awake?: string | undefined }) {
+    // wake: keeping a sleeping box awake is asking for it to run.
+    return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}?wake=1`, { method: "PATCH", body: JSON.stringify(body) });
   }
 
   patchNetwork(id: string, body: { egress?: EgressMode | undefined; domains?: string[] | undefined; inbound?: InboundMode | undefined }) {

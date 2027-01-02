@@ -303,6 +303,8 @@ func boxEqual(a, b api.Box) bool {
 		a.ReachIP == b.ReachIP &&
 		a.Created.Equal(b.Created) &&
 		expiresEqual(a.Expires, b.Expires) &&
+		a.KeepAwake == b.KeepAwake &&
+		a.AsleepWhy == b.AsleepWhy &&
 		a.Environment == b.Environment &&
 		a.Kind == b.Kind &&
 		a.Branch == b.Branch &&

@@ -228,6 +228,11 @@ CREATE TABLE IF NOT EXISTS box_expiry (
 	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	expires TIMESTAMP NOT NULL
 );
+-- Until when a box is, or was last, kept awake (api.KeptUntilOff for "on").
+CREATE TABLE IF NOT EXISTS box_awake (
+	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+	until  TIMESTAMP NOT NULL
+);
 -- A template version built again for another machine class, as its own box.
 CREATE TABLE IF NOT EXISTS template_builds (
 	environment_id TEXT NOT NULL,
@@ -1230,9 +1235,11 @@ const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, gen
 	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
 	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires, COALESCE(m.config_version, 0),
 	CASE c.stage WHEN '` + intentCreate + `' THEN '` + api.CreatingSetup + `' WHEN '` + intentOnCreate + `' THEN '` + api.CreatingOnCreate + `' ELSE '' END,
-	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid)), COALESCE(m.desktop, 0)
+	(SELECT json_group_array(warning) FROM (SELECT warning FROM box_warnings WHERE box_id = boxes.id ORDER BY rowid)), COALESCE(m.desktop, 0),
+	k.until, CASE WHEN k.until IS NOT NULL AND state IN ('` + string(api.BoxAsleep) + `', '` + string(api.BoxArchived) + `') THEN
+		COALESCE((SELECT message FROM events WHERE box_id = boxes.id AND kind = 'force-slept' AND ts >= boxes.state_since ORDER BY id DESC LIMIT 1), '') ELSE '' END
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
-	LEFT JOIN box_expiry x ON x.box_id = boxes.id
+	LEFT JOIN box_expiry x ON x.box_id = boxes.id LEFT JOIN box_awake k ON k.box_id = boxes.id
 	LEFT JOIN (SELECT target, worker_id AS maker, kind AS stage FROM intents WHERE kind IN ('` + intentCreate + `', '` + intentOnCreate + `')) c
 		ON c.target = boxes.id AND c.maker = boxes.worker_id`
 
@@ -1242,8 +1249,11 @@ type rowScanner interface {
 
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
-	var expires sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings}, &b.Desktop)
+	var expires, awake sql.NullTime
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires, &b.ConfigVersion, &b.Creating, warningsJSON{&b.Warnings}, &b.Desktop, &awake, &b.AsleepWhy)
+	if b.KeepAwake = api.KeepAwake(awake.Time); b.KeepAwake == "" {
+		b.AsleepWhy = ""
+	}
 	if expires.Valid {
 		t := expires.Time.UTC()
 		b.Expires = &t
@@ -2554,6 +2564,32 @@ func (s *store) changeBoxExpiry(id string, expires time.Time) error {
 		s.changed()
 	}
 	return err
+}
+
+func (s *store) setBoxAwake(id string, until time.Time) error {
+	_, err := s.execOnDisk(`INSERT OR REPLACE INTO box_awake (box_id, until) VALUES (?, ?)`, id, until.UTC())
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func (s *store) awake() (map[string]time.Time, error) {
+	rows, err := s.readDB.Query(`SELECT box_id, until FROM box_awake`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var id string
+		var until time.Time
+		if err := rows.Scan(&id, &until); err != nil {
+			return nil, err
+		}
+		out[id] = until.UTC()
+	}
+	return out, rows.Err()
 }
 
 // raiseAnchor records that the bucket has the backup (owner, gen) of the box

@@ -21,7 +21,7 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { boxStateDot, count, threadStateDot } from "../lib/states";
+import { boxStateDot, count, keptAwake, shortDate, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
 import { useProfileAgents, useProfiles } from "../lib/hooks";
 import { ActionButton, IconButton } from "./Buttons";
@@ -63,6 +63,14 @@ interface BoxDetailPageProps {
   keyRefreshSeq: number;
 }
 
+const awakeTimes = [
+  ["1h", "For 1 hour"],
+  ["4h", "For 4 hours"],
+  ["8h", "For 8 hours"],
+  ["1d", "For 1 day"],
+  ["on", "Until I turn it off"],
+] as const;
+
 const TABS = [
   ["overview", "Overview"],
   ["network", "Network"],
@@ -77,8 +85,6 @@ const deletionTimes = [
   ["7d", "In 7 days"],
   ["30d", "In 30 days"],
 ] as const;
-
-const shortDate = (at: string) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function BoxDetailPage({
   box,
@@ -238,6 +244,17 @@ export function BoxDetailPage({
       onRefresh();
     });
 
+  const changeAwake = (keep_awake: string) =>
+    runAction("awake", async () => {
+      try {
+        const res = await api.patchBox(box.id, { keep_awake });
+        onNotify(res.keep_awake ? `${box.id} is ${keptAwake(res.keep_awake)}` : `${box.id} sleeps when idle`);
+      } catch (err) {
+        onNotify(errText(err, "Failed to change keep awake"));
+      }
+      onRefresh();
+    });
+
   const restartThread = (th: Thread) =>
     runAction(`restart-${th.n}`, async () => {
       try {
@@ -374,7 +391,16 @@ export function BoxDetailPage({
                   </Button>
                 </>
               )}
+              {box.keep_awake && (
+                <>
+                  {" · "}
+                  <Button onPress={() => onTab("settings")} className="cursor-pointer underline underline-offset-2 hover:text-ink">
+                    {keptAwake(box.keep_awake)}
+                  </Button>
+                </>
+              )}
             </div>
+            {box.asleep_why && <p className="mt-1 text-ui-meta text-warn">{box.asleep_why}</p>}
             {stateNote && <p className="mt-1 text-ui-meta text-ink-2">{stateNote}</p>}
           </div>
           {!creating && (
@@ -621,6 +647,32 @@ export function BoxDetailPage({
                   Move...
                 </button>
               </SettingRow>
+              {!box.kind && (
+                <SettingRow
+                  title="Keep awake"
+                  help={`${box.keep_awake ? `It's ${keptAwake(box.keep_awake)}.` : "It sleeps when idle."} A box kept awake holds its memory.`}
+                >
+                  <div className="flex w-full max-w-[280px] items-center gap-2">
+                    <PixelSelect
+                      ariaLabel="Keep the box awake"
+                      value=""
+                      onChange={(v) => {
+                        if (busy === null) void changeAwake(v);
+                      }}
+                      options={[
+                        { value: "", label: "Keep awake...", disabled: true },
+                        ...awakeTimes.map(([value, label]) => ({ value, label, disabled: creating })),
+                      ]}
+                      mono={false}
+                    />
+                    {box.keep_awake && (
+                      <button type="button" disabled={creating || busy !== null} onClick={() => void changeAwake("")} className="ui-button-secondary shrink-0 px-4 disabled:opacity-45">
+                        Turn off
+                      </button>
+                    )}
+                  </div>
+                </SettingRow>
+              )}
               {!box.kind && (
                 <SettingRow
                   title="Deletion"

@@ -177,6 +177,11 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 	}
 	s.store.event(b.ID, method, string(b.State))
 	b.Rev = 0
+	awake, err := s.store.awake()
+	if err != nil {
+		return b, err
+	}
+	b.AwakeUntil, b.KeepAwake = time.Time{}, api.KeepAwake(awake[b.ID])
 	return b, s.recordNewNetwork(ctx, b, params)
 }
 
@@ -529,6 +534,12 @@ func (s *Server) boxSleep(ctx context.Context, params json.RawMessage, out *rpc.
 	}
 	if err := notVersion(b); err != nil {
 		return nil, err
+	}
+	if b.KeepAwake != "" {
+		if err := s.setKeepAwake(ctx, b.ID, ""); err != nil {
+			return nil, err
+		}
+		b.KeepAwake, b.AsleepWhy = "", ""
 	}
 	if b.State.Sleeping() {
 		return b, nil

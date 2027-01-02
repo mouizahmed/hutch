@@ -217,9 +217,10 @@ func RouteTools() []RouteTool {
 		},
 		{
 			Name:        "hutch_update_box",
-			Description: "Change when a box will be deleted, with its backups and any work not pushed, without waking it.",
+			Description: "Change when a box will be deleted, with its backups and any work not pushed, without waking it; or keep it awake, which holds its memory, though it would be idle.",
 			Routes:      map[string]string{"": "PATCH /v1/boxes/{box}"},
-			properties:  map[string]any{"box": str, "ttl": prop("string", "How long from now, like 8h or 2d; empty removes the deletion time.")},
+			properties: map[string]any{"box": str, "ttl": prop("string", "How long from now, like 8h or 2d; empty removes the deletion time."),
+				"keep_awake": prop("string", "How long from now to keep it awake, like 4h, or on for until it's turned off; empty turns it off.")},
 		},
 		{
 			Name:        "hutch_box_network",

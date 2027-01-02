@@ -16,6 +16,18 @@ Attach to a box's terminals (wakes it if asleep).
 hutch attach <box>[/<terminal>]
 ```
 
+### hutch awake
+
+Keep a box awake though nothing uses it, or show until when it is.
+
+A box sleeps once it has been idle for idle_timeout, which pauses quiet work like a dev server or a scheduled job. A duration like 4h counts from now and on lasts until you turn it off; limits.box_max_awake doesn't apply meanwhile. When the time ends, or with off, the box sleeps after its usual idle time. A sleeping box is woken.
+
+A box kept awake holds its memory. If its machine runs short, it's the last to be put to sleep, and stays kept awake when it wakes. hutch sleep turns it off, and a copy of the box isn't kept awake.
+
+```text
+hutch awake <box> [<duration>|on|off]
+```
+
 ### hutch cloud
 
 Move this work and its agent session into a new box.
