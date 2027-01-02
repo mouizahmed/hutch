@@ -25,6 +25,9 @@ import (
 const (
 	personQuiet    = 5 * time.Second
 	desktopRefusal = "Nothing was done: someone is using this desktop. Wait until 5 seconds after they stop, look again, then go on from what you see."
+	// A GTK program can run a dialog inside the click that opened it: it never responds then.
+	stuckAdvice = "Retry once the app responds."
+	stuckWayOut = "Waiting won't help: this dialog takes no keys, because of how it was opened. Click its Cancel button by point. Then open it again with a shortcut, or by clicking the menu and then its item, each by point, not by row, name or menu. If Cancel is off the screen, end the program and start it again."
 )
 
 // desktopMCP is one agent's connection to the desktop's driver. X can't say who
@@ -84,6 +87,9 @@ func DesktopMCP(dir string, argv []string, in io.Reader, out io.Writer) error {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
 			d.answered(line)
+			if bytes.Contains(line, []byte("app_running_element_action")) {
+				line = bytes.ReplaceAll(line, []byte(stuckAdvice), []byte(stuckWayOut))
+			}
 			if err := write(line); err != nil {
 				return err
 			}

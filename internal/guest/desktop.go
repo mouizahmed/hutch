@@ -16,8 +16,9 @@ const DesktopRuntimeDir = "/run/user/1000"
 // Selkies' Xvfb, unlike the distribution's, can grow its screen and says what was
 // drawn, so a still one costs nothing to stream.
 const (
+	// Tall enough for the buttons of GTK's file dialog.
 	desktopX = `rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
-exec /opt/selkies/libexec/selkies/Xvfb :1 -screen 0 1280x800x24 -dpi 96 -nolisten tcp -noreset -s 0 -dpms`
+exec /opt/selkies/libexec/selkies/Xvfb :1 -screen 0 1280x960x24 -dpi 96 -nolisten tcp -noreset -s 0 -dpms`
 	desktopBus = `rm -f $XDG_RUNTIME_DIR/bus
 exec dbus-daemon --session --address=unix:path=$XDG_RUNTIME_DIR/bus --nofork --nopidfile`
 	// Asked, as a socket left on the disk by a cold boot has no server.
