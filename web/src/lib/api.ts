@@ -1712,6 +1712,13 @@ class HutchAPI {
       `/v1/boxes/${encodeURIComponent(id)}/ports/${port}/link`,
     );
   }
+  /** The box's screen as a PNG, no longer than maxSize either way. It never wakes the box. */
+  async desktopScreenshot(id: string, maxSize: number, signal: AbortSignal) {
+    const resp = await fetch(`/v1/boxes/${encodeURIComponent(id)}/desktop/screenshot?max_size=${maxSize}`, { credentials: "same-origin", signal });
+    if (!resp.ok) throw apiError(resp, await resp.text());
+    return resp.blob();
+  }
+
   /** The link of an asleep box too: opening it is what wakes the box. */
   desktopLink(id: string) {
     return this.request<{ url: string; preview_origin?: string; note?: string }>(`/v1/boxes/${encodeURIComponent(id)}/desktop/link?wake=1`);

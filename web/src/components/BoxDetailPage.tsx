@@ -27,6 +27,7 @@ import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread
 import { useGitHubLogins, useProfileAgents, useProfiles } from "../lib/hooks";
 import { ActionButton, IconButton } from "./Buttons";
 import { DesktopButton } from "./DesktopButton";
+import { DesktopPicture } from "./DesktopPicture";
 import { LineCounts } from "./LineCounts";
 import { ActionItem, ActionMenu } from "./Menus";
 import { NetworkCard } from "./NetworkCard";
@@ -45,6 +46,8 @@ interface BoxDetailPageProps {
   tab?: string | undefined;
   onTab: (tab: string) => void;
   previewListen?: string | undefined;
+  /** False for a key that may only read boxes. */
+  canWrite: boolean;
   onBack: () => void;
   onOpenConsole: (opts?: { thread?: number | undefined; shell?: boolean | undefined }) => void;
   onOpenPrompt: () => void;
@@ -95,6 +98,7 @@ export function BoxDetailPage({
   tab,
   onTab,
   previewListen,
+  canWrite,
   onBack,
   onOpenConsole,
   onOpenPrompt,
@@ -558,6 +562,8 @@ export function BoxDetailPage({
               )}
             </div>
           </div>
+
+          {box.desktop && !settingUp && <DesktopPicture box={box} canOpen={canWrite && box.inbound !== "locked"} onNotify={onNotify} />}
 
           <div className="rounded-[2px] bg-surface">
             <div className="ui-card-header">
