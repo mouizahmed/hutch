@@ -25,5 +25,5 @@ test("a prompt waits for its uploads and for a failed one to go", () => {
   assert.equal(attachmentsBlock([]), "");
   assert.equal(attachmentsBlock([at("ready")]), "");
   assert.match(attachmentsBlock([at("ready"), at("uploading")]), /Uploading/);
-  assert.match(attachmentsBlock([at("uploading"), at("failed")]), /failed/);
+  assert.match(attachmentsBlock([at("uploading"), at("failed")]), /Remove it/);
 });

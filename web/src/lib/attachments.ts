@@ -25,8 +25,8 @@ export const pastesText = (types: readonly string[]) => !types.includes("Files")
 
 /** Why a prompt with these can't run yet, or "". */
 export function attachmentsBlock(list: Attachment[]): string {
-  if (list.some((a) => a.state === "failed")) return "Remove the file that failed to run this.";
-  if (list.some((a) => a.state === "uploading")) return "Uploading. You can run this when it's done.";
+  if (list.some((a) => a.state === "failed")) return "A file wasn't uploaded. Remove it to run this.";
+  if (list.some((a) => a.state === "uploading")) return "Uploading. Run this when it's done.";
   return "";
 }
 

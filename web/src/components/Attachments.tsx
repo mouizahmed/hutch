@@ -53,7 +53,7 @@ async function thumbnail(file: File): Promise<string> {
 
 export function AttachmentChips({ list, onRemove }: { list: Attachment[]; onRemove: (id: string) => void }) {
   return (
-    <ul aria-label="Attached files" className="flex max-h-32 flex-wrap gap-1.5 overflow-auto">
+    <ul aria-label="Attached files" className="flex max-h-[40vh] flex-wrap gap-1.5 overflow-auto">
       {list.map((a) => (
         <li
           key={a.id}
