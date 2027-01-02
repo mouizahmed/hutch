@@ -114,7 +114,7 @@ func (f *fakeDriver) count(what string) (n int) {
 func desktopServer(t *testing.T, waits waitLimits) (*Server, *fakeDriver, func(method, path, token string, body any) (int, http.Header, string)) {
 	t.Helper()
 	old := defaultWaits
-	defaultWaits.desktop, defaultWaits.desktopIdle = waits.desktop, waits.desktopIdle
+	defaultWaits.desktop, defaultWaits.desktopIdle, defaultWaits.slept = waits.desktop, waits.desktopIdle, waits.slept
 	s := newTestServer(t)
 	defaultWaits = old
 	f := &fakeDriver{}
@@ -281,7 +281,7 @@ func TestDesktopScopes(t *testing.T) {
 }
 
 func TestDesktopScreenshot(t *testing.T) {
-	s, f, ask := desktopServer(t, waitLimits{desktop: time.Minute, desktopIdle: time.Minute})
+	s, f, ask := desktopServer(t, waitLimits{desktop: time.Minute, desktopIdle: time.Minute, slept: 5 * time.Second})
 	admin := desktopToken(t, s, api.TokenCreateParams{Scopes: []string{"admin"}})
 	const path = "/v1/boxes/d/desktop/screenshot"
 	code, h, body := ask(http.MethodGet, path+"?max_size=640", admin, nil)
@@ -299,6 +299,21 @@ func TestDesktopScreenshot(t *testing.T) {
 			t.Errorf("max_size %s: %d", size, code)
 		}
 	}
+	// Its machine puts it to sleep during one, and says so after.
+	setState := func(state api.BoxState) {
+		if _, err := s.store.exec(`UPDATE boxes SET state = ? WHERE id = 'd'`, state); err != nil {
+			t.Error(err)
+		}
+	}
+	f.answer(func(json.RawMessage) string {
+		time.AfterFunc(300*time.Millisecond, func() { setState(api.BoxAsleep) })
+		return "gone\n"
+	})
+	if code, _, body := ask(http.MethodGet, path, admin, nil); code != http.StatusConflict || !strings.Contains(body, `"box_asleep"`) {
+		t.Errorf("put to sleep meanwhile: %d %s", code, body)
+	}
+	f.answer(nil)
+	setState(api.BoxRunning)
 	if code, _, body := ask(http.MethodPost, "/v1/boxes/d/sleep", admin, nil); code != http.StatusOK {
 		t.Fatal(body)
 	}

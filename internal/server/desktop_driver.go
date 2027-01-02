@@ -258,11 +258,17 @@ func (s *Server) httpDesktopScreenshot(w http.ResponseWriter, r *http.Request, _
 		writeErr(w, err)
 		return
 	}
-	if kind, _ := s.kindOf(id); b.State != api.BoxRunning || kind != holdOpen {
+	kind, _ := s.kindOf(id)
+	asleep := b.State != api.BoxRunning || kind != holdOpen
+	var png []byte
+	if !asleep {
+		png, err = s.screenshot(r.Context(), b, args)
+		asleep = err != nil && s.wentToSleep(r.Context(), id)
+	}
+	if asleep {
 		writeJSONErrorCode(w, http.StatusConflict, "box_asleep", fmt.Sprintf("box %q isn't awake, and a screenshot doesn't wake it", id))
 		return
 	}
-	png, err := s.screenshot(r.Context(), b, args)
 	if err != nil {
 		writeErr(w, driverErr(id, err, ""))
 		return
@@ -271,6 +277,22 @@ func (s *Server) httpDesktopScreenshot(w http.ResponseWriter, r *http.Request, _
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(png)
+}
+
+// A machine puts an idle box to sleep by itself, and says so a moment later.
+func (s *Server) wentToSleep(ctx context.Context, id string) bool {
+	ctx, cancel := context.WithTimeout(ctx, s.waits.slept)
+	defer cancel()
+	for {
+		if b, err := s.store.box(id); err == nil && b.State.Sleeping() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func (s *Server) screenshot(ctx context.Context, b api.Box, args map[string]any) ([]byte, error) {
