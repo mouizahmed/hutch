@@ -31,10 +31,13 @@ type Client struct {
 // a source port it never answers again, so only another connection gets through
 var errUnanswered = errors.New("the box didn't answer")
 
-// Dial opens a raw connection to hutch-guest, retrying failed handshakes for up
-// to a second (for example while hutch-guest restarts) and unanswered connects
-// for as long as ctx allows; no request has been sent yet, so a retry is always
-// safe.
+// errHandshake is a connection that ended before the guest took it. Firecracker
+// gives a guest 2 seconds to, which one still loading its memory can need more of.
+var errHandshake = errors.New("guest handshake")
+
+// Dial opens a raw connection to hutch-guest. It retries for a second when there
+// is nothing to connect to, and for callTimeout when the box is there but doesn't
+// answer; no request has been sent yet, so a retry is always safe.
 func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 	start := time.Now()
 	// Longer each time, for a box that answers but slowly.
@@ -61,8 +64,11 @@ func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 			return nil, ctx.Err()
 		}
 		limit := time.Second
-		if errors.Is(err, errUnanswered) {
+		switch {
+		case errors.Is(err, errUnanswered):
 			limit, wait = callTimeout, 2*wait
+		case errors.Is(err, errHandshake):
+			limit = callTimeout
 		}
 		if time.Since(start) > limit {
 			return conn, err
@@ -99,12 +105,12 @@ func (c *Client) dialOnce(ctx context.Context, wait time.Duration) (net.Conn, er
 	conn.SetDeadline(dl)
 	if _, err := io.WriteString(conn, hello); err != nil {
 		conn.Close()
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errHandshake, err)
 	}
 	line, err := ReadLine(conn)
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("guest handshake: %w", err)
+		return nil, fmt.Errorf("%w: %w", errHandshake, err)
 	}
 	if !strings.HasPrefix(line, "OK ") {
 		conn.Close()

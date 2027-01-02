@@ -450,7 +450,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			if err := rpc.Decode(params, &p); err != nil {
 				return err
 			}
-			g, err := w.DialGuest(p.ID)(ctx)
+			g, err := dialFor(ctx, conn, w.DialGuest(p.ID))
 			if err != nil {
 				return err
 			}

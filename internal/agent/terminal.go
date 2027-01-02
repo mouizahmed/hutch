@@ -1,9 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -97,4 +101,37 @@ func relayTerminal(ctx context.Context, conn net.Conn, dial func(context.Context
 			return nil
 		}
 	}
+}
+
+// dialFor dials the guest for caller and passes on what caller sent meanwhile,
+// unless it hung up: it may have sent its command again since, and that one may
+// have run.
+func dialFor(ctx context.Context, caller net.Conn, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var sent bytes.Buffer
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		_, err := io.Copy(&sent, caller)
+		var timeout net.Error
+		if !errors.As(err, &timeout) || !timeout.Timeout() {
+			cancel()
+		}
+	}()
+	g, err := dial(ctx)
+	caller.SetReadDeadline(time.Now())
+	<-read
+	caller.SetReadDeadline(time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err == nil {
+		_, err = g.Write(sent.Bytes())
+	}
+	if err != nil {
+		g.Close()
+		return nil, err
+	}
+	return g, nil
 }

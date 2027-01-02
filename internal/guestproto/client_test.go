@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -181,6 +182,68 @@ func TestCallHonorsContextCancellation(t *testing.T) {
 	_, err = c.Hello(ctx)
 	if err == nil {
 		t.Fatal("expected timeout error from Hello")
+	}
+}
+
+// closingGuest closes each connection it gets in its first closing, and answers
+// commands after that. It stops listening when gone.
+func closingGuest(t *testing.T, closing time.Duration, gone bool) (c *Client, commands *atomic.Int32) {
+	t.Helper()
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "v.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	commands = new(atomic.Int32)
+	start := time.Now()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			ReadLine(conn)
+			if time.Since(start) >= closing {
+				io.WriteString(conn, "OK 1\n")
+				var req Request
+				if wire.Read(conn, &req) == nil {
+					commands.Add(1)
+					wire.Write(conn, Response{Type: RespOK})
+					wire.Write(conn, Response{Type: RespExit, ExitCode: 7})
+				}
+			}
+			conn.Close()
+			if gone {
+				ln.Close()
+			}
+		}
+	}()
+	return &Client{UDSPath: ln.Addr().String()}, commands
+}
+
+// Firecracker closes a connection its guest doesn't take in time, as one that
+// has just woken on a machine short of memory may not (HUTCH-478).
+func TestCommandWaitsForAWakingGuest(t *testing.T) {
+	t.Parallel()
+	c, commands := closingGuest(t, 3*time.Second, false)
+	code, err := c.Exec(t.Context(), Exec{Argv: []string{"true"}}, io.Discard, io.Discard)
+	if err != nil || code != 7 {
+		t.Errorf("code %d, %v", code, err)
+	}
+	if n := commands.Load(); n != 1 {
+		t.Errorf("the guest got %d commands, want 1", n)
+	}
+}
+
+func TestCommandFailsSoonWhenItsBoxIsGone(t *testing.T) {
+	t.Parallel()
+	c, _ := closingGuest(t, time.Hour, true)
+	start := time.Now()
+	if _, err := c.Exec(t.Context(), Exec{Argv: []string{"true"}}, io.Discard, io.Discard); err == nil {
+		t.Error("a command ran in no box")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("it took %s to fail", d)
 	}
 }
 
