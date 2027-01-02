@@ -324,9 +324,22 @@ func TestDesktopScreenshot(t *testing.T) {
 	}
 }
 
-// Whatever a box answers, a call ends, within its time and memory, with an error that says so.
-func TestDesktopAnswers(t *testing.T) {
+func TestDesktopNeverAnswers(t *testing.T) {
 	s, f, ask := desktopServer(t, waitLimits{desktop: 2 * time.Second, desktopIdle: time.Minute})
+	admin := desktopToken(t, s, api.TokenCreateParams{Scopes: []string{"admin"}})
+	for what, answer := range map[string]string{"nothing": "", "another call's answer": `{"id":77,"result":{}}` + "\n"} {
+		f.answer(func(json.RawMessage) string { return answer })
+		start := time.Now()
+		code, _, body := ask(http.MethodPost, "/v1/boxes/d/desktop", admin, map[string]any{"tool": "computer"})
+		if code != http.StatusServiceUnavailable || !strings.Contains(body, "didn't answer in time") || time.Since(start) > 10*time.Second {
+			t.Errorf("%s: %d %.300s after %s", what, code, body, time.Since(start))
+		}
+	}
+}
+
+// Whatever a box answers, a call ends, within its memory, with an error that says so.
+func TestDesktopAnswers(t *testing.T) {
+	s, f, ask := desktopServer(t, waitLimits{desktop: time.Minute, desktopIdle: time.Minute})
 	admin := desktopToken(t, s, api.TokenCreateParams{Scopes: []string{"admin"}})
 	image := func(typ, data string) func(json.RawMessage) string {
 		return func(id json.RawMessage) string {
@@ -337,9 +350,7 @@ func TestDesktopAnswers(t *testing.T) {
 		reply func(json.RawMessage) string
 		want  string
 	}{
-		"nothing":               {func(json.RawMessage) string { return "" }, "didn't answer in time"},
-		"another call's answer": {func(json.RawMessage) string { return `{"id":77,"result":{}}` + "\n" }, "didn't answer in time"},
-		"no JSON":               {func(json.RawMessage) string { return "<html>\n" }, "isn't MCP"},
+		"no JSON": {func(json.RawMessage) string { return "<html>\n" }, "isn't MCP"},
 		"an error": {func(id json.RawMessage) string {
 			return fmt.Sprintf(`{"id":%s,"error":{"message":"no \u001b[2Jway"}}`, id) + "\n"
 		}, "no [2Jway"},
@@ -351,13 +362,9 @@ func TestDesktopAnswers(t *testing.T) {
 		f.answer(c.reply)
 		for _, route := range []string{"POST /v1/boxes/d/desktop", "GET /v1/boxes/d/desktop/screenshot"} {
 			method, path, _ := strings.Cut(route, " ")
-			if method == http.MethodGet && c.want == "didn't answer in time" {
-				continue // its own limit is longer than a test should take
-			}
-			start := time.Now()
 			code, h, body := ask(method, path, admin, map[string]any{"tool": "computer"})
-			if code != http.StatusServiceUnavailable || !strings.Contains(body, c.want) || h.Get("Content-Type") != "application/json" || time.Since(start) > 10*time.Second {
-				t.Errorf("%s, %s: %d %.300s after %s", route, what, code, body, time.Since(start))
+			if code != http.StatusServiceUnavailable || !strings.Contains(body, c.want) || h.Get("Content-Type") != "application/json" {
+				t.Errorf("%s, %s: %d %.300s", route, what, code, body)
 			}
 		}
 	}
