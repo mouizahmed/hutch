@@ -371,6 +371,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	started      TIMESTAMP NOT NULL,
 	ended        TIMESTAMP,
 	prompt       BLOB NOT NULL,
+	attachments  BLOB NOT NULL,
 	events       BLOB
 );
 -- The lead's embedded Tailscale node (tailnet.go): a row means it's on. The

@@ -1377,6 +1377,8 @@ type runHTTPRequest struct {
 	Provider  string `json:"provider"`
 	Stream    bool   `json:"stream"`
 	Detach    bool   `json:"detach" doc:"Return the run at once instead of waiting; it goes on when you go away"`
+
+	Attachments []string `json:"attachments" doc:"Paths of up to 10 files in the box, which the agent is told to read with the prompt"`
 }
 
 type runHTTPResponse struct {
@@ -1486,6 +1488,7 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		ReasoningEffort: req.Effort,
 		Dir:             req.Dir,
 		Provider:        req.Provider,
+		Attachments:     req.Attachments,
 	}
 
 	if req.Detach {

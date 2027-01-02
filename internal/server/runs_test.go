@@ -1,12 +1,17 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +32,7 @@ type fakeAgent struct {
 	code  int
 	hold  chan struct{} // nil: it ends at once
 	gone  chan struct{} // gets one for each run cut off
+	argv  []string      // of the last run
 }
 
 func (a *fakeAgent) say(code int, hold chan struct{}, lines ...string) {
@@ -41,7 +47,16 @@ func runServer(t *testing.T) (*Server, *fakeAgent, func(method, path string, bod
 	a := &fakeAgent{gone: make(chan struct{}, 8)}
 	serveWorkerWithStreams(t, s, "w1", api.Worker{Name: "host", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
-		api.BoxExec:         func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil },
+		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+			if !slices.Contains(p.Argv, attachedScript) {
+				return rpc.ExitCode(0), nil
+			}
+			said, err := exec.CommandContext(ctx, p.Argv[0], p.Argv[1:]...).Output()
+			if err != nil {
+				return rpc.ExitCode(1), out.Stdout(said)
+			}
+			return rpc.ExitCode(0), nil
+		}),
 	}, rpc.Streams{
 		api.BoxExecIn: func(ctx context.Context, raw json.RawMessage, conn net.Conn) error {
 			defer conn.Close()
@@ -55,6 +70,7 @@ func runServer(t *testing.T) (*Server, *fakeAgent, func(method, path string, bod
 				return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit})
 			}
 			a.mu.Lock()
+			a.argv = p.Argv
 			lines, code, hold := a.lines, a.code, a.hold
 			a.mu.Unlock()
 			for _, l := range lines {
@@ -170,6 +186,41 @@ func TestRunsAreKeptAsConversations(t *testing.T) {
 	}
 	if left, err := s.store.boxRuns("b1"); err != nil || len(left) != 0 {
 		t.Errorf("a removed box left %d runs (%v)", len(left), err)
+	}
+}
+
+func TestAttachedFilesReachTheAgentByPath(t *testing.T) {
+	_, a, call := runServer(t)
+	a.say(0, nil, sayHi, saidHi)
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "my shot.png")
+	if err := os.WriteFile(shot, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, body := call("POST", "/v1/boxes/b1/run", map[string]any{"prompt": "fix this", "agent": "claude", "detach": true, "attachments": []string{shot}})
+	r := endedRun(t, call, decodeRun(t, body).ID)
+	if r.Prompt != "fix this" || !slices.Equal(r.Attachments, []string{shot}) {
+		t.Errorf("kept as %q with %q", r.Prompt, r.Attachments)
+	}
+	if got := a.argv[len(a.argv)-1]; !strings.HasPrefix(got, "fix this\n") || !strings.Contains(got, "\n- "+shot) {
+		t.Errorf("the agent got %q", got)
+	}
+
+	a.argv = nil
+	for want, files := range map[string][]string{
+		"/workspace/no-such-shot.png is not in the box": {shot, "no-such-shot.png"},
+		dir + " is not a file":                          {dir},
+		"at most 10":                                    slices.Repeat([]string{shot}, 11),
+	} {
+		for _, how := range []string{"", "detach", "stream"} {
+			code, body := call("POST", "/v1/boxes/b1/run", map[string]any{"prompt": "go", "agent": "claude", "attachments": files, cmp.Or(how, "stream"): how != ""})
+			if code != http.StatusBadRequest || !strings.Contains(body, want) {
+				t.Errorf("%s: %d %s, want a refusal with %q", how, code, body, want)
+			}
+		}
+	}
+	if _, body := call("GET", "/v1/boxes/b1/runs", nil); a.argv != nil || strings.Count(body, `"id"`) != 1 {
+		t.Errorf("a refused run began: %q %s", a.argv, body)
 	}
 }
 

@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Disclosure, DisclosurePanel } from "react-aria-components";
-import { AgentIcon, PixelChevronRight as ChevronRight, PixelClose as X, PixelPlay as Play, PixelSliders as Sliders, PixelStop as Square } from "./PixelIcons";
+import { AgentIcon, PixelAttachment as Paperclip, PixelChevronRight as ChevronRight, PixelClose as X, PixelPlay as Play, PixelSliders as Sliders, PixelStop as Square } from "./PixelIcons";
 import { useProfileModels } from "../lib/hooks";
 import { EffortSelect, ModelPicker, ProviderSelect } from "./ModelFields";
 import { keptEffort, modelEfforts } from "../lib/models";
 import { PixelSelect } from "./PixelSelect";
+import { AttachmentChips, useAttachments } from "./Attachments";
+import { IconButton } from "./Buttons";
 import { SidePanel } from "./SidePanel";
 import { SkeletonText, Spinner } from "./Loading";
 import { ago } from "../lib/ago";
+import { attachmentsBlock, pastesText } from "../lib/attachments";
 import { conversationSteps, type RunStep } from "../lib/run";
 import { useRuns } from "../lib/runs";
 import { api, type Autonomy, type Box, type Run, errText } from "../lib/api";
@@ -34,6 +37,10 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const [dir, setDir] = useState("");
   const [prompt, setPrompt] = useState("");
   const { loaded, all, conversation, events, running, error, setError, setOpen, put } = useRuns(box.id, onBoxUpdated);
+  const attached = useAttachments(box, onBoxUpdated);
+  const blocked = attachmentsBlock(attached.list);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
   const [listing, setListing] = useState(false);
   const [starting, setStarting] = useState(false);
   const last = conversation.at(-1);
@@ -70,7 +77,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
 
   const handleRun = async () => {
     const text = prompt.trim();
-    if (!text || running || starting) return;
+    if (!text || running || starting || blocked) return;
     setStarting(true);
     setError(null);
     try {
@@ -86,10 +93,12 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           autonomy: autonomy || undefined,
           dir: dir.trim() || undefined,
           session_id: replying ? last.session_id : undefined,
+          attachments: attached.list.length ? attached.list.map((a) => a.path) : undefined,
         },
         box.state !== "running",
       );
       setPrompt("");
+      attached.clear();
       put(run);
       show(run.conversation);
     } catch (err) {
@@ -105,6 +114,23 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
 
   return (
     <SidePanel label={`Prompt an agent in ${box.id}`} onClose={onClose} className="w-[min(720px,80vw)]">
+      <div
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDropping(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDropping(false);
+          attached.add(Array.from(e.dataTransfer.files));
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
       <div className="flex h-11 shrink-0 items-stretch justify-between border-b border-line">
         <div className="flex min-w-0 items-center gap-2 px-3 font-mono text-ui-body">
           <h2 className="font-medium text-ink">Prompt</h2>
@@ -165,7 +191,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
       </div>
       )}
 
-      <div className="ui-form shrink-0 border-t border-line bg-surface p-3">
+      <div className={`ui-form shrink-0 border-t border-line p-3 ${dropping ? "bg-accent-bg" : "bg-surface"}`}>
         {optionsOpen && (
           <div id="prompt-options" className="grid grid-cols-2 gap-2">
             <Field label="Provider">
@@ -204,12 +230,23 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             </Field>
           </div>
         )}
+        {attached.list.length > 0 && <AttachmentChips list={attached.list} onRemove={attached.remove} />}
+        {(attached.refused || blocked) && (
+          <p role="status" className="text-ui-meta text-ink-3">
+            {attached.refused || blocked}
+          </p>
+        )}
         <textarea
           rows={3}
           autoFocus
           aria-label="Prompt"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
+          onPaste={(e) => {
+            if (pastesText(e.clipboardData.types)) return;
+            e.preventDefault();
+            attached.add(Array.from(e.clipboardData.files));
+          }}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();
@@ -232,6 +269,17 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             options={[{ value: "", label: "Default agent" }, ...agents.map((a) => ({ value: a.name, label: a.display_name || a.name }))]}
             className="max-w-[200px]"
           />
+          <IconButton icon={<Paperclip />} label="Attach files" onClick={() => fileInput.current?.click()} />
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              attached.add(Array.from(e.target.files ?? []));
+              e.target.value = "";
+            }}
+          />
           <button
             type="button"
             aria-expanded={optionsOpen}
@@ -252,7 +300,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             <button
               type="button"
               title="⌘/Ctrl+Enter"
-              disabled={!prompt.trim() || starting}
+              disabled={!prompt.trim() || starting || !!blocked}
               onClick={() => void handleRun()}
               className="ml-auto inline-flex ui-button-primary shrink-0 items-center gap-2 border border-cta px-4 disabled:opacity-40"
             >
@@ -261,6 +309,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             </button>
           )}
         </div>
+      </div>
       </div>
     </SidePanel>
   );
@@ -313,7 +362,12 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function Step({ step }: { step: RunStep }) {
   switch (step.kind) {
     case "prompt":
-      return <div className="rounded-[2px] bg-surface-2 px-3 py-2 text-ui-body break-words whitespace-pre-wrap text-ink">{step.text}</div>;
+      return (
+        <div className="rounded-[2px] bg-surface-2 px-3 py-2 text-ui-body break-words whitespace-pre-wrap text-ink">
+          {step.text}
+          {step.files && <div className="mt-1 font-mono text-ui-meta text-ink-3">Attached: {step.files.join(", ")}</div>}
+        </div>
+      );
     case "text":
       return <div className="text-ui-body break-words whitespace-pre-wrap text-ink">{step.text}</div>;
     case "note":

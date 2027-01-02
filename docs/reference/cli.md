@@ -391,6 +391,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | Flag | |
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
+| `--attach <stringArray>` | copy this file into the box for the agent to read with the prompt, like a screenshot (repeatable, at most 10, 32 MiB each) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default: your autonomy setting and the environment's) |
 | `--cpu <int>` | with `--push` and `--image` or `--from`: vCPUs (default: the source's; with `--image`, as for hutch new) |
 | `--detach` | print the run's ID and don't wait for it |

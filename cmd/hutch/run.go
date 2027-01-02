@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -35,6 +38,7 @@ func headlessRunCommand() *cobra.Command {
 		dir      string
 		jsonOut  bool
 		detach   bool
+		attach   []string
 	)
 
 	var push pushOpts
@@ -77,6 +81,10 @@ the box too.
 				SessionID:       resume,
 				Dir:             dir,
 			}
+			var err error
+			if p.Attachments, err = attachFiles(ctx, sess, p.ID, attach); err != nil {
+				return err
+			}
 			if detach {
 				var r api.Run
 				p.ID = ""
@@ -106,6 +114,8 @@ the box too.
 	cmd.Flags().StringVar(&provider, "provider", "", "built-in or custom provider (see hutch auth status)")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "", "agent autonomy mode: full or ask (default: your autonomy setting and the environment's)")
 	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID (hutch runs lists them)")
+	cmd.Flags().StringArrayVar(&attach, "attach", nil, "copy this file into the box for the agent to read with the prompt, like a screenshot (repeatable, at most 10, 32 MiB each)")
+	cmd.MarkFlagsMutuallyExclusive("attach", "push")
 	cmd.Flags().BoolVar(&detach, "detach", false, "print the run's ID and don't wait for it")
 	cmd.MarkFlagsMutuallyExclusive("detach", "push")
 	cmd.Flags().StringVar(&dir, "dir", "", "subdirectory inside /workspace to run in (with --push, of the copied folder)")
@@ -113,6 +123,35 @@ the box too.
 	cmd.MarkFlagsMutuallyExclusive("detach", "json")
 
 	return cmd
+}
+
+// attachFiles copies files into box, each to a folder of its own outside the
+// repository, and returns their paths there.
+func attachFiles(ctx context.Context, sess *yamux.Session, box string, files []string) ([]string, error) {
+	if len(files) > api.MaxAttachments {
+		return nil, fmt.Errorf("--attach: a prompt takes at most %d files", api.MaxAttachments)
+	}
+	for _, f := range files {
+		st, err := os.Stat(f)
+		if err != nil {
+			return nil, err
+		}
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("--attach: %s is not a file", f)
+		}
+		if st.Size() > api.MaxUploadBytes {
+			return nil, fmt.Errorf("--attach: %s is over %d MiB", f, api.MaxUploadBytes>>20)
+		}
+	}
+	var paths []string
+	for _, f := range files {
+		to := path.Join(boxHome, ".hutch/attachments", rand.Text(), filepath.Base(f))
+		if err := copyIn(ctx, sess, f, box, to); err != nil {
+			return nil, err
+		}
+		paths = append(paths, to)
+	}
+	return paths, nil
 }
 
 func runsCommand() *cobra.Command {
@@ -182,6 +221,9 @@ func showRun(ctx context.Context, sess *yamux.Session, path string, stdout, stde
 		}
 		if first {
 			fmt.Fprintf(stderr, "> %s\n", termSafe(r.Prompt))
+			for _, f := range r.Attachments {
+				fmt.Fprintf(stderr, "> attached %s\n", termSafe(f))
+			}
 		}
 		for ; shown < len(r.Events); shown++ {
 			if err := formatter.WriteEvent(r.Events[shown]); err != nil {

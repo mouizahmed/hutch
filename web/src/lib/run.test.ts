@@ -91,6 +91,11 @@ test("a conversation shows how each run ended", () => {
   assert.deepEqual(own.slice(1), [{ kind: "error", text: "no login" }]);
 });
 
+test("a prompt shows the names of the files attached to it", () => {
+  const steps = conversationSteps([run("a", "a", { attachments: ["/home/dev/.hutch/attachments/x/shot.png", "/workspace/b"] })], {});
+  assert.deepEqual(steps, [{ kind: "prompt", text: "a", files: ["shot.png", "b"] }]);
+});
+
 test("signing out forgets the command lines typed in boxes, and nothing else", () => {
   const stored: Record<string, string> = { [savedCommandsKey("dev")]: "[]", "hutch.console.theme": "dark" };
   Object.defineProperty(stored, "removeItem", { value: (k: string) => Reflect.deleteProperty(stored, k) });

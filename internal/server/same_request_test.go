@@ -107,6 +107,8 @@ var operations = func() []opRow {
 			given: "command", reads: []string{"status", "exit_code"}, wrong: []map[string]string{{"cid": "no-such"}}},
 		{op: "run an agent headlessly", v1: post(box+"/run", args{"prompt": "hi"}), cli: call{api.BoxRun, args{"id": "{box}", "prompt": "hi"}}, mcp: call{"hutch_run_agent", args{"box": "{box}", "prompt": "hi"}},
 			why: "the fake machine runs no agent, so only the refusals are compared", wrong: noBox},
+		{op: "attach too many files to a prompt", v1: post(box+"/run", args{"prompt": "hi", "attachments": make([]string, 11)}), cli: call{api.BoxRun, args{"id": "{box}", "prompt": "hi", "attachments": make([]string, 11)}},
+			mcp: call{"hutch_run_agent", args{"box": "{box}", "prompt": "hi", "attachments": make([]string, 11)}}, given: "box", fails: "at most 10"},
 		{op: "list agent runs", v1: get(box + "/runs"), cli: overTunnel, mcp: onBox("hutch_list_runs"), given: "box", wrong: noBox},
 		{op: "read an agent run", v1: get(box + "/runs/{run}"), cli: overTunnel, mcp: call{"hutch_get_run", args{"box": "{box}", "id": "{run}"}},
 			given: "run", reads: []string{"state", "prompt"}, wrong: []map[string]string{{"run": "no-such"}}},

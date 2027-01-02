@@ -363,7 +363,7 @@ func TestToolsSendTheirRoutes(t *testing.T) {
 		{"hutch_get_run", `{"box":"box-1","id":"run_1"}`, "GET /v1/boxes/box-1/runs/run_1", ""},
 		{"hutch_stop_run", `{"box":"box-1","id":"run_1"}`, "POST /v1/boxes/box-1/runs/run_1/stop", "{}"},
 		{"hutch_run_once", `{"command":"make"}`, "POST /v1/run", `{"command":"make"}`},
-		{"hutch_run_agent", `{"box":"box-1","prompt":"hi"}`, "POST /v1/boxes/box-1/run", `{"prompt":"hi"}`},
+		{"hutch_run_agent", `{"box":"box-1","prompt":"hi","attachments":["a.png"]}`, "POST /v1/boxes/box-1/run", `{"attachments":["a.png"],"prompt":"hi"}`},
 		{"hutch_write_file", `{"box":"box-1","path":"a","content":""}`, "PUT /v1/boxes/box-1/files?path=a", ""},
 		{"hutch_save_snapshot", `{"box":"box-1","name":"s"}`, "POST /v1/snapshots", `{"box":"box-1","name":"s"}`},
 		{"hutch_list_snapshots", `{"box":"box-1"}`, "GET /v1/snapshots?box=box-1", ""},

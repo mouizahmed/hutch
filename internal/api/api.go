@@ -2037,6 +2037,12 @@ type MachineLogsParams struct {
 	Follow bool   `json:"follow,omitempty"`
 }
 
+// Limits of a run's attachments and of one file sent to a box in a request.
+const (
+	MaxAttachments = 10
+	MaxUploadBytes = 32 << 20
+)
+
 type RunParams struct {
 	ID              string          `json:"id,omitempty"`
 	Agent           string          `json:"agent,omitempty"`
@@ -2047,6 +2053,7 @@ type RunParams struct {
 	SessionID       string          `json:"session_id,omitempty"`
 	Dir             string          `json:"dir,omitempty"`
 	Provider        string          `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
+	Attachments     []string        `json:"attachments,omitempty"`
 }
 
 // DetachedRun is the body that starts a run nobody waits for. Its path names the box.
@@ -2072,6 +2079,7 @@ type Run struct {
 	Agent        string           `json:"agent"`
 	SessionID    string           `json:"session_id,omitempty" doc:"The agent's session: pass it to a run to continue it"`
 	Prompt       string           `json:"prompt"`
+	Attachments  []string         `json:"attachments,omitempty" doc:"Files in the box the agent was given to read with the prompt"`
 	State        string           `json:"state" doc:"running, done, failed or stopped"`
 	ExitCode     *int             `json:"exit_code,omitempty"`
 	Error        string           `json:"error,omitempty"`
