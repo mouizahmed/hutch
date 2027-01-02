@@ -3,13 +3,17 @@
 package integration
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image/color"
+	"image/png"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -266,7 +270,7 @@ func TestDesktop(t *testing.T) {
 	setConfig(t, "user", noAgents)
 	e := s.environment("desktop", map[string]string{
 		// The default image has the browser the suite's own only has a stub of.
-		"Dockerfile":   "FROM ghcr.io/mouizahmed/hutch-default\nRUN apt-get update && apt-get install -y --no-install-recommends x11-utils xdotool\n",
+		"Dockerfile":   "FROM ghcr.io/mouizahmed/hutch-default\n",
 		"hutch.toml":   "desktop = true\nidle_timeout = \"1m\"\n[size]\ncpu = 2\nmemory = \"2G\"\n[disk]\nsize = \"12G\"\n",
 		"services":     "exec sleep 987654\n",
 		"on-create.sh": "until xset q >/dev/null 2>&1; do sleep 0.2; done\n",
@@ -290,6 +294,16 @@ test "$AGENT_BROWSER_HEADED" = true
 # Selkies, on loopback only.
 grep -q '0100007F:17C0 00000000:0000 0A' /proc/net/tcp`)
 	t.Log("the desktop runs in a new box")
+
+	inBox(t, id, `echo one >/tmp/first.txt; DISPLAY=:1 setsid mousepad --disable-server /tmp/first.txt >/dev/null 2>&1 &`)
+	s.bareTitle(id, "/tmp/first.txt")
+	// The window manager put in its place comes back once if it crashes.
+	inBox(t, id, `pkill -KILL -x xfwm4
+sleep 5
+wm=$(pgrep -x xfwm4)
+sleep 10
+test "$(pgrep -x xfwm4)" = "$wm"`)
+	inBox(t, id, "pkill -f '[f]irst.txt'")
 
 	inBox(t, id, waitWindow+`export AGENT_BROWSER_HEADED=false AGENT_BROWSER_SESSION=viewer
 agent-browser set viewport 1600 900
@@ -361,9 +375,40 @@ pkill chrome`)
 		t.Errorf("after a wake the window's process is %s, was %s", got, pid)
 	}
 	driveDesktop(t, id)
+	// The focus is on the lower of the two.
+	inBox(t, id, waitWindow+`export $(cat /etc/hutch/desktop)
+for f in low high; do
+  echo one >/tmp/$f.txt
+  setsid mousepad --disable-server /tmp/$f.txt >/dev/null 2>&1 &
+  window /tmp/$f.txt >/dev/null
+  sleep 1
+done
+xdotool search --onlyvisible --name /tmp/low.txt windowmove 40 60
+xdotool search --onlyvisible --name /tmp/high.txt windowmove 600 300
+xdotool search --onlyvisible --name /tmp/low.txt windowfocus`)
+	const windows = `export $(cat /etc/hutch/desktop)
+while pgrep -f '[h]utch-rename' >/dev/null; do sleep 0.2; done
+sleep 1
+xprop -root _NET_ACTIVE_WINDOW _NET_CLIENT_LIST_STACKING
+for f in low high; do xdotool search --onlyvisible --name /tmp/$f.txt getwindowgeometry; done`
+	before := inBox(t, id, windows)
+	time.Sleep(3 * time.Second)
 	fork := id + "-fork"
 	cleanupBox(t, fork)
 	s.must("POST", "/v1/boxes", map[string]any{"id": fork, "from": id}, nil)
+	if got := inBox(t, fork, windows); got != before {
+		t.Errorf("in a fork the windows are:\n%s\nand were:\n%s", got, before)
+	}
+	var forked guestproto.Status
+	mustCall(t, api.BoxStatus, api.IDParams{ID: fork}, &forked)
+	if forked.InputIdle == nil || *forked.InputIdle < 3*time.Second {
+		t.Errorf("nobody used the fork, and its desktop was used %v ago", forked.InputIdle)
+	}
+	s.bareTitle(fork, "/tmp/low.txt")
+	inBox(t, fork, `echo one >/tmp/new.txt; DISPLAY=:1 setsid mousepad --disable-server /tmp/new.txt >/dev/null 2>&1 &`)
+	s.bareTitle(fork, "/tmp/new.txt")
+	inBox(t, fork, `pkill -f '/tmp/(low|high|new)[.]txt'
+while pgrep -f '/tmp/(low|high|new)[.]txt' >/dev/null; do sleep 0.2; done`)
 	if got := inBox(t, fork, opened); got != pid {
 		t.Errorf("in a fork the window's process is %s, was %s", got, pid)
 	}
@@ -384,6 +429,48 @@ named `+fork)
 	s.screenshots(fork)
 	s.stuckDesktop(fork)
 	s.watched(fork)
+}
+
+// bareTitle checks that a window's title bar looks as it does when the window names
+// no computer, which is all xfwm4 tells of the title it draws.
+func (s *suite) bareTitle(id, file string) {
+	s.t.Helper()
+	var w, x, y, width int
+	out := inBox(s.t, id, waitWindow+`export $(cat /etc/hutch/desktop)
+while pgrep -f '[h]utch-rename' >/dev/null; do sleep 0.2; done
+window `+file+` >/dev/null
+sleep 1
+w=$(xdotool search --onlyvisible --name `+file+`)
+xdotool windowraise $w
+sleep 1
+echo $w
+xwininfo -id $w | awk '/Absolute upper-left X|Absolute upper-left Y|Width/ { print $NF }'`)
+	if _, err := fmt.Sscan(out, &w, &x, &y, &width); err != nil {
+		s.t.Fatalf("where %s is: %q, %v", file, out, err)
+	}
+	bar := func() (pixels []color.Color) {
+		s.t.Helper()
+		status, shot, err := s.request("GET", "/v1/boxes/"+id+"/desktop/screenshot", nil)
+		if err != nil || status != 200 {
+			s.t.Fatalf("screenshot: %d %.300s, %v", status, shot, err)
+		}
+		img, err := png.Decode(bytes.NewReader(shot))
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		for py := y - 20; py < y-4; py++ {
+			for px := x; px < x+width; px++ {
+				pixels = append(pixels, img.At(px, py))
+			}
+		}
+		return pixels
+	}
+	titled := bar()
+	inBox(s.t, id, fmt.Sprintf("DISPLAY=:1 xprop -id %d -remove WM_CLIENT_MACHINE; sleep 1", w))
+	if !slices.Equal(titled, bar()) {
+		s.t.Errorf("the title of %s in %s names a computer", file, id)
+	}
+	inBox(s.t, id, fmt.Sprintf(`DISPLAY=:1 xprop -id %d -f WM_CLIENT_MACHINE 8s -set WM_CLIENT_MACHINE "$(hostname)"`, w))
 }
 
 func (s *suite) screenshots(id string) {

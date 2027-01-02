@@ -3,10 +3,12 @@
 package guest
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
@@ -53,6 +55,37 @@ func desktopServices() []*service {
 			env: []string{"XDG_RUNTIME_DIR=" + DesktopRuntimeDir}, log: "/var/log/hutch/desktop-" + s.name + ".log"})
 	}
 	return out
+}
+
+// $1 and $2 are the box's old and new name.
+const desktopRenameScript = `set -e
+wm=$(pgrep -x xfwm4) || exit 0
+active() { xprop -root _NET_ACTIVE_WINDOW | awk '{ sub(",", "", $5); print $5 }'; }
+focus=$(active)
+# Open windows say the old name, hidden ones too.
+for w in $(xwininfo -root -tree | awk '$1 ~ /^0x/ { print $1 }'); do
+  case $(xprop -id $w WM_CLIENT_MACHINE 2>/dev/null) in
+  *\""$1"\") xprop -id $w -f WM_CLIENT_MACHINE 8s -set WM_CLIENT_MACHINE "$2" ;;
+  esac
+done
+# In the old one's environment, but outside the session: one that joins it is
+# restarted to replace itself, over and over. So this restarts one that crashes.
+xargs -0 -a /proc/$wm/environ sh -c 'exec env -i "$@" setsid -f sh -c "while xfwm4 --replace --sm-client-disable; [ \$? -gt 128 ]; do sleep 1; done" >` + DesktopRuntimeDir + `/xfwm4.log 2>&1' sh
+# The new one focuses the top window once it has them all.
+for i in $(seq 100); do
+  sleep 0.1
+  [ -e /proc/$wm ] || [ "$(active)" = 0x0 ] || break
+done
+[ "$focus" = 0x0 ] || xdotool windowfocus $focus`
+
+// xfwm4 reads the box's name only as it starts, and marks the windows of a program
+// that says another as on another computer.
+func renameDesktop(was, now string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := asDev(ctx, "/", "sh", "-c", desktopRenameScript, "hutch-rename", was, now); err != nil {
+		log.Printf("desktop: rename: %v", err)
+	}
 }
 
 // Selkies reads the box's name only as it starts, and init starts it again.

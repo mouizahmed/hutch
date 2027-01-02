@@ -50,6 +50,9 @@ func identify(r guestproto.Restore, prev []byte) error {
 		}
 		if was != r.Hostname {
 			restartSelkies()
+			if hasDesktop() {
+				go renameDesktop(was, r.Hostname)
+			}
 		}
 	}
 
