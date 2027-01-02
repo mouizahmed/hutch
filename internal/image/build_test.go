@@ -4,6 +4,7 @@ package image
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -429,5 +430,50 @@ func TestSourcePolicy(t *testing.T) {
 		if strings.Contains(policy, `"CONVERT"`) != (pins != nil) {
 			t.Errorf("pins %v: policy %s", pins, policy)
 		}
+	}
+}
+
+func TestPullOrBuild(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	pull := "FROM ghcr.io/mouizahmed/hutch-default@" + digest + "\n"
+	for _, tc := range []struct {
+		name, digest string
+		pullErr      error
+		canceled     bool
+		pulls        []bool
+		err          error
+	}{
+		{name: "no digest", pulls: []bool{false}},
+		{name: "pulled", digest: digest, pulls: []bool{true}},
+		{name: "pull fails", digest: digest, pullErr: errors.New("exit status 1"), pulls: []bool{true, false}},
+		{name: "called off", digest: digest, pullErr: context.Canceled, canceled: true, pulls: []bool{true}, err: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.canceled {
+				cancel()
+			}
+			var pulls []bool
+			var out bytes.Buffer
+			_, err := pullOrBuild(ctx, tc.digest, func(_ context.Context, dockerfile []byte, out io.Writer) (Info, error) {
+				pulled := strings.HasPrefix(string(dockerfile), pull)
+				if pulls = append(pulls, pulled); !pulled {
+					if !bytes.Equal(dockerfile, defaultDockerfile) {
+						t.Errorf("built from %s", dockerfile)
+					}
+					return Info{}, nil
+				}
+				io.WriteString(out, "#3 ERROR: not found\nerror: failed to solve: not found\n")
+				return Info{}, tc.pullErr
+			}, &out)
+			if !errors.Is(err, tc.err) || !slices.Equal(pulls, tc.pulls) {
+				t.Errorf("err %v, pulls %v, want %v, %v", err, pulls, tc.err, tc.pulls)
+			}
+			said := strings.Contains(out.String(), "\n"+api.DefaultImageNotPulled+": failed to solve: not found\n")
+			if said != (len(tc.pulls) == 2) {
+				t.Errorf("said %q", out.String())
+			}
+		})
 	}
 }

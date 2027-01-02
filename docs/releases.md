@@ -7,9 +7,9 @@ Releases provide CLI archives, matching machine bundles and build attestations. 
 
 ## Artifacts
 
-The release workflow builds static CLI binaries for Linux, macOS, and Windows, each for amd64 and arm64. The amd64 Linux machine bundle includes `hutchd`, `hutch-guest`, the guest kernel, and terminfo. ARM clients can use an x86_64 machine; the daemon's arm64 runtime is not implemented yet and no arm64 machine bundle is released. Setup downloads the machine bundle matching the CLI version; the default userspace image is still built on the machine during setup.
+The release workflow builds static CLI binaries for Linux, macOS, and Windows, each for amd64 and arm64. The amd64 Linux machine bundle includes `hutchd`, `hutch-guest`, the guest kernel, and terminfo. ARM clients can use an x86_64 machine; the daemon's arm64 runtime is not implemented yet and no arm64 machine bundle is released. Setup downloads the machine bundle matching the CLI version; it also carries the digest of the [default image](reference/recipe.md#the-default-image), which setup pulls from `ghcr.io/mouizahmed/hutch-default`.
 
-Run a build rehearsal with the release workflow's manual dispatch and an explicit version. It uploads workflow artifacts without creating a release. Local build commands are:
+Run a build rehearsal with the release workflow's manual dispatch and an explicit version. It uploads workflow artifacts without creating a release, and pushes the default image tagged `rehearsal`, so that its first box comes from the registry as a release's does. A tagged release's image has the version as its tag. Local builds without an image digest have machines build the image:
 
 ```sh
 scripts/release-machine.sh v0.1.0-rc.1 amd64 dist/release
@@ -20,6 +20,10 @@ MACHINE_SHA256=amd64=$(sha256sum dist/release/hutch-machine_v0.1.0-rc.1_linux_am
 The CLI carries its machine bundle's SHA-256, so setup trusts the bundle through the CLI you installed rather than a checksum file downloaded beside it.
 
 Machine builds require Docker on x86_64 Linux.
+
+### Making the default image public, once
+
+GitHub may make a new package private even though the repository is public. The first run, which should be a rehearsal, then stops in its `image` job at "Anyone can pull it". Open the [package's settings](https://github.com/users/mouizahmed/packages/container/hutch-default/settings) as its owner and, under **Danger Zone**, choose **Change visibility**, then **Public**. It can't be made private again. Then re-run the failed jobs. Every run makes this check before it builds the machine bundle, so no draft release is made while the image can't be pulled without signing in.
 
 When a maintainer later pushes a version tag, the workflow checks the code, builds all artifacts, produces `checksums.txt`, signs build provenance with GitHub artifact attestations, and creates a **draft** release, marked pre-release for versions with a `-`. Rehearsals aren't signed, so a signature always means a tagged release. Review and validate that draft before publishing. The installer uses the latest published release; drafts and pre-releases do not become its install target.
 

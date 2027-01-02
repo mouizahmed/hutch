@@ -58,8 +58,39 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
-  machine:
+  # The default image, without Chrome, which machines pull by the digest in hutchd.
+  # A rehearsal's is tagged rehearsal: a version's tag means a tagged release.
+  image:
     needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'push' && needs.check.outputs.version || 'rehearsal' }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          digest=$(scripts/release-image.sh "ghcr.io/mouizahmed/hutch-default:$TAG")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Anyone can pull it
+        env:
+          IMAGE: ghcr.io/mouizahmed/hutch-default@${{ steps.push.outputs.digest }}
+        run: |
+          docker --config "$(mktemp -d)" manifest inspect "$IMAGE" || {
+            echo '::error::hutch-default is not public. At https://github.com/users/mouizahmed/packages/container/hutch-default/settings, under Danger Zone, choose Change visibility, then Public (once, for good), and re-run the failed jobs.'
+            exit 1
+          }
+
+  machine:
+    needs: [check, image]
     runs-on: ubuntu-24.04
     outputs:
       sha256-amd64: ${{ steps.sum.outputs.sha256 }}
@@ -70,8 +101,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: scripts/release-machine.sh "$RELEASE_VERSION" amd64 dist/release
+      - run: scripts/release-machine.sh "$RELEASE_VERSION" amd64 dist/release "$IMAGE_DIGEST"
         env:
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
           RELEASE_VERSION: ${{ needs.check.outputs.version }}
       - id: sum
         env:

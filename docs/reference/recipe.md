@@ -48,6 +48,21 @@ The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24 
 
 Files a service writes should be owned by `1000:1000`.
 
+### The default image
+
+Each release publishes its default image, without Chrome, as `ghcr.io/mouizahmed/hutch-default`. A machine downloads it at setup and upgrade, by the digest built into `hutchd`, and adds Chrome for Testing straight from Google. When that fails, it builds the image itself. Your Dockerfile's `FROM` always uses the machine's own copy.
+
+The published image holds Ubuntu 24.04's packages, each with its licence in `/usr/share/doc/<package>/copyright` and its source in Ubuntu's archive, and:
+
+| Part | Licence | Its text in the image |
+|---|---|---|
+| [Node.js](https://github.com/nodejs/node), with npm and corepack | MIT, and those of what it bundles | `/usr/local/share/doc/node/LICENSE`, and beside each package in `/usr/local/lib/node_modules` |
+| [uv](https://github.com/astral-sh/uv) | Apache 2.0 or MIT | `/usr/share/common-licenses/Apache-2.0` |
+| [GitHub CLI](https://github.com/cli/cli) | MIT | `/usr/local/share/doc/gh/LICENSE`; `gh licenses` lists what it bundles |
+| [agent-browser](https://github.com/vercel-labs/agent-browser) and its skill | Apache 2.0 | `/usr/local/lib/node_modules/agent-browser/LICENSE` |
+| [tuistory](https://github.com/remorses/tuistory) and its skill | MIT | Its README; its dependencies', beside each in `/usr/local/lib/node_modules/tuistory/node_modules` |
+| [resvg-wasm](https://github.com/thx/resvg-js), which tuistory uses | MPL 2.0 | `/usr/share/common-licenses/MPL-2.0` |
+
 ## services
 
 One shell command per line, run by `/bin/sh -c` as `dev`. Blank lines and lines starting with `#` are skipped. Each service is restarted if it exits, and logs to `/var/log/hutch/service-<n>.log`.
