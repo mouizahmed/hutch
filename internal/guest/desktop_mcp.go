@@ -23,6 +23,9 @@ import (
 )
 
 const (
+	markFile       = "hutch-agent-input"
+	markAt         = 0
+	actedAt        = 20
 	personQuiet    = 5 * time.Second
 	desktopRefusal = "Nothing was done: someone is using this desktop. Wait until 5 seconds after they stop, look again, then go on from what you see."
 	// A GTK program can run a dialog inside the click that opened it: it never responds then.
@@ -33,7 +36,8 @@ const (
 // desktopMCP is one agent's connection to the desktop's driver. X can't say who
 // typed, so what it has as its last input is a person's when it came after the mark:
 // the time up to which the input was agents'. All connections share the mark's file,
-// and hold a lock on it while their input is under way.
+// and hold a lock on it while their input is under way. Showing the pointer goes by
+// the time after the mark, of their last action.
 type desktopMCP struct {
 	mark   *os.File
 	mu     sync.Mutex
@@ -44,7 +48,7 @@ type desktopMCP struct {
 // calls that would act on the desktop while a person uses it: those it refuses. The
 // process is to end with it, which is what closes the mark.
 func DesktopMCP(dir string, argv []string, in io.Reader, out io.Writer) error {
-	mark, err := os.OpenFile(filepath.Join(dir, "hutch-agent-input"), os.O_RDWR|os.O_CREATE, 0o600)
+	mark, err := os.OpenFile(filepath.Join(dir, markFile), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
 	}
@@ -135,13 +139,14 @@ func (d *desktopMCP) refuses(line []byte) json.RawMessage {
 		if _, err := onDisplay("xset", "s", "reset"); err != nil {
 			log.Print(err)
 		}
-		d.setMark(monotonic())
+		d.write(markAt, monotonic())
 	}
 	if acts {
 		if len(d.acting) == 0 {
 			_ = unix.Flock(int(d.mark.Fd()), unix.LOCK_SH)
-			d.setMark(math.MaxInt64) // what stays if this is killed
+			d.write(markAt, math.MaxInt64) // what stays if this is killed
 		}
+		d.write(actedAt, monotonic())
 		d.acting[string(req.ID)] = true
 	}
 	return nil
@@ -168,16 +173,22 @@ func (d *desktopMCP) personActive() bool {
 		log.Print("when the desktop was last used: ", err, perr)
 		return false
 	}
-	// Locked by another agent that is acting, whose input this may be.
+	return d.byPerson(now, idle)
+}
+
+// byPerson says whether the desktop's last input, idle before now, is a person's and recent.
+func (d *desktopMCP) byPerson(now, idle time.Duration) bool {
+	// While another agent is acting, it may be that one's input.
+	return idle < personQuiet && now-idle > d.read(markAt) && !d.othersAct()
+}
+
+func (d *desktopMCP) othersAct() bool {
 	fd := int(d.mark.Fd())
 	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return false
+		return true
 	}
 	_ = unix.Flock(fd, unix.LOCK_UN)
-	b := make([]byte, 19)
-	n, _ := d.mark.ReadAt(b, 0)
-	mark, _ := strconv.ParseInt(string(b[:n]), 10, 64)
-	return idle < personQuiet && now-idle > time.Duration(mark)
+	return false
 }
 
 // answered ends the call that line answers, if it's one that acts.
@@ -212,15 +223,23 @@ func (d *desktopMCP) end(id string) {
 	}
 	delete(d.acting, id)
 	if len(d.acting) == 0 {
-		d.setMark(monotonic())
+		d.write(markAt, monotonic())
+		d.write(actedAt, monotonic())
 		_ = unix.Flock(int(d.mark.Fd()), unix.LOCK_UN)
 	}
 }
 
-func (d *desktopMCP) setMark(at time.Duration) {
-	if _, err := d.mark.WriteAt(fmt.Appendf(nil, "%019d", at), 0); err != nil {
+func (d *desktopMCP) write(offset int64, at time.Duration) {
+	if _, err := d.mark.WriteAt(fmt.Appendf(nil, "%019d", at), offset); err != nil {
 		log.Print(err)
 	}
+}
+
+func (d *desktopMCP) read(offset int64) time.Duration {
+	b := make([]byte, 19)
+	n, _ := d.mark.ReadAt(b, offset)
+	at, _ := strconv.ParseInt(string(b[:n]), 10, 64)
+	return time.Duration(at)
 }
 
 // monotonic is the clock X measures idle time with, which a sleep of the box doesn't upset.

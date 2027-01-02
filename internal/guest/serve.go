@@ -52,6 +52,7 @@ func ListenAndServe(ctx context.Context, listen string) error {
 		ln.Close()
 	}()
 	go restoreThreads()
+	go showPointer(DesktopRuntimeDir, "/tmp/.X11-unix/X1", pointerStays)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -197,8 +198,12 @@ func forwarded(conn net.Conn, port int) func() {
 	if port != guestproto.DesktopPort {
 		return session(conn)
 	}
+	viewers.Add(1)
 	track(conn, true)
-	return func() { track(conn, false) }
+	return func() {
+		track(conn, false)
+		viewers.Add(-1)
+	}
 }
 
 // serve answers req; an error it returns is the reply. Status and thread
