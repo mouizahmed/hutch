@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/yamux"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -135,6 +136,66 @@ func TestRelayTerminalOfARemovedBox(t *testing.T) {
 		}
 		if err := wire.Read(caller, &r); err != nil || !strings.Contains(r.Error, "was removed") {
 			t.Fatalf("again=%v: %+v, %v", again, r, err)
+		}
+	}
+}
+
+// A command whose caller hung up while its box was being reached is never
+// delivered: the caller sends it again, and it would run twice (HUTCH-478).
+func TestDialForACallerThatHungUp(t *testing.T) {
+	for _, hungUp := range []bool{false, true} {
+		a, b := net.Pipe()
+		lead, err := yamux.Client(a, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lead.Close()
+		machine, err := yamux.Server(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer machine.Close()
+		caller, err := lead.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := machine.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(caller, "command")
+		host, guest := net.Pipe()
+		got := make(chan string, 1)
+		go func() {
+			b, _ := io.ReadAll(guest)
+			got <- string(b)
+		}()
+		g, err := dialFor(t.Context(), conn, func(ctx context.Context) (net.Conn, error) {
+			if hungUp {
+				caller.Close()
+				select {
+				case <-ctx.Done():
+				case <-time.After(5 * time.Second):
+					t.Error("still dialing for a caller that hung up")
+				}
+			}
+			return host, nil // the box answers all the same
+		})
+		want := ""
+		if !hungUp {
+			if err != nil {
+				t.Fatal(err)
+			}
+			go rpc.Splice(conn, g)
+			io.WriteString(caller, ", input")
+			caller.Close()
+			want = "command, input"
+		} else if err == nil {
+			t.Error("the box was reached for a caller that hung up")
+			g.Close()
+		}
+		if s := <-got; s != want {
+			t.Errorf("hung up %t: the guest got %q, want %q", hungUp, s, want)
 		}
 	}
 }
