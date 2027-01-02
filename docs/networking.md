@@ -52,6 +52,8 @@ With none of them, making the link fails with the code `needs_https`. The quicke
 
 You and the agents share the desktop's one pointer and keyboard. **To take over**, move the pointer, click or type: until 5 seconds after you last did, an agent's clicks and typing are refused, and it's told that someone is using the desktop. It can still look, and a call it had already begun goes on to its end. **To hand back**, stop. Watching with the page open doesn't hold an agent up.
 
+While you watch, a blue arrow tagged **Agent** shows where an agent last clicked or hovered. It goes about 15 seconds after the agent's last action, or as soon as you take over. What an agent does without the pointer, such as typing, choosing from a menu or pressing some buttons, doesn't move it. It's on the desktop itself, so a [screenshot](api-and-mcp.md) of the whole screen has it too; an agent's own pictures of a window don't.
+
 ### Sleeping boxes
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.

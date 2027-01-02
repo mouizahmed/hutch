@@ -6,12 +6,12 @@ import "testing"
 // Each is what it was when last raised, rounded up by about 1%; small counts
 // are exact, so that one more is refused.
 var budgets = map[string]int{
-	"go_lines":            86_180,
-	"go_comment_lines":    6_120,
+	"go_lines":            87_230,
+	"go_comment_lines":    6_210,
 	"direct_dependencies": 18,
 	"hutchd_bytes":        43_740_000,
 	"hutch_bytes":         13_000_000,
-	"hutch_guest_bytes":   8_010_000,
+	"hutch_guest_bytes":   8_190_000,
 	"console_bytes":       1_786_000,
 
 	// What the lead's database costs, on the server tests' fake machine.

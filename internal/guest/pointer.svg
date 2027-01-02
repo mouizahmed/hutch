@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="74" height="46" stroke="#fff" stroke-linejoin="round">
+<path d="M3.5 3.5 L8.5 23.5 Q12.5 15 22.5 11.5 Z" fill="#63c7ec" stroke-width="4" paint-order="stroke"/>
+<rect x="19" y="23" width="53" height="21" rx="10.5" fill="#63c7ec" stroke-width="2"/>
+<text x="45.5" y="38" stroke="none" text-anchor="middle" font-family="Adwaita Sans" font-weight="600" font-size="13" fill="#0b2733">Agent</text>
+</svg>
