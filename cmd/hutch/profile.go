@@ -67,8 +67,8 @@ func boxProfileCommand() *cobra.Command {
 
 The box keeps its name, files, branch and backups. The first profile's logins
 stop working in it at once, and it gets the new one's; a sleeping box isn't
-woken, and gets them when it wakes. Its GitHub account is its environment's, so that
-doesn't change.
+woken, and gets them when it wakes. Its GitHub account doesn't change: see hutch
+github box.
 
 An agent that's already running keeps the login it started with, which no longer
 works, until it's restarted. Those terminals are listed, and you're asked whether

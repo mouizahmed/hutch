@@ -24,7 +24,7 @@ var (
 	// What a request says the box comes from. Any other field is an option of
 	// one of those.
 	boxSources = map[string]string{"environment": "template", "image": "image", "from": "from", "work_from": "work", "from_worktree": "work"}
-	boxOptions = []string{"id", "name", "branch", "worker", "vcpus", "mem_mib", "disk_bytes", "egress", "domains", "credentials", "profile", "ttl", "thread", "dry_run",
+	boxOptions = []string{"id", "name", "branch", "worker", "vcpus", "mem_mib", "disk_bytes", "egress", "domains", "credentials", "profile", "github", "ttl", "thread", "dry_run",
 		"command", "argv", "dir", "env", "timeout", "files", "archive", "keep", "count"}
 	boxTools = map[string][]string{
 		"hutch_create_box":   {"template/mcp", "image/mcp", "image-default/mcp", "work/mcp", "from-running/mcp", "from-asleep/mcp", "from-snapshot/mcp"},

@@ -185,9 +185,10 @@ export function GitView(props: GitViewProps) {
           box={props.box}
           paths={reported ?? []}
           onClose={() => setAdding(false)}
-          onAdded={(path) => {
+          onAdded={(path, account) => {
             setAdding(false);
-            props.onNotify(`Added ${workspacePath(path)}`);
+            const now = account === undefined ? "" : account ? `, and ${props.box.id} uses the GitHub account ${account}` : `, and ${props.box.id} has no GitHub account now`;
+            props.onNotify(`Added ${workspacePath(path)}${now}`);
             setReported([...(reported ?? []), path]);
             setPicked(path);
             if (props.wt) props.onWorktree(undefined);
@@ -198,23 +199,26 @@ export function GitView(props: GitViewProps) {
   );
 }
 
-function AddBoxRepo({ box, paths, onClose, onAdded }: { box: Box; paths: string[]; onClose: () => void; onAdded: (path: string) => void }) {
+function AddBoxRepo({ box, paths, onClose, onAdded }: { box: Box; paths: string[]; onClose: () => void; onAdded: (path: string, account?: string) => void }) {
   const [toEnvironment, setToEnvironment] = useState(false);
   return (
     <AddRepoModal
       // Only their folders are known here, so each stands for its repository.
       repos={paths.map((path) => ({ repo: path, path }))}
       account={box.github}
-      from={box.environment ? "box" : "main"}
+      // A box made without logins can't have an account.
+      from={box.environment || !box.profile ? "box" : undefined}
       onClose={onClose}
-      onAdd={async ({ repo, path, ref }, chosen) => {
+      onAdd={async ({ repo, path, ref }, chosen, account) => {
+        const changed = !box.environment && account !== (box.github ?? "");
         const added = await api.addBoxRepo(box.id, {
           repo,
           ...(chosen ? { path } : {}),
           ...(ref ? { ref } : {}),
+          ...(changed ? { github: account || "none" } : {}),
           ...(toEnvironment ? { add_to_environment: true } : {}),
         });
-        onAdded(added.path);
+        onAdded(added.path, changed ? account : undefined);
       }}
     >
       {box.environment && (

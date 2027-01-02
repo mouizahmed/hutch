@@ -50,7 +50,7 @@ export const shortRepo = (repo: string) => repo.replace(/^github\.com\//, "");
  * lists, empty for every account's; from is where that one comes from. Without
  * from, nothing is said about which boxes use it.
  */
-export function accountNote(account: string, accounts: number, from?: "environment" | "box" | "main"): string[] {
+export function accountNote(account: string, accounts: number, from?: "environment" | "box"): string[] {
   if (accounts === 0) return [];
   if (!account) return accounts > 1 ? ["Repositories every signed-in account can see. No account is set here, so boxes can't push to them."] : [];
   const whose = `Repositories ${account} can see.`;
@@ -58,9 +58,15 @@ export function accountNote(account: string, accounts: number, from?: "environme
   const used = {
     environment: "All the environment's boxes use that account.",
     box: "It's the account of this box's environment.",
-    main: "It's the main account: this box has no environment.",
   }[from];
   return [`${whose} ${used}`, `To use another account's, make a separate environment or invite ${account} on GitHub.`];
+}
+
+/** What adding a repository as account does to a box without an environment, which uses was; "" is none. */
+export function boxAccountNote(account: string, was: string): string {
+  if (!account) return `Without an account the box can only clone public repositories, and can't push.${was ? ` Adding one takes ${was} from it.` : ""}`;
+  if (account === was) return `Repositories ${account} can see. The box uses that account.`;
+  return `Repositories ${account} can see. Adding one gives the box that account${was ? `, instead of ${was}` : ", to clone, push and commit as"}.`;
 }
 
 const listed = (repo: string, repos: GitHubRepo[], account: string) =>

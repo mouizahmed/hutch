@@ -905,7 +905,7 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 		s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == e.ID })
 	}
 	if req.GitHub != nil {
-		if _, err := s.useGitHub(ctx, e.ID, github); err != nil {
+		if _, err := s.useEnvironmentGitHub(ctx, e.ID, github); err != nil {
 			return e, err
 		}
 	}

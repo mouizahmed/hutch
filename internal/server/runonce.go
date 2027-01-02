@@ -39,6 +39,7 @@ type runOnceHTTPRequest struct {
 	Domains     []string `json:"domains"`
 	Credentials []string `json:"credentials" doc:"Logins the box is granted. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing."`
 	Profile     string   `json:"profile,omitempty" doc:"Credential profile the box's logins come from; empty keeps a fork source's, else the default profile"`
+	GitHub      string   `json:"github,omitempty" doc:"GitHub account the box uses, as for POST /v1/boxes"`
 }
 
 type runOnceHTTPResponse struct {
@@ -140,7 +141,7 @@ func (s *Server) runOnce(ctx context.Context, tok *api.APIToken, req runOnceHTTP
 		return runOnceHTTPResponse{}, 0, err
 	}
 	create := createBoxHTTPRequest{From: req.From, Image: req.Image, VCPUs: req.VCPUs, MemMiB: req.MemMiB, DiskBytes: req.DiskBytes,
-		Worker: req.Worker, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile}
+		Worker: req.Worker, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile, GitHub: req.GitHub}
 	if !req.Keep {
 		create.TTL = (time.Duration(cmd.Timeout)*time.Second + runOnceGrace).String()
 	}

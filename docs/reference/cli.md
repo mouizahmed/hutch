@@ -248,6 +248,7 @@ hutch new ["<prompt>"] [flags]
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
 | `--from <string>` | box to copy, running or asleep, as hutch fork does, or snapshot to start from (default: this environment's template; outside an environment, the base image) |
 | `--from-worktree <string>` | with `--work-from`, take the work from that box's worktree with this branch checked out |
+| `--github <string>` | GitHub account of a box without an environment, or none (default: the main one); a box of an environment uses its environment's, and a copy its source's |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--memory <string>` | memory, like 8G (default: a copy's source's; with `--image`, your size.memory, else the default template's or 8G) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
@@ -310,7 +311,7 @@ hutch preview <box> <port> [flags]
 
 Show a box's credential profile, or move the box to another.
 
-The box keeps its name, files, branch and backups. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account is its environment's, so that doesn't change.
+The box keeps its name, files, branch and backups. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account doesn't change: see hutch github box.
 
 An agent that's already running keeps the login it started with, which no longer works, until it's restarted. Those terminals are listed, and you're asked whether to restart each one on its agent's conversation picker. `--restart` restarts them all without asking, waking a sleeping box.
 
@@ -1407,9 +1408,19 @@ hutch doctor [flags]
 
 ### hutch github
 
-Manage the GitHub accounts your environments use.
+Manage the GitHub accounts your environments and boxes use.
 
-Each account is known by its GitHub username, and holds a login and the name and email its commits carry. An environment is linked to one account (hutch env github), and its boxes clone, push, run gh and commit as that account. Boxes without an environment use the main account, starred in the list.
+Each account is known by its GitHub username, and holds a login and the name and email its commits carry. An environment is linked to one account (hutch env github), and its boxes clone, push, run gh and commit as that account. Boxes without an environment use the main account, starred in the list, unless you choose another or none (hutch new `--github`, hutch github box).
+
+### hutch github box
+
+Show or set the GitHub account of a box without an environment.
+
+The box clones, pushes, runs gh and commits as that account; none leaves it without one. Until you choose, it uses the main account, whichever that is. A running box switches at once, and the first account's login stops working in it. A sleeping box isn't woken, and switches when it wakes. The account has to see the repositories in a running box. A box of an environment uses its environment's account: see hutch env github.
+
+```text
+hutch github box <box> [<account>|none]
+```
 
 ### hutch github login
 
@@ -1441,7 +1452,7 @@ Also: `list`.
 
 ### hutch github main
 
-Make an account the main one, which boxes without an environment use.
+Make an account the main one, which boxes without an environment use unless you choose another.
 
 ```text
 hutch github main <account>
@@ -1449,7 +1460,7 @@ hutch github main <account>
 
 ### hutch github rm
 
-Sign out of a GitHub account. One that environments use can't be removed, nor the main one while there are others.
+Sign out of a GitHub account. One that environments use or boxes were given can't be removed, nor the main one while there are others.
 
 ```text
 hutch github rm <account>

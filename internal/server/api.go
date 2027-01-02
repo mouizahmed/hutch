@@ -70,7 +70,9 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	for _, b := range all {
 		if b.Kind != api.BoxDefault && b.Kind != api.BoxSnapshot {
 			b.Profile = keys.GrantProfile(grants[b.ID])
-			if a := accounts.forBox(b.Environment, links); a != nil && grantsGitHub(grants[b.ID]) {
+			a := accounts.forBox(b, links)
+			b.GitHub = ""
+			if a != nil && grantsGitHub(grants[b.ID]) {
 				b.GitHub = a.Login
 			}
 			boxes = append(boxes, b)
@@ -316,7 +318,7 @@ func (s *Server) bootBox(ctx context.Context, p api.BootParams, out *rpc.Out) (a
 	}
 	n := &newBox{
 		row:        fromImage,
-		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
+		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, GitHub: p.GitHub, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
 		image:      cmp.Or(p.Image, api.DefaultImage), diskBytes: p.DiskBytes,
 	}
 	switch {
@@ -347,6 +349,9 @@ func (s *Server) forkBox(ctx context.Context, p api.ForkParams, out *rpc.Out) (a
 	}
 	if p.FromWorktree != "" && p.WorkFrom == "" {
 		return nil, errFromWorktree
+	}
+	if err := refuseGitHub(p.GitHub, cmp.Or(p.Environment, p.WorkFrom), p.Source); err != nil {
+		return nil, err
 	}
 	n := &newBox{}
 	stdout, stderr := out.Writers()
@@ -426,7 +431,7 @@ func (s *Server) newCopy(n *newBox) error {
 	if err != nil {
 		return err
 	}
-	n.row, n.source = fromBoxCopy, src
+	n.row, n.source, n.meta.github = fromBoxCopy, src, src.GitHub
 	if src.Kind == api.BoxSnapshot {
 		n.row = fromSnapshot
 	}

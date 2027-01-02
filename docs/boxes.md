@@ -22,6 +22,7 @@ A box name has up to 63 lowercase letters, digits and hyphens, and starts with a
 | `--agent codex` | Run this agent instead of the environment's `default_agent` or the credential profile's default agent. |
 | `--model opus` | The agent's model, in the agent's own names, instead of the credential profile's for that agent. |
 | `--profile work` | Take this [credential profile](agents.md#credential-profiles)'s logins, default agent and model, instead of the environment's or the default one. |
+| `--github octocat` | For a box without an environment: the [GitHub account](agents.md#github-accounts) it clones, pushes and commits as, or `none`. Without it, the main one. |
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a box, running or asleep, as `hutch fork` does (below), and start an agent in the copy. Takes `--branch`, `--cpu` and `--memory` too. |

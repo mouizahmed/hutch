@@ -334,7 +334,7 @@ func (s *Server) putReturned(b api.Box, of string, m boxMeta) error {
 	if err != nil {
 		return err
 	}
-	m.desktop = was.desktop
+	m.desktop, m.github = was.desktop, was.github
 	if egress == "" {
 		egress, domains, allow = cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow
 	}

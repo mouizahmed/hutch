@@ -20,7 +20,7 @@ const iconButton =
 /**
  * GitHubAccounts is the Agents page's list of GitHub accounts, apart from the
  * credential profiles: each one's login, and the name and email its boxes commit
- * as. The starred one is the main account, which boxes without an environment use.
+ * as. The starred one is the main account, which boxes without an environment use unless another is chosen.
  */
 export function GitHubAccounts({
   accounts,
@@ -147,7 +147,7 @@ function AccountRow({
             type="button"
             aria-pressed={account.main ?? false}
             aria-label={account.main ? "Main account" : `Make ${account.login} the main account`}
-            title={account.main ? "Main account: boxes without an environment use it" : "Make main account"}
+            title={account.main ? "Main account: new environments and boxes without one use it" : "Make main account"}
             disabled={busy || account.main}
             onClick={() =>
               void act("Failed to set the main account", `${account.login} is the main GitHub account`, () =>

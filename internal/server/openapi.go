@@ -383,9 +383,9 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/boxes/{id}": {
 		"get": {summary: "Get a box by ID", resp: ty[api.Box]()},
-		"patch": {summary: "Change a box's deletion time, or keep it awake", body: ty[boxPatchHTTPRequest](), resp: ty[api.Box](),
+		"patch": {summary: "Change a box's deletion time or GitHub account, or keep it awake", body: ty[boxPatchHTTPRequest](), resp: ty[api.Box](),
 			query:       []apiParam{wakeParam},
-			description: "ttl counts from now; empty removes the deletion time, and changing it never wakes the box. keep_awake keeps the box from sleeping for being idle, and from limits.box_max_awake; it holds its memory all that time, and is the last to be put to sleep when its machine runs short of it. Sleeping the box turns it off. Refused with 409 for a snapshot, template box or template version, for a box still being created, and, for ttl, once the old time has passed."},
+			description: "ttl counts from now; empty removes the deletion time, and changing it never wakes the box. keep_awake keeps the box from sleeping for being idle, and from limits.box_max_awake; it holds its memory all that time, and is the last to be put to sleep when its machine runs short of it. Sleeping the box turns it off. github never wakes the box either: a sleeping one isn't asked which repositories it has, so the account isn't checked against them. Refused with 409 for a snapshot, template box or template version, for a box still being created, and, for ttl, once the old time has passed."},
 		"delete": {
 			summary: "Delete a box",
 			query:   []apiParam{deleteDryRunParam, deleteForceParam},
@@ -432,7 +432,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/boxes/{id}/repos": {
 		"post": {
 			async: true, summary: "Clone a repository into a running box, on the box's branch",
-			description: "It is cloned as a new box's repositories are: with the box's GitHub account, and by the lead where the box's network doesn't reach the host. Nothing in the box is overwritten, and one that fails leaves nothing behind. GET /v1/boxes/{id}/git/status then lists it in repos.",
+			description: "It is cloned as a new box's repositories are: with the box's GitHub account, or the one the request gives a box without an environment, and by the lead where the box's network doesn't reach the host. Nothing in the box is overwritten, and one that fails leaves nothing behind. GET /v1/boxes/{id}/git/status then lists it in repos.",
 			query:       withWake(streamParam), body: ty[boxRepoHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
 		},
 	},
@@ -745,10 +745,10 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/github/accounts/{login}": {
 		"patch":  {summary: "Set a GitHub account's commit name and email (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},
-		"delete": {summary: "Sign out of a GitHub account; not one environments use, nor the main one while there are others (admin)", resp: ty[githubRemovedHTTPResponse]()},
+		"delete": {summary: "Sign out of a GitHub account; not one environments use or boxes were given, nor the main one while there are others (admin)", resp: ty[githubRemovedHTTPResponse]()},
 	},
 	"/v1/github/accounts/{login}/main": {
-		"post": {summary: "Make a GitHub account the main one, which boxes without an environment use (admin)", resp: ty[api.GitHubAccounts]()},
+		"post": {summary: "Make a GitHub account the main one, which new environments and boxes without an environment use unless another is named (admin)", resp: ty[api.GitHubAccounts]()},
 	},
 	"/v1/credential-profiles": {
 		"get":  {summary: "List credential profiles and which is the default (admin)", resp: ty[api.CredentialProfilesResult]()},

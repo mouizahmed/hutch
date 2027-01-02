@@ -136,7 +136,7 @@ func (f *sizeFlags) memMiB() (int, error) {
 }
 
 func boxCommands() []*cobra.Command {
-	var from, workFrom, fromWorktree, image, envRef string
+	var from, workFrom, fromWorktree, image, envRef, github string
 	var made copyFlags
 	var dryRun, newDetach bool
 	var count int
@@ -222,7 +222,7 @@ checkout is unchanged.`,
 				return errors.New("--cpu and --memory don't apply to a box of an environment, which is the size its template was built with: set size.cpu and size.memory in its hutch.toml and rebuild, or hutch resize the box once it's made")
 			}
 			if image != "" {
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: made.on, Profile: profile, Agents: true, TTL: made.ttl}
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, Worker: made.on, Profile: profile, GitHub: github, Agents: true, TTL: made.ttl}
 				if count != 1 || newDetach {
 					return many(api.BoxBatchParams{Boot: &p})
 				}
@@ -236,7 +236,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else if from == "" {
-				p := api.ForkParams{WorkFrom: workFrom, FromWorktree: fromWorktree, ID: name, Profile: profile, Worker: made.on, TTL: made.ttl}
+				p := api.ForkParams{WorkFrom: workFrom, FromWorktree: fromWorktree, ID: name, Profile: profile, GitHub: github, Worker: made.on, TTL: made.ttl}
 				if workFrom == "" && repo != nil {
 					p.Environment, p.Path = repo.ID, laptopPath(repo.Root)
 				}
@@ -254,6 +254,7 @@ checkout is unchanged.`,
 				}
 			} else {
 				p := made.of(from, memMiB)
+				p.GitHub = github
 				if count != 1 || newDetach {
 					return many(api.BoxBatchParams{Fork: &p})
 				}
@@ -284,6 +285,7 @@ checkout is unchanged.`,
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
 	newCmd.Flags().StringVar(&envRef, "env", "", "environment to create the box in, ID or slug (default: this checkout's)")
 	newCmd.MarkFlagsMutuallyExclusive("from", "work-from", "image", "env")
+	newCmd.Flags().StringVar(&github, "github", "", "GitHub account of a box without an environment, or none (default: the main one); a box of an environment uses its environment's, and a copy its source's")
 	newCmd.Flags().IntVar(&count, "count", 1, "make this many boxes, at most 20; with --name x they are x-1, x-2 and so on")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 	newCmd.Flags().BoolVar(&newDetach, "detach", false, detachHelp)
@@ -1064,7 +1066,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, p api.ForkParams, agent
 		api.Plan
 		ReasoningEffort string `json:"reasoning_effort"`
 	}
-	ask := map[string]any{"dry_run": true, "id": p.ID, "environment": p.Environment, "work_from": p.WorkFrom, "from_worktree": p.FromWorktree, "worker": p.Worker, "profile": p.Profile,
+	ask := map[string]any{"dry_run": true, "id": p.ID, "environment": p.Environment, "work_from": p.WorkFrom, "from_worktree": p.FromWorktree, "worker": p.Worker, "profile": p.Profile, "github": p.GitHub,
 		"thread": map[string]string{"agent": agent.agent, "cmd": agent.cmd, "model": agent.model, "reasoning_effort": agent.effort, "provider": agent.provider}}
 	if err := v1Do(ctx, sess, http.MethodPost, "/v1/boxes", ask, &plan); err != nil {
 		return err

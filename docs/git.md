@@ -23,7 +23,7 @@ hutch repo add <box> github.com/owner/repo:lib@dev   # at /workspace/lib, from t
 
 This clones a repository into a running box, on the box's branch `hutch/<box>`, or use **Add repository** on the box's Git page. Without a path it goes to `/workspace` if that is empty, or to a directory named after it. It works in a box with no environment too.
 
-It's cloned as the box's other repositories were: with the box's GitHub account, and where the box's [network](networking.md) doesn't reach the host, by the machine's lead, which can only read public repositories. The box gets no login or network access it didn't have.
+It's cloned as the box's other repositories were: with the box's [GitHub account](agents.md#github-accounts) (for a box without an environment, choose another here in the console, or with `hutch github box`), and where the box's [network](networking.md) doesn't reach the host, by the machine's lead, which can only read public repositories. The box gets no network access it didn't have, and no login but an account you chose.
 
 Nothing in the box is overwritten. A path that isn't empty, is outside `/workspace`, or is inside another repository than the one at `/workspace` is refused, and a clone that fails or is canceled leaves nothing behind. A path deeper than one directory, like `libs/a`, has to be in the environment too.
 
@@ -54,7 +54,7 @@ hutch pr <box>
 hutch pr <box> -- --draft --title "Fix the flaky login test"
 ```
 
-This pushes the box's branch to `origin` and runs `gh pr create` inside the box, against the base, with the commits' messages as the description. Arguments after `--` go to `gh pr create`. It needs the environment's [GitHub account](agents.md#github-accounts).
+This pushes the box's branch to `origin` and runs `gh pr create` inside the box, against the base, with the commits' messages as the description. Arguments after `--` go to `gh pr create`. It needs the box to have a [GitHub account](agents.md#github-accounts).
 
 It's refused, with the reason, if the box has uncommitted changes (commit them, or ask the agent to), if its `HEAD` is detached, or if it's on the base branch itself. Uncommitted work would otherwise be left out without a word.
 

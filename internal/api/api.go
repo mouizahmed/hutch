@@ -615,8 +615,8 @@ type Box struct {
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`
-	// GitHub is the account it uses, its environment's or the main one without a
-	// environment; empty for a box without GitHub.
+	// GitHub is the account it uses, its environment's or, without an
+	// environment, the one chosen for it, else the main one; empty is none.
 	GitHub string  `json:"github,omitempty"`
 	Kind   BoxKind `json:"kind,omitempty"`
 	Branch string  `json:"branch,omitempty"`
@@ -1065,7 +1065,8 @@ type GitHubAccount struct {
 	Updated  time.Time `json:"updated"` // its last sign-in
 }
 
-// GitHubAccounts is every account; boxes without an environment use Main.
+// GitHubAccounts is every account; an environment that names none takes Main,
+// and a box without an environment follows it until one is chosen.
 type GitHubAccounts struct {
 	Main     string          `json:"main"`
 	Accounts []GitHubAccount `json:"accounts"`
@@ -1822,6 +1823,9 @@ type BootParams struct {
 	// Profile is the credential profile the grants are in; empty is the
 	// default profile.
 	Profile string `json:"profile,omitempty"`
+	// GitHub is the account a box without an environment uses, or none; empty
+	// follows the main one.
+	GitHub string `json:"github,omitempty"`
 	// Agents makes it a box to work in, with every agent: of the default image,
 	// a fork of the machine's default template; of another, installed at boot.
 	// Without it, a boot is just the image (and the user layer).
@@ -1848,6 +1852,7 @@ type ForkParams struct {
 	// Profile is the credential profile they're in: empty keeps a fork's
 	// source's, or takes the environment's or the default.
 	Profile string          `json:"profile,omitempty"`
+	GitHub  string          `json:"github,omitempty"` // as BootParams'; a box of an environment and a copy take none
 	Allow   []string        `json:"allow,omitempty"`
 	Egress  keys.EgressMode `json:"egress,omitempty"`
 	Domains []string        `json:"domains,omitempty"` // allowed DNS domains when Egress is allowlist

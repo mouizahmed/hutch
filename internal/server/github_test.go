@@ -250,6 +250,11 @@ func TestGitHubAccounts(t *testing.T) {
 	if b := signIn(t, s, bobToken); b.Login != "Bob-Work" || b.Main || b.GitName != "Bob-Work" || b.GitEmail != "22+Bob-Work@users.noreply.github.com" {
 		t.Fatalf("second account = %+v", b)
 	}
+	named := newFakeGitHub(t)
+	named.users["gho_realnonetoken1234567890abc"] = `{"id":33,"login":"None"}`
+	if _, err := s.addGitHubAccount(ctx, "gho_realnonetoken1234567890abc"); rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "means no account") {
+		t.Fatalf("an account called None = %v", err)
+	}
 	if _, err := s.addGitHubAccount(ctx, "gho_unknowntoken1234567890"); rpc.KindOf(err) != rpc.Invalid {
 		t.Fatalf("a rejected token = %v", err)
 	}
@@ -314,8 +319,8 @@ func TestGitHubAccounts(t *testing.T) {
 	}
 }
 
-// A box gets its environment's account, or the main one without an environment, and
-// never a credential profile's or another account's.
+// A box gets its environment's account, or without an environment the one chosen for
+// it, else the main one, and never a credential profile's or another account's.
 func TestGitHubGrants(t *testing.T) {
 	s, _, _ := githubServer(t)
 	signIn(t, s, aliceToken)
@@ -331,6 +336,12 @@ func TestGitHubGrants(t *testing.T) {
 	githubBox(t, s, "a", "github.com/acme/a", api.BoxAsleep, "default:*")
 	githubBox(t, s, "b", "github.com/acme/b", api.BoxAsleep, "default:gh")
 	githubBox(t, s, "main", "", api.BoxAsleep, "default:*")
+	for id, choice := range map[string]string{"own": "Bob-Work", "none": noGitHub} {
+		githubBox(t, s, id, "", api.BoxAsleep, "default:*")
+		if err := s.store.setBoxGitHub(id, choice); err != nil {
+			t.Fatal(err)
+		}
+	}
 	githubBox(t, s, "unlinked", "github.com/acme/none", api.BoxAsleep, "default:*")
 	githubBox(t, s, "claude-only", "github.com/acme/b", api.BoxAsleep, "default:claude")
 	githubBox(t, s, "no-logins", "github.com/acme/b", api.BoxAsleep)
@@ -340,7 +351,7 @@ func TestGitHubGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range list.([]api.Box) {
-		want := map[string]string{"a": "alice", "b": "Bob-Work", "main": "alice"}[b.ID]
+		want := map[string]string{"a": "alice", "b": "Bob-Work", "main": "alice", "own": "Bob-Work"}[b.ID]
 		if b.GitHub != want || s.enrichBox(b).GitHub != want {
 			t.Errorf("%s reports the account %q, want %q", b.ID, b.GitHub, want)
 		}
@@ -398,7 +409,7 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, p := range map[string]string{"run": environment, "nap": environment, "other": ""} {
+	for id, p := range map[string]string{"run": environment, "nap": environment, "other": "", "chosen": ""} {
 		githubBox(t, s, id, p, api.BoxRunning, "default:*")
 		if err := s.applyUserLayer(ctx, w, id, []string{"default:*"}); err != nil {
 			t.Fatal(err)
@@ -466,11 +477,17 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 		t.Fatalf("a login made by hand was removed: %q", got)
 	}
 
-	// A new main account reaches boxes without an environment.
+	// A new main account reaches boxes without an environment, but one chosen stays.
+	if err := s.useBoxGitHub(ctx, "chosen", "alice"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.githubMain(ctx, "Bob-Work"); err != nil {
 		t.Fatal(err)
 	}
 	isBob("other")
+	if got := h.hosts("chosen"); !strings.Contains(got, "user: alice") {
+		t.Fatalf("a new main account changed a box that had one chosen: %s", got)
+	}
 	// So does an edited name.
 	if _, err := s.githubUpdate(ctx, "Bob-Work", githubUpdateHTTPRequest{GitName: ptr("Bob B")}); err != nil {
 		t.Fatal(err)

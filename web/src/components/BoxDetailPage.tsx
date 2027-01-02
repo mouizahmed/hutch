@@ -24,7 +24,7 @@ import {
 import { copyText } from "../lib/clipboard";
 import { boxStateDot, count, keptAwake, shortDate, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
-import { useProfileAgents, useProfiles } from "../lib/hooks";
+import { useGitHubLogins, useProfileAgents, useProfiles } from "../lib/hooks";
 import { ActionButton, IconButton } from "./Buttons";
 import { DesktopButton } from "./DesktopButton";
 import { LineCounts } from "./LineCounts";
@@ -32,6 +32,7 @@ import { ActionItem, ActionMenu } from "./Menus";
 import { NetworkCard } from "./NetworkCard";
 import { PageTabs, TabSection } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
+import { AccountSelect } from "./RepoPicker";
 import { FoldingCard, SettingRow, SettingRowsSkeleton, SkeletonCard } from "./Sections";
 import { PortShareForm, ShareList } from "./PortShares";
 import { LineSpinner, SkeletonField, SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
@@ -62,6 +63,7 @@ interface BoxDetailPageProps {
   onNewThread: (agent?: string) => Promise<Thread | null>;
   onNotify: (msg: string) => void;
   onRefresh: () => void;
+  onOpenEnvironment: (id: string) => void;
   keyRefreshSeq: number;
 }
 
@@ -111,6 +113,7 @@ export function BoxDetailPage({
   onNewThread,
   onNotify,
   onRefresh,
+  onOpenEnvironment,
   keyRefreshSeq,
 }: BoxDetailPageProps) {
   const environment = useEnvironments().get(box.environment ?? "");
@@ -123,6 +126,7 @@ export function BoxDetailPage({
     return () => { live = false; };
   }, [box.profile]);
   const profiles = useProfiles() ?? [];
+  const accounts = useGitHubLogins();
   // The threads whose agents hold the login of the profile the box left.
   const [toRestart, setToRestart] = useState<Thread[]>([]);
   // null while they load, as the keys and the console output are.
@@ -232,6 +236,17 @@ export function BoxDetailPage({
         onNotify(`${box.id} takes the profile ${next}${res.asleep ? ", and its logins when it wakes" : ""}`);
       } catch (err) {
         onNotify(errText(err, "Failed to change the profile"));
+      }
+      onRefresh();
+    });
+
+  const changeAccount = (github: string) =>
+    runAction("github", async () => {
+      try {
+        const res = await api.patchBox(box.id, { github: github || "none" });
+        onNotify(`${box.id} ${res.github ? `uses the GitHub account ${res.github}` : "has no GitHub account"}${isRunning ? "" : " when it wakes"}`);
+      } catch (err) {
+        onNotify(errText(err, "Failed to change the GitHub account"));
       }
       onRefresh();
     });
@@ -637,6 +652,29 @@ export function BoxDetailPage({
                       if (busy === null && v !== box.profile) void changeProfile(v);
                     }}
                     options={profiles.map((p) => ({ value: p.name, label: p.name }))}
+                    className="max-w-[280px]"
+                  />
+                </SettingRow>
+              )}
+              {box.environment && !environment?.isolated && (
+                <SettingRow title="GitHub account" help="Its environment's, for all of its boxes.">
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono text-ui-body text-ink">{box.github || "None"}</span>
+                    <button type="button" onClick={() => onOpenEnvironment(box.environment ?? "")} className="ui-button-secondary px-4">
+                      Change for {environment?.slug ?? "its environment"}
+                    </button>
+                  </div>
+                </SettingRow>
+              )}
+              {!box.environment && !box.kind && box.profile && accounts.length > 0 && (
+                <SettingRow title="GitHub account" help="It clones, pushes and commits as this account.">
+                  <AccountSelect
+                    accounts={accounts}
+                    none
+                    value={box.github ?? ""}
+                    onChange={(next) => {
+                      if (busy === null && !creating && next !== (box.github ?? "")) void changeAccount(next);
+                    }}
                     className="max-w-[280px]"
                   />
                 </SettingRow>

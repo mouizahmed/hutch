@@ -472,6 +472,12 @@ func (s *Server) settle(ctx context.Context, n *newBox) error {
 	case loginsNoneAdded:
 	}
 	n.Profile = "" // the grants carry it, and the worker takes neither
+	if n.GitHub != "" {
+		if n.meta.github, _, err = s.chooseGitHub(ctx, n.GitHub, n.Credentials); err != nil {
+			return err
+		}
+		n.GitHub = ""
+	}
 
 	// The disk the box starts with, when it has been used before.
 	disk, what := "", ""

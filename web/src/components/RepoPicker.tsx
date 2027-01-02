@@ -2,15 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, ComboBox, ListBox, ListBoxItem, Popover } from "react-aria-components";
 import { api, errText, type EnvironmentRepo, type GitHubRepo } from "../lib/api";
 import { accountNote, normalizeRepo, readOnly, remoteRepo } from "../lib/environments";
+import { mainFirst } from "../lib/hooks";
 import { ComboInput } from "./ComboInput";
 import { SkeletonText } from "./Loading";
 import {
+  AgentIcon,
   PixelCheck as Check,
   PixelChevronDown as ChevronDown,
   PixelLock as Lock,
   PixelRefresh as RefreshCw,
   PixelSearch as Search,
 } from "./PixelIcons";
+import { PixelSelect } from "./PixelSelect";
 
 export function useGitHubRepos() {
   const [loading, setLoading] = useState(true);
@@ -24,7 +27,7 @@ export function useGitHubRepos() {
     setError(null);
     try {
       const [res, signedIn] = await Promise.all([api.listGitHubRepos(), api.listGitHubAccounts()]);
-      setAccounts(signedIn.accounts.map((a) => a.login).sort((a, b) => Number(b === signedIn.main) - Number(a === signedIn.main)));
+      setAccounts(mainFirst(signedIn));
       setConnected(res.connected);
       setRepos(res.repos);
       if (res.error) setError(res.error);
@@ -43,6 +46,32 @@ export function useGitHubRepos() {
 export type GitHubRepoList = ReturnType<typeof useGitHubRepos>;
 
 const keyOf = (r: GitHubRepo) => `${r.account} ${r.id}`;
+
+/** One of the signed-in GitHub accounts, or with none, "" for None. */
+export function AccountSelect({
+  accounts,
+  value,
+  none = false,
+  onChange,
+  className,
+}: {
+  accounts: string[];
+  value: string;
+  none?: boolean;
+  onChange: (account: string) => void;
+  className?: string;
+}) {
+  return (
+    <PixelSelect
+      ariaLabel="GitHub account"
+      icon={<AgentIcon agent="gh" />}
+      value={value}
+      onChange={onChange}
+      options={[...(none ? [{ value: "", label: "None" }] : []), ...accounts.map((login) => ({ value: login, label: login }))]}
+      {...(className ? { className } : {})}
+    />
+  );
+}
 
 /** Whose repositories the dialog's list shows. */
 export function AccountNote({ github, account = "", from }: { github: GitHubRepoList; account?: string | undefined; from?: Parameters<typeof accountNote>[2] }) {

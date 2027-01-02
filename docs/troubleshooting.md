@@ -48,7 +48,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 ## Environments and templates
 
-**A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the environment's [GitHub account](agents.md#github-accounts) to see it: `hutch env github` shows the account, `hutch env github <account>` changes it, and `hutch login gh` signs in to one. For other hosts, the repository must be reachable from the machine.
+**A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the environment's [GitHub account](agents.md#github-accounts) to see it: `hutch env github` shows the account, `hutch env github <account>` changes it, and `hutch login gh` signs in to one. For a box without an environment, `hutch github box <box>` does both. For other hosts, the repository must be reachable from the machine.
 
 **A build doesn't have your latest changes.** It clones the code from the remote, at the environment's branch. Push your commits, and pass `--ref <branch>` to build another branch.
 

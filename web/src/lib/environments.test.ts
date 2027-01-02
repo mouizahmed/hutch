@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import type { GitHubRepo } from "./api.ts";
 import { test } from "node:test";
-import { accessNote, accountNote, pickedFrom, readOnly, cleanPath, createEnvironmentBody, buildRefs, freeSlug, normalizeRepo, remoteRepo, reposProblem, slugify, withDesktop } from "./environments.ts";
+import { accessNote, accountNote,
+  boxAccountNote, pickedFrom, readOnly, cleanPath, createEnvironmentBody, buildRefs, freeSlug, normalizeRepo, remoteRepo, reposProblem, slugify, withDesktop } from "./environments.ts";
 
 test("repository names are normalized", () => {
   assert.equal(normalizeRepo("git@GitHub.com:Acme/App.git"), "github.com/Acme/App");
@@ -66,11 +67,18 @@ test("a list of repositories says whose it is, and how to use another account's"
     "To use another account's, make a separate environment or invite ann on GitHub.",
   ]);
   assert.match(accountNote("ann", 2, "box")[0] ?? "", /the account of this box's environment/);
-  assert.match(accountNote("ann", 2, "main")[0] ?? "", /the main account: this box has no environment/);
-  for (const from of ["environment", "box", "main"] as const) assert.deepEqual(accountNote("ann", 1, from), ["Repositories ann can see."]);
+  for (const from of ["environment", "box"] as const) assert.deepEqual(accountNote("ann", 1, from), ["Repositories ann can see."]);
   assert.deepEqual(accountNote("ann", 2), ["Repositories ann can see."]);
   assert.match(accountNote("", 2, "environment")[0] ?? "", /No account is set here/);
   assert.deepEqual(accountNote("", 0, "environment"), []);
+});
+
+test("adding a repository says what account the box gets", () => {
+  assert.match(boxAccountNote("ann", ""), /gives the box that account, to clone/);
+  assert.match(boxAccountNote("ann", "bob"), /gives the box that account, instead of bob/);
+  assert.match(boxAccountNote("ann", "ann"), /The box uses that account/);
+  assert.match(boxAccountNote("", "ann"), /only clone public.*takes ann from it/);
+  assert.doesNotMatch(boxAccountNote("", ""), /takes/);
 });
 
 test("another account takes only what was picked from the first one's list", () => {

@@ -5,11 +5,11 @@ import { cleanPath, freeSlug, pickedFrom, remoteRepo, repoName, reposProblem, se
 import { useProfiles } from "../lib/hooks";
 import { IsolatedSecretWarning } from "./EnvironmentSecrets";
 import { ModalFrame } from "./Modals";
-import { AgentIcon, PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
+import { PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { asFile, SETUP_SCRIPT } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
-import { AccountNote, FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
+import { AccountNote, AccountSelect, FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
 import { Section, Sections } from "./Sections";
 
 export interface NewEnvironment extends CreateEnvironment {
@@ -134,13 +134,7 @@ export function AddEnvironmentModal({
         </div>
 
         {github.accounts.length > 1 && (!isolated || withRepos) && (
-          <PixelSelect
-            ariaLabel="GitHub account"
-            icon={<AgentIcon agent="gh" />}
-            value={account}
-            onChange={switchAccount}
-            options={github.accounts.map((login) => ({ value: login, label: login }))}
-          />
+          <AccountSelect accounts={github.accounts} value={account} onChange={switchAccount} />
         )}
 
         {withRepos && (
