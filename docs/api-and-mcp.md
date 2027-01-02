@@ -342,6 +342,8 @@ The answer has `content`, a list of texts (`{"type": "text", "text"}`) and pictu
 - **Actions need the last view.** Each answer of `computer` names a view (`Current view 1`). Send its number, and the `session` it came with, along with the actions. On any other view nothing is sent to the desktop: the answer has `is_error`, or is a `409` when the session has ended. Look again then.
 - **A session** is one run of the driver. It ends 10 minutes after its last call, when the box sleeps, when `hutchd` restarts, or when a call fails. The next call starts another, in which you choose the program again.
 - **Callers outside share one session per box** and take turns. Once another has looked or acted, your view is no longer the last. Agents in the box have sessions of their own: they and you don't end each other's views, though you all share one screen, pointer and keyboard.
+- **A person goes first.** While someone uses the pointer or keyboard in the desktop's page, and for 5 seconds after, a call that would act has `is_error` and a text that someone is using the desktop. Nothing was done: wait, look again, and go on.
+- **A dialog may take no keys.** When a GTK program's dialog, such as Save As, was opened by `row`, `name` or `menu`, the driver refuses to type in it (`app_running_element_action`), however long you wait. Click its Cancel by `point`, then open it with a shortcut, or by clicking the menu and its item by `point`.
 - **A call is use of the box**, which wakes it and keeps it awake like any other. One that takes over a minute is stopped and answers `503`, and its actions may be done in part.
 - **It needs the `exec` scope**, since typing on a desktop can open a terminal.
 
