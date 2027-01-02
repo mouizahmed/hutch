@@ -161,6 +161,22 @@ func TestAgentsDontPassForAPerson(t *testing.T) {
 	}
 }
 
+func TestAStuckDialogsAdvice(t *testing.T) {
+	dir, _ := fakeDesktop(t)
+	const refused = `{"id":1,"result":{"content":[{"type":"text","text":"app_unresponsive, %s: Nothing was done. Retry once the app responds."}]}}` + "\n"
+	for reason, want := range map[string]string{"app_running_element_action": stuckWayOut, "hung": stuckAdvice} {
+		line := fmt.Sprintf(refused, reason)
+		if err := os.WriteFile(filepath.Join(dir, "driver"), []byte("#!/bin/sh\nread -r _; echo '"+strings.TrimSpace(line)+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		a := newAgent(t, dir)
+		a.send("computer", click)
+		if got, err := a.out.ReadString('\n'); err != nil || got != strings.Replace(line, stuckAdvice, want, 1) {
+			t.Errorf("%s: %s, %v", reason, got, err)
+		}
+	}
+}
+
 func TestLongLinesToAndFromTheDriver(t *testing.T) {
 	dir, _ := fakeDesktop(t)
 	if err := os.WriteFile(filepath.Join(dir, "driver"), []byte("#!/bin/sh\nexec cat\n"), 0o755); err != nil {

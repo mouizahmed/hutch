@@ -217,6 +217,27 @@ func (s *suite) driveOutside(id string) {
 	}
 }
 
+// stuckDialog opens a dialog in the way that leaves it without keys.
+func (s *suite) stuckDialog(id string) {
+	s.t.Helper()
+	const file = "/tmp/dialog.txt"
+	s.openOutside(id, file)
+	session, _ := s.look(id)
+	for _, step := range []map[string]any{{"menu": []string{"File", "Save As..."}}, {"insert": "x"}} {
+		_, l, _ := s.desktop(id, "computer", map[string]any{}, session)
+		m := viewNumber.FindStringSubmatch(l.text())
+		if m == nil {
+			s.t.Fatalf("no view: %.1000s", l.text())
+		}
+		view, _ := strconv.Atoi(m[1])
+		_, l, _ = s.desktop(id, "computer", map[string]any{"view": view, "actions": []any{step}}, session)
+		if _, typed := step["insert"]; typed && !strings.Contains(l.text(), "Click its Cancel button by point") {
+			s.t.Errorf("typing in the dialog: %.1000s", l.text())
+		}
+	}
+	inBox(s.t, id, "pkill -f '[d]ialog.txt'")
+}
+
 // personFirst has xdotool as the person: to X, it types as the viewer does.
 func (s *suite) personFirst(id string) {
 	s.t.Helper()
@@ -260,7 +281,7 @@ func TestDesktop(t *testing.T) {
 for f in favicon.ico icon-512.png; do curl -fsS localhost:6080/$f | sha256sum | grep -q %x; done`, sha256.Sum256(webui.Icon())))
 
 	inBox(t, id, waitWindow+`window xfce4-panel
-screen '1280 x 800'
+screen '1280 x 960'
 pgrep -f 'sleep 987654' >/dev/null
 if pgrep mousepad; then echo "the build's window is here" >&2; exit 1; fi
 xset q | grep -q 'timeout:  0'
@@ -284,6 +305,7 @@ agent-browser close`)
 	driveDesktop(t, id)
 	t.Log("an agent can use it, at the viewer's size")
 	s.driveOutside(id)
+	s.stuckDialog(id)
 	t.Log("so can a caller outside, over /v1 alone")
 
 	input := func() time.Duration {
@@ -355,7 +377,7 @@ window xfce4-panel`)
 	remote(t, "hutchd", "box", "archive", fork)
 	mustCall(t, api.BoxWake, api.IDParams{ID: fork}, nil)
 	inBox(t, fork, waitWindow+`window xfce4-panel
-screen '1280 x 800'
+screen '1280 x 960'
 named `+fork)
 	driveDesktop(t, fork)
 	t.Log("it's back after its X server dies, and after a cold boot")
@@ -367,7 +389,7 @@ named `+fork)
 func (s *suite) screenshots(id string) {
 	s.t.Helper()
 	for _, c := range []struct{ screen, query, size string }{
-		{"1280x800", "", "1280x800"}, {"3840x2160", "", "3840x2160"}, {"3840x2160", "&max_size=1280", "1280x720"}, {"1280x800", "&max_size=640", "640x400"},
+		{"1280x960", "", "1280x960"}, {"3840x2160", "", "3840x2160"}, {"3840x2160", "&max_size=1280", "1280x720"}, {"1280x960", "&max_size=640", "640x480"},
 	} {
 		inBox(s.t, id, "xrandr --fb "+c.screen)
 		remote(s.t, "curl", "-fsS", "-o", "/tmp/shot.png", "-H", quoteRemote("Authorization: Bearer "+s.token), quoteRemote("http://127.0.0.1:7420/v1/boxes/"+id+"/desktop/screenshot?x=1"+c.query))
